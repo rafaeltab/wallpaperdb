@@ -89,3 +89,30 @@ export function published(
     },
   };
 }
+
+export function deliverableAssetDocument(id: string, width = 1920, height = 1080) {
+  const snapshot = {
+    ...originalOnly,
+    assetId: `asset-${id}`,
+    revision: '1',
+    terminal: false,
+    nativeCoverage: [{ width, height }],
+  };
+  return {
+    assetId: snapshot.assetId,
+    deliverable: true,
+    revision: '1',
+    snapshot,
+    outputs: [
+      {
+        format: 'png',
+        motion: 'static',
+        range: null,
+        alpha: 'opaque',
+        width,
+        height,
+        aspectRatio: width / height,
+      },
+    ],
+  };
+}

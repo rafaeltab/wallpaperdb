@@ -33,7 +33,8 @@ async function build(overrides: Partial<HttpConfig> = {}, ports: Partial<HttpTes
   apps.push(app);
   return app;
 }
-const query = '{ searchWallpapers(first:10) { edges { node { wallpaperId variants { url } } } } }';
+const query =
+  '{searchWallpapers(first:10){edges{node{wallpaperId asset{url capabilities{kind format range gamut}}}}}}';
 const nestedQueries = [
   `{
     searchWallpapers(first:10) {
@@ -161,7 +162,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
     '{broken',
     '{unknown}',
     '{searchWallpapers(first:101){edges{node{wallpaperId}}}}',
-    '{searchWallpapers(first:100){edges{node{wallpaperId variants{url}}}}}',
+    '{searchWallpapers(first:100){edges{node{wallpaperId asset{url capabilities{kind format}}}}}}',
   ])('charges 100 for inspection rejection: %s', async (text) => {
     const app = await build({ quotaCapacity: 106 });
     const rejected = await execute(app, text);
@@ -304,7 +305,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
     const result = await execute(app);
     expect(result.statusCode).toBe(200);
     expect(result.json().errors).toBeUndefined();
-    expect(result.headers['x-ratelimit-cost-remaining']).toBe('999579');
+    expect(result.headers['x-ratelimit-cost-remaining']).toBe('999649');
     expect(result.headers['x-ratelimit-cost-reset']).toBeDefined();
   });
   it.each([
@@ -316,7 +317,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(0);
       try {
-        const app = await build({ quotaCapacity: 842 });
+        const app = await build({ quotaCapacity: 702 });
         const responses = [];
         for (const forwardedIp of ['198.51.100.1', '198.51.100.2', '198.51.100.3']) {
           if (responses.length === 1) vi.setSystemTime(elapsedMs);
@@ -341,7 +342,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
         ]);
         expect(
           responses.slice(0, 2).map((response) => response.headers['x-ratelimit-cost-remaining'])
-        ).toEqual(['421', remaining]);
+        ).toEqual(['351', remaining]);
         expect(responses[2]?.json().errors[0].extensions.code).toBe('RATE_LIMIT_EXCEEDED');
       } finally {
         vi.useRealTimers();
@@ -350,7 +351,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   );
   it('accepts forwarded client identity only through configured proxy peers', async () => {
     const app = await build({
-      quotaCapacity: 421,
+      quotaCapacity: 351,
       trustedProxies: ['10.0.0.1', '10.0.1.0/24'],
     });
     const request = (remoteAddress: string, forwarded: string) =>
@@ -388,7 +389,6 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
         edges {node {
           wallpaperId profileId uploadedAt updatedAt
           asset {url capabilities {kind format range gamut coverage {width height}}}
-          variants {width height format url}
         }}
         pageInfo {hasNextPage hasPreviousPage startCursor endCursor}
       }
@@ -398,11 +398,11 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
     catalogue.calls.length = 0;
     expect((await execute(app, nestedQueries[1])).json().errors).toBeDefined();
     expect(catalogue.calls).toEqual([]);
-    const strict = await build({ ...config, graphqlMaxComplexity: 1965 }, { catalogue });
+    const strict = await build({ ...config, graphqlMaxComplexity: 1065 }, { catalogue });
     expect((await execute(strict, text, { first: 20 })).json().errors?.[0].extensions).toEqual({
       code: 'COMPLEXITY_LIMIT_EXCEEDED',
-      complexity: 1966,
-      maxComplexity: 1965,
+      complexity: 1066,
+      maxComplexity: 1065,
     });
     expect(catalogue.calls).toEqual([]);
   });
@@ -761,9 +761,9 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
     }
   );
   it.each(['/graphql?operationName=test', '/%67raphql'])(
-    'limits GraphQL URL %s despite user agent rotation',
+    'limits GraphQL URL %s across user agent rotation',
     async (url) => {
-      const app = await build({ quotaCapacity: 421 });
+      const app = await build({ quotaCapacity: 351 });
       expect((await execute(app)).statusCode).toBe(200);
       const limited = await app.inject({
         method: 'POST',

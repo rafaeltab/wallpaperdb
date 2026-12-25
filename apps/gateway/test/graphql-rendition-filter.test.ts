@@ -57,7 +57,6 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
             edges {node {
               wallpaperId profileId
               asset {url capabilities {kind format range gamut coverage {width height}}}
-              variants {width height format url}
             }}
             pageInfo {hasNextPage hasPreviousPage startCursor endCursor}
           }

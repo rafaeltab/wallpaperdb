@@ -7,14 +7,12 @@ import {
   WallpaperColorsExtractedEventSchema,
   WallpaperPublishedSchema,
   WallpaperUploadedEventSchema,
-  WallpaperVariantAvailableEventSchema,
   type AssetCapabilities,
   type ProfileUpdatedEvent,
   type PublicProfileSnapshot,
   type WallpaperColorsExtractedEvent,
   type WallpaperPublished,
   type WallpaperUploadedEvent,
-  type WallpaperVariantAvailableEvent,
 } from '@wallpaperdb/events';
 import { DateTime, Option, Predicate, Schema, SchemaGetter } from 'effect';
 import type { MsgHdrs } from 'nats';
@@ -76,7 +74,6 @@ const capabilitiesEvent = BaseEventSchema.extend({
 const historicalProfile = PublicProfileSnapshotSchema.strip();
 type LegacyEvent =
   | WallpaperUploadedEvent
-  | WallpaperVariantAvailableEvent
   | WallpaperColorsExtractedEvent
   | ProfileUpdatedEvent
   | (WallpaperPublished & {
@@ -112,8 +109,6 @@ function parseLegacy(value: unknown): LegacyEvent | undefined {
   switch (base.data.eventType) {
     case 'wallpaper.uploaded':
       return WallpaperUploadedEventSchema.safeParse(value).data;
-    case 'wallpaper.variant.available':
-      return WallpaperVariantAvailableEventSchema.safeParse(value).data;
     case 'wallpaper.colors.extracted':
       return WallpaperColorsExtractedEventSchema.safeParse(value).data;
     case 'wallpaper.published':
@@ -204,8 +199,6 @@ function legacySource(eventType: LegacyEvent['eventType']): string | undefined {
       return undefined;
     case 'wallpaper.uploaded':
       return 'wallpaperdb/ingestor';
-    case 'wallpaper.variant.available':
-      return 'wallpaperdb/media';
     case 'wallpaper.colors.extracted':
       return 'wallpaperdb/color-extractor';
     case 'wallpaper.published':
@@ -226,18 +219,6 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
         profileId: event.wallpaper.userId,
         uploadedAt: DateTime.formatIso(DateTime.makeUnsafe(event.wallpaper.uploadedAt)),
       };
-    case 'wallpaper.variant.available': {
-      const { wallpaperId, ...variant } = event.variant;
-      return {
-        _tag: 'VariantAvailable',
-        occurrence,
-        wallpaperId,
-        variant: {
-          ...variant,
-          createdAt: DateTime.formatIso(DateTime.makeUnsafe(variant.createdAt)),
-        },
-      };
-    }
     case 'wallpaper.published':
       return {
         _tag: 'WallpaperPublished',

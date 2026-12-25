@@ -25,14 +25,6 @@ export const timestamp = Schema.String.check(
 );
 const positiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
 const nonnegativeInteger = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-export const variantDocument = Schema.Struct({
-  width: positiveInteger,
-  height: positiveInteger,
-  aspectRatio: Schema.Finite.check(Schema.isGreaterThan(0)),
-  format: Schema.NonEmptyString,
-  fileSizeBytes: nonnegativeInteger,
-  createdAt: timestamp,
-});
 export const assetSnapshot = Schema.declare(
   (value): value is AssetSnapshot => AssetCapabilitiesSchema.safeParse(value).success,
   { expected: 'an Asset capability snapshot' }
@@ -65,11 +57,21 @@ export function wallpaperAssetDocument(
     ...(snapshot === undefined ? {} : { revision: snapshot.revision, snapshot }),
   };
 }
+const deliverableWallpaperAsset = Schema.Struct({
+  assetId: Schema.NonEmptyString,
+  deliverable: Schema.Literal(true),
+  revision: Schema.String,
+  snapshot: assetSnapshot,
+}).check(
+  Schema.makeFilter(
+    ({ revision, snapshot }) => isDeliverable(snapshot) && revision === snapshot.revision,
+    { expected: 'deliverable Asset facts that agree with the snapshot' }
+  )
+);
 const wallpaperDocument = Schema.Struct({
   wallpaperId: Schema.NonEmptyString,
   userId: Schema.NonEmptyString,
-  asset: Schema.optionalKey(wallpaperAsset),
-  variants: Schema.Array(variantDocument),
+  asset: deliverableWallpaperAsset,
   uploadedAt: timestamp,
   updatedAt: timestamp,
 });
@@ -172,21 +174,13 @@ function matchesColorScore(hit: typeof wallpaperHit.Type, color: ColorRanking): 
 }
 function matchesMetadata(hit: typeof wallpaperHit.Type, selection: SearchSelection): boolean {
   if (selection.profileId && hit._source.userId !== selection.profileId) return false;
-  if (selection.rendition && !matchesRendition(hit._source.asset?.snapshot, selection.rendition))
+  if (selection.rendition && !matchesRendition(hit._source.asset.snapshot, selection.rendition))
     return false;
-  const filters = selection.variantFilters;
-  if (!filters || [filters.width, filters.height].every((value) => value === undefined))
-    return true;
-  return hit._source.variants.some(
-    (variant) =>
-      (filters.width === undefined || variant.width === filters.width) &&
-      (filters.height === undefined || variant.height === filters.height)
-  );
+  return true;
 }
 function validHit(hit: typeof wallpaperHit.Type, selection: SearchSelection, index: string) {
   const id = hit._source.wallpaperId;
   if (hit._id !== id || hit._index !== index || !matchesMetadata(hit, selection)) return false;
-  if (hit._source.asset?.deliverable === false) return false;
   if (!selection.color) return hit.sort.length === 1 && hit.sort[0] === id;
   return matchesColoredHit(hit, selection.color, id);
 }
@@ -287,8 +281,7 @@ export const storageError = Schema.decodeUnknownOption(
     }),
   })
 );
-function toAsset({ assetId, snapshot }: typeof wallpaperAsset.Type): Wallpaper['asset'] {
-  if (snapshot === undefined) return null;
+function toAsset({ assetId, snapshot }: typeof deliverableWallpaperAsset.Type): Wallpaper['asset'] {
   return {
     id: assetId,
     capabilities: snapshot.capabilities.map(({ coverage, ...facts }) => ({
@@ -304,8 +297,7 @@ export function toWallpaper(document: typeof wallpaperDocument.Type): Wallpaper 
   return {
     wallpaperId: document.wallpaperId,
     profileId: document.userId,
-    asset: document.asset === undefined ? null : toAsset(document.asset),
-    variants: [...document.variants],
+    asset: toAsset(document.asset),
     uploadedAt: document.uploadedAt,
     updatedAt: document.updatedAt,
   };

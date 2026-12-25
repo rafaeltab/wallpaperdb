@@ -1,5 +1,5 @@
 import { Client } from '@opensearch-project/opensearch';
-import type { ProfileUpdatedEvent, WallpaperUploadedEvent } from '@wallpaperdb/events';
+import type { ProfileUpdatedEvent } from '@wallpaperdb/events';
 import { Effect } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
@@ -10,7 +10,8 @@ import {
   createSearchFixture,
   searchSetupTimeout,
 } from '../search-fixture.js';
-import { measuredAsset, measuredColors } from '../helpers/colors.js';
+import { announced, originalOnly, published } from '../helpers/capabilities.js';
+import { measuredAsset } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from '../helpers/tags.js';
 
 const timestamp = '2026-09-15T12:00:00.000Z';
@@ -39,30 +40,36 @@ describe('Gateway composition with real adapters', () => {
   }
 
   it(
-    'projects a published upload and serves it through GraphQL with healthy readiness',
+    'projects a published Wallpaper and its Asset capabilities without any retired Variant subject',
     serviceCompositionTests,
     async () => {
-      const event: WallpaperUploadedEvent = {
-        eventId: 'evt_gateway_integration',
-        eventType: 'wallpaper.uploaded',
-        timestamp,
-        wallpaper: {
-          id: 'wlpr_gateway_integration',
-          userId: 'user_gateway_integration',
-          fileType: 'image',
-          mimeType: 'image/jpeg',
-          fileSizeBytes: 100,
-          width: 1920,
-          height: 1080,
-          aspectRatio: 1920 / 1080,
-          storageKey: 'gateway/original.jpg',
-          storageBucket: 'wallpapers',
-          originalFilename: 'fixture.jpg',
-          uploadedAt: timestamp,
-        },
-      };
       const js = await tester.nats.getJsClient();
-      await js.publish('wallpaper.uploaded', JSON.stringify(event));
+      const publish = (source: string, type: string, id: string, data: object) =>
+        js.publish(
+          type,
+          JSON.stringify({
+            specversion: '1.0',
+            source: `https://wallpaperdb/${source}`,
+            id,
+            type,
+            time: timestamp,
+            datacontenttype: 'application/json',
+            data,
+          })
+        );
+      await publish('wallpaper', 'wallpaper.published', 'evt_gateway_published', {
+        wallpaperId: 'wlpr_gateway_integration',
+        contributorId: 'user_gateway_integration',
+        assetId: 'asset_gateway_integration',
+        firstSourceId: 'source_gateway_integration',
+        initialAnalysisSourceId: 'source_gateway_integration',
+      });
+      await publish('asset', 'asset.capabilities', 'evt_gateway_capabilities', {
+        assetId: 'asset_gateway_integration',
+        revision: '1',
+        terminal: false,
+        ...originalOnly,
+      });
       const app = tester.getApp();
       await expect
         .poll(
@@ -72,7 +79,7 @@ describe('Gateway composition with real adapters', () => {
               url: '/graphql',
               payload: {
                 query:
-                  '{ getWallpaper(wallpaperId: "wlpr_gateway_integration") { wallpaperId profileId variants { width } } }',
+                  '{ getWallpaper(wallpaperId: "wlpr_gateway_integration") { wallpaperId profileId asset { id } } }',
               },
             });
             return response.json();
@@ -84,10 +91,15 @@ describe('Gateway composition with real adapters', () => {
             getWallpaper: {
               wallpaperId: 'wlpr_gateway_integration',
               profileId: 'user_gateway_integration',
-              variants: [],
+              asset: { id: 'asset_gateway_integration' },
             },
           },
         });
+      const jsm = await (await tester.nats.getConnection()).jetstreamManager();
+      const consumers = await jsm.consumers.list('WALLPAPER').next();
+      expect(consumers.map((consumer) => consumer.name)).not.toContain(
+        'gateway-wallpaper-variant-available'
+      );
       const health = await app.inject({ method: 'GET', url: '/health' });
       expect(health.statusCode).toBe(200);
       expect(health.json()).toMatchObject({
@@ -106,49 +118,49 @@ describe('Gateway composition with real adapters', () => {
     async () => {
       const id = 'wlpr_color_composition';
       const profileId = 'user_color_composition';
-      const measured = measuredColors(id, timestamp);
+      const assetId = 'asset_color_composition';
+      const sourceId = 'source_color_composition';
+      const measured = measuredAsset(assetId, sourceId, timestamp);
       // This descriptor is the frozen extraction result of color-extractor's red.png.
       // Its decoding/publication contracts run in that workspace; this seam starts at the event.
-      const event = {
-        specversion: '1.0',
-        source: measured.occurrence.source,
-        id: measured.occurrence.id,
-        type: 'wallpaper.colors.extracted',
-        time: timestamp,
-        datacontenttype: 'application/json',
-        data: {
-          schemaVersion: 1,
-          wallpaperId: id,
-          original: measured.original,
-          provenance: {
-            ...measured.provenance,
-            originalSha256: '3a980711ab31ee89a710d34a74683686cfcae15a9ef3905245e3439837e5d54a',
-          },
-          measurements: measured.descriptor,
-        },
+      const provenance = {
+        ...measured.provenance,
+        originalSha256: '3a980711ab31ee89a710d34a74683686cfcae15a9ef3905245e3439837e5d54a',
       };
       const js = await tester.nats.getJsClient();
-      await js.publish(event.type, JSON.stringify(event));
-      const upload: WallpaperUploadedEvent = {
-        eventId: 'evt_color_composition_upload',
-        eventType: 'wallpaper.uploaded',
-        timestamp,
-        wallpaper: {
-          id,
-          userId: profileId,
-          fileType: 'image',
-          mimeType: 'image/png',
-          fileSizeBytes: 100,
-          width: 128,
-          height: 128,
-          aspectRatio: 1,
-          storageKey: 'gateway/red.png',
-          storageBucket: 'wallpapers',
-          originalFilename: 'red.png',
-          uploadedAt: timestamp,
-        },
-      };
-      await js.publish(upload.eventType, JSON.stringify(upload));
+      const publish = (source: string, type: string, eventId: string, data: object) =>
+        js.publish(
+          type,
+          JSON.stringify({
+            specversion: '1.0',
+            source: `https://wallpaperdb/${source}`,
+            id: eventId,
+            type,
+            time: timestamp,
+            datacontenttype: 'application/json',
+            data,
+          })
+        );
+      await publish('color-extractor', 'wallpaper.colors.extracted', measured.occurrence.id, {
+        schemaVersion: 2,
+        assetId,
+        sourceId,
+        provenance,
+        measurements: measured.descriptor,
+      });
+      await publish('wallpaper', 'wallpaper.published', 'evt_color_composition_published', {
+        wallpaperId: id,
+        contributorId: profileId,
+        assetId,
+        firstSourceId: sourceId,
+        initialAnalysisSourceId: sourceId,
+      });
+      await publish('asset', 'asset.capabilities', 'evt_color_composition_capabilities', {
+        assetId,
+        revision: '1',
+        terminal: false,
+        ...originalOnly,
+      });
       await expect
         .poll(
           async () => {
@@ -185,7 +197,7 @@ describe('Gateway composition with real adapters', () => {
         const result = await client.get({ index: tester.search.options.wallpaperIndex, id });
         expect(result.body._source).toMatchObject({
           colorReady: 'linked-3-linear-10-v1',
-          colorSnapshot: { descriptor: measured.descriptor, provenance: event.data.provenance },
+          colorSnapshot: { descriptor: measured.descriptor, provenance },
         });
         expect(result.body._source.utilities).toBeUndefined();
       } finally {
@@ -362,7 +374,7 @@ describe('Gateway composition with real adapters', () => {
             mappings: {
               properties: {
                 wallpaperId: { type: 'keyword' },
-                variants: { type: 'nested' },
+                asset: { properties: { assetId: { type: 'keyword' } } },
                 utilities: { dynamic: 'strict' },
                 colorReady: { type: 'keyword' },
               },
@@ -456,12 +468,14 @@ describe('Gateway composition with real adapters', () => {
           expect(
             await Effect.runPromise(
               search.projectionStore.apply({
-                _tag: 'WallpaperUploaded',
-                wallpaperId: 'shared-wallpaper',
+                ...published('shared-wallpaper', timestamp),
                 profileId: name,
-                uploadedAt: timestamp,
-                occurrence: { source: 'test', id: name, occurredAt: timestamp },
               })
+            )
+          ).toEqual({ _tag: 'Applied' });
+          expect(
+            await Effect.runPromise(
+              search.projectionStore.apply(announced('asset-shared-wallpaper', '1'))
             )
           ).toEqual({ _tag: 'Applied' });
           expect(

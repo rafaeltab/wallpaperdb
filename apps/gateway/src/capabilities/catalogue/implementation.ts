@@ -90,7 +90,6 @@ function wallpaperSelection(
     sortOrder: color ? (backward ? 'asc' : 'desc') : backward ? 'desc' : 'asc',
     ...(query.profileId !== undefined ? { profileId: query.profileId } : {}),
     ...(rendition !== undefined ? { rendition } : {}),
-    ...(query.variants !== undefined ? { variantFilters: query.variants } : {}),
     ...(color ? { color } : {}),
     ...(searchAfter ? { searchAfter } : {}),
   };

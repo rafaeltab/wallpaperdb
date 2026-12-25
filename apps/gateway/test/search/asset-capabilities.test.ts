@@ -75,7 +75,6 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
           },
         ],
       },
-      variants: [],
       uploadedAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
@@ -209,6 +208,22 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     await client.delete({ index: search.options.wallpaperIndex, id, refresh: true });
     expect(await record(published(id))).toEqual({ _tag: 'Completed' });
     expect(await found(id)).toHaveLength(1);
+  });
+
+  it('keeps legacy Ingestor uploads out of the catalogue', async () => {
+    const id = 'legacy-ingestor';
+    await record({
+      _tag: 'WallpaperUploaded',
+      wallpaperId: id,
+      profileId: `owner-${id}`,
+      uploadedAt: '2026-01-01T00:00:00.000Z',
+      occurrence: {
+        source: 'wallpaperdb/ingestor',
+        id: 'legacy-upload-1',
+        occurredAt: '2026-01-01T00:00:00.000Z',
+      },
+    });
+    await expectHidden(id);
   });
 
   it('adds the Asset facts to a wallpaper index from before them', async () => {

@@ -19,17 +19,21 @@ export const timestamp = '2026-01-01T00:00:00.000Z';
 export const wallpaper: Wallpaper = {
   wallpaperId: 'wlpr_a',
   profileId: 'profile_a',
-  asset: null,
-  variants: [
-    {
-      width: 1920,
-      height: 1080,
-      aspectRatio: 16 / 9,
-      format: 'image/webp',
-      fileSizeBytes: 1234,
-      createdAt: timestamp,
-    },
-  ],
+  asset: {
+    id: 'asset_a',
+    capabilities: [
+      {
+        kind: 'original-only',
+        format: 'webp',
+        motion: 'static',
+        range: 'sdr',
+        gamut: 'srgb',
+        depth: { kind: 'single', bits: 8 },
+        alpha: 'opaque',
+        coverage: [{ width: 1920, height: 1080, limits: null }],
+      },
+    ],
+  },
   uploadedAt: timestamp,
   updatedAt: timestamp,
 };

@@ -33,14 +33,9 @@ export const schema = `#graphql
 		profile: Profile
 
 		"""
-		The Asset that delivers this Wallpaper. Null when it has variants instead.
+		The Asset that delivers this Wallpaper
 		"""
-		asset: WallpaperAsset
-
-		"""
-		Available variants (pre-generated sizes/formats)
-		"""
-		variants: [Variant!]!
+		asset: WallpaperAsset!
 
 		"""
 		When the wallpaper was originally uploaded
@@ -170,46 +165,6 @@ export const schema = `#graphql
 	}
 
 	"""
-	A specific size/format variant of a wallpaper
-	"""
-	type Variant {
-		"""
-		Width in pixels
-		"""
-		width: Int!
-
-		"""
-		Height in pixels
-		"""
-		height: Int!
-
-		"""
-		Aspect ratio (width / height)
-		"""
-		aspectRatio: Float!
-
-		"""
-		Image format (jpeg, png, webp)
-		"""
-		format: String!
-
-		"""
-		File size in bytes
-		"""
-		fileSizeBytes: Int!
-
-		"""
-		When this variant was created
-		"""
-		createdAt: String!
-
-		"""
-		URL to access this variant (computed field)
-		"""
-		url: String!
-	}
-
-	"""
 	Filter options for searching wallpapers
 	"""
 	input WallpaperFilter {
@@ -227,11 +182,6 @@ export const schema = `#graphql
 		Filter by what the Asset can deliver
 		"""
 		rendition: RenditionFilter
-
-		"""
-		Filter by variant properties
-		"""
-		variants: VariantFilter
 	}
 
 	"""
@@ -270,21 +220,6 @@ export const schema = `#graphql
 		Binary or fractional alpha
 		"""
 		TRANSPARENT
-	}
-
-	"""
-	Filter options for variant properties
-	"""
-	input VariantFilter {
-		"""
-		Filter by exact width
-		"""
-		width: Int
-
-		"""
-		Filter by exact height
-		"""
-		height: Int
 	}
 
 	"""

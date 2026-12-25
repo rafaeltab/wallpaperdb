@@ -21,20 +21,10 @@ export interface AssetUrls {
 interface GraphqlContext {
   reply?: { request?: { headers: IncomingHttpHeaders; gatewaySignal?: AbortSignal } };
 }
-interface VariantView {
-  width: number;
-  height: number;
-  aspectRatio: number;
-  format: string;
-  fileSizeBytes: number;
-  createdAt: string;
-  wallpaperId: string;
-}
 interface WallpaperView {
   wallpaperId: string;
   profileId: string;
-  asset: ReturnType<typeof assetView> | null;
-  variants: VariantView[];
+  asset: ReturnType<typeof assetView>;
   uploadedAt: string;
   updatedAt: string;
 }
@@ -75,12 +65,6 @@ const searchArguments = Schema.Struct({
               ),
             })
           ),
-        })
-      ),
-      variants: nullableOptional(
-        Schema.Struct({
-          width: nullableOptional(Schema.Number),
-          height: nullableOptional(Schema.Number),
         })
       ),
     })
@@ -163,16 +147,6 @@ function renditionFilter(
   };
 }
 
-function variantFilters(
-  variants: NonNullable<SearchArguments['filter']>['variants']
-): SearchWallpapers['variants'] {
-  if (!variants) return undefined;
-  return {
-    width: variants.width ?? undefined,
-    height: variants.height ?? undefined,
-  };
-}
-
 function colorSort(
   color: NonNullable<SearchArguments['sort']>['color']
 ): SearchWallpapers['color'] {
@@ -199,14 +173,13 @@ function searchInput(input: unknown): SearchWallpapers {
     before: args.before ?? undefined,
     profileId: args.filter?.profileId ?? args.filter?.userId ?? undefined,
     rendition: renditionFilter(args.filter?.rendition),
-    variants: variantFilters(args.filter?.variants),
     color: colorSort(args.sort?.color),
   };
 }
 const enumName = (value: string) => value.toUpperCase().replaceAll('-', '_');
 const knownName = (value: string | null) => (value === null ? null : enumName(value));
 
-function assetView({ id, capabilities }: NonNullable<Wallpaper['asset']>) {
+function assetView({ id, capabilities }: Wallpaper['asset']) {
   return {
     id,
     capabilities: capabilities.map((capability) => ({
@@ -230,16 +203,7 @@ function wallpaperView(wallpaper: Wallpaper): WallpaperView {
     profileId: wallpaper.profileId,
     uploadedAt: wallpaper.uploadedAt,
     updatedAt: wallpaper.updatedAt,
-    asset: wallpaper.asset && assetView(wallpaper.asset),
-    variants: wallpaper.variants.map((variant) => ({
-      width: variant.width,
-      height: variant.height,
-      aspectRatio: variant.aspectRatio,
-      format: variant.format,
-      fileSizeBytes: variant.fileSizeBytes,
-      createdAt: variant.createdAt,
-      wallpaperId: wallpaper.wallpaperId,
-    })),
+    asset: assetView(wallpaper.asset),
   };
 }
 function profileView(profile: Profile): ProfileView {
@@ -378,10 +342,6 @@ export class GraphqlAdapter {
       WallpaperAsset: {
         url: ({ id }: { id: string }, _args: unknown, context: GraphqlContext) =>
           `${this.assetBase(context)}/assets/${encodeURIComponent(id)}`,
-      },
-      Variant: {
-        url: (variant: VariantView, _args: unknown, context: GraphqlContext) =>
-          `${this.assetBase(context)}/wallpapers/${variant.wallpaperId}?w=${variant.width}&h=${variant.height}&format=${variant.format}`,
       },
     };
   }

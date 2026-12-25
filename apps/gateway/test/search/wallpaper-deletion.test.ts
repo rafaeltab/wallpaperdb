@@ -113,6 +113,24 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
         expect(yield* colorRecords()).toBe(0);
       })
   );
+
+  effectIt.effect('keeps out colors that arrive only after their Wallpaper was deleted', () =>
+    Effect.gen(function* () {
+      const { project, retention, read, colorRecords } = yield* acquire;
+      const id = 'late-colors';
+      const colors = (revision: number) =>
+        measuredAsset(`asset-${id}`, `source-${id}`, timestamp, 'red', revision);
+      yield* project.record(deleted(id));
+      yield* TestClock.adjust('5 minutes');
+      expect(yield* project.record(colors(1))).toEqual({ _tag: 'Ignored' });
+      yield* TestClock.adjust('14 days');
+      expect(yield* retention.sweep()).toBe(1);
+      expect(yield* project.record(colors(2))).toEqual({ _tag: 'Ignored' });
+      expect(yield* project.record(published(id))).toEqual({ _tag: 'Ignored' });
+      expect(yield* read(id)).toBeNull();
+      expect(yield* colorRecords()).toBe(0);
+    })
+  );
 });
 
 describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () => {

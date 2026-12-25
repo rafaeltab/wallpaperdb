@@ -46,6 +46,7 @@ export function buildServiceOverrides(): Record<
 				`http://localhost:${ctx.ports.INGRESS_PORT}/asset`,
 			USER_SERVICE_URL: "http://user:3009",
 			WALLPAPER_SERVICE_URL: "http://wallpaper:3010",
+			COLOR_EXTRACTOR_SERVICE_URL: "http://color-extractor:3007",
 			ASSET_PUBLIC_PATH: "/asset",
 			ASSET_PUBLIC_BASE_URL: "",
 		},

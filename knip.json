@@ -42,7 +42,11 @@
 			]
 		},
 		"apps/color-extractor": {
-			"entry": ["test/**/*.test.ts", "vitest.mutation.config.ts"]
+			"entry": [
+				"test/**/*.test.ts",
+				"vitest.mutation.config.ts",
+				"test/fixtures/colors-owner-server.ts"
+			]
 		},
 		"apps/factory": {
 			"entry": ["test/**/*.test.ts", "test/fixtures/startup-lifetime.ts"]

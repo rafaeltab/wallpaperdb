@@ -170,11 +170,15 @@ describe('Custom sizes and fits', capabilityTests, () => {
     expect(out).toMatchObject({ kind: 'available', width: 1500, height: 1000, reshaped: false });
   });
 
-  it('keeps an unannounced active fit visible as disabled so the visitor can switch away', () => {
+  it('keeps an unannounced active fit visible as disabled and keeps presets selectable when another fit exists', () => {
     const coverOnly = options([qualified('JPG', [photo], {}, { fits: ['COVER'] })]);
     expect(coverOnly.fit).toBe('inside');
     expect(choices(coverOnly.fits)).toEqual(['(Fit inside)', 'Cover (crop)']);
+    expect(coverOnly.sizeAvailability(fullHd)).toBe('available');
     expect(coverOnly.outcome(fullHd)).toEqual({ kind: 'unsupported', reason: 'fit' });
+
+    const noFits = options([qualified('JPG', [photo], {}, { fits: [] })]);
+    expect(noFits.sizeAvailability(fullHd)).toBe('unsupported');
   });
 
   it('validates contain padding colors and transparent padding support', () => {

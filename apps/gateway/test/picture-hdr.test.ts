@@ -195,5 +195,15 @@ describe('Profile picture HDR GraphQL contract', drivingAdapterUnitTests, () => 
       (await query('{ profile(id:"profile_a") { picture { id hdr { format motion gamut } } } }'))
         .body.data.profile.picture
     ).toEqual({ id: 'asset_sdr', hdr: null });
+
+    inbound.profileOutcome = { ...profile, pictureAssetId: 'pic_legacy' };
+    expect(
+      (await query('{ profile(id:"profile_a") { picture { id } } }')).body.data.profile.picture
+    ).toBeNull();
+
+    const retiredField = await query('{ profile(id:"profile_a") { picture { url } } }');
+    expect(retiredField.body.errors[0].message).toContain(
+      'Cannot query field "url" on type "ProfilePicture"'
+    );
   });
 });

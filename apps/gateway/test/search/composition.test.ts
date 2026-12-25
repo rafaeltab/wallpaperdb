@@ -277,24 +277,16 @@ describe('Gateway composition with real adapters', () => {
         change: {
           type: 'picture-changed',
           before: null,
-          after: 'picture_integration',
+          after: 'asset_integration',
           source: 'upload',
-          asset: {
-            id: 'picture_integration',
-            storageBucket: 'private-profile-pictures',
-            storageKey: 'private/integration.webp',
-            mimeType: 'image/webp',
-            width: 256,
-            height: 256,
-            fileSizeBytes: 1024,
-          },
+          asset: null,
         },
         profile: {
           id: 'profile_discovery_integration',
           handle: 'integration-artist',
           displayName: 'Integration Artist',
           biographyMarkdown: '  # Authored biography\n\n**Preserved**\n',
-          pictureAssetId: 'picture_integration',
+          pictureAssetId: 'asset_integration',
           claimGeneration: 2,
           aliases: [
             {
@@ -343,7 +335,7 @@ describe('Gateway composition with real adapters', () => {
                 id: event.profile.id,
                 version: 2,
                 biographyMarkdown: event.profile.biographyMarkdown,
-                picture: { id: 'picture_integration' },
+                picture: { id: 'asset_integration' },
               },
             },
             searchProfiles: {

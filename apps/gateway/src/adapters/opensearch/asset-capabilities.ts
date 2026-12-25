@@ -127,7 +127,7 @@ export const readPictureHdrs = Effect.fnUntraced(function* (
   index: string,
   assetIds: readonly string[]
 ) {
-  const unique = [...new Set(assetIds)];
+  const unique = [...new Set(assetIds.filter((id) => id.startsWith('asset_')))];
   const map = new Map<string, ProfilePictureHdr>();
   if (unique.length === 0) return map;
   if (unique.length === 1) {

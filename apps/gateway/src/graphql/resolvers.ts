@@ -321,11 +321,10 @@ export class GraphqlAdapter {
       },
       Profile: {
         canonicalPath: (profile: ProfileView) => `/profiles/@${profile.handle}`,
-        picture: (profile: ProfileView, _args: unknown, context: GraphqlContext) =>
-          profile.pictureAssetId
+        picture: (profile: ProfileView) =>
+          profile.pictureAssetId?.startsWith('asset_')
             ? {
                 id: profile.pictureAssetId,
-                url: `${this.assetBase(context)}/profile-pictures/${profile.pictureAssetId}`,
                 hdr: profile.pictureHdr
                   ? {
                       format: enumName(profile.pictureHdr.format),

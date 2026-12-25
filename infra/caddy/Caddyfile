@@ -22,12 +22,12 @@
 #   /nats/*                   → nats:8222              (prefix stripped — plain HTTP API)
 
 # An erasure receipt's address is a secret. Caddy logs the whole request when a service can't be
-# reached.
+# reached. An encoded address can hide the path, so everything after its first % goes too.
 {
     log {
         format filter {
-            request>uri regexp "(?i)(/erasure-status/)[^?#]+" "${1}REDACTED"
-            request>headers>Referer regexp "(?i)(/erasure-status/)[^?#]+" "${1}REDACTED"
+            request>uri regexp "(?i)^(.*?/erasure-status/|[^%]*%).*" "${1}REDACTED"
+            request>headers>Referer regexp "(?i)^(.*?/erasure-status/|[^%]*%).*" "${1}REDACTED"
         }
     }
 }

@@ -63,7 +63,12 @@ const cropped = (content: string, facts: Partial<SourceFacts> = {}): PictureCrop
 });
 
 function fixture(
-  options: { assetType?: 'picture' | 'wallpaper'; policy?: SourcePolicy; supported?: boolean } = {}
+  options: {
+    assetType?: 'picture' | 'wallpaper';
+    policy?: SourcePolicy;
+    supported?: boolean;
+    animationLimits?: { readonly maxAnimationFrames: number; readonly maxAnimationPixels: number };
+  } = {}
 ) {
   const { assetType = 'picture', policy = initialSourcePolicies[assetType] } = options;
   const store = controlledSources({
@@ -90,7 +95,10 @@ function fixture(
   const runtime = ManagedRuntime.make(
     Layer.merge(
       sourcesLayer({ revision: 'revision-1', types }),
-      temporaryPicturesLayer({ types })
+      temporaryPicturesLayer({
+        types,
+        ...(options.animationLimits ? { animationLimits: options.animationLimits } : {}),
+      })
     ).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -425,34 +433,65 @@ describe('temporary pictures', capabilityTests, () => {
     }
   });
 
-  it('forwards HDR crop animation limits to inspection and rejects over-limit animations in settle', async () => {
-    const f = fixture();
+  it('clamps caller animation limits to the HDR crop ceiling when inspecting temporary uploads', async () => {
+    const f = fixture({
+      animationLimits: { maxAnimationFrames: 10000, maxAnimationPixels: 50000000 },
+    });
     try {
-      f.behavior.facts = {
-        ...original,
-        model: 'animated-hdr-pq-avif',
-        width: 128,
-        height: 128,
-        animation: { frames: 96, loop: 0, delaysMs: Array.from({ length: 96 }, () => 40) },
-      };
-      const overFrames = await f.propose('over-frames');
-      expect(await f.send(overFrames)).toMatchObject({
-        candidate: { status: 'rejected', reason: 'geometry-limit' },
-      });
+      const id = await f.propose();
+      await f.send(id);
       expect(f.inspectOptions).toEqual([
         { animationLimits: { maxAnimationFrames: 95, maxAnimationPixels: 25000000 } },
       ]);
+    } finally {
+      await f.dispose();
+    }
+  });
 
+  it.each([
+    { name: 'more than 95 frames at small dimensions', width: 128, height: 128, frames: 96 },
+    {
+      name: 'more than 25 million animated pixels within 95 frames',
+      width: 540,
+      height: 540,
+      frames: 90,
+    },
+  ])(
+    'refuses an animated HDR upload with $name as a geometry limit',
+    async ({ width, height, frames }) => {
+      const f = fixture();
+      try {
+        f.behavior.facts = {
+          ...original,
+          model: 'animated-hdr-pq-avif',
+          width,
+          height,
+          animation: { frames, loop: 0, delaysMs: Array.from({ length: frames }, () => 40) },
+        };
+        const id = await f.propose();
+        expect(await f.send(id)).toMatchObject({
+          candidate: { status: 'rejected', reason: 'geometry-limit' },
+        });
+      } finally {
+        await f.dispose();
+      }
+    }
+  );
+
+  it('refuses a non-HDR animated upload over 95 frames as an unsupported model rather than a geometry limit', async () => {
+    const f = fixture({ supported: false });
+    try {
       f.behavior.facts = {
         ...original,
-        model: 'animated-hdr-pq-avif',
-        width: 540,
-        height: 540,
-        animation: { frames: 90, loop: 0, delaysMs: Array.from({ length: 90 }, () => 40) },
+        model: 'animated-sdr-webp',
+        mimeType: 'image/webp',
+        width: 512,
+        height: 512,
+        animation: { frames: 120, loop: 0, delaysMs: Array.from({ length: 120 }, () => 40) },
       };
-      const overPixels = await f.propose('over-pixels');
-      expect(await f.send(overPixels)).toMatchObject({
-        candidate: { status: 'rejected', reason: 'geometry-limit' },
+      const id = await f.propose();
+      expect(await f.send(id)).toMatchObject({
+        candidate: { status: 'rejected', reason: 'unsupported-source-model' },
       });
     } finally {
       await f.dispose();

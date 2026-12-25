@@ -375,6 +375,121 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
     });
   });
 
+  it('allows animated HDR delivery at the 95-frame / 25 MP boundary', async () => {
+    const atLimit: AcceptedSource = {
+      ...animatedPqSource,
+      facts: {
+        ...animatedPqSource.facts,
+        width: 512,
+        height: 512,
+        animation: { frames: 95, loop: 0, delaysMs: Array.from({ length: 95 }, () => 40) },
+      },
+    };
+    expect((await deliver({ w: '256' }, false, true, atLimit)).job).toMatchObject({
+      path: 'hdr-resize',
+      format: 'avif',
+      motion: 'animated',
+      width: 256,
+    });
+    expect(
+      (await deliver({ format: 'webp', range: 'sdr', gamut: 'srgb' }, false, true, atLimit)).job
+    ).toMatchObject({
+      path: 'hdr-to-sdr',
+      format: 'webp',
+      motion: 'animated',
+    });
+  });
+
+  it('keeps animated SDR WebP above 95 frames and 25 MP on the general animation limits', async () => {
+    const sdrAnimated: AcceptedSource = {
+      sourceId: 'anim',
+      layout: 'asset-layout-1',
+      facts: {
+        model: 'animated-sdr-webp',
+        mimeType: 'image/webp',
+        width: 512,
+        height: 512,
+        byteLength: 4096,
+        digest: 'b'.repeat(64),
+        hasAlpha: true,
+        orientation: 1,
+        animation: { frames: 120, loop: 0, delaysMs: Array.from({ length: 120 }, () => 40) },
+      },
+    };
+    const sdrSup = {
+      range: 'sdr' as const,
+      gamut: 'srgb' as const,
+      depth: { kind: 'single' as const, bits: 8 },
+      alpha: 'fractional' as const,
+    };
+    const snapshot = describeCapabilities({ hdrTools: true })({
+      assetId: 'asset_sdr_anim',
+      deliveryRevision: '1',
+      defaultSourceId: 'anim',
+      sources: [
+        {
+          sourceId: 'anim',
+          facts: sdrAnimated.facts,
+          inspection: { status: 'inspected', facts: sdrSup },
+        },
+      ],
+    });
+    expect(
+      snapshot.capabilities.some((row) => row.kind === 'qualified' && row.motion === 'animated')
+    ).toBe(true);
+    expect(snapshot.limits).toEqual([
+      expect.objectContaining({ maxAnimationFrames: 10000, maxAnimationPixels: 50000000 }),
+    ]);
+
+    const jobs: RenditionProcessingJob[] = [];
+    const runtime = ManagedRuntime.make(
+      sourcesLayer({ revision: 'rev-1', types: initialSourcePolicies }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              SourceStore,
+              controlledSources({
+                ...stateWith(false, sdrAnimated),
+                inspections: { anim: { status: 'inspected', facts: sdrSup } },
+              }).port
+            ),
+            Layer.succeed(SourceBytes, {
+              put: () => Effect.die('unused'),
+              prepare: () => Effect.die('unused'),
+              read: () => Effect.die('unused'),
+            }),
+            Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+            unusedMaterializedBytesLayer,
+            Layer.succeed(
+              RenditionProcessor,
+              controlledRenditionProcessor({
+                qualification: processorQualification(true),
+                onJob: (job) => jobs.push(job),
+              })
+            )
+          )
+        )
+      )
+    );
+    try {
+      const parsed = normalizeRenditionRequest({ w: '256' });
+      if (parsed.kind !== 'valid') throw new Error(parsed.reason);
+      const outcome = await runtime.runPromise(
+        Sources.use((sources) => sources.deliver('asset_anim', parsed.request, { bytes: true }))
+      );
+      if (outcome.kind === 'rendition' && outcome.body)
+        await runtime.runPromise(outcome.body.close());
+      expect(jobs[0]).toMatchObject({
+        path: 'sdr-resize',
+        format: 'webp',
+        motion: 'animated',
+        width: 256,
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('refuses animated delivery above the HDR animation limits while still allowing static extraction', async () => {
     const overLimits: readonly AcceptedSource[] = [
       {

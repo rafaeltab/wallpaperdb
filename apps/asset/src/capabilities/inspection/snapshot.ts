@@ -111,10 +111,10 @@ const canonicalFits = (fits: Iterable<Fit>): readonly Fit[] => {
   return renditionSelectors.fit.filter((fit) => present.has(fit));
 };
 
-const limitsKey = (limits: RowLimits) =>
+export const limitsKey = (limits: RowLimits) =>
   `${limits.fits.join(',')}|${limits.maxAnimationFrames}|${limits.maxAnimationPixels}`;
 
-const compareRowLimits = (a: RowLimits, b: RowLimits) =>
+export const compareRowLimits = (a: RowLimits, b: RowLimits) =>
   b.fits.length - a.fits.length ||
   b.maxAnimationFrames - a.maxAnimationFrames ||
   b.maxAnimationPixels - a.maxAnimationPixels ||

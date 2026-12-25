@@ -34,11 +34,11 @@ const keptMatrices: ReadonlySet<number> = new Set([0, 1, 6, 9]);
 /** Bytes of the 16-bit RGBA picture the decoder writes, with room for its container. */
 export const decodedPngBytes = (width: number, height: number) => width * height * 8 + 65536;
 
-/** The file path `avifdec --index all` writes for one 0-based frame given its output template. */
 export function decodedSequenceFramePath(outputTemplate: string, index: number): string {
   const suffix = `-${String(index).padStart(10, '0')}`;
+  const slash = Math.max(outputTemplate.lastIndexOf('/'), outputTemplate.lastIndexOf('\\'));
   const dot = outputTemplate.lastIndexOf('.');
-  return dot === -1
+  return dot <= slash
     ? `${outputTemplate}${suffix}`
     : `${outputTemplate.slice(0, dot)}${suffix}${outputTemplate.slice(dot)}`;
 }

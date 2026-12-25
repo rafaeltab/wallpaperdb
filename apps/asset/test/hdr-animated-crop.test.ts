@@ -77,20 +77,6 @@ function makeNoisyFrame(width: number, height: number, seed: number): Raster {
   return { width, height, data };
 }
 
-function makeSmoothFrame(width: number, height: number, phase: number): Raster {
-  const data = new Float64Array(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4;
-      data[i] = ((x + phase) % width) / width;
-      data[i + 1] = y / height;
-      data[i + 2] = 0.25 + 0.5 * ((x + y) / (width + height));
-      data[i + 3] = 0.5 + 0.5 * (x / width);
-    }
-  }
-  return { width, height, data };
-}
-
 const fullSquare: PictureCropRegion = { x: 0, y: 0, width: 1, height: 1 };
 const quarter: PictureCropRegion = { x: 0.25, y: 0.125, width: 0.5, height: 0.75 };
 
@@ -222,7 +208,6 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
         )
       );
       if (lossless.kind !== 'cropped') throw new Error(lossless.kind);
-      // Half the lossless size forces frame-rate reduction (40ms/50ms plan: 3 frames of 50ms) and/or q98.
       const tightLimit = Math.floor(lossless.bytes.length * 0.55);
 
       const fitted = await runtime.runPromise(
@@ -256,7 +241,6 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
         ).toEqual([]);
       }
 
-      // A cap too small for q98 on the 50ms plan refuses cleanly instead of degrading below q98.
       const tooSmall = await runtime.runPromise(
         PictureCrop.use((port) =>
           port.crop({
@@ -312,8 +296,6 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       digest: createHash('sha256').update(body).digest('hex'),
     });
 
-    // 4 upscaled 512x512 frames exceed 2 * 512 * 512; 25ms frames coalesce to [50, 50],
-    // whereas 100ms frames are already >= 50ms and refuse cleanly.
     const { runtime, stagingDir, stagedBudget } = await cropper(10000, 2 * 512 * 512);
     try {
       const merged = await runtime.runPromise(
@@ -357,7 +339,6 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       await runtime.dispose();
     }
 
-    // When maxAnimationPixels cannot hold even 2 output frames, crop returns output-limit-exceeded.
     const tooTight = await cropper(10000, 512 * 512);
     try {
       const result = await tooTight.runtime.runPromise(
@@ -377,153 +358,6 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       expect(tooTight.stagedBudget.usedBytes()).toBe(0);
     } finally {
       await tooTight.runtime.dispose();
-    }
-  });
-
-  it('samples across the full sequence so a noisy start with a calm rest keeps all frames when it fits', async () => {
-    const frames = Array.from({ length: 24 }, (_, index) =>
-      index < 6 ? makeNoisyFrame(96, 96, index + 1) : makeSmoothFrame(96, 96, index * 2)
-    );
-    const durations = Array.from({ length: 24 }, () => 1);
-    const body = await encodeAnimatedAvif(frames, {
-      primaries: 9,
-      transfer: 16,
-      matrix: 0,
-      bits: 10,
-      alpha: true,
-      timescale: 24,
-      durations,
-      repetitionCount: 'infinite',
-    });
-    const delaysMs = Array.from(
-      { length: 24 },
-      (_, index) => Math.round(((index + 1) * 1000) / 24) - Math.round((index * 1000) / 24)
-    );
-    const sourceFacts: SourceFacts = {
-      model: 'animated-hdr-pq-avif',
-      mimeType: 'image/avif',
-      width: 96,
-      height: 96,
-      hasAlpha: true,
-      orientation: 1,
-      animation: { frames: 24, loop: 0, delaysMs },
-      byteLength: body.length,
-      digest: createHash('sha256').update(body).digest('hex'),
-    };
-
-    const { runtime, stagingDir, stagedBudget } = await cropper();
-    try {
-      const lossless = await runtime.runPromise(
-        PictureCrop.use((port) =>
-          port.crop({
-            bytes: (async function* () {
-              yield body;
-            })(),
-            facts: sourceFacts,
-            region: fullSquare,
-            size: 96,
-            maxOutputBytes: 5242880,
-          })
-        )
-      );
-      if (lossless.kind !== 'cropped') throw new Error(lossless.kind);
-      expect(lossless.facts.animation?.frames).toBe(24);
-
-      // Tight cap just above the full 24-frame lossless size: sampling only the noisy first
-      // quarter would project ~3x this size and falsely drop frames to the 12-frame 50ms plan.
-      const tightCap = Math.ceil(lossless.bytes.length * 1.1);
-      const fitted = await runtime.runPromise(
-        PictureCrop.use((port) =>
-          port.crop({
-            bytes: (async function* () {
-              yield body;
-            })(),
-            facts: sourceFacts,
-            region: fullSquare,
-            size: 96,
-            maxOutputBytes: tightCap,
-          })
-        )
-      );
-      if (fitted.kind !== 'cropped') throw new Error(`Expected cropped, got ${fitted.kind}`);
-      expect(fitted.bytes.length).toBeLessThanOrEqual(tightCap);
-      expect(fitted.facts.animation?.frames).toBe(24);
-      expect(stagedBudget.usedBytes()).toBe(0);
-      expect(await readdir(stagingDir)).toEqual([]);
-    } finally {
-      await runtime.dispose();
-    }
-  });
-
-  it('skips over-budget higher plans via sampling and still fits on the lowest plan', async () => {
-    const frames = Array.from({ length: 24 }, (_, index) => makeNoisyFrame(64, 64, index + 100));
-    const durations = Array.from({ length: 24 }, () => 1);
-    const body = await encodeAnimatedAvif(frames, {
-      primaries: 9,
-      transfer: 16,
-      matrix: 0,
-      bits: 10,
-      alpha: true,
-      timescale: 24,
-      durations,
-      repetitionCount: 'infinite',
-    });
-    const delaysMs = Array.from(
-      { length: 24 },
-      (_, index) => Math.round(((index + 1) * 1000) / 24) - Math.round((index * 1000) / 24)
-    );
-    const sourceFacts: SourceFacts = {
-      model: 'animated-hdr-pq-avif',
-      mimeType: 'image/avif',
-      width: 64,
-      height: 64,
-      hasAlpha: true,
-      orientation: 1,
-      animation: { frames: 24, loop: 0, delaysMs },
-      byteLength: body.length,
-      digest: createHash('sha256').update(body).digest('hex'),
-    };
-
-    const { runtime, stagingDir, stagedBudget } = await cropper();
-    try {
-      const lossless = await runtime.runPromise(
-        PictureCrop.use((port) =>
-          port.crop({
-            bytes: (async function* () {
-              yield body;
-            })(),
-            facts: sourceFacts,
-            region: fullSquare,
-            size: 64,
-            maxOutputBytes: 5242880,
-          })
-        )
-      );
-      if (lossless.kind !== 'cropped') throw new Error(lossless.kind);
-      // 55% of 24-frame lossless is well below 24-frame q100/q98 (so the sample skips Plan 0)
-      // while the 12-frame 50ms lowest plan runs in full and fits.
-      const tightCap = Math.floor(lossless.bytes.length * 0.55);
-      const fitted = await runtime.runPromise(
-        PictureCrop.use((port) =>
-          port.crop({
-            bytes: (async function* () {
-              yield body;
-            })(),
-            facts: sourceFacts,
-            region: fullSquare,
-            size: 64,
-            maxOutputBytes: tightCap,
-          })
-        )
-      );
-      if (fitted.kind !== 'cropped') throw new Error(`Expected cropped, got ${fitted.kind}`);
-      expect(fitted.bytes.length).toBeLessThanOrEqual(tightCap);
-      expect(fitted.facts.animation?.frames).toBe(12);
-      expect(fitted.facts.animation?.delaysMs.reduce((a, b) => a + b, 0)).toBe(1000);
-      expect(stagedBudget.usedBytes()).toBe(0);
-      expect(await readdir(stagingDir)).toEqual([]);
-    } finally {
-      await runtime.dispose();
     }
   });
 

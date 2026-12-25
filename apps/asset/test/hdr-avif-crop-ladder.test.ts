@@ -6,6 +6,7 @@ import {
   estimateFullSequenceBytes,
   parseIsobmffSampleSizes,
   planAnimatedAvifFrames,
+  sampleAttempt,
   sampleCropPlan,
   sampleExceedsLimit,
 } from '../src/adapters/sources/hdr-avif-crop-ladder.js';
@@ -60,10 +61,10 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
       '/tmp/dir/decoded-0000000047.png'
     );
     expect(decodedSequenceFramePath('/tmp/dir/decoded', 3)).toBe('/tmp/dir/decoded-0000000003');
+    expect(decodedSequenceFramePath('/tmp/run.1/decoded', 3)).toBe('/tmp/run.1/decoded-0000000003');
   });
 
   it('merges only runs of frames shorter than the minimum interval while keeping exact ticks', () => {
-    // 24 fps: 1 tick = 41.67 ms, so 40 ms leaves every frame untouched and 50 ms merges pairs.
     const fps24 = Array.from({ length: 6 }, () => 1);
     expect(planAnimatedAvifFrames(fps24, 24, 40)).toEqual(
       fps24.map((duration, index) => ({ index, duration }))
@@ -74,7 +75,6 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
       { index: 4, duration: 2 },
     ]);
 
-    // 50 fps: 20 ms frames coalesce into 40 ms pairs and 60 ms triples.
     const fps50 = Array.from({ length: 6 }, () => 20);
     expect(planAnimatedAvifFrames(fps50, 1000, 40)).toEqual([
       { index: 0, duration: 40 },
@@ -86,7 +86,6 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
       { index: 3, duration: 60 },
     ]);
 
-    // Long frames (>= 50 ms) and isolated short frames stay untouched; trailing short frames merge.
     expect(planAnimatedAvifFrames([100, 20, 20, 20, 100, 20, 100], 1000, 40)).toEqual([
       { index: 0, duration: 100 },
       { index: 1, duration: 60 },
@@ -101,13 +100,11 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
       { index: 3, duration: 100 },
     ]);
 
-    // Short animation that would collapse to one frame keeps the last frame separate.
     expect(planAnimatedAvifFrames([15, 15, 15], 1000, 50)).toEqual([
       { index: 0, duration: 30 },
       { index: 2, duration: 15 },
     ]);
 
-    // Invalid inputs return undefined.
     expect(planAnimatedAvifFrames([], 1000, 40)).toBeUndefined();
     expect(planAnimatedAvifFrames([100, 100], 0, 40)).toBeUndefined();
     expect(planAnimatedAvifFrames([100, 100], 1000, -1)).toBeUndefined();
@@ -157,7 +154,6 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
       [4, 98, 6, true],
     ]);
 
-    // When frame count exceeds maxOutputFrames, only plans fitting maxOutputFrames remain.
     const limitedShort = buildCropLadderAttempts(
       { timescale: 1000, durations: [25, 25, 25, 25] },
       2
@@ -174,7 +170,7 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
     );
   });
 
-  it('picks evenly distributed multi-frame runs for sampling long plans', () => {
+  it('picks evenly distributed multi-frame runs and never samples lowest-plan steps', () => {
     const makePlan = (count: number) =>
       Array.from({ length: count }, (_, index) => ({ index, duration: 1 }));
     expect(sampleCropPlan(makePlan(15))).toBeUndefined();
@@ -183,16 +179,18 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
     expect(sixteen?.runLength).toBe(3);
     expect(sixteen?.frames.map((frame) => frame.index)).toEqual([0, 1, 2, 5, 6, 7, 10, 11, 12]);
 
-    const fortyEight = sampleCropPlan(makePlan(48));
+    const fortyEightPlan = makePlan(48);
+    const fortyEight = sampleCropPlan(fortyEightPlan);
     expect(fortyEight?.runLength).toBe(3);
     expect(fortyEight?.frames.map((frame) => frame.index)).toEqual([
       0, 1, 2, 12, 13, 14, 24, 25, 26, 36, 37, 38,
     ]);
+
+    expect(sampleAttempt({ plan: fortyEightPlan, lowestPlan: true })).toBeUndefined();
+    expect(sampleAttempt({ plan: fortyEightPlan, lowestPlan: false })).toEqual(fortyEight);
   });
 
   it('estimates full sequence bytes from multi-track stsz boxes without inflating scene cuts', () => {
-    // 4 runs of 3 frames (12 sampled frames) from a 96-frame panned photo:
-    // keyframes/scene-cuts (0, 3, 6, 9) are 400 KB, consecutive inter frames are 4 KB.
     const color = [400000, 3000, 3000, 400000, 3000, 3000, 400000, 3000, 3000, 400000, 3000, 3000];
     const alpha = [50000, 1000, 1000, 50000, 1000, 1000, 50000, 1000, 1000, 50000, 1000, 1000];
     const ftyp = box('ftyp', Buffer.alloc(16));
@@ -209,7 +207,6 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
     expect(projected).toBe(overhead + 450000 + 95 * 4000);
     expect(sampleExceedsLimit(projected, 5_242_880)).toBe(false);
 
-    // Uneven sequence: first quarter noisy (200 KB/frame), other three quarters calm (4 KB/frame).
     const uneven = [
       200000, 200000, 200000, 200000, 4000, 4000, 200000, 4000, 4000, 200000, 4000, 4000,
     ];
@@ -218,19 +215,16 @@ describe('animated HDR crop ladder and frame planning', drivenAdapterUnitTests, 
       box('mdat', Buffer.alloc(uneven.reduce((a, b) => a + b, 0))),
     ]);
     const unevenProjected = estimateFullSequenceBytes(unevenBuf, 12, 3, 48);
-    // Average inter frame = (200000*2 + 4000*6)/8 = 53000 -> ~2.69 MB, well under 5 MiB.
     expect(unevenProjected).toBeGreaterThan(2_600_000);
     expect(unevenProjected).toBeLessThan(2_800_000);
     expect(sampleExceedsLimit(unevenProjected, 5_242_880)).toBe(false);
 
-    // Constant-size stsz and skip threshold margin (requires > 1.25x limit).
     const constantBuf = box('moov', trackBox(Array(12).fill(0), 200_000));
     expect(parseIsobmffSampleSizes(constantBuf, 12)).toEqual(Array(12).fill(200_000));
     expect(sampleExceedsLimit(1_240_000, 1_000_000)).toBe(false);
     expect(sampleExceedsLimit(1_260_000, 1_000_000)).toBe(true);
     expect(sampleExceedsLimit(undefined, 1_000_000)).toBe(false);
 
-    // Malformed or mismatched buffers return undefined so callers run the full encode.
     expect(parseIsobmffSampleSizes(Buffer.from([0, 0, 0, 4, 0, 0, 0, 0]), 12)).toBeUndefined();
     expect(
       parseIsobmffSampleSizes(Buffer.from([0, 0, 0, 1, 0x6d, 0x6f, 0x6f, 0x76]), 12)

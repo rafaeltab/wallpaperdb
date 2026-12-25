@@ -110,9 +110,6 @@ function keepAtLeastTwoFrames(
   return true;
 }
 
-/** Coalesces only runs of frames shorter than `minimumIntervalMs` while keeping exact total
- * tick duration and at least two frames when given an animation. Frames already at or above
- * `minimumIntervalMs` stay unchanged. */
 export function planAnimatedAvifFrames(
   durations: readonly number[],
   timescale: number,
@@ -139,8 +136,6 @@ export function planAnimatedAvifFrames(
 const planKey = (plan: readonly PlannedAvifFrame[]) =>
   plan.map((frame) => `${frame.index}:${frame.duration}`).join(',');
 
-/** Expands `animatedCropLadder` for one sequence, dropping steps that exceed `maxOutputFrames`,
- * cannot be represented in whole milliseconds, or repeat an earlier identical plan and quality. */
 export function buildCropLadderAttempts(
   animation: Pick<AvifAnimation, 'durations' | 'timescale'>,
   maxOutputFrames?: number,
@@ -213,6 +208,12 @@ const sampleRunLength = 3;
 const minFramesForSampling = 16;
 const skipSafetyMargin = 1.25;
 
+export function sampleAttempt(
+  attempt: Pick<ResolvedLadderAttempt, 'plan' | 'lowestPlan'>
+): CropSampleSelection | undefined {
+  return attempt.lowestPlan ? undefined : sampleCropPlan(attempt.plan);
+}
+
 /** Picks disjoint short runs of consecutive frames spread evenly across the sequence, starting at
  * frame 0, so both uneven sequences and inter-frame compression are represented. */
 export function sampleCropPlan(plan: readonly PlannedAvifFrame[]): CropSampleSelection | undefined {
@@ -275,7 +276,6 @@ function readBoxHeader(view: DataView, offset: number, end: number) {
   return { type, header, size };
 }
 
-/** Reads and sums per-frame encoded byte sizes across every track's `stsz` box under `moov`. */
 export function parseIsobmffSampleSizes(
   bytes: Uint8Array,
   expectedFrames: number
@@ -336,8 +336,6 @@ export function estimateFullSequenceBytes(
   return overhead + keyframe + (fullLength - 1) * (interSum / interCount);
 }
 
-/** Returns true only when the projected full size clears `maxOutputBytes` with safety margin so
- * borderline steps still run in full. */
 export function sampleExceedsLimit(
   estimatedBytes: number | undefined,
   maxOutputBytes: number

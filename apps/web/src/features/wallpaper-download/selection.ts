@@ -106,6 +106,18 @@ type NarrowedOffers =
   | { readonly kind: 'ok'; readonly offers: readonly Offer[] }
   | { readonly kind: 'refused'; readonly reason: RefusalReason };
 
+const orRefused = (offers: readonly Offer[], reason: RefusalReason): NarrowedOffers =>
+  offers.length > 0 ? { kind: 'ok', offers } : { kind: 'refused', reason };
+
+function filterCoerce(offers: readonly Offer[], original: Original): NarrowedOffers {
+  if (offers.some(({ alpha }) => alphaPreserved(alpha, original.alpha)))
+    return { kind: 'refused', reason: 'transparency' };
+  return orRefused(
+    offers.filter(({ alpha }) => alpha === 'binary' || alpha === 'opaque'),
+    'transparency'
+  );
+}
+
 function narrowByTransparency(
   offers: readonly Offer[],
   original: Original,
@@ -115,24 +127,17 @@ function narrowByTransparency(
   if (request.transparency === 'background') {
     if (!isHexColor(request.background ?? '#ffffff'))
       return { kind: 'refused', reason: 'background-color' };
-    const opaque = offers.filter(({ alpha }) => alpha === 'opaque');
-    return opaque.length > 0
-      ? { kind: 'ok', offers: opaque }
-      : { kind: 'refused', reason: 'transparency' };
+    return orRefused(
+      offers.filter(({ alpha }) => alpha === 'opaque'),
+      'transparency'
+    );
   }
-  if (request.transparency === 'preserve') {
-    const kept = offers.filter(({ alpha }) => alphaPreserved(alpha, original.alpha));
-    return kept.length > 0
-      ? { kind: 'ok', offers: kept }
-      : { kind: 'refused', reason: 'transparency' };
-  }
-  const hasPreserve = offers.some(({ alpha }) => alphaPreserved(alpha, original.alpha));
-  const coerced = hasPreserve
-    ? []
-    : offers.filter(({ alpha }) => alpha === 'binary' || alpha === 'opaque');
-  return coerced.length > 0
-    ? { kind: 'ok', offers: coerced }
-    : { kind: 'refused', reason: 'transparency' };
+  if (request.transparency === 'preserve')
+    return orRefused(
+      offers.filter(({ alpha }) => alphaPreserved(alpha, original.alpha)),
+      'transparency'
+    );
+  return filterCoerce(offers, original);
 }
 
 function narrowOffers(

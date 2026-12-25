@@ -97,8 +97,7 @@ export const depthLabel = (depth: Offer['depth']) =>
 
 export function alphaPreserved(actual: string, expected: string | null) {
   if (expected === 'fractional') return actual === 'fractional';
-  if (expected === 'binary') return actual === 'binary' || actual === 'fractional';
-  return actual === 'opaque';
+  return expected === 'binary' ? actual !== 'opaque' : actual === 'opaque';
 }
 
 /** How far an output is from the original. The first difference weighs the most. */

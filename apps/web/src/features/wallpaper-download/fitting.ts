@@ -116,23 +116,24 @@ function fitSingleAxis(native: Coverage, size: SizeSpec): FitResult {
   return { kind: 'fits', ...derived, reshaped: false };
 }
 
+function isProportional(native: DeviceSize, box: DeviceSize, inside: DeviceSize) {
+  const exact = box.width === native.width && box.height === native.height;
+  const fitsSource = box.width <= native.width && box.height <= native.height;
+  return exact || (fitsSource && withinOnePixel(box, inside));
+}
+
 function fitBothAxes(native: Coverage, box: DeviceSize, fit: FitMode): FitResult {
   const limits = native.limits;
   if (!limits) return { kind: 'unsupported' };
   const inside = proportionalInside(native, box);
-  const fitsSource = box.width <= native.width && box.height <= native.height;
-  const proportional =
-    (box.width === native.width && box.height === native.height) ||
-    (fitsSource && withinOnePixel(box, inside));
+  const proportional = isProportional(native, box, inside);
   const out = fit === 'inside' && !proportional ? inside : box;
   if (exceedsLimits(out, limits)) return { kind: 'limit', limits: toSizeLimits(limits) };
   if (out.width > native.width || out.height > native.height) return { kind: 'enlarges' };
-  if (Math.min(out.width, out.height) < 1 || Math.min(inside.width, inside.height) < 1)
+  if (Math.min(out.width, out.height, inside.width, inside.height) < 1)
     return { kind: 'unsupported' };
   if (!limits.fits.includes(fitEnum[fit])) return { kind: 'fit' };
-  const reshaped =
-    fit === 'inside' ? out.width !== box.width || out.height !== box.height : !proportional;
-  return { kind: 'fits', ...out, reshaped };
+  return { kind: 'fits', ...out, reshaped: !proportional };
 }
 
 const area = ({ width, height }: DeviceSize) => width * height;

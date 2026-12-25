@@ -40,8 +40,14 @@ export function setupUploadQueue(maxActiveUploads = 1) {
     cancelled: boolean;
     sending: boolean;
   }[] = [];
+  const network = { online: true };
+  const discarded: string[] = [];
   const queue = createUploadQueue<string>({
     maxActiveUploads,
+    discard: (file) => {
+      discarded.push(file);
+    },
+    isOnline: () => network.online,
     upload(file) {
       let resolve!: (result: UploadResult) => void;
       let reject!: (error: unknown) => void;
@@ -62,7 +68,7 @@ export function setupUploadQueue(maxActiveUploads = 1) {
     clock,
   });
   const deactivate = queue.activate();
-  return { queue, uploads, advance, timers, deactivate };
+  return { queue, uploads, advance, timers, deactivate, network, discarded };
 }
 
 export async function complete(
@@ -77,6 +83,11 @@ export const rateLimited: UploadResult = {
   success: false,
   isDuplicate: false,
   error: { type: 'rate_limit', message: 'Slow down', retryAfter: 5 },
+};
+export const unavailable: UploadResult = {
+  success: false,
+  isDuplicate: false,
+  error: { type: 'unavailable', message: 'Unreachable' },
 };
 export const failed: UploadResult = {
   success: false,

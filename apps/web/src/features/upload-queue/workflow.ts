@@ -1,13 +1,19 @@
 import {
   MAX_FILES_PER_BATCH,
   type QueuedFile,
+  type UploadError,
   type UploadQueueDependencies,
   type UploadQueueSnapshot,
   type UploadQueueState,
   type UploadResult,
 } from './contract';
 
-const MAX_AUTOMATIC_RETRIES = 2;
+const MAX_RATE_LIMIT_RETRIES = 2;
+/** With the doubling pauses below, a file survives an outage of about 46 seconds. */
+const MAX_OUTAGE_RETRIES = 5;
+/** Seconds to pause when the response does not say how long. Each further pause doubles it. */
+const DEFAULT_COOLDOWN = { rate_limit: 60, unavailable: 2 };
+const LONGEST_OUTAGE_COOLDOWN = 16;
 
 interface Attempt {
   readonly id: string;
@@ -38,9 +44,6 @@ function snapshot<TFile>(state: UploadQueueState<TFile>): UploadQueueSnapshot<TF
   };
 }
 
-/** Seconds to pause when the response does not say how long. */
-const DEFAULT_COOLDOWN = { rate_limit: 60, unavailable: 2 };
-
 function retryDelay(retryAfter: number | undefined, fallback: number) {
   const seconds =
     retryAfter !== undefined && Number.isFinite(retryAfter) && retryAfter > 0
@@ -59,6 +62,9 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
   const interruptedIds = new Set<string>();
   let cooldownCharged = false;
   const automaticRetries = new Map<string, number>();
+  const outageFailures = new Map<string, number>();
+  /** Consecutive pauses without any answer from the services. */
+  let outagePauses = 0;
   const listeners = new Set<() => void>();
 
   function publish() {
@@ -102,19 +108,66 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     processNext();
   }
 
-  function pauseAndRetry(id: string, delayMs: number) {
+  function resetRetries() {
+    forgetInterruptedFiles();
+    automaticRetries.clear();
+    outageFailures.clear();
+    outagePauses = 0;
+  }
+
+  function forgetFileRetries(id: string) {
+    automaticRetries.delete(id);
+    outageFailures.delete(id);
+  }
+
+  function pauseForRateLimit(id: string, retryAfter: number | undefined) {
     const retries = automaticRetries.get(id) ?? 0;
     // Files interrupted together share one cooldown. Only the first spends a retry, so a rate
     // limit smaller than the number of active files still lets the whole batch through.
     if (cooldownCharged) interruptedIds.add(id);
     else {
       cooldownCharged = true;
-      if (retries < MAX_AUTOMATIC_RETRIES) {
+      if (retries < MAX_RATE_LIMIT_RETRIES) {
         interruptedIds.add(id);
         automaticRetries.set(id, retries + 1);
       }
     }
     if (interruptedIds.has(id)) updateFile(id, { status: 'pending' });
+    pause(retryDelay(retryAfter, DEFAULT_COOLDOWN.rate_limit * 2 ** retries));
+  }
+
+  function pauseForOutage(id: string, error: UploadError) {
+    let retry = true;
+    // An offline browser explains the failure, and a stopped queue keeps its files for later.
+    if (dependencies.isOnline() && !state.isStopped) {
+      const failures = (outageFailures.get(id) ?? 0) + 1;
+      outageFailures.set(id, failures);
+      if (!cooldownCharged) outagePauses++;
+      cooldownCharged = true;
+      if (outagePauses > MAX_OUTAGE_RETRIES) {
+        failPendingFiles(error);
+        return;
+      }
+      retry = failures <= MAX_OUTAGE_RETRIES;
+    }
+    if (retry) {
+      interruptedIds.add(id);
+      updateFile(id, { status: 'pending' });
+    }
+    const seconds = DEFAULT_COOLDOWN.unavailable * 2 ** Math.max(0, outagePauses - 1);
+    pause(retryDelay(error.retryAfter, Math.min(seconds, LONGEST_OUTAGE_COOLDOWN)));
+  }
+
+  /** Testing every file against a dead service would take minutes, so they all wait for the user. */
+  function failPendingFiles(error: UploadError) {
+    for (const file of state.files)
+      if (file.status === 'pending') updateFile(file.id, { status: 'failed', error });
+    clearTimer();
+    state = { ...state, isPaused: false, pausedUntil: null };
+    resetRetries();
+  }
+
+  function pause(delayMs: number) {
     // The cooldown also protects later files when this file exhausts its retries.
     const now = dependencies.clock.now();
     const pausedUntil = Math.max(state.pausedUntil ?? 0, now + delayMs);
@@ -125,10 +178,11 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
   }
 
   function settle(id: string, result: UploadResult) {
+    if (result.error?.type !== 'unavailable') outagePauses = 0;
     if (result.pending && result.response) {
       updateFile(id, { status: 'confirming', response: result.response, error: undefined });
     } else if (result.success && result.response) {
-      automaticRetries.delete(id);
+      forgetFileRetries(id);
       updateFile(id, {
         status: result.isDuplicate ? 'duplicate' : 'success',
         response: result.response,
@@ -137,8 +191,8 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     } else {
       const error = result.error ?? { type: 'server', message: 'Upload returned no result' };
       updateFile(id, { status: 'failed', error });
-      if (error.type === 'rate_limit' || error.type === 'unavailable')
-        pauseAndRetry(id, retryDelay(error.retryAfter, DEFAULT_COOLDOWN[error.type]));
+      if (error.type === 'rate_limit') pauseForRateLimit(id, error.retryAfter);
+      if (error.type === 'unavailable') pauseForOutage(id, error);
     }
     state = { ...state, isProcessing: active.size > 0 };
     if (
@@ -146,8 +200,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
       !state.files.some((file) => file.status === 'pending' || file.status === 'uploading')
     ) {
       state = initialState<TFile>();
-      forgetInterruptedFiles();
-      automaticRetries.clear();
+      resetRetries();
     }
     publish();
     processNext();
@@ -176,14 +229,19 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     settle(attempt.id, result);
   }
 
+  function nextFile() {
+    const pending = state.files.filter((file) => file.status === 'pending');
+    if (outagePauses < 2) return pending[0];
+    // A different file each time, so that one file that always fails cannot look like an outage.
+    const failures = (file: QueuedFile<TFile>) => outageFailures.get(file.id) ?? 0;
+    return pending.sort((a, b) => failures(a) - failures(b))[0];
+  }
+
   function processNext() {
-    while (
-      enabled &&
-      !state.isPaused &&
-      !state.isStopped &&
-      active.size < dependencies.maxActiveUploads
-    ) {
-      const next = state.files.find((file) => file.status === 'pending');
+    // After a failed retry one file tests the service, and the others wait for its result.
+    const limit = outagePauses < 2 ? dependencies.maxActiveUploads : 1;
+    while (enabled && !state.isPaused && !state.isStopped && active.size < limit) {
+      const next = nextFile();
       if (!next) return;
       const attempt: Attempt = {
         id: next.id,
@@ -257,7 +315,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
       };
       if (!state.files.length) {
         clearTimer();
-        forgetInterruptedFiles();
+        resetRetries();
         state = initialState<TFile>();
       }
       publish();
@@ -274,7 +332,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     },
     retryFailed() {
       for (const file of state.files) {
-        if (file.status === 'failed') automaticRetries.delete(file.id);
+        if (file.status === 'failed') forgetFileRetries(file.id);
       }
       state = {
         ...state,
@@ -288,8 +346,8 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     cancelAll() {
       clearTimer();
       cancelAttempts([...active.values()]);
-      forgetInterruptedFiles();
-      automaticRetries.clear();
+      for (const { file } of state.files) dependencies.discard(file);
+      resetRetries();
       state = initialState<TFile>();
       publish();
     },

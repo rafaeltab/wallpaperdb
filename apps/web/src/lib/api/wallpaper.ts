@@ -31,8 +31,11 @@ export async function uploadWallpaperWithDetails(
       isDuplicate: false,
       error: {
         ...(error instanceof ServiceUnavailableError
-          ? { type: 'unavailable', retryAfter: error.retryAfter }
-          : { type: 'server' }),
+          ? {
+              type: error.rateLimited ? ('rate_limit' as const) : ('unavailable' as const),
+              retryAfter: error.retryAfter,
+            }
+          : { type: 'server' as const }),
         message:
           error instanceof Error ? error.message : 'The upload could not be confirmed. Try again.',
       },

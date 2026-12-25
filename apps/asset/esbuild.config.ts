@@ -1,5 +1,5 @@
 import { build, type Plugin } from 'esbuild';
-import { capabilityCode, renditionCode } from './scripts/capability-code.ts';
+import { capabilityCode, imageWorkers, renditionCode } from './scripts/capability-code.ts';
 
 function externalizeExceptWorkspaces() {
   return {
@@ -24,12 +24,7 @@ function externalizeExceptWorkspaces() {
 await build({
   entryPoints: {
     index: 'src/index.mts',
-    'inspect-worker': 'src/adapters/sources/inspect-worker.mts',
-    'rendition-worker': 'src/adapters/sources/rendition-worker.mts',
-    'hdr-webp-worker': 'src/adapters/sources/hdr-webp-worker.mts',
-    'hdr-sdr-still-worker': 'src/adapters/sources/hdr-sdr-still-worker.mts',
-    'gain-map-base-worker': 'src/adapters/sources/gain-map-base-worker.mts',
-    'supplementary-worker': 'src/adapters/inspection/supplementary-worker.mts',
+    ...imageWorkers(process.cwd()),
   },
   platform: 'node',
   target: ['node22'],

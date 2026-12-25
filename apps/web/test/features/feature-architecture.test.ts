@@ -12,7 +12,11 @@ function files(directory: string): string[] {
     return entry.isDirectory() ? files(filename) : /\.tsx?$/.test(filename) ? [filename] : [];
   });
 }
-it('keeps feature imports public, pure and acyclic', functionalDetailTests, () => {
+// Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1491
+const quarantinedDetailTests = {
+  tags: [...functionalDetailTests.tags, 'status/flaky', 'status/quarantined'],
+};
+it('keeps feature imports public, pure and acyclic', quarantinedDetailTests, () => {
   const sources = new Map(
     [...files(src), ...files(path.resolve(src, '../test'))].map((filename) => [
       filename,

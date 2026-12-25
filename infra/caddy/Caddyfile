@@ -9,7 +9,6 @@
 #   Slot N  →  INGRESS_PORT=8000 + N*10
 #
 # Service routing summary:
-#   /ingestor/*               → ingestor:3001          (prefix stripped)
 #   /asset/*                  → asset:3003             (prefix stripped)
 #   /gateway/*                → gateway:3004           (prefix stripped)
 #   /color-extractor/*        → color-extractor:3007   (prefix stripped)
@@ -39,10 +38,6 @@
     # These services have no knowledge of a path prefix; Caddy strips it before
     # forwarding so they receive requests at their own root paths.
     # -------------------------------------------------------------------------
-
-    handle_path /ingestor/* {
-        reverse_proxy ingestor:3001
-    }
 
     handle_path /asset/* {
         reverse_proxy asset:3003

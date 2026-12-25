@@ -26,7 +26,6 @@ const services = [
 	"asset",
 	"color-extractor",
 	"gateway",
-	"ingestor",
 	"tags",
 	"user",
 	"wallpaper",

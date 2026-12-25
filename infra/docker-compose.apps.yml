@@ -11,36 +11,6 @@
 # See infra/caddy/Caddyfile for the full routing table.
 
 services:
-  ingestor:
-    build:
-      context: ..
-      dockerfile: apps/ingestor/Dockerfile.dev
-      target: ${NODE_APP_BUILD_TARGET:-development}
-    environment:
-      RUN_DB_MIGRATE: "true"
-    env_file:
-      - path: ../apps/ingestor/.env
-        required: false
-    healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3001/ready || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-    develop:
-      watch:
-        - action: sync
-          path: ../apps/ingestor/src
-          target: /app/apps/ingestor/src
-        - action: sync+restart
-          path: ../packages
-          target: /app/packages
-        - action: sync
-          path: ../apps/ingestor/package.json
-          target: /app/apps/ingestor/package.json
-        - action: rebuild
-          path: ../pnpm-lock.yaml
-
   asset:
     build:
       context: ..
@@ -280,8 +250,6 @@ services:
     environment:
       - INGRESS_PORT=${INGRESS_PORT:-8000}
     depends_on:
-      ingestor:
-        condition: service_healthy
       asset:
         condition: service_healthy
       gateway:

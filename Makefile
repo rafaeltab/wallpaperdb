@@ -71,7 +71,7 @@ ifneq ($(words $(PACKAGE)),1)
 $(error PACKAGE must select exactly one workspace)
 endif
 ifneq ($(filter-out $(WORKSPACES),$(PACKAGE)),)
-$(error Unknown PACKAGE '$(PACKAGE)'. Use a workspace directory name, e.g. web or ingestor)
+$(error Unknown PACKAGE '$(PACKAGE)'. Use a workspace directory name, e.g. web or wallpaper)
 endif
 endif
 TURBO_PACKAGE = $(if $(filter root,$(PACKAGE)),//,@wallpaperdb/$(PACKAGE))
@@ -88,7 +88,7 @@ TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
 help: ## Show commands and selectors
 	@echo "WallpaperDB — project=$(COMPOSE_PROJECT_NAME), ingress=http://localhost:$(INGRESS_PORT)"
-	@echo "Usage: make build PACKAGE=web | make apps-start SERVICE=ingestor | make psql DB=asset"
+	@echo "Usage: make build PACKAGE=web | make apps-start SERVICE=wallpaper | make psql DB=asset"
 	@echo "Workspace tasks default to all packages. FORCE=1 bypasses Turbo cache."
 	@echo "Output is compact by default: failed task logs in full, successes briefly. For full logs, add COMPACT_OUTPUT=0."
 	@echo "One-off scripts: make run PACKAGE=web SCRIPT=preview ARGS='--host 0.0.0.0'"
@@ -275,7 +275,7 @@ apps-logs: ## Follow app logs (optional SERVICE)
 migrate: ## Apply database migrations (optional PACKAGE)
 	@$(TURBO) run db:migrate $(FILTER)
 
-psql: ## Open PostgreSQL shell (optional DB=ingestor/asset/tags/user)
+psql: ## Open PostgreSQL shell (optional DB=asset/tags/user/wallpaper)
 	@$(INFRA_COMPOSE) exec postgres psql -U wallpaperdb $(if $(DB),-d wallpaperdb_$(if $(filter asset,$(DB)),media,$(DB)))
 
 redis-cli: ## Open Redis CLI
@@ -352,5 +352,5 @@ clean: ## Remove dependencies, build output, caches, and coverage
 	@echo "Cleaning TypeScript incremental build cache..."
 	@find . -name "*.tsbuildinfo" -not -path "*/node_modules/*" -delete
 	@echo "Cleaning generated OpenAPI specs (the Asset spec is checked in and drift-tested)..."
-	@rm -f apps/ingestor/swagger.json apps/user/swagger.json
+	@rm -f apps/user/swagger.json
 	@echo "✓ Clean complete"

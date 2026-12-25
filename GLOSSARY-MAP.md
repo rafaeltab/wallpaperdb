@@ -4,8 +4,7 @@
 
 - [User](./apps/user/GLOSSARY.md) - owns Profiles and their community-facing identity
 - [Gateway Catalogue](./apps/gateway/GLOSSARY.md) - owns public wallpaper discovery and its interpretations of contributor Profiles
-- [Wallpaper Ingestion (legacy)](./apps/ingestor/GLOSSARY.md) - owns the older upload path and its producer-owned originals
-- [Wallpaper](./apps/wallpaper/GLOSSARY.md) - owns new Wallpaper creation, contributor facts and publication using confirmed Asset references
+- [Wallpaper](./apps/wallpaper/GLOSSARY.md) - owns Wallpaper creation, contributor facts and publication using confirmed Asset references
 
 Additional contexts are documented lazily as their domain language is resolved.
 
@@ -28,7 +27,7 @@ Additional contexts are documented lazily as their domain language is resolved.
 - **Creators -> Asset**: Asset verifies the configured identity provider's credentials and maps the authenticated subject into an Owner namespace. Matching Owners can add, replace and withdraw immutable Sources under the Source acceptance policy.
 - **User -> Asset**: User unlinks a removed Profile picture and durably requests Asset deletion without waiting for Asset. See [ADR 0011](./docs/adr/0011-unlink-profile-pictures-before-asynchronous-media-deletion.md).
 - **Asset -> User (legacy picture delivery)**: The legacy public picture route checks availability with User. Stable Asset delivery will use Asset's own lifecycle state. See [#250](https://github.com/rafaeltab/wallpaperdb/issues/250).
-- **Wallpaper and Ingestor -> User**: User projects Wallpaper contributor facts and legacy upload ownership facts to validate Biography embeds. Both identify the contributor by Profile ID.
+- **Wallpaper -> User**: User projects Wallpaper contributor facts to validate Biography embeds. They identify the contributor by Profile ID.
 - **User -> Web**: User accepts authenticated Profile commands; Web presents and edits Profiles.
 - **User <-> Web**: A [shared Markdown policy](./docs/adr/0005-share-the-profile-markdown-policy.md) keeps Biography acceptance and React rendering aligned.
 
@@ -36,7 +35,6 @@ Additional contexts are documented lazily as their domain language is resolved.
 - **Asset -> Gateway**: Asset publishes compact revisioned Delivery capabilities that establish Wallpaper discovery eligibility and Rendition filter support. Gateway interprets these facts without deriving codec support or relying on stored inventory.
 - **Asset generation and delivery**: Asset materializes per-type `materialization.renditions` from accepted Sources and serves faithful Renditions from Sources or Materialized renditions under [the generation resolution](https://github.com/rafaeltab/wallpaperdb/issues/256#issuecomment-6320862525), with manual, pausable bulk application of policy changes.
 - **Asset -> Color Extractor**: Asset announces the first Default Source for wallpaper color extraction and supplies purpose-specific analysis inputs. Recorded measurements retain Asset, Source, and analysis provenance across later default changes, replacements, and withdrawals.
-- **Ingestor -> Color Extractor**: Legacy uploaded wallpaper events still identify producer-owned originals for color extraction until Ingestion is retired.
 - **Color Extractor -> Gateway**: Published matching-area and quality measurements provide the source for color-ranked discovery.
 
 ## Accepted target relationships

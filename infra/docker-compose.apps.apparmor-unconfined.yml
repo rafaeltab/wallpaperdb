@@ -1,7 +1,4 @@
 services:
-  ingestor:
-    security_opt:
-      - apparmor=unconfined
   asset:
     security_opt:
       - apparmor=unconfined

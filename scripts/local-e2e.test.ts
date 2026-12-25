@@ -480,7 +480,6 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 				[
 					"web",
 					"user",
-					"ingestor",
 					"gateway",
 					"asset",
 					"tags",
@@ -1089,7 +1088,6 @@ for (const kind of [
 }
 
 for (const [service, key, value] of [
-	["ingestor", "CLERK_PUBLISHABLE_KEY", "pk_live_other"],
 	["user", "CLERK_PUBLISHABLE_KEY", "pk_live_other"],
 	["web", "VITE_CLERK_PUBLISHABLE_KEY", "pk_live_other"],
 	["user", "CLERK_PUBLISHABLE_KEY", "pk_test_other_instance"],
@@ -1533,9 +1531,9 @@ test(
 	commandTests,
 	async (t) => {
 		const f = await browserFixture(t);
-		mkdirSync(join(f.root, "apps/ingestor"), { recursive: true });
+		mkdirSync(join(f.root, "apps/wallpaper"), { recursive: true });
 		writeFileSync(
-			join(f.root, "apps/ingestor/.env"),
+			join(f.root, "apps/wallpaper/.env"),
 			"A_TOKEN=fixture-overlap\nZ_TOKEN=fixture-overlap-private-suffix\n",
 		);
 		f.env.TEST_LOG_MESSAGE = "fixture-overlap-private-suffix fixture-overlap";

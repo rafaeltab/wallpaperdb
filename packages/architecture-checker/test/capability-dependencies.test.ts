@@ -7,7 +7,7 @@ import {
 import { packageInterfaceTests } from "./helpers/tags.ts";
 
 test(
-	"ingestor capability arrangement accepts a public upload call and private collaborators",
+	"capability arrangement accepts a public upload call and private collaborators",
 	packageInterfaceTests,
 	(t) => {
 		const project = fixture(

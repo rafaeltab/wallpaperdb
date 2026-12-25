@@ -144,11 +144,9 @@ jobs:
           source: .
           files: ${{ runner.temp }}/app-images.json
           load: true
-          targets: ingestor,asset,gateway
+          targets: asset,gateway
           # Each service owns a scope. A cache outage must not fail a correct build.
           set: &browser-image-cache |
-            ingestor.cache-from=type=gha,version=2,scope=browser-e2e-ingestor,timeout=60s
-            ingestor.cache-to=type=gha,version=2,scope=browser-e2e-ingestor,mode=max,ignore-error=true,timeout=60s
             asset.cache-from=type=gha,version=2,scope=browser-e2e-asset,timeout=60s
             asset.cache-to=type=gha,version=2,scope=browser-e2e-asset,mode=max,ignore-error=true,timeout=60s
             gateway.cache-from=type=gha,version=2,scope=browser-e2e-gateway,timeout=60s

@@ -137,20 +137,16 @@ test(
         }
         expect(
           activeSubjects.filter((subject) =>
-            subject.startsWith("wallpaper.variant."),
+            /^wallpaper\.(variant|uploaded)(\.|$)/.test(subject),
           ),
         ).toEqual([]);
         expect(
           consumerFilters.filter((filter) =>
-            filter.startsWith("wallpaper.variant."),
+            /^wallpaper\.(variant|uploaded)(\.|$)/.test(filter),
           ),
         ).toEqual([]);
         expect(
-          consumerNames.filter(
-            (name) =>
-              name === "media-wallpaper-uploaded-consumer" ||
-              /variant/i.test(name),
-          ),
+          consumerNames.filter((name) => /variant|uploaded/i.test(name)),
         ).toEqual([]);
         expect(activeSubjects).toContain("asset.capabilities");
         expect(activeSubjects).toContain("wallpaper.published");

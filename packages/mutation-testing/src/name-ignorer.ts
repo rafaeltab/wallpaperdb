@@ -38,8 +38,7 @@ const namePlaces = [
 	// The data-first form takes the traced effect before the name.
 	{ place: /^Effect\.withSpan\([01]\)$/, reason: "span name" },
 	{ place: /^Effect\.fn\(0\)$/, reason: "span name" },
-	// Variant Generator counts through a helper that takes the metric's name.
-	{ place: new RegExp(`^(${metric}|count)\\(0\\)$`), reason: "metric name" },
+	{ place: new RegExp(`^${metric}\\(0\\)$`), reason: "metric name" },
 	{
 		place: new RegExp(`^${metric}\\(1\\.description\\)$`),
 		reason: "metric description",
@@ -51,7 +50,7 @@ const identifier = (node: Node) =>
 	node.type === "Identifier" ? node.name : undefined;
 
 /**
- * `Effect.fn` for a member call and `count` for a plain one. The second call
+ * `Effect.fn` for a member call and the bare identifier for a plain one. The second call
  * of `Context.Service<Self>()("key")` has the name of the first, which takes
  * no arguments. A call on what any other call returns has no name.
  */

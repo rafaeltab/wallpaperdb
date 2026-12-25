@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  WallpaperUploadedCloudEventSchema,
-  WallpaperVariantUploadedEventSchema,
-  ProfileUpdatedEventSchema,
-} from "../src/index.js";
+import { ProfileUpdatedEventSchema, WallpaperUploadedCloudEventSchema } from "../src/index.js";
 import { contractDetailTests } from "./helpers/tags.js";
 
 describe("logical asset contracts", contractDetailTests, () => {
@@ -31,26 +27,6 @@ describe("logical asset contracts", contractDetailTests, () => {
       },
     });
     expect(parsed.success).toBe(true);
-  });
-
-  it("accepts a generated variant with a logical asset instead of storage coordinates", () => {
-    expect(
-      WallpaperVariantUploadedEventSchema.safeParse({
-        eventId: "variant-1",
-        eventType: "wallpaper.variant.uploaded",
-        timestamp: "2026-01-01T00:00:00.000Z",
-        variant: {
-          wallpaperId: "wallpaper-1",
-          width: 1280,
-          height: 720,
-          aspectRatio: 1280 / 720,
-          format: "image/png",
-          fileSizeBytes: 100,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          asset: { owner: "variant-generator", id: "wallpaper-1:1280x720:image/png" },
-        },
-      }).success
-    ).toBe(true);
   });
 
   it("announces a picture using a logical reference without storage coordinates", () => {

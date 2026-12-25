@@ -122,6 +122,20 @@ const sizes = (width: number, height: number, turned: boolean) => ({
   orientedHeight: turned ? width : height,
 });
 
+function parseClli(info: string) {
+  const match = /^(\d+),\s*(\d+)$/.exec(field(info, 'CLLI') ?? '');
+  return match ? `${match[1]},${match[2]}` : undefined;
+}
+
+function parseAnimationFields(info: string, frames: number, width: number, height: number) {
+  const animationHeader = parseAvifAnimationHeader(info, frames);
+  const animation = parseAvifSequenceTiming(info, frames, width, height);
+  return {
+    ...(animationHeader ? { animationHeader } : {}),
+    ...(animation ? { animation } : {}),
+  };
+}
+
 /** Reads the container facts `avifdec --info` prints. Anything it does not state is unknown,
  * which no caller treats as a default. */
 function parseAvifInfo(info: string): AvifInfo | undefined {
@@ -139,8 +153,6 @@ function parseAvifInfo(info: string): AvifInfo | undefined {
   const width = Number(resolution[1]);
   const height = Number(resolution[2]);
   const frames = Number(/,\s*(\d+) frames?\s*$/m.exec(info)?.[1] ?? 1);
-  const animationHeader = parseAvifAnimationHeader(info, frames);
-  const animation = parseAvifSequenceTiming(info, frames, width, height);
   return {
     ...sizes(width, height, stated.orientation >= 5),
     bits,
@@ -149,13 +161,9 @@ function parseAvifInfo(info: string): AvifInfo | undefined {
     matrix,
     alpha,
     ...stated,
-    clli: /^(\d+),\s*(\d+)$/
-      .exec(field(info, 'CLLI') ?? '')
-      ?.slice(1)
-      .join(','),
+    clli: parseClli(info),
     frames,
-    ...(animationHeader ? { animationHeader } : {}),
-    ...(animation ? { animation } : {}),
+    ...parseAnimationFields(info, frames, width, height),
     format: field(info, 'Format'),
   };
 }

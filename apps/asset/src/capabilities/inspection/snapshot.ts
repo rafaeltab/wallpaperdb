@@ -95,6 +95,22 @@ const sameCharacteristics = (a: Row, b: Row) =>
     (field) => canonical(a[field]) === canonical(b[field])
   );
 
+type Fit = CapabilitySnapshot['limits'][number]['fits'][number];
+interface SourceRow {
+  readonly row: Row;
+  readonly fits: readonly Fit[] | null;
+}
+
+const canonicalFits = (fits: Iterable<Fit>): readonly Fit[] => {
+  const present = new Set(fits);
+  return renditionSelectors.fit.filter((fit) => present.has(fit));
+};
+
+const fitsKey = (fits: readonly Fit[]) => fits.join(',');
+
+const compareFitSets = (a: readonly Fit[], b: readonly Fit[]) =>
+  b.length - a.length || fitsKey(a).localeCompare(fitsKey(b));
+
 /** A Source contributes every output the rendition processor's qualification declares.
  * Exact delivery still serves the Source's own characteristics when no qualified output has
  * them, such as an animation beyond the animation limits or with delays no encoder keeps, so
@@ -104,20 +120,46 @@ function sourceRows(
   supplementary: SourceSupplementaryFacts | null,
   qualification: RenditionQualification,
   limits: SnapshotLimits
-): Row[] {
+): SourceRow[] {
   const own: Row = { kind: 'original-only', ...sourceCharacteristics(facts, supplementary) };
-  const qualified = qualification.outputs(facts, supplementary, limits).map(
-    (output): Row => ({
-      kind: 'qualified',
-      format: output.format,
-      motion: output.motion,
-      range: output.range,
-      gamut: output.gamut,
-      depth: output.depth,
-      alpha: output.alpha,
-    })
-  );
-  return qualified.some((row) => sameCharacteristics(row, own)) ? qualified : [...qualified, own];
+  const qualified: SourceRow[] = qualification
+    .outputs(facts, supplementary, limits)
+    .map((output) => ({
+      row: {
+        kind: 'qualified',
+        format: output.format,
+        motion: output.motion,
+        range: output.range,
+        gamut: output.gamut,
+        depth: output.depth,
+        alpha: output.alpha,
+      },
+      fits: canonicalFits(output.fits ?? renditionSelectors.fit),
+    }));
+  return qualified.some(({ row }) => sameCharacteristics(row, own))
+    ? qualified
+    : [...qualified, { row: own, fits: null }];
+}
+
+function collectLimitEntries(
+  rows: readonly { readonly natives: ReadonlyMap<number, readonly Fit[] | null> }[],
+  limits: SnapshotLimits
+) {
+  const distinct = new Map<string, readonly Fit[]>();
+  for (const { natives } of rows)
+    for (const fits of natives.values()) if (fits) distinct.set(fitsKey(fits), fits);
+  const ordered = [...distinct.values()].sort(compareFitSets);
+  const indexByKey = new Map(ordered.map((fits, index) => [fitsKey(fits), index]));
+  const entries = ordered.map((fits) => ({
+    maxWidth: limits.maxWidth,
+    maxHeight: limits.maxHeight,
+    maxPixels: limits.maxPixels,
+    maxAnimationFrames: limits.maxAnimationFrames,
+    maxAnimationPixels: limits.maxAnimationPixels,
+    maxOutputBytes: limits.maxOutputBytes,
+    fits: [...fits],
+  }));
+  return { entries, indexByKey };
 }
 
 /** Publishes the outputs the given qualification declares for each Source under the declared
@@ -135,40 +177,38 @@ export function capabilitySnapshot(
   );
   const nativeIndex = (facts: SourceFacts) =>
     nativeCoverage.findIndex((size) => size.width === facts.width && size.height === facts.height);
-  const rows = new Map<string, { row: Row; natives: Set<number> }>();
-  for (const source of asset.sources)
-    for (const row of sourceRows(source.facts, source.inspection.facts, qualification, limits)) {
+  const rows = new Map<string, { row: Row; natives: Map<number, readonly Fit[] | null> }>();
+  for (const source of asset.sources) {
+    const nativeIdx = nativeIndex(source.facts);
+    for (const { row, fits } of sourceRows(
+      source.facts,
+      source.inspection.facts,
+      qualification,
+      limits
+    )) {
       const key = JSON.stringify(rowKey(row));
-      const entry = rows.get(key) ?? { row, natives: new Set<number>() };
-      entry.natives.add(nativeIndex(source.facts));
+      const entry = rows.get(key) ?? { row, natives: new Map<number, readonly Fit[] | null>() };
+      const existing = entry.natives.get(nativeIdx);
+      entry.natives.set(nativeIdx, fits ? canonicalFits([...(existing ?? []), ...fits]) : null);
       rows.set(key, entry);
     }
+  }
   const sorted = [...rows.values()].sort((a, b) => compareRows(a.row, b.row));
-  const anyQualified = sorted.some(({ row }) => row.kind === 'qualified');
+  const { entries, indexByKey } = collectLimitEntries(sorted, limits);
   return {
     assetId: asset.assetId,
     revision: asset.deliveryRevision,
     terminal: false,
     nativeCoverage,
-    limits: anyQualified
-      ? [
-          {
-            maxWidth: limits.maxWidth,
-            maxHeight: limits.maxHeight,
-            maxPixels: limits.maxPixels,
-            maxAnimationFrames: limits.maxAnimationFrames,
-            maxAnimationPixels: limits.maxAnimationPixels,
-            maxOutputBytes: limits.maxOutputBytes,
-            fits: [...renditionSelectors.fit],
-          },
-        ]
-      : [],
+    limits: entries,
     capabilities: sorted.map(({ row, natives }) => ({
       ...row,
-      coverage: [...natives].sort(compare).map((nativeIndex) => ({
-        nativeIndex,
-        limitsIndex: row.kind === 'qualified' ? 0 : null,
-      })),
+      coverage: [...natives.entries()]
+        .sort(([a], [b]) => compare(a, b))
+        .map(([nativeIdx, fits]) => ({
+          nativeIndex: nativeIdx,
+          limitsIndex: fits ? (indexByKey.get(fitsKey(fits)) ?? 0) : null,
+        })),
     })),
   };
 }

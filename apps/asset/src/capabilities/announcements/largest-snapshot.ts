@@ -24,7 +24,7 @@ function* sourceClasses(): Generator<[SourceFacts, SupplementaryFacts]> {
             for (const alpha of alphas)
               yield [
                 {
-                  model: 'any',
+                  model: mimeType === 'image/avif' && animation ? 'animated-hdr-pq-avif' : 'any',
                   mimeType,
                   width: 1,
                   height: 1,
@@ -44,7 +44,7 @@ function possibleRows(limits: Partial<RenditionLimits>) {
   const describe = describeCapabilities({ limits, hdrTools: true });
   const rows = new Map<string, Row>();
   let richest = new Set<string>();
-  let sharedLimits: CapabilitySnapshot['limits'] = [];
+  const distinctLimits = new Map<string, CapabilitySnapshot['limits'][number]>();
   for (const [facts, supplementary] of sourceClasses()) {
     const snapshot = describe({
       assetId: 'any',
@@ -54,7 +54,7 @@ function possibleRows(limits: Partial<RenditionLimits>) {
         { sourceId: 'any', facts, inspection: { status: 'inspected', facts: supplementary } },
       ],
     });
-    if (snapshot.limits.length > sharedLimits.length) sharedLimits = snapshot.limits;
+    for (const entry of snapshot.limits) distinctLimits.set(entry.fits.join(','), entry);
     const qualified = new Set<string>();
     for (const row of snapshot.capabilities) {
       const key = JSON.stringify(row);
@@ -64,6 +64,9 @@ function possibleRows(limits: Partial<RenditionLimits>) {
     if (qualified.size > richest.size) richest = qualified;
   }
   const all = [...rows.entries()].sort(([a], [b]) => b.length - a.length).map(([, row]) => row);
+  const sharedLimits = [...distinctLimits.values()].sort(
+    (a, b) => b.fits.length - a.fits.length || a.fits.join(',').localeCompare(b.fits.join(','))
+  );
   return {
     limits: sharedLimits,
     qualified: all.filter((row) => row.kind === 'qualified'),

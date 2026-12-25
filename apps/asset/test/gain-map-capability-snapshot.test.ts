@@ -36,8 +36,11 @@ it.each([false, true])(
   'announces the SDR WebP of a gain-map JPEG beside its original (HDR tools: %s)',
   capabilityTests,
   (hdrTools) => {
-    const rows = rowsOf(hdrTools);
+    const snapshot = describeCapabilities({ hdrTools })(photo('p3'));
+    const rows = snapshot.capabilities.map(({ coverage: _, ...row }) => row);
 
+    expect(snapshot.limits).toHaveLength(1);
+    expect(snapshot.limits[0]?.fits).toEqual(['inside', 'cover', 'fill']);
     expect(rows).toHaveLength(2);
     expect(rows).toEqual(
       expect.arrayContaining([

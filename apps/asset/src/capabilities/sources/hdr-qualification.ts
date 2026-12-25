@@ -31,6 +31,7 @@ const hdrFramings: ReadonlySet<QualifiedRenditionTarget['framing']> = new Set([
   'cover',
   'fill',
 ]);
+const hdrFits = ['inside', 'cover', 'fill'] as const;
 
 interface HdrAvifSource {
   readonly gamut: RenditionGamut;
@@ -253,7 +254,10 @@ const hdrToSdrQualification = (format: SdrFormat): RenditionQualification => ({
   outputs: (facts, supplementary, limits) => {
     const src = hdrAvifSource(facts, supplementary);
     if (!src) return [];
-    return offeredMotions(facts, src, limits).map((motion) => sdrOutput(format, src.alpha, motion));
+    return offeredMotions(facts, src, limits).map((motion) => ({
+      ...sdrOutput(format, src.alpha, motion),
+      fits: hdrFits,
+    }));
   },
 });
 
@@ -271,6 +275,7 @@ function hdrAvifOutputs(
     gamut: src.gamut,
     depth: { kind: 'single', bits: src.bits },
     alpha: src.alpha,
+    fits: hdrFits,
   }));
 }
 

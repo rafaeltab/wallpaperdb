@@ -15,10 +15,11 @@ export {
 } from './avif.js';
 export {
   type AvifAnimation,
-  type AvifAnimationHeader,
   avifRepetitionArg,
   combineAlphaCoverage,
   durationsToDelaysMs,
+  parseAvifAnimationHeader,
+  parseAvifSequenceTiming,
 } from './avif-sequence.js';
 export {
   type ActiveNative,

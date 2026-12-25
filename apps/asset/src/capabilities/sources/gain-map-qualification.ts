@@ -18,6 +18,7 @@ const framings: ReadonlySet<QualifiedRenditionTarget['framing']> = new Set([
   'cover',
   'fill',
 ]);
+const gainMapFits = ['inside', 'cover', 'fill'] as const;
 
 const staticJpeg = (facts: SourceFacts) => facts.mimeType === 'image/jpeg' && !animated(facts);
 
@@ -113,7 +114,8 @@ function mayQualify(input: RenditionPotentialInput): boolean {
 export const gainMapBaseQualification: RenditionQualification = {
   qualify,
   mayQualify,
-  outputs: (facts, supplementary) => (baseGamut(facts, supplementary) ? [output] : []),
+  outputs: (facts, supplementary) =>
+    baseGamut(facts, supplementary) ? [{ ...output, fits: gainMapFits }] : [],
 };
 
 const matchesBaseOutput = (job: RenditionProcessingJob) =>

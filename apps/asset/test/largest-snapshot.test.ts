@@ -31,7 +31,7 @@ function everySource(): Source[] {
             for (const alpha of [null, 'opaque', 'binary', 'fractional'] as const)
               all.push({
                 facts: {
-                  model: 'any',
+                  model: mimeType === 'image/avif' && animation ? 'animated-hdr-pq-avif' : 'any',
                   mimeType,
                   width: 1,
                   height: 1,
@@ -86,7 +86,10 @@ it('grows with the Sources, axis length and limits of the policy', capabilityTes
     { width: 999, height: 999 },
     { width: 998, height: 999 },
   ]);
-  expect(snapshot.limits).toMatchObject([{ maxWidth: 1234 }]);
+  expect(snapshot.limits).toMatchObject([
+    { maxWidth: 1234, fits: ['inside', 'contain', 'cover', 'fill'] },
+    { maxWidth: 1234, fits: ['inside', 'cover', 'fill'] },
+  ]);
   expect(snapshot.capabilities.filter(({ kind }) => kind === 'original-only')).toHaveLength(2);
   const covered = snapshot.capabilities.flatMap(({ coverage }) => coverage);
   expect(new Set(covered.map(({ nativeIndex }) => nativeIndex))).toEqual(new Set([0, 1]));

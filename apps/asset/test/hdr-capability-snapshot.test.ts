@@ -39,8 +39,11 @@ it(
   'announces the same-transfer output, 12-bit sRGB AVIF and 8-bit sRGB WebP of an HDR Source',
   capabilityTests,
   () => {
-    const rows = rowsOf(true);
+    const snapshot = describeCapabilities({ hdrTools: true })(hdrAsset());
+    const rows = snapshot.capabilities.map(({ coverage: _, ...row }) => row);
     expect(rows).toHaveLength(3);
+    expect(snapshot.limits).toHaveLength(1);
+    expect(snapshot.limits[0]?.fits).toEqual(['inside', 'cover', 'fill']);
     expect(rows).toEqual(
       expect.arrayContaining([
         { kind: 'qualified', ...avif, range: 'hdr', gamut: 'rec2020', depth: pq10.depth },
@@ -61,6 +64,87 @@ it(
         },
       ])
     );
+  }
+);
+
+it(
+  'assigns distinct fit limits to SDR and HDR rows and unions fits for shared native sizes',
+  capabilityTests,
+  () => {
+    const mixed: InspectedAsset = {
+      assetId: 'asset_mixed',
+      deliveryRevision: '1',
+      defaultSourceId: 'source_hdr',
+      sources: [
+        {
+          sourceId: 'source_sdr',
+          facts: {
+            model: 'sdr-png',
+            mimeType: 'image/png',
+            width: 1920,
+            height: 1080,
+            byteLength: 1000,
+            digest: 'b'.repeat(64),
+          },
+          inspection: {
+            status: 'inspected',
+            facts: {
+              range: 'sdr',
+              gamut: 'srgb',
+              depth: { kind: 'single', bits: 8 },
+              alpha: 'opaque',
+            },
+          },
+        },
+        {
+          sourceId: 'source_hdr_same',
+          facts: {
+            model: 'hdr-pq-avif',
+            mimeType: 'image/avif',
+            width: 1920,
+            height: 1080,
+            byteLength: 1000,
+            digest: 'c'.repeat(64),
+          },
+          inspection: { status: 'inspected', facts: pq10 },
+        },
+        {
+          sourceId: 'source_hdr_4k',
+          facts: {
+            model: 'hdr-pq-avif',
+            mimeType: 'image/avif',
+            width: 3840,
+            height: 2160,
+            byteLength: 1000,
+            digest: 'a'.repeat(64),
+          },
+          inspection: { status: 'inspected', facts: pq10 },
+        },
+      ],
+    };
+    const snapshot = describeCapabilities({ hdrTools: true })(mixed);
+    expect(snapshot.limits.map((entry) => entry.fits)).toEqual([
+      ['inside', 'contain', 'cover', 'fill'],
+      ['inside', 'cover', 'fill'],
+    ]);
+    const webpSdr = snapshot.capabilities.find(
+      (row) =>
+        row.kind === 'qualified' &&
+        row.format === 'webp' &&
+        row.range === 'sdr' &&
+        row.gamut === 'srgb'
+    );
+    expect(webpSdr?.coverage).toEqual([
+      { nativeIndex: 0, limitsIndex: 0 },
+      { nativeIndex: 1, limitsIndex: 1 },
+    ]);
+    const avifHdr = snapshot.capabilities.find(
+      (row) => row.kind === 'qualified' && row.format === 'avif' && row.range === 'hdr'
+    );
+    expect(avifHdr?.coverage).toEqual([
+      { nativeIndex: 0, limitsIndex: 1 },
+      { nativeIndex: 1, limitsIndex: 1 },
+    ]);
   }
 );
 

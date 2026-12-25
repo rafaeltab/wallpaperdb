@@ -105,11 +105,12 @@ export function usePictureEditor(profile: Profile, tokenProvider: TokenProvider)
           },
           async refresh() {
             const updated = await latest.current.refresh();
-            return {
-              version: updated.version,
-              readAsset: () =>
-                client.fetchQuery(pictureAssetOptions(updated, latest.current.tokenProvider)),
-            };
+            const asset = client.fetchQuery(
+              pictureAssetOptions(updated, latest.current.tokenProvider)
+            );
+            // Without an edit, nothing waits for this read. The editor shows its failure itself.
+            asset.catch(() => undefined);
+            return { version: updated.version, asset };
           },
           notify: (message) => toast.success(message),
           openSource: openPictureSource,

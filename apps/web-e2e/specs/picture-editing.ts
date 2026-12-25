@@ -155,7 +155,6 @@ export async function expectShown(page: Page, assetId: unknown, color: Color) {
     .toEqual([`/asset/assets/${String(assetId)} ${color}`]);
 }
 
-/** Holds matching requests or their responses until released. */
 export async function hold(
   page: Page,
   url: RegExp,

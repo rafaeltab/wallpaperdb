@@ -47,7 +47,6 @@ export async function restartAssetService() {
   await expectHealthy(id);
 }
 
-/** Runs `during` while the Asset service is stopped, and starts it again afterwards. */
 export async function withAssetServiceStopped(during: () => Promise<void>) {
   const id = await assetContainer();
   await run("docker", ["stop", id], { timeout: 120000 });

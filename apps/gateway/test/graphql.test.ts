@@ -1,8 +1,15 @@
-import { Effect, Layer, ManagedRuntime } from 'effect';
 import { COLOR_FEATURE_NAMES, CatalogueUnavailable } from '../src/capabilities/catalogue/index.js';
-import { HttpExecution, httpExecutionLayer } from '../src/runtime.js';
-import { createTestHttpApp, httpTestLayer } from './helpers/http-fixture.js';
+import { createTestHttpApp } from './helpers/http-fixture.js';
 import { setup as setupCatalogue } from './helpers/catalogue.js';
+import {
+  applications,
+  closeApplications,
+  page,
+  profile,
+  setup,
+  timestamp,
+  wallpaper,
+} from './helpers/graphql.js';
 import { metrics } from '@opentelemetry/api';
 import {
   AggregationTemporality,
@@ -10,138 +17,10 @@ import {
   MeterProvider,
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
-import Fastify from 'fastify';
-import mercurius from 'mercurius';
 import { afterEach, describe, expect, it } from 'vitest';
-import type {
-  Catalogue,
-  Profile,
-  ProfileSearchOutcome,
-  SearchProfiles,
-  SearchOutcome,
-  SearchWallpapers,
-  Wallpaper,
-} from '../src/capabilities/catalogue/index.js';
-import { createGraphql, type AssetUrls } from '../src/graphql/index.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 
-const timestamp = '2026-01-01T00:00:00.000Z';
-const wallpaper: Wallpaper = {
-  wallpaperId: 'wlpr_a',
-  profileId: 'profile_a',
-  variants: [
-    {
-      width: 1920,
-      height: 1080,
-      aspectRatio: 16 / 9,
-      format: 'image/webp',
-      fileSizeBytes: 1234,
-      createdAt: timestamp,
-    },
-  ],
-  uploadedAt: timestamp,
-  updatedAt: timestamp,
-};
-const profile: Profile = {
-  id: 'profile_a',
-  handle: 'artist',
-  displayName: 'Artist',
-  biographyMarkdown: 'A biography',
-  pictureAssetId: 'picture_a',
-  claimGeneration: 1,
-  version: 1,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-const page = {
-  wallpapers: [wallpaper],
-  pageInfo: { hasNextPage: true, hasPreviousPage: false, startCursor: 'start', endCursor: 'end' },
-};
-class Inbound implements Catalogue {
-  calls: Array<{ operation: string; input: unknown }> = [];
-  searchOutcome: SearchOutcome | CatalogueUnavailable = { _tag: 'Found', value: page };
-  profileSearchOutcome: ProfileSearchOutcome | CatalogueUnavailable = {
-    _tag: 'Found',
-    value: { profiles: [profile], pageInfo: page.pageInfo },
-  };
-  wallpaperOutcome: Wallpaper | null | CatalogueUnavailable = wallpaper;
-  profileOutcome: Profile | null | CatalogueUnavailable = profile;
-  batchOutcome: Array<Profile | null> | CatalogueUnavailable = [profile];
-  defect = false;
-  search(input: SearchWallpapers) {
-    return this.respond('search', input, this.searchOutcome);
-  }
-  searchProfiles(input: SearchProfiles) {
-    return this.respond('searchProfiles', input, this.profileSearchOutcome);
-  }
-  wallpaper(input: string) {
-    return this.respond('wallpaper', input, this.wallpaperOutcome);
-  }
-  profile(input: string) {
-    return this.respond('profile', input, this.profileOutcome);
-  }
-  profileByHandle(input: string) {
-    const value = this.profileOutcome;
-    return this.respond(
-      'profileByHandle',
-      input,
-      value instanceof CatalogueUnavailable || value === null
-        ? value
-        : {
-            profile: value,
-            requestedHandle: input,
-            canonicalHandle: value.handle,
-            isAlias: input.toLowerCase() !== value.handle,
-          }
-    );
-  }
-  profiles(input: string[]) {
-    return this.respond('profiles', input, this.batchOutcome);
-  }
-  private respond<T>(operation: string, input: unknown, value: T | CatalogueUnavailable) {
-    this.calls.push({ operation, input });
-    return this.defect
-      ? Effect.die(new Error('vendor secret: do not disclose'))
-      : value instanceof CatalogueUnavailable
-        ? Effect.fail(value)
-        : Effect.succeed(value);
-  }
-}
-const applications: Array<ReturnType<typeof Fastify>> = [];
-afterEach(async () => {
-  await Promise.all(applications.splice(0).map((app) => app.close()));
-});
-async function setup(asset: Partial<AssetUrls> = {}) {
-  const inbound = new Inbound();
-  const app = Fastify();
-  applications.push(app);
-  const runtime = ManagedRuntime.make(
-    httpExecutionLayer.pipe(Layer.provide(httpTestLayer(undefined, { catalogue: inbound })))
-  );
-  app.addHook('onClose', () => runtime.dispose());
-  const execution = await runtime.runPromise(HttpExecution);
-  const graphql = createGraphql(execution, {
-    assetServiceUrl: 'http://asset:3000/',
-    assetPublicPath: '/asset',
-    ...asset,
-  });
-  await app.register(mercurius, { ...graphql });
-  await app.ready();
-  return {
-    app,
-    inbound,
-    graphql,
-    query: async (query: string, headers: Record<string, string> = {}) => {
-      const response = await app.inject({
-        method: 'POST',
-        url: '/graphql',
-        headers,
-        payload: { query },
-      });
-      return { status: response.statusCode, body: response.json() };
-    },
-  };
-}
+afterEach(closeApplications);
 describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('exposes exactly the shared named vocabulary and admits every enum through Catalogue', async () => {
     const { read, catalogue } = await setupCatalogue();
@@ -311,7 +190,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('returns every public wallpaper and variant field and builds the fallback asset URL', async () => {
     const { query, inbound } = await setup();
     const response = await query(
-      `{getWallpaper(wallpaperId:"wlpr_a"){wallpaperId profileId userId uploadedAt updatedAt variants{width height aspectRatio format fileSizeBytes createdAt url}}}`
+      `{getWallpaper(wallpaperId:"wlpr_a"){wallpaperId profileId userId uploadedAt updatedAt asset{id} variants{width height aspectRatio format fileSizeBytes createdAt url}}}`
     );
     expect(response.body.data.getWallpaper).toEqual({
       ...wallpaper,

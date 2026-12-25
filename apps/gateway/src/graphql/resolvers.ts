@@ -33,6 +33,7 @@ interface VariantView {
 interface WallpaperView {
   wallpaperId: string;
   profileId: string;
+  asset: ReturnType<typeof assetView> | null;
   variants: VariantView[];
   uploadedAt: string;
   updatedAt: string;
@@ -148,12 +149,34 @@ function searchInput(input: unknown): SearchWallpapers {
     color: colorSort(args.sort?.color),
   };
 }
+const enumName = (value: string) => value.toUpperCase().replaceAll('-', '_');
+const knownName = (value: string | null) => (value === null ? null : enumName(value));
+
+function assetView({ id, capabilities }: NonNullable<Wallpaper['asset']>) {
+  return {
+    id,
+    capabilities: capabilities.map((capability) => ({
+      kind: enumName(capability.kind),
+      format: enumName(capability.format),
+      motion: knownName(capability.motion),
+      range: knownName(capability.range),
+      gamut: knownName(capability.gamut),
+      depth: capability.depth && { ...capability.depth, kind: enumName(capability.depth.kind) },
+      alpha: knownName(capability.alpha),
+      coverage: capability.coverage.map(({ limits, ...size }) => ({
+        ...size,
+        limits: limits && { ...limits, fits: limits.fits.map(enumName) },
+      })),
+    })),
+  };
+}
 function wallpaperView(wallpaper: Wallpaper): WallpaperView {
   return {
     wallpaperId: wallpaper.wallpaperId,
     profileId: wallpaper.profileId,
     uploadedAt: wallpaper.uploadedAt,
     updatedAt: wallpaper.updatedAt,
+    asset: wallpaper.asset && assetView(wallpaper.asset),
     variants: wallpaper.variants.map((variant) => ({
       width: variant.width,
       height: variant.height,
@@ -290,6 +313,10 @@ export class GraphqlAdapter {
           this.search({ ...searchInput(args), profileId: profile.id }, context),
       },
       Wallpaper: { userId: (wallpaper: WallpaperView) => wallpaper.profileId },
+      WallpaperAsset: {
+        url: ({ id }: { id: string }, _args: unknown, context: GraphqlContext) =>
+          `${this.assetBase(context)}/assets/${encodeURIComponent(id)}`,
+      },
       Variant: {
         url: (variant: VariantView, _args: unknown, context: GraphqlContext) =>
           `${this.assetBase(context)}/wallpapers/${variant.wallpaperId}?w=${variant.width}&h=${variant.height}&format=${variant.format}`,

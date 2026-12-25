@@ -24,7 +24,7 @@ export const httpConfig: HttpConfig = {
   assetPublicPath: '/asset',
   graphqlMaxActive: 32,
   graphqlDeadlineMs: 5000,
-  graphqlMaxDepth: 5,
+  graphqlMaxDepth: 7,
   graphqlMaxComplexity: 2000,
   graphqlMaxUniqueFields: 50,
   graphqlMaxAliases: 20,

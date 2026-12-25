@@ -1,6 +1,6 @@
 import { link, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Effect, Exit, Scope } from 'effect';
+import { Cause, Effect, Exit, Scope } from 'effect';
 import { type RenditionProcessingJob, SourceFailure } from '../../capabilities/sources/index.js';
 import {
   type ActiveNative,
@@ -110,6 +110,8 @@ export const renditionSession = <Outcome extends object>(options: SessionOptions
         if (held?.sourceId === request.job.sourceId) {
           const reused = yield* Effect.exit(render(held, request));
           if (Exit.isSuccess(reused)) return reused.value;
+          if (Cause.hasInterrupts(reused.cause)) return yield* Effect.failCause(reused.cause);
+          yield* options.running;
           yield* Effect.logWarning(
             'Reused rendition worker failed; rendering again in a new one',
             { sourceId: request.job.sourceId },

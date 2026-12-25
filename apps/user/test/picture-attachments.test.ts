@@ -59,6 +59,32 @@ describe('Initial picture attachment', capabilityTests, () => {
     expect(await c.source()).toBe('ignored');
     expect(c.attachments).toHaveLength(1);
   });
+  it('attaches the first Source after the confirmation of a later one arrives first', async () => {
+    const c = controlled();
+    const i = await c.begin();
+    await c.created(i);
+    await c.run((s) =>
+      s.expectSource({ profileId: 'owner' }, i.id, {
+        candidateId: 'candidate-A',
+        intentId: 'edit-A',
+      })
+    );
+    const later = await c.run((s) =>
+      s.sourceAccepted({
+        assetId: 'asset-A',
+        candidateId: 'candidate-B',
+        intentId: 'edit-B',
+        sourceId: 'source-B',
+        defaultSourceId: 'source-B',
+        initialAnalysisSourceId: 'source-A',
+        occurrenceId: 'acceptance-B',
+      })
+    );
+    expect(later).toBe('ignored');
+    expect(c.profile().pictureAssetId).toBeNull();
+    expect(await c.source()).toBe('applied');
+    expect(c.attachments).toMatchObject([{ sourceId: 'source-A', causationId: 'acceptance-A' }]);
+  });
   it('allows another candidate for the same attachment after a rejected edit while retaining registered confirmations', async () => {
     const c = controlled();
     const i = await c.begin();

@@ -90,6 +90,50 @@ it(
 );
 
 it(
+  'publishes the first Source when confirmations of later Sources arrive before its own',
+  capabilityTests,
+  async () => {
+    const s = setup();
+    try {
+      const begun = await s.run((c) => c.begin(owner, 'overtaken'));
+      if (begun.kind !== 'wallpaper') throw new Error('Expected Wallpaper');
+      const w = begun.wallpaper;
+      await s.run((c) =>
+        c.assetResult({
+          wallpaperId: w.id,
+          commandId: w.commandId,
+          creationEventId: w.creationEventId,
+          outcome: 'created',
+          assetId: 'asset-1',
+        })
+      );
+      const confirmation = (n: number, defaultSourceId: string) => ({
+        assetId: 'asset-1',
+        candidateId: `candidate-${n}`,
+        intentId: `intent-${n}`,
+        sourceId: `source-${n}`,
+        defaultSourceId,
+        initialAnalysisSourceId: 'source-1',
+        occurrenceId: `acceptance-${n}`,
+      });
+      for (const n of [1, 2, 3])
+        await s.run((c) =>
+          c.expectSource(owner, w.id, { candidateId: `candidate-${n}`, intentId: `intent-${n}` })
+        );
+      // The third Source replaced the Default; the second did not.
+      expect(await s.run((c) => c.sourceAccepted(confirmation(3, 'source-3')))).toBe('ignored');
+      expect(await s.run((c) => c.sourceAccepted(confirmation(2, 'source-1')))).toBe('ignored');
+      expect(await s.run((c) => c.sourceAccepted(confirmation(1, 'source-1')))).toBe('applied');
+      expect(s.publications()).toMatchObject([
+        { firstSourceId: 'source-1', causationId: 'acceptance-1' },
+      ]);
+    } finally {
+      await s.close();
+    }
+  }
+);
+
+it(
   'retains competing registered first-Source intents while fencing unregistered and unrelated confirmations',
   capabilityTests,
   async () => {

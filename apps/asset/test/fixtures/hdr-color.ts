@@ -170,6 +170,20 @@ export function cropCenter(raster: Raster, width: number, height: number): Raste
   return { width, height, data };
 }
 
+/** Keeps a square of whole pixels. */
+export function cropSquare(raster: Raster, left: number, top: number, size: number): Raster {
+  const data = new Float64Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    data.set(
+      raster.data.subarray(
+        ((y + top) * raster.width + left) * 4,
+        ((y + top) * raster.width + left + size) * 4
+      ),
+      y * size * 4
+    );
+  return { width: size, height: size, data };
+}
+
 /** Turns a raster anticlockwise by quarter turns, then mirrors it: `top-bottom` exchanges rows,
  * `left-right` exchanges columns. This is how an AVIF container's `irot` and `imir` display. */
 export function turnAndMirror(

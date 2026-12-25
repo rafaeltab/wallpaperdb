@@ -107,6 +107,19 @@ const toLight = (signal: Raster, chart: Chart) =>
 /** A 96 x 64 chart: the region below is its 48-pixel square at (24, 8). */
 const quarter = { x: 0.25, y: 0.125, width: 0.5, height: 0.75 };
 
+/** A qualified build whose tools never finish. */
+async function stalledTools() {
+  const stalled = await mkdtemp(join(tmpdir(), 'hdr-crop-stalled-'));
+  scratch.push(stalled);
+  await mkdir(join(stalled, 'bin'));
+  await markQualifiedBuild(stalled);
+  for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
+    await writeFile(join(stalled, 'bin', tool), '#!/bin/sh\nexec /bin/sleep 1000\n');
+    await chmod(join(stalled, 'bin', tool), 0o755);
+  }
+  return stalled;
+}
+
 describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
   it.each([
     { transfer: 'pq', gamut: 'rec2020', bits: 10, alpha: true },
@@ -293,61 +306,62 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
     }
   });
 
-  it('reports a result beyond the byte limit and a picture beyond the scratch budget', async () => {
-    const capped = await cropper();
-    const full = await cropper(hdrToolchainDir, 60000, 1024);
+  it('reports a result beyond the byte limit', async () => {
+    const { runtime, stagingDir } = await cropper();
     try {
       const body = await chartSource(pq10);
       const source = facts(body, pq10, { width: 96, height: 64 });
-      expect(await crop(capped.runtime, body, source, quarter, 64)).toEqual({
+      expect(await crop(runtime, body, source, quarter, 64)).toEqual({
         kind: 'output-limit-exceeded',
       });
-      expect(await readdir(capped.stagingDir)).toEqual([]);
-      // More than the whole budget never fits, however long a client waits.
-      expect(await crop(full.runtime, body, source, quarter, 5242880)).toEqual({
-        kind: 'processing-limit-exceeded',
-      });
+      expect(await readdir(stagingDir)).toEqual([]);
     } finally {
-      await capped.runtime.dispose();
-      await full.runtime.dispose();
+      await runtime.dispose();
     }
   });
 
-  it('ends a crop at its deadline, reaps the tool and removes its scratch, and calls one that never started busy', async () => {
-    const stalled = await mkdtemp(join(tmpdir(), 'hdr-crop-stalled-'));
-    scratch.push(stalled);
-    await mkdir(join(stalled, 'bin'));
-    await markQualifiedBuild(stalled);
-    for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
-      await writeFile(join(stalled, 'bin', tool), '#!/bin/sh\nexec /bin/sleep 1000\n');
-      await chmod(join(stalled, 'bin', tool), 0o755);
-    }
-    const { runtime, stagingDir, stagedBudget } = await cropper(stalled, 400);
+  it('refuses a picture that needs more scratch than the whole budget', async () => {
+    const { runtime } = await cropper(hdrToolchainDir, 60000, 1024);
     try {
       const body = await chartSource(pq10);
-      const crop = () =>
-        runtime.runPromise(
-          PictureCrop.use((port) =>
-            port.crop({
-              bytes: (async function* () {
-                yield body;
-              })(),
-              facts: facts(body, pq10, { width: 96, height: 64 }),
-              region: quarter,
-              size: 512,
-              maxOutputBytes: 5242880,
-            })
-          ).pipe(Effect.flip)
-        );
-      // Two crops take both native slots, so the third only waits.
-      const ended = await Promise.all([crop(), crop(), crop()]);
-      expect(ended.map(({ operation, bound }) => [operation, bound])).toEqual([
-        ['crop-picture', 'deadline'],
-        ['crop-picture', 'deadline'],
-        ['crop-picture', 'capacity'],
-      ]);
+      const source = facts(body, pq10, { width: 96, height: 64 });
+      expect(await crop(runtime, body, source, quarter, 5242880)).toEqual({
+        kind: 'processing-limit-exceeded',
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('ends a crop at its deadline, reaps the tool and removes its scratch', async () => {
+    const { runtime, stagingDir, stagedBudget } = await cropper(await stalledTools(), 400);
+    try {
+      const body = await chartSource(pq10);
+      const source = facts(body, pq10, { width: 96, height: 64 });
+      await expect(crop(runtime, body, source, quarter, 5242880)).rejects.toMatchObject({
+        operation: 'crop-picture',
+        bound: 'deadline',
+      });
       expect(await readdir(stagingDir)).toEqual([]);
       expect(stagedBudget.usedBytes()).toBe(0);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('calls a crop busy when it reaches its deadline without a native slot', async () => {
+    const { runtime } = await cropper(await stalledTools(), 400);
+    try {
+      const body = await chartSource(pq10);
+      const source = facts(body, pq10, { width: 96, height: 64 });
+      const attempt = () => crop(runtime, body, source, quarter, 5242880);
+      // Two crops take both native slots, so the third only waits.
+      const ended = await Promise.allSettled([attempt(), attempt(), attempt()]);
+      expect(ended.map((crop) => crop.status === 'rejected' && crop.reason.bound)).toEqual([
+        'deadline',
+        'deadline',
+        'capacity',
+      ]);
     } finally {
       await runtime.dispose();
     }

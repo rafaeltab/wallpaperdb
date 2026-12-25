@@ -68,8 +68,6 @@ it.each([
 const listed = (wallpaperId: string, facts: Partial<ListedWallpaper>): ListedWallpaper => ({
   wallpaperId,
   profileId: 'owner',
-  uploadedAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
   variants: [],
   ...facts,
 });

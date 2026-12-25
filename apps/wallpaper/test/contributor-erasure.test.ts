@@ -7,6 +7,7 @@ import {
   CONTRIBUTOR_ERASURE_STREAM,
   ERASE_CONTRIBUTOR_SUBJECT,
 } from '@wallpaperdb/events/schemas';
+import { serviceAuthenticator } from '@wallpaperdb/auth/service';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
@@ -22,10 +23,11 @@ import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
 import {
   Creation,
   creationLayer,
+  CreatorAuthentication,
   WorkflowDelivery,
   WorkflowHealth,
 } from '../src/capabilities/creation/index.js';
-import { deletionLayer, ErasureHealth } from '../src/capabilities/deletion/index.js';
+import { Deletion, deletionLayer, ErasureHealth } from '../src/capabilities/deletion/index.js';
 import { registerCreationHttp } from '../src/http/index.js';
 import {
   contributorErasureAccount,
@@ -72,7 +74,7 @@ describe('contributor erasure', serviceCompositionTests, () => {
         pollMs: 10,
         shutdownTimeoutMs: 3000,
       }).pipe(
-        Layer.provide(deletionLayer(namespace)),
+        Layer.provideMerge(deletionLayer(namespace)),
         Layer.provideMerge(creationLayer(namespace)),
         Layer.provideMerge(store)
       )
@@ -188,6 +190,48 @@ describe('contributor erasure', serviceCompositionTests, () => {
     expect(await runtime.runPromise(Creation.use((c) => c.get(owner, id)))).toMatchObject({
       kind: 'wallpaper',
     });
+  });
+
+  it("leaves deleted Wallpapers out of the contributor's export", async () => {
+    const owner = { namespace, subject: 'exported-contributor' };
+    const deleted = await runtime.runPromise(beginWallpaper(owner, 'deleted'));
+    const kept = await runtime.runPromise(beginWallpaper(owner, 'kept'));
+    await runtime.runPromise(Deletion.use((d) => d.deleteWallpaper(deleted.id)));
+    const token = 'user-export-token'.padEnd(40, 'x');
+    const app = Fastify();
+    await registerCreationHttp(
+      app,
+      Layer.mergeAll(
+        Layer.succeed(Creation, await runtime.runPromise(Creation)),
+        Layer.succeed(WorkflowHealth, { check: () => Effect.succeed(true) }),
+        Layer.succeed(CreatorAuthentication, { verify: () => Effect.succeed(null) })
+      ),
+      {
+        contributorReads: {
+          authenticate: serviceAuthenticator({ user: token }),
+          contributorNamespace: namespace,
+        },
+      }
+    );
+    const exported = async () => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/internal/contributor-wallpapers',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { contributorId: owner.subject },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    try {
+      expect(await exported()).toEqual({
+        wallpapers: [expect.objectContaining({ wallpaperId: kept.id })],
+      });
+      await runtime.runPromise(Deletion.use((d) => d.deleteWallpaper(kept.id)));
+      expect(await exported()).toEqual({ wallpapers: [] });
+    } finally {
+      await app.close();
+    }
   });
 
   it('rejects a late creation that carries a still-valid session token', async () => {

@@ -146,7 +146,6 @@ async function ensureProtectedStream(
       existing.config.storage !== StorageType.File ||
       existing.config.retention !== RetentionPolicy.Limits ||
       existing.config.discard !== DiscardPolicy.New ||
-      (config.max_age === 0 && existing.config.max_age !== 0) ||
       retainedAge(existing.config.max_age, config.max_age) < config.max_age ||
       existing.config.subject_transform ||
       existing.config.sources?.length ||

@@ -199,7 +199,7 @@ it.each([
 
 // classification/uncertain: driving-adapter/integration — treats the development setup script as a CLI entry point over temp files; is detail/unit or service-composition/integration the better fit?
 it(
-  'adds contributor erasure credentials to an authority from before them without a new Asset activation',
+  'gives an authority from before erasure both the erase-owner grant and the contributor erasure credentials',
   drivingAdapterIntegrationTests,
   async () => {
     const directory = await mkdtemp(join(tmpdir(), 'asset-dev-erasure-'));
@@ -214,6 +214,7 @@ it(
       const { contributorErasure: _removed, ...existing } = JSON.parse(
         await readFile(path, 'utf8')
       );
+      existing.applications.user.allowedOperations = ['create', 'delete'];
       await writeFile(path, JSON.stringify(existing));
       await configureDevelopment(directory, options);
       const upgraded = readAuthority(path);

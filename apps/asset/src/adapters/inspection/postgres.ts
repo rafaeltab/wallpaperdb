@@ -202,12 +202,20 @@ export function inspectionPostgresLayer(options: Options) {
                 lte(sourceInspections.availableAt, now),
                 sql`${sourceInspections.attempts} < ${options.maxAttempts}`
               );
+              const oldestDue = tx
+                .select({ sourceId: sourceInspections.sourceId })
+                .from(sourceInspections)
+                .where(due)
+                .orderBy(asc(sourceInspections.availableAt), asc(sourceInspections.sourceId))
+                .limit(staleCleanupLimit);
+              // Locks only stale rows, so other instances can still claim the live ones. Repeating
+              // `due` here would let PostgreSQL start from the whole backlog instead of these rows.
               const stale = tx
                 .select({ sourceId: sourceInspections.sourceId })
                 .from(sourceInspections)
-                .where(and(due, sql`NOT ${activeSource}`))
-                .orderBy(asc(sourceInspections.availableAt), asc(sourceInspections.sourceId))
-                .limit(staleCleanupLimit)
+                .where(
+                  and(inArray(sourceInspections.sourceId, oldestDue), sql`NOT ${activeSource}`)
+                )
                 .for('update', { skipLocked: true });
               await retire(tx, inArray(sourceInspections.sourceId, stale));
               const rows = await tx

@@ -1,6 +1,6 @@
 # Asset
 
-Asset owns stable Assets and their immutable Sources. Applications create empty owned Assets through protected durable commands. Authenticated Owners discover admission policy, prepare private candidates, accept the first Source and read its exact original bytes. The existing wallpaper and Profile picture delivery catalog remains alongside this lifecycle while its integrations are rebuilt.
+Asset owns stable Assets and their immutable Sources. Applications create empty owned Assets through protected durable commands. Authenticated Owners discover admission policy, prepare private candidates, accept the first Source and read its exact original bytes. The legacy Profile picture delivery catalog remains alongside this lifecycle while its integration is rebuilt.
 
 Read the [domain context](GLOSSARY.md), [delivery decision](docs/adr/0001-replay-safe-delivery-catalog.md) and [storage ownership decision](../../docs/adr/0012-own-stable-assets-and-immutable-sources-in-media.md) before changing delivery or replaying events.
 
@@ -11,7 +11,6 @@ Read the [domain context](GLOSSARY.md), [delivery decision](docs/adr/0001-replay
 - Inspect each accepted Source in the background for range, color primaries, depth and alpha. Unknown facts stay explicit.
 - Answer byte-free reads of an Asset's capability snapshot and its Default Source's facts and readiness.
 - Serve exact Source bytes and qualified SDR resizes and conversions to JPEG, PNG, WebP, AVIF and GIF at the stable [Asset URL](src/http/renditions.ts), using the shared [Rendition request](src/capabilities/sources/rendition-request.ts). Pending or incomplete Sources serve only their original. Animations stay animated in WebP and GIF. Delivery never stores on-request output.
-- Deliver catalog wallpapers resized with contain, cover or fill, using a pre-generated variant when one exists.
 - Serve current Profile pictures only after User confirms the picture is still public. Clients may keep cached copies after that changes.
 
 ## Authority and recovery
@@ -26,7 +25,7 @@ Exhausted Source confirmations, cleanup and inspection wait for an operator to r
 
 ## Processing and storage limits
 
-Sharp runs inspection, rendition, materialization and legacy delivery work in child processes, so cancellation and deadlines can stop native work. Each Asset service process has one limiter that keeps capacity for foreground intake and delivery. Its limits apply per process, so every replica adds its own. The Color Extractor runs outside this limiter.
+Sharp runs inspection, rendition and materialization work in child processes, so cancellation and deadlines can stop native work. Each Asset service process has one limiter that keeps capacity for foreground intake and delivery. Its limits apply per process, so every replica adds its own. The Color Extractor runs outside this limiter.
 
 Default limits come from measurements on maximum admitted inputs: [inspection](scripts/measure-inspection.ts), [renditions](scripts/measure-renditions.ts), [stored-rendition reuse](scripts/measure-reuse.ts) and [materialization](scripts/measure-materialization.ts). Rerun them before changing limits, encoder settings or the native build, or before sizing a deployment. They do not qualify HDR.
 

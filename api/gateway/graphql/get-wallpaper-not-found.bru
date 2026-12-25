@@ -15,9 +15,8 @@ body:graphql {
     getWallpaper(wallpaperId: $wallpaperId) {
       wallpaperId
       userId
-      variants {
-        width
-        height
+      asset {
+        id
         url
       }
     }

@@ -35,8 +35,32 @@ export interface WallpaperAsset {
   capabilities: AssetCapability[];
 }
 
+/** Everything Asset announces about one output, and about each native size it is made from. */
+export interface DetailedAssetCapability extends AssetCapability {
+  motion: 'STATIC' | 'ANIMATED' | null;
+  depth: {
+    kind: 'SINGLE' | 'GAIN_MAP';
+    bits: number | null;
+    baseBits: number | null;
+    mapBits: number | null;
+  } | null;
+  alpha: 'OPAQUE' | 'BINARY' | 'FRACTIONAL' | null;
+  coverage: Array<{
+    width: number;
+    height: number;
+    /** Null for an unchanged original. */
+    limits: {
+      maxWidth: number;
+      maxHeight: number;
+      maxPixels: number;
+      fits: Array<'INSIDE' | 'CONTAIN' | 'COVER' | 'FILL'>;
+    } | null;
+  }>;
+}
+
 export interface IdentifiedWallpaperAsset extends WallpaperAsset {
   id: string;
+  capabilities: DetailedAssetCapability[];
 }
 
 /** A Wallpaper as search results list it. It has either an Asset or variants. */

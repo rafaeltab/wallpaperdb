@@ -19,7 +19,7 @@ interface OriginalFacts {
   readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
 }
 
-async function problemOf(response: Response): Promise<DeliveryProblem> {
+export async function problemOf(response: Response): Promise<DeliveryProblem> {
   const document: { type?: unknown } | null = await response.json().catch(() => null);
   const retryAfter = Number(response.headers.get('Retry-After') ?? Number.NaN);
   return deliveryProblem({

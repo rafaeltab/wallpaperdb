@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import type { Wallpaper } from '@/lib/graphql/types';
 import { WallpaperDetailPage } from '@/routes/wallpapers.$wallpaperId';
+import { qualified } from '../fixtures/asset-capabilities';
 import { uiCompositionTests } from '../helpers/tags';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -22,15 +23,7 @@ const wallpaper: Wallpaper = {
   asset: {
     id: 'asset_dialog',
     url: 'https://asset.example/assets/asset_dialog',
-    capabilities: [
-      {
-        kind: 'QUALIFIED',
-        format: 'WEBP',
-        range: 'SDR',
-        gamut: 'SRGB',
-        coverage: [{ width: 1920, height: 1080 }],
-      },
-    ],
+    capabilities: [qualified('WEBP', [{ width: 1920, height: 1080 }])],
   },
   uploadedAt: '2026-03-01T00:00:00.000Z',
   updatedAt: '2026-03-01T00:00:00.000Z',

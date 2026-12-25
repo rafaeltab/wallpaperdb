@@ -1,5 +1,5 @@
 /** Asset's reference facts of an original. Null means Asset doesn't know. */
-interface OriginalCharacteristics {
+export interface OriginalCharacteristics {
   readonly format: string;
   readonly motion: 'static' | 'animated';
   readonly range: 'sdr' | 'hdr' | null;
@@ -24,7 +24,7 @@ export function onlyNativeSize(
     : undefined;
 }
 
-const gamuts = { srgb: 'sRGB', p3: 'Display P3', rec2020: 'Rec. 2020' };
+export const gamutNames = { srgb: 'sRGB', p3: 'Display P3', rec2020: 'Rec. 2020' };
 const transparencies = { opaque: 'None', binary: 'Fully transparent parts', fractional: 'Yes' };
 
 function depthText(depth: NonNullable<OriginalCharacteristics['depth']>) {
@@ -39,7 +39,7 @@ export function describeOriginal(facts: OriginalCharacteristics) {
     { label: 'Format', value: format.toUpperCase() },
     { label: 'Motion', value: motion === 'animated' ? 'Animated' : 'Still' },
     { label: 'Dynamic range', value: range?.toUpperCase() },
-    { label: 'Colors', value: gamut && gamuts[gamut] },
+    { label: 'Colors', value: gamut && gamutNames[gamut] },
     { label: 'Color depth', value: depth && depthText(depth) },
     { label: 'Transparency', value: alpha && transparencies[alpha] },
   ];

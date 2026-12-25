@@ -3,6 +3,16 @@ export type DeliveryProblem =
   | { readonly kind: 'pending' | 'unavailable'; readonly retryAfterSeconds?: number }
   | { readonly kind: 'uninspectable' | 'failed' | 'unsupported' | 'missing' };
 
+/** A download that Asset didn't deliver. */
+export class DeliveryError extends Error {
+  readonly problem: DeliveryProblem;
+  constructor(message: string, problem: DeliveryProblem) {
+    super(message);
+    this.name = 'DeliveryError';
+    this.problem = problem;
+  }
+}
+
 /** Asset documents these names in docs/problems. */
 const documented: Readonly<Record<string, DeliveryProblem['kind']>> = {
   'metadata-pending': 'pending',

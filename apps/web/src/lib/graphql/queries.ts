@@ -66,11 +66,25 @@ export const GET_WALLPAPER = gql`
         capabilities {
           kind
           format
+          motion
           range
           gamut
+          depth {
+            kind
+            bits
+            baseBits
+            mapBits
+          }
+          alpha
           coverage {
             width
             height
+            limits {
+              maxWidth
+              maxHeight
+              maxPixels
+              fits
+            }
           }
         }
       }

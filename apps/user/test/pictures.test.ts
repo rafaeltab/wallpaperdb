@@ -5,7 +5,6 @@ import { Profiles, type ProfileOutcome } from '../src/capabilities/profile/index
 import {
   PictureCodec,
   PictureObjects,
-  PictureSource,
   PictureStore,
   PictureUnavailable,
   Pictures,
@@ -62,7 +61,6 @@ function setup(
           })
         : rejected();
     },
-    adoptImportedPicture: rejected,
   };
   const store: PictureStore = {
     createCandidate: (input) =>
@@ -101,9 +99,6 @@ function setup(
         return asset;
       }),
     finishDeletion: (id) => Effect.sync(() => assets.delete(id)),
-    dueImports: () => Effect.succeed([]),
-    claimImport: () => Effect.succeed(null),
-    settleImport: () => Effect.void,
   };
   const objectStore: PictureObjects = {
     put: (assetId, bytes) =>
@@ -128,7 +123,6 @@ function setup(
   const runtime = ManagedRuntime.make(
     picturesLayer({
       profileEvidenceRetentionDays: 7,
-      profilePictureImportTimeoutMs: 1000,
       profilePictureMaxBytes: maxOutputBytes,
     }).pipe(
       Layer.provide(
@@ -157,8 +151,7 @@ function setup(
                     }
               );
             },
-          }),
-          Layer.succeed(PictureSource, { download: () => Effect.die('Unexpected source download') })
+          })
         )
       )
     )

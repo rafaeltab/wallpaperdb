@@ -16,10 +16,10 @@ await Effect.runPromise(
     const { tracingLayer } = yield* Effect.promise(() => import('../../src/runtime.js'));
     if (mode === 'source') {
       const { pictureSourceLayer } = yield* Effect.promise(
-        () => import('../../src/adapters/pictures/index.js')
+        () => import('../../src/adapters/picture-imports/index.js')
       );
       const { PictureSource } = yield* Effect.promise(
-        () => import('../../src/capabilities/pictures/index.js')
+        () => import('../../src/capabilities/picture-imports/index.js')
       );
       yield* PictureSource.use((source) =>
         source.download(

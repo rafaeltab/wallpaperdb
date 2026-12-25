@@ -140,6 +140,7 @@ export {
   reconcileAttention,
   selectedAttachment,
 } from './attachment-transactions.js';
+export { endPictureImport } from './picture-imports.js';
 export {
   activeProfileAliases,
   appendProfileEvent,

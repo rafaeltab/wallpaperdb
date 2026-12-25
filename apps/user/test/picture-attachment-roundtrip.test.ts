@@ -1,29 +1,18 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { runAttachmentOperator } from '../scripts/attachment-operator.js';
-import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  S3TesterBuilder,
-} from '@wallpaperdb/test-utils';
-import { GenericContainer, Wait } from 'testcontainers';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect } from 'effect';
-import { connect, type NatsConnection } from 'nats';
-import { Pool } from 'pg';
+import type { NatsConnection } from 'nats';
+import type { Pool } from 'pg';
 import sharp from 'sharp';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { assetFixture } from './helpers/asset-fixture.js';
-import { z } from 'zod';
+import { startAttachmentStack } from './helpers/attachment-stack.js';
 import { createApp as createUserApp } from '../src/app.js';
 import type { Config } from '../src/config.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const roundtripTests = { ...serviceCompositionTests, timeout: 30000 };
-const Tester = createDefaultTesterBuilder().with(DockerTesterBuilder).with(S3TesterBuilder).build();
 const notices: unknown[] = [];
 const inbox = createServer(async (request, response) => {
   if (request.headers.authorization !== 'Bearer inbox-secret') {
@@ -35,36 +24,15 @@ const inbox = createServer(async (request, response) => {
   notices.push(JSON.parse(Buffer.concat(chunks).toString()));
   response.writeHead(200).end();
 });
-const tester = new Tester().withS3().withS3Bucket('picture-attachment-roundtrip');
-let assetDatabase: Awaited<ReturnType<PostgreSqlContainer['start']>>;
-let userDatabase: Awaited<ReturnType<PostgreSqlContainer['start']>>;
-let broker: Awaited<ReturnType<GenericContainer['start']>>;
+let stack: Awaited<ReturnType<typeof startAttachmentStack>>;
 let userPool: Pool;
-let nats: NatsConnection;
 let operator: NatsConnection;
 let application: NatsConnection;
-let natsUrl: string;
 let user: FastifyInstance;
 let config: Config;
-const descriptorSchema = z.object({
-  brokerConfiguration: z.string(),
-  delivery: z.object({
-    maxAttempts: z.number(),
-    retryDelayMs: z.number(),
-    pollMs: z.number(),
-    shutdownTimeoutMs: z.number(),
-  }),
-  application: z.object({ user: z.string(), password: z.string() }),
-  operator: z.object({ user: z.string(), password: z.string() }),
-});
-let descriptor: z.infer<typeof descriptorSchema>;
-let fixture: ReturnType<typeof assetFixture> | undefined;
 let assetUrl: string;
 let confirmationsStarted = false;
-const control = (operation: string, options?: unknown) => {
-  if (!fixture) throw new Error('Missing owned Asset fixture');
-  return fixture.call(operation, options);
-};
+const control = (operation: string) => stack.control(operation);
 const startConfirmations = async () => {
   if (!confirmationsStarted) {
     await control('start-confirmations');
@@ -127,85 +95,14 @@ beforeAll(async () => {
   await once(inbox, 'listening');
   const address = inbox.address();
   if (!address || typeof address === 'string') throw new Error('Missing operator address');
-  await tester.setup();
-  assetDatabase = await new PostgreSqlContainer('postgres:16-alpine').start();
-  userDatabase = await new PostgreSqlContainer('postgres:16-alpine').start();
-  userPool = new Pool({ connectionString: userDatabase.getConnectionUri() });
-  await migrate(drizzle(userPool), {
-    migrationsFolder: new URL('../drizzle/', import.meta.url).pathname,
-  });
-  fixture = assetFixture();
-  descriptor = descriptorSchema.parse(await control('describe'));
-  broker = await new GenericContainer('nats:2.10-alpine')
-    .withCopyContentToContainer([
-      { content: descriptor.brokerConfiguration, target: '/etc/nats/asset.conf' },
-    ])
-    .withCommand(['-c', '/etc/nats/asset.conf'])
-    .withExposedPorts(4222)
-    .withWaitStrategy(Wait.forLogMessage('Server is ready'))
-    .start();
-  natsUrl = `nats://${broker.getHost()}:${broker.getMappedPort(4222)}`;
-  nats = await connect({ servers: natsUrl });
-  const manager = await nats.jetstreamManager();
-  await manager.streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
-  await manager.streams.add({ name: 'PROFILE', subjects: ['profile.>'] });
-  const s3 = tester.getS3();
-  assetUrl = z.object({ url: z.string().url() }).parse(
-    await control('configure', {
-      databaseUrl: assetDatabase.getConnectionUri(),
-      natsUrl,
-      storage: {
-        endpoint: s3.endpoints.fromHost,
-        accessKeyId: s3.options.accessKey,
-        secretAccessKey: s3.options.secretKey,
-        bucket: 'picture-attachment-roundtrip',
-      },
-    })
-  ).url;
-  operator = await connect({
-    servers: natsUrl,
-    user: descriptor.operator.user,
-    pass: descriptor.operator.password,
-  });
-  application = await connect({
-    servers: natsUrl,
-    user: descriptor.application.user,
-    pass: descriptor.application.password,
-    inboxPrefix: '_ASSET_INBOX.user',
-  });
-  config = {
-    port: 3009,
-    nodeEnv: 'test',
-    databaseUrl: userDatabase.getConnectionUri(),
-    natsUrl,
-    natsStream: 'WALLPAPER',
-    otelServiceName: 'user-test',
-    profileHandleMinLength: 1,
-    profileHandleMaxLength: 20,
-    profileDisplayNameMaxLength: 80,
-    profileBiographyMaxLength: 5000,
-    profileRetainedAliasLimit: 3,
-    profileEvidenceRetentionDays: 30,
-    s3Region: 'us-east-1',
-    s3Endpoint: s3.endpoints.fromHost,
-    s3AccessKeyId: s3.options.accessKey,
-    s3SecretAccessKey: s3.options.secretKey,
-    profilePictureBucket: 'picture-attachment-roundtrip',
-    profilePictureMaxBytes: 5242880,
-    profilePictureMaxPixels: 16000000,
-    profilePictureMaxDecodedBytes: 67108864,
-    profilePictureImportTimeoutMs: 10000,
-    profilePictureImportHosts: ['img.clerk.com'],
-    attachmentWorkflow: {
-      credential: descriptor.application,
-      operatorNotification: {
-        url: `http://127.0.0.1:${address.port}/events`,
-        token: 'inbox-secret',
-      },
-      ...descriptor.delivery,
+  stack = await startAttachmentStack({
+    bucket: 'picture-attachment-roundtrip',
+    operatorNotification: {
+      url: `http://127.0.0.1:${address.port}/events`,
+      token: 'inbox-secret',
     },
-  };
-  await control('start-commands');
+  });
+  ({ config, userPool, operator, application, assetUrl } = stack);
   user = await startUser();
 }, 60000);
 afterAll(async () => {
@@ -218,15 +115,7 @@ afterAll(async () => {
     }
   };
   await cleanup(() => user?.close());
-  await cleanup(() => fixture?.close());
-  await cleanup(() => application?.close());
-  await cleanup(() => operator?.close());
-  await cleanup(() => nats?.close());
-  await cleanup(() => userPool?.end());
-  await cleanup(() => broker?.stop());
-  await cleanup(() => userDatabase?.stop());
-  await cleanup(() => assetDatabase?.stop());
-  await cleanup(() => tester.destroy());
+  await cleanup(() => stack?.close());
   inbox.closeAllConnections();
   await cleanup(() => new Promise<void>((resolve) => inbox.close(() => resolve())));
   if (errors.length) throw new AggregateError(errors, 'Owned roundtrip cleanup failed');
@@ -686,13 +575,13 @@ it(
     expect(
       await runAttachmentOperator(['recover-confirmation', recovery.id], {
         ...config,
-        ...descriptor.delivery,
+        ...stack.delivery,
       })
     ).toEqual({ recovered: true });
     expect(
       await runAttachmentOperator(['recover-confirmation', recovery.id], {
         ...config,
-        ...descriptor.delivery,
+        ...stack.delivery,
       })
     ).toEqual({ recovered: false });
     const status = async () =>
@@ -791,7 +680,7 @@ it(
     expect(
       await runAttachmentOperator(['recover-confirmation', recovery.id], {
         ...config,
-        ...descriptor.delivery,
+        ...stack.delivery,
       })
     ).toEqual({ recovered: false });
     await control('start-commands');
@@ -799,7 +688,7 @@ it(
     expect(
       await runAttachmentOperator(['recover-confirmation', recovery.id], {
         ...config,
-        ...descriptor.delivery,
+        ...stack.delivery,
       })
     ).toEqual({ recovered: true });
   }

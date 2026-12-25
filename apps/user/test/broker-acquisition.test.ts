@@ -14,6 +14,7 @@ const unexpected = () => Effect.die('No workflow work may run before broker acqu
 const dependencies = Layer.merge(
   Layer.succeed(PictureAttachments, {
     begin: unexpected,
+    beginImport: unexpected,
     get: unexpected,
     expectSource: unexpected,
     cancel: unexpected,

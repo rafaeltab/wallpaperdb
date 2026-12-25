@@ -13,6 +13,15 @@ import { parseAttachmentConfig, readAttachmentConfig } from './attachment-config
 
 loadEnv();
 
+/** How User submits imported pictures to Asset, once both settings are present. */
+export function pictureImportAccess(config: {
+  readonly assetServiceUrl?: string;
+  readonly assetFirstSourceServiceToken?: string;
+}) {
+  const { assetServiceUrl: origin, assetFirstSourceServiceToken: token } = config;
+  return origin && token ? { origin, token } : undefined;
+}
+
 const configSchema = z
   .object({
     ...ServerConfigSchema.shape,
@@ -39,6 +48,8 @@ const configSchema = z
     profilePictureImportHosts: z.array(z.string().min(1)).min(1),
     userAssetServiceToken: z.string().min(1).optional(),
     attachmentWorkflow: z.unknown().transform(parseAttachmentConfig).optional(),
+    assetServiceUrl: z.string().url().optional(),
+    assetFirstSourceServiceToken: z.string().min(1).optional(),
   })
   .superRefine((config, context) => {
     if (config.profileHandleMinLength > config.profileHandleMaxLength) {
@@ -54,6 +65,13 @@ const configSchema = z
         message: 'CLERK_SECRET_KEY is required outside tests',
       });
     }
+    if (config.attachmentWorkflow && !pictureImportAccess(config))
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['attachmentWorkflow'],
+        message:
+          'USER_ASSET_WORKFLOW_FILE also needs ASSET_SERVICE_URL and ASSET_FIRST_SOURCE_SERVICE_TOKEN',
+      });
   });
 
 export type Config = z.infer<typeof configSchema>;
@@ -102,6 +120,8 @@ export function loadConfig(): Config {
     attachmentWorkflow: process.env.USER_ASSET_WORKFLOW_FILE
       ? readAttachmentConfig(process.env.USER_ASSET_WORKFLOW_FILE)
       : undefined,
+    assetServiceUrl: process.env.ASSET_SERVICE_URL,
+    assetFirstSourceServiceToken: process.env.ASSET_FIRST_SOURCE_SERVICE_TOKEN,
   };
 
   return configSchema.parse(raw);

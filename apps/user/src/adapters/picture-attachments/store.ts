@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import {
   AttachmentStore,
@@ -23,6 +23,7 @@ import {
   Database,
   appendProfileEvent,
   databaseDiagnostic,
+  endPictureImport,
   hasStoredPicture,
   persistAttachment,
   retireStoredPicture,
@@ -101,6 +102,7 @@ async function persistIntentTransition(
         target: pictureAttachmentSlots.profileId,
         set: { intentId: changed.intent.id },
       });
+  if (changed.endImport) await endPictureImport(tx, profileId);
 }
 
 function assertLockedAttachment(
@@ -124,6 +126,7 @@ async function attachToLockedProfile(
   profileId: string,
   profile: typeof profiles.$inferSelect,
   attachment: NonNullable<AttachmentTransition<unknown>['attach']>,
+  origin: PictureAttachment['origin'],
   evidenceRetentionDays: number
 ) {
   const now = new Date();
@@ -138,10 +141,7 @@ async function attachToLockedProfile(
     .where(eq(profiles.id, profileId))
     .returning();
   if (!updated) throw new AttachmentInvariant('Locked Profile disappeared');
-  await tx
-    .update(profilePictureImports)
-    .set({ status: 'complete', sourceUrl: null, leaseToken: null, leaseUntil: null })
-    .where(eq(profilePictureImports.profileId, profileId));
+  await endPictureImport(tx, profileId);
   await appendProfileEvent(
     tx,
     updated,
@@ -149,7 +149,7 @@ async function attachToLockedProfile(
       type: 'picture-changed',
       before: profile.pictureAssetId,
       after: attachment.assetId,
-      source: 'upload',
+      source: origin ?? 'upload',
       asset: null,
     },
     now,
@@ -161,21 +161,19 @@ async function attachToLockedProfile(
 }
 
 async function resolveIntentSelection(tx: AttachmentTransaction, selector: AttachmentSelector) {
-  const selected =
-    selector.kind === 'begin'
-      ? null
-      : (
-          await tx
-            .select()
-            .from(pictureAttachmentIntents)
-            .where(
-              selector.kind === 'intent'
-                ? eq(pictureAttachmentIntents.id, selector.id)
-                : eq(pictureAttachmentIntents.assetId, selector.id)
-            )
-        )[0];
-  const profileId = selector.kind === 'begin' ? selector.profileId : selected?.profileId;
-  return { profileId, selectedId: selected?.id };
+  if (selector.kind === 'begin' || selector.kind === 'import')
+    return { profileId: selector.profileId, selectedId: undefined };
+  const selected = (
+    await tx
+      .select()
+      .from(pictureAttachmentIntents)
+      .where(
+        selector.kind === 'intent'
+          ? eq(pictureAttachmentIntents.id, selector.id)
+          : eq(pictureAttachmentIntents.assetId, selector.id)
+      )
+  )[0];
+  return { profileId: selected?.profileId, selectedId: selected?.id };
 }
 
 function decideMissingAttachment<A>(
@@ -187,20 +185,22 @@ function decideMissingAttachment<A>(
     profile: null,
     existing: false,
     registered: false,
+    importing: false,
   }).result;
 }
 
 function draftAttachment(
   selector: AttachmentSelector,
-  profileId: string
+  profile: typeof profiles.$inferSelect
 ): PictureAttachment | null {
   const id = `pic_${randomUUID()}`;
-  return selector.kind === 'begin'
+  return selector.kind === 'begin' || selector.kind === 'import'
     ? {
         id,
-        profileId,
-        key: selector.key,
-        expectedVersion: selector.expectedVersion,
+        profileId: profile.id,
+        ...(selector.kind === 'import'
+          ? { key: `clerk-import:${id}`, origin: 'clerk-import', expectedVersion: profile.version }
+          : { key: selector.key, expectedVersion: selector.expectedVersion }),
         commandId: randomUUID(),
         creationEventId: randomUUID(),
         deleteCommandId: randomUUID(),
@@ -211,7 +211,7 @@ function draftAttachment(
         sourceIntent: null,
         sourceId: null,
         deletion: 'none',
-        ...(selector.trace ? { trace: selector.trace } : {}),
+        ...(selector.kind === 'begin' && selector.trace ? { trace: selector.trace } : {}),
       }
     : null;
 }
@@ -239,14 +239,36 @@ async function hasRegisteredSource(
   return registration.length === 1;
 }
 
+/** Locks the import job after its Profile and before the attachments. */
+async function isImporting(
+  tx: AttachmentTransaction,
+  selector: AttachmentSelector,
+  profile: typeof profiles.$inferSelect
+): Promise<boolean> {
+  if (selector.kind !== 'import' || profile.pictureAssetId !== null) return false;
+  const jobs = await tx
+    .select({ profileId: profilePictureImports.profileId })
+    .from(profilePictureImports)
+    .where(
+      and(
+        eq(profilePictureImports.profileId, profile.id),
+        eq(profilePictureImports.leaseToken, selector.leaseToken),
+        ne(profilePictureImports.status, 'complete')
+      )
+    )
+    .for('update');
+  return jobs.length > 0;
+}
+
 async function loadLockedSnapshot(
   tx: AttachmentTransaction,
   selector: AttachmentSelector,
   profile: typeof profiles.$inferSelect,
   selectedId: string | undefined
 ) {
+  const importing = await isImporting(tx, selector, profile);
   const { slot, record, previous } = await loadLockedIntents(tx, selector, profile.id, selectedId);
-  const draft = draftAttachment(selector, profile.id);
+  const draft = draftAttachment(selector, profile);
   const before = record?.state ?? null;
   const registered = await hasRegisteredSource(tx, before, selector);
   const slotIntentId = slot?.intentId;
@@ -261,6 +283,7 @@ async function loadLockedSnapshot(
     },
     existing: !!before,
     registered,
+    importing,
   });
   return { snapshot, slotIntentId, creationId: before ? undefined : draft?.id };
 }
@@ -333,6 +356,7 @@ export function attachmentPostgresLayer(options: {
                   profileId,
                   profile,
                   changed.attach,
+                  changed.intent?.origin,
                   options.profileEvidenceRetentionDays
                 );
               }

@@ -1,7 +1,7 @@
-import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lte, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import { ulid } from 'ulid';
-import { profilePictureAssets, profilePictureImports, profiles } from '../../db/schema.js';
+import { profilePictureAssets, profiles } from '../../db/schema.js';
 import {
   PictureStore,
   PictureUnavailable,
@@ -18,13 +18,6 @@ const logicalPicture = (asset: StoredPicture): StoredPicture => ({
   fileSizeBytes: asset.fileSizeBytes,
   expiresAt: asset.expiresAt,
 });
-
-const due = (now: Date) =>
-  and(
-    inArray(profilePictureImports.status, ['pending', 'retrying']),
-    lte(profilePictureImports.nextAttemptAt, now),
-    or(isNull(profilePictureImports.leaseUntil), lte(profilePictureImports.leaseUntil, now))
-  );
 
 export const pictureStoreLayer = (config: { readonly bucket: string }) =>
   Layer.effect(
@@ -187,70 +180,6 @@ export const pictureStoreLayer = (config: { readonly bucket: string }) =>
               )
               .returning({ id: profilePictureAssets.id });
             return rows.length === 1;
-          }),
-        dueImports: (now, cursor) =>
-          query('scan-imports', async (db) => {
-            const jobs = await db
-              .select({
-                profileId: profilePictureImports.profileId,
-                nextAttemptAt: profilePictureImports.nextAttemptAt,
-              })
-              .from(profilePictureImports)
-              .where(
-                and(
-                  due(now),
-                  cursor
-                    ? sql`(${profilePictureImports.nextAttemptAt}, ${profilePictureImports.profileId}) > (${cursor.nextAttemptAt.toISOString()}, ${cursor.profileId})`
-                    : undefined
-                )
-              )
-              .orderBy(profilePictureImports.nextAttemptAt, profilePictureImports.profileId)
-              .limit(100);
-            return jobs;
-          }),
-        claimImport: (profileId, now, leaseDurationMs) =>
-          query('claim-import', (db) =>
-            db.transaction(async (tx) => {
-              const [current] = await tx
-                .select()
-                .from(profilePictureImports)
-                .where(and(eq(profilePictureImports.profileId, profileId), due(now)))
-                .for('update', { skipLocked: true });
-              if (!current?.sourceUrl) return null;
-              const leaseToken = ulid();
-              await tx
-                .update(profilePictureImports)
-                .set({
-                  attempts: current.attempts + 1,
-                  leaseToken,
-                  leaseUntil: new Date(now.getTime() + leaseDurationMs),
-                })
-                .where(eq(profilePictureImports.profileId, profileId));
-              return {
-                profileId,
-                sourceUrl: current.sourceUrl,
-                leaseToken,
-                attempts: current.attempts,
-              };
-            })
-          ),
-        settleImport: (job, permanent, nextAttemptAt) =>
-          query('settle-import', async (db) => {
-            await db
-              .update(profilePictureImports)
-              .set({
-                status: permanent ? 'complete' : 'retrying',
-                sourceUrl: permanent ? null : job.sourceUrl,
-                nextAttemptAt,
-                leaseToken: null,
-                leaseUntil: null,
-              })
-              .where(
-                and(
-                  eq(profilePictureImports.profileId, job.profileId),
-                  eq(profilePictureImports.leaseToken, job.leaseToken)
-                )
-              );
           }),
       });
     })

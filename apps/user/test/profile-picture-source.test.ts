@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Effect, Layer, ManagedRuntime, Metric } from 'effect';
-import { pictureSourceLayer } from '../src/adapters/pictures/index.js';
-import { PictureSource } from '../src/capabilities/pictures/index.js';
+import { pictureSourceLayer } from '../src/adapters/picture-imports/index.js';
+import { PictureSource } from '../src/capabilities/picture-imports/index.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 class PermanentPictureImportError extends Error {}
@@ -323,12 +323,11 @@ describe('Initial Profile picture download', drivenAdapterUnitTests, () => {
       );
     try {
       await expect(download('https://img.clerk.com/picture')).rejects.toMatchObject({
-        _tag: 'PictureUnavailable',
+        _tag: 'PictureImportUnavailable',
       });
       expect(await health()).toBe(0);
       expect(await download('https://disallowed.example/picture')).toMatchObject({
         _tag: 'Rejected',
-        reason: 'picture-source-rejected',
       });
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(await health()).toBe(0);

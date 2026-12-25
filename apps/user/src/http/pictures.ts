@@ -25,9 +25,7 @@ function isPictureRejection(
 ): outcome is PictureRejection {
   return (
     outcome._tag === 'Rejected' &&
-    (outcome.reason === 'invalid-picture' ||
-      outcome.reason === 'picture-too-large' ||
-      outcome.reason === 'picture-source-rejected')
+    (outcome.reason === 'invalid-picture' || outcome.reason === 'picture-too-large')
   );
 }
 function sendPicture(reply: FastifyReply, outcome: ProfileOutcome | PictureRejection) {

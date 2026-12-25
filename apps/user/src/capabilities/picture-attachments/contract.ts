@@ -12,6 +12,8 @@ export interface PictureAttachment {
   readonly id: string;
   readonly profileId: string;
   readonly key: string;
+  /** Absent for an attachment the owner started. */
+  readonly origin?: 'clerk-import';
   readonly expectedVersion: number;
   readonly commandId: string;
   readonly creationEventId: string;
@@ -52,6 +54,19 @@ export class AttachmentFailure extends Data.TaggedError('AttachmentFailure')<{
 export type AttachmentOutcome =
   | { readonly kind: 'attachment'; readonly attachment: PictureAttachment }
   | { readonly kind: 'conflict' | 'unavailable' | 'forbidden' };
+/** The leased import job a new attachment belongs to. */
+export interface PictureImportLease {
+  readonly profileId: string;
+  readonly leaseToken: string;
+}
+export type ImportAttachmentOutcome =
+  | {
+      readonly kind: 'attachment';
+      readonly attachment: PictureAttachment;
+      /** Whether this call reserved it, instead of finding it unfinished. */
+      readonly reserved: boolean;
+    }
+  | { readonly kind: 'conflict' };
 export interface AttachmentResult {
   readonly attachmentId: string;
   readonly commandId: string;
@@ -74,6 +89,12 @@ export interface PictureAttachments {
     expectedVersion: number,
     trace?: AttachmentTrace
   ) => Effect.Effect<AttachmentOutcome, AttachmentFailure>;
+  /** Continues the import's unfinished attachment, or reserves one at the current Profile
+   * version. It conflicts once the Profile has a picture, the owner started an attachment, or
+   * the lease ended. */
+  readonly beginImport: (
+    lease: PictureImportLease
+  ) => Effect.Effect<ImportAttachmentOutcome, AttachmentFailure>;
   readonly get: (
     principal: ProfilePrincipal,
     id: string
@@ -105,6 +126,7 @@ export type AttachmentSelector =
       readonly expectedVersion: number;
       readonly trace?: AttachmentTrace;
     }
+  | ({ readonly kind: 'import' } & PictureImportLease)
   | {
       readonly kind: 'intent' | 'asset';
       readonly id: string;
@@ -116,12 +138,15 @@ export interface AttachmentSnapshot {
   readonly profile: AttachmentProfile | null;
   readonly existing: boolean;
   readonly registered: boolean;
+  /** For an import: its job is unfinished under this lease and no storage holds a picture. */
+  readonly importing: boolean;
 }
 export interface AttachmentTransition<A> {
   readonly result: A;
   readonly intent?: PictureAttachment;
   readonly previous?: PictureAttachment;
   readonly select?: boolean;
+  readonly endImport?: boolean;
   readonly registration?: SourceIntent;
   readonly attach?: {
     readonly assetId: string;
@@ -133,6 +158,8 @@ export interface AttachmentTransition<A> {
 /** Locks the owning Profile before its intents across all selectors. Begin supplies a fresh,
  * detached intent unless the owner/key/expected-version was already reserved.
  * Reusing a key at a later Profile version reserves a new identity. The callback is pure.
+ * An import selector always supplies a fresh intent. Ending an import completes its job and
+ * attaching a picture does so too.
  * Intent changes, current-intent selection, Profile attachment/version and its event,
  * and stable create/orphan-delete outbox obligations commit in one transaction.
  * Every intent write reconciles attention against retained confirmations, publication

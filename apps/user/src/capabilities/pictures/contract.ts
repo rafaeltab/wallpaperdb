@@ -26,7 +26,7 @@ export interface ProcessedPicture {
 
 export interface PictureRejection {
   readonly _tag: 'Rejected';
-  readonly reason: 'invalid-picture' | 'picture-too-large' | 'picture-source-rejected';
+  readonly reason: 'invalid-picture' | 'picture-too-large';
   readonly message: string;
 }
 
@@ -46,20 +46,6 @@ export interface PictureCodec {
 
 export const PictureCodec = Context.Service<PictureCodec>('wallpaperdb.user.pictures.PictureCodec');
 
-/** Downloads only trusted HTTPS destinations with bounded redirects, bytes and total duration. */
-export interface PictureSource {
-  download(
-    url: string
-  ): Effect.Effect<
-    { readonly _tag: 'Downloaded'; readonly bytes: Buffer } | PictureRejection,
-    PictureUnavailable
-  >;
-}
-
-export const PictureSource = Context.Service<PictureSource>(
-  'wallpaperdb.user.pictures.PictureSource'
-);
-
 export interface StoredPicture {
   readonly id: string;
   readonly profileId: string;
@@ -75,23 +61,10 @@ export interface PictureCursor {
   readonly expiresAt: Date | null;
 }
 
-export interface PictureImportCursor {
-  readonly profileId: string;
-  readonly nextAttemptAt: Date;
-}
-
-export interface PictureImport {
-  readonly profileId: string;
-  readonly sourceUrl: string;
-  readonly leaseToken: string;
-  /** Number of attempts preceding this claim, for first-retry backoff. */
-  readonly attempts: number;
-}
-
 /** Candidates are durable before PUT. Upload claims serialize with adoption and
  * deletion, and become adoptable only after completion. Deletion claims mark an
  * unreferenced expired candidate permanently unavailable before external DELETE.
- * No transaction spans an external resource. Import completion/retry is fenced. */
+ * No transaction spans an external resource. */
 export interface PictureStore {
   createCandidate(
     input: Omit<StoredPicture, 'id'> & { readonly createdAt: Date }
@@ -105,22 +78,6 @@ export interface PictureStore {
   ): Effect.Effect<readonly StoredPicture[], PictureUnavailable>;
   claimDeletion(id: string, now: Date): Effect.Effect<StoredPicture | null, PictureUnavailable>;
   finishDeletion(id: string): Effect.Effect<boolean, PictureUnavailable>;
-  /** Returns at most 100 due jobs strictly after the cursor, ordered by
-   * (nextAttemptAt, profileId). A short page terminates the current sweep. */
-  dueImports(
-    now: Date,
-    cursor?: PictureImportCursor
-  ): Effect.Effect<readonly PictureImportCursor[], PictureUnavailable>;
-  claimImport(
-    profileId: string,
-    now: Date,
-    leaseDurationMs: number
-  ): Effect.Effect<PictureImport | null, PictureUnavailable>;
-  settleImport(
-    job: PictureImport,
-    permanent: boolean,
-    nextAttemptAt: Date
-  ): Effect.Effect<void, PictureUnavailable>;
 }
 
 export const PictureStore = Context.Service<PictureStore>('wallpaperdb.user.pictures.PictureStore');
@@ -139,7 +96,6 @@ export const PictureObjects = Context.Service<PictureObjects>(
 
 export interface PicturesPolicy {
   readonly profileEvidenceRetentionDays: number;
-  readonly profilePictureImportTimeoutMs: number;
   readonly profilePictureMaxBytes: number;
 }
 
@@ -165,6 +121,11 @@ export type PicturePolicyOutcome =
   | { readonly _tag: 'Policy'; readonly policy: EffectivePicturePolicy }
   | ProfileRejection;
 
+export type CanonicalOutcome =
+  | { readonly _tag: 'Processed'; readonly picture: ProcessedPicture }
+  | PictureRejection
+  | ProfileRejection;
+
 export type StageOutcome =
   | { readonly _tag: 'Staged'; readonly assetId: string }
   | PictureRejection
@@ -172,6 +133,11 @@ export type StageOutcome =
 
 export interface Pictures {
   policy(principal: ProfilePrincipal): Effect.Effect<PicturePolicyOutcome>;
+  /** Prepares the picture User accepts for this Profile without storing it. */
+  canonicalize(
+    principal: ProfilePrincipal,
+    bytes: Buffer
+  ): Effect.Effect<CanonicalOutcome, PictureUnavailable>;
   stage(
     principal: ProfilePrincipal,
     bytes: Buffer
@@ -182,9 +148,6 @@ export interface Pictures {
     expectedVersion: number
   ): Effect.Effect<ProfileOutcome | PictureRejection, PictureUnavailable | ProfileUnavailable>;
   pictureAvailable(id: string): Effect.Effect<boolean, PictureUnavailable>;
-  /** Each due job is isolated; failed counts technical failures even when a retry is persisted.
-   * Discovery failures remain in the error channel because no batch could be inspected. */
-  importPending(isStopping?: () => boolean): Effect.Effect<{ failed: number }, PictureUnavailable>;
   cleanupExpired(
     now: Date,
     isStopping?: () => boolean

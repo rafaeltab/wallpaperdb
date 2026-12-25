@@ -93,28 +93,6 @@ function collisionHandle(
   return `${stem}-${random}`;
 }
 
-type PictureAuthorization =
-  | { type: 'owner'; expectedVersion: number }
-  | { type: 'import'; leaseToken: string };
-
-function authorizePictureAdoption(
-  profile: OwnerProfile,
-  importJob: ProfileSnapshot['importJob'],
-  authorization: PictureAuthorization
-): ProfileDecision | undefined {
-  if (authorization.type === 'import') {
-    if (
-      !authorization.leaseToken ||
-      !importJob ||
-      importJob.leaseToken !== authorization.leaseToken ||
-      importJob.status === 'complete' ||
-      profile.pictureAssetId !== null
-    )
-      return { _tag: 'Unchanged' };
-  } else if (profile.version !== authorization.expectedVersion) return versionConflict();
-  return undefined;
-}
-
 function isUnavailableStagedPicture(
   asset: PictureAsset | null,
   profileId: string,
@@ -170,22 +148,17 @@ export const profilesLayer = (policy: ProfilePolicy) =>
     Effect.gen(function* () {
       const store = yield* ProfileStore;
       const identities = yield* Identities;
-      const adopt = Effect.fn('profiles.adopt-picture')(function* (
+      const adoptPicture = Effect.fn('profiles.adopt-picture')(function* (
         principal: ProfilePrincipal,
         assetId: string | null,
-        authorization: PictureAuthorization
+        expectedVersion: number
       ) {
         if (!principal.profileId) return reject('unauthorized', messages.authenticationRequired);
         const now = new Date(yield* Clock.currentTimeMillis);
         const result = yield* store.transact(
           { profileId: principal.profileId, assetId, now },
           ({ profile, importJob, asset, pendingAttachment, observedAt: now }) => {
-            const authorizationOutcome = authorizePictureAdoption(
-              profile,
-              importJob,
-              authorization
-            );
-            if (authorizationOutcome) return authorizationOutcome;
+            if (profile.version !== expectedVersion) return versionConflict();
             if (
               profile.pictureAssetId === assetId &&
               !(assetId === null && pendingAttachment) &&
@@ -199,8 +172,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
               mutation: {
                 type: 'picture',
                 asset,
-                source:
-                  authorization.type === 'import' ? 'clerk-import' : assetId ? 'upload' : 'remove',
+                source: assetId ? 'upload' : 'remove',
               },
             };
           }
@@ -355,10 +327,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
       });
       return Profiles.of({
         updateDetails,
-        adoptPicture: (principal, assetId, expectedVersion) =>
-          adopt(principal, assetId, { type: 'owner', expectedVersion }),
-        adoptImportedPicture: (lease, assetId) =>
-          adopt(lease, assetId, { type: 'import', leaseToken: lease.leaseToken }),
+        adoptPicture,
         changeHandle,
         reactivateAlias: (principal, handle, version) =>
           mutateAlias(principal, handle, version, 'reactivate'),

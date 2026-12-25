@@ -2,14 +2,12 @@ import { Clock, Effect, Layer, Semaphore } from 'effect';
 import { type ProfilePrincipal, Profiles } from '../profile/index.js';
 import type {
   PictureCursor,
-  PictureImport,
-  PictureImportCursor,
   EffectivePicturePolicy,
   PicturePolicyOutcome,
   PicturesPolicy,
   StoredPicture,
 } from './contract.js';
-import { PictureCodec, PictureObjects, PictureSource, PictureStore, Pictures } from './contract.js';
+import { PictureCodec, PictureObjects, PictureStore, Pictures } from './contract.js';
 import * as messages from './messages.js';
 
 export const picturesLayer = (policy: PicturesPolicy) =>
@@ -19,11 +17,9 @@ export const picturesLayer = (policy: PicturesPolicy) =>
       const store = yield* PictureStore;
       const codec = yield* PictureCodec;
       const objects = yield* PictureObjects;
-      const source = yield* PictureSource;
       const profiles = yield* Profiles;
       const retention = yield* Semaphore.make(1);
       let cursor: PictureCursor | undefined;
-      let importCursor: PictureImportCursor | undefined;
       const effectivePolicy = (_principal: ProfilePrincipal): EffectivePicturePolicy => ({
         output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
         maxOutputBytes: policy.profilePictureMaxBytes,
@@ -31,7 +27,7 @@ export const picturesLayer = (policy: PicturesPolicy) =>
         animation: { available: true },
         encoding: { staticQuality: 85, animationQuality: 85 },
       });
-      const stage = Effect.fn('pictures.stage')(function* (
+      const canonicalize = Effect.fn('pictures.canonicalize')(function* (
         principal: ProfilePrincipal,
         bytes: Buffer
       ) {
@@ -44,13 +40,21 @@ export const picturesLayer = (policy: PicturesPolicy) =>
         const resolved = effectivePolicy(principal);
         const decoded = yield* codec.process(bytes, resolved);
         if (decoded._tag === 'Rejected') return decoded;
-        const { picture } = decoded;
-        if (picture.bytes.length > resolved.maxOutputBytes)
+        if (decoded.picture.bytes.length > resolved.maxOutputBytes)
           return {
             _tag: 'Rejected',
             reason: 'picture-too-large',
             message: messages.pictureTooLarge,
           } as const;
+        return decoded;
+      });
+      const stage = Effect.fn('pictures.stage')(function* (
+        principal: ProfilePrincipal,
+        bytes: Buffer
+      ) {
+        const canonical = yield* canonicalize(principal, bytes);
+        if (canonical._tag === 'Rejected') return canonical;
+        const { picture } = canonical;
         const now = new Date(yield* Clock.currentTimeMillis);
         const asset = yield* store.createCandidate({
           profileId: principal.profileId,
@@ -78,25 +82,6 @@ export const picturesLayer = (policy: PicturesPolicy) =>
           } as const;
         return { _tag: 'Staged', assetId: id } as const;
       });
-      const settle = (job: PictureImport, permanent: boolean) =>
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          const delay = Math.min(3_600_000, 1_000 * 2 ** Math.min(job.attempts, 12));
-          yield* store.settleImport(job, permanent || job.attempts >= 11, new Date(now + delay));
-        });
-      const importPicture = (job: PictureImport) =>
-        Effect.gen(function* () {
-          const downloaded = yield* source.download(job.sourceUrl);
-          if (downloaded._tag === 'Rejected') return yield* settle(job, true);
-          const candidate = yield* stage({ profileId: job.profileId }, downloaded.bytes);
-          if (candidate._tag === 'Rejected')
-            return yield* settle(job, candidate.reason !== 'picture-unavailable');
-          const result = yield* profiles.adoptImportedPicture(
-            { profileId: job.profileId, leaseToken: job.leaseToken },
-            candidate.assetId
-          );
-          if (result._tag === 'Rejected') yield* settle(job, false);
-        });
       const deleteExpired = (candidate: StoredPicture, now: Date) =>
         Effect.gen(function* () {
           const asset = yield* store.claimDeletion(candidate.id, now);
@@ -118,6 +103,7 @@ export const picturesLayer = (policy: PicturesPolicy) =>
                   message: messages.authenticationRequired,
                 }
           ).pipe(Effect.withSpan('pictures.policy')),
+        canonicalize,
         stage,
         upload: Effect.fn('pictures.upload')(function* (principal, bytes, expectedVersion) {
           const candidate = yield* stage(principal, bytes);
@@ -125,51 +111,6 @@ export const picturesLayer = (policy: PicturesPolicy) =>
           return yield* profiles.adoptPicture(principal, candidate.assetId, expectedVersion);
         }),
         pictureAvailable: (id) => store.available(id),
-        importPending: Effect.fn('pictures.import-pending')(function* (isStopping = () => false) {
-          const result = { failed: 0 };
-          if (isStopping()) return result;
-          const candidates = yield* store.dueImports(
-            new Date(yield* Clock.currentTimeMillis),
-            importCursor
-          );
-          for (const candidate of candidates) {
-            if (isStopping()) break;
-            importCursor = candidate;
-            const id = candidate.profileId;
-            const failed = yield* Effect.gen(function* () {
-              const job = yield* store.claimImport(
-                id,
-                new Date(yield* Clock.currentTimeMillis),
-                policy.profilePictureImportTimeoutMs + 60_000
-              );
-              if (!job) return false;
-              if (job.attempts >= 12) {
-                yield* settle(job, true);
-                return false;
-              }
-              return yield* importPicture(job).pipe(
-                Effect.as(false),
-                Effect.catchTags({
-                  PictureUnavailable: () => settle(job, false).pipe(Effect.as(true)),
-                  ProfileUnavailable: () => settle(job, false).pipe(Effect.as(true)),
-                })
-              );
-            }).pipe(
-              Effect.catchTag('PictureUnavailable', (error) =>
-                Effect.gen(function* () {
-                  yield* Effect.logError('Initial picture import failed; will retry', {
-                    profileId: id,
-                    cause: error.cause,
-                  });
-                  return true;
-                })
-              )
-            );
-            if (failed) result.failed++;
-          }
-          if (candidates.length < 100 && !isStopping()) importCursor = undefined;
-          return result;
-        }),
         cleanupExpired: (now, isStopping = () => false) =>
           retention.withPermit(
             Effect.gen(function* () {

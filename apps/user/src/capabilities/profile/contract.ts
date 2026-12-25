@@ -129,7 +129,6 @@ export interface ProfileSnapshot {
   readonly asset: PictureAsset | null;
   readonly importJob: {
     status: 'pending' | 'retrying' | 'complete';
-    leaseToken: string | null;
   } | null;
 }
 
@@ -149,7 +148,7 @@ export type ProfileMutation =
       before: string;
       reason: 'scheduled' | 'immediate';
     }
-  | { type: 'picture'; asset: PictureAsset | null; source: 'clerk-import' | 'upload' | 'remove' };
+  | { type: 'picture'; asset: PictureAsset | null; source: 'upload' | 'remove' };
 
 export type ProfileDecision =
   | ProfileRejection
@@ -194,10 +193,6 @@ export interface Profiles {
     principal: ProfilePrincipal,
     assetId: string | null,
     expectedVersion: number
-  ): Effect.Effect<ProfileOutcome, ProfileUnavailable>;
-  adoptImportedPicture(
-    lease: { profileId: string; leaseToken: string },
-    assetId: string | null
   ): Effect.Effect<ProfileOutcome, ProfileUnavailable>;
   changeHandle(
     principal: ProfilePrincipal,

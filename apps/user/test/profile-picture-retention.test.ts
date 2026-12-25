@@ -17,7 +17,6 @@ import { Effect, Layer, Logger, ManagedRuntime } from 'effect';
 import { databaseLayer } from '../src/adapters/database/index.js';
 import {
   pictureCodecLayer,
-  pictureSourceLayer,
   pictureStorageLayer,
   pictureStoreLayer,
 } from '../src/adapters/pictures/index.js';
@@ -182,12 +181,7 @@ describe('Private Profile picture retention', serviceCompositionTests, () => {
             region: policy.s3Region,
             accessKeyId: policy.s3AccessKeyId,
             secretAccessKey: policy.s3SecretAccessKey,
-          }).pipe(Layer.provide(database)),
-          pictureSourceLayer({
-            maxBytes: policy.profilePictureMaxBytes,
-            timeoutMs: policy.profilePictureImportTimeoutMs,
-            allowedHosts: policy.profilePictureImportHosts,
-          })
+          }).pipe(Layer.provide(database))
         )
       )
     );

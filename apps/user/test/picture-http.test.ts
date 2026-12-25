@@ -24,7 +24,7 @@ const pictureServices = (
       stage: unexpected,
       upload,
       pictureAvailable: unexpected,
-      importPending: unexpected,
+      canonicalize: unexpected,
       cleanupExpired: unexpected,
     })
   );

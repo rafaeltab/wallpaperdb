@@ -49,6 +49,7 @@ function afterCheck(load: ImageLoad, problem: DeliveryProblem | undefined): Imag
     return {
       ...load,
       phase: 'waiting',
+      redelivered: false,
       trouble: problem.kind,
       retryAfterSeconds: problem.retryAfterSeconds,
     };

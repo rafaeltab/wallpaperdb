@@ -141,6 +141,12 @@ describe('Wallpaper image loading', capabilityTests, () => {
     });
   });
 
+  it('gives that chance again after an outage', () => {
+    let load = failing(startImageLoad(false), undefined, unavailable);
+    load = failing(apply(load, { kind: 'retry-asked' }), undefined);
+    expect(load).toMatchObject({ source: 'original', phase: 'loading' });
+  });
+
   it('ignores an answer about an image it no longer shows', () => {
     const checking = apply(startImageLoad(true), { kind: 'errored' });
     const ready = apply(checking, { kind: 'loaded' });

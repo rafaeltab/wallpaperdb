@@ -51,12 +51,12 @@ const facts = {
   alpha: 'opaque',
 };
 const metadata = vi.fn<typeof fetch>();
-const problem = (status: number, name: string) =>
+const problem = (status: number, name: string, headers = {}) =>
   new Response(
     JSON.stringify({
       type: `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/${name}.md`,
     }),
-    { status, headers: { 'Content-Type': 'application/problem+json' } }
+    { status, headers: { 'Content-Type': 'application/problem+json', ...headers } }
   );
 beforeEach(() => {
   metadata.mockReset().mockImplementation(async () => Response.json(facts));
@@ -146,6 +146,39 @@ describe('WallpaperMetadata original', componentTests, () => {
     expect(fact('Format')).toBeUndefined();
     expect(screen.queryByRole('button', { name: 'Try details again' })).not.toBeInTheDocument();
     expect(metadata).toHaveBeenCalledOnce();
+  });
+
+  it('does not guess which Source is the original', async () => {
+    metadata.mockImplementation(async () => problem(422, 'source-uninspectable'));
+    if (!wallpaper.asset) throw new Error('Expected an Asset');
+    const [capability] = wallpaper.asset.capabilities;
+    const coverage = [...capability.coverage, { width: 3840, height: 1600 }];
+    show({
+      ...wallpaper,
+      asset: { ...wallpaper.asset, capabilities: [{ ...capability, coverage }] },
+    });
+
+    expect(await screen.findByText(/can't be read/)).toBeInTheDocument();
+    expect(fact('Size')).toBe('Unknown');
+    expect(fact('Aspect ratio')).toBe('Unknown');
+  });
+
+  it('keeps its message and button while it asks again', async () => {
+    metadata.mockImplementation(async () =>
+      problem(503, 'metadata-pending', { 'Retry-After': '30' })
+    );
+    show(wallpaper);
+
+    const retry = await screen.findByRole('button', { name: 'Try details again' });
+    expect(retry).toBeEnabled();
+    let respond: (response: Response) => void = () => {};
+    metadata.mockImplementation(() => new Promise((resolve) => (respond = resolve)));
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).toBeDisabled());
+    expect(screen.getByText(/still being checked/)).toBeInTheDocument();
+    await act(async () => respond(Response.json(facts)));
+    await waitFor(() => expect(fact('Format')).toBe('PNG'));
+    expect(retry).not.toBeInTheDocument();
   });
 
   it('treats facts that break off on the way as temporarily unavailable', async () => {

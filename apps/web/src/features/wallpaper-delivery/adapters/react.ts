@@ -1,14 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { type SyntheticEvent, useEffect, useReducer, useRef } from 'react';
 import type { WallpaperAsset } from '@/lib/graphql/types';
-import {
-  type DeliveryProblem,
-  imageRetryDelay,
-  nextImageLoad,
-  startImageLoad,
-  wallpaperImage,
-} from '..';
-import { checkDelivery, OriginalFactsUnavailable, readOriginalFacts } from './http';
+import { imageRetryDelay, nextImageLoad, startImageLoad, wallpaperImage } from '..';
+import { checkDelivery, type OriginalFactsOutcome, readOriginalFacts } from './http';
 
 /** Loads one Wallpaper's picture, and recovers from Asset's delivery failures. Give the component
  * that calls this the Asset's URL as its key. */
@@ -51,26 +45,24 @@ export function useWallpaperImage(asset: WallpaperAsset, largestWidth?: number) 
 }
 export type WallpaperImageDelivery = ReturnType<typeof useWallpaperImage>;
 
-const problemOf = (error: Error | null): DeliveryProblem | undefined =>
-  error instanceof OriginalFactsUnavailable ? error.problem : undefined;
-const waitSeconds = (error: Error) => {
-  const problem = problemOf(error);
-  return problem && 'retryAfterSeconds' in problem ? (problem.retryAfterSeconds ?? 0) : 0;
-};
+/** Milliseconds until facts that are temporarily unavailable are read again, at most three times. */
+function factsRetryDelay(outcome: OriginalFactsOutcome | undefined, reads: number) {
+  const problem = outcome?.problem;
+  if (reads > 3 || (problem?.kind !== 'pending' && problem?.kind !== 'unavailable')) return false;
+  return Math.max(3 ** (reads - 1), problem.retryAfterSeconds ?? 0) * 1000;
+}
 
 export function useOriginalFacts(assetId: string) {
   const query = useQuery({
     queryKey: ['original-facts', assetId],
     queryFn: ({ signal }) => readOriginalFacts(assetId, signal),
-    retry: (failures, error) =>
-      failures < 3 && ['pending', 'unavailable'].includes(problemOf(error)?.kind ?? ''),
-    retryDelay: (attempt, error) => Math.max(3 ** attempt, waitSeconds(error)) * 1000,
-    staleTime: 5 * 60 * 1000,
+    refetchInterval: ({ state }) => factsRetryDelay(state.data, state.dataUpdateCount),
+    staleTime: ({ state }) => (state.data?.facts ? 5 * 60 * 1000 : 0),
     refetchOnWindowFocus: false,
   });
   return {
-    facts: query.data,
-    problem: query.data ? undefined : problemOf(query.failureReason ?? query.error)?.kind,
+    facts: query.data?.facts,
+    problem: query.data?.problem?.kind,
     retrying: query.isFetching,
     retry: () => void query.refetch(),
   };

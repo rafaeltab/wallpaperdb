@@ -11,6 +11,19 @@ interface OriginalCharacteristics {
   readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
 }
 
+/** The size of the original as far as an Asset's coverage tells. Sources of different sizes leave
+ * open which of them is the original. */
+export function onlyNativeSize(
+  capabilities: readonly {
+    readonly coverage: readonly { readonly width: number; readonly height: number }[];
+  }[]
+) {
+  const [first, ...others] = capabilities.flatMap(({ coverage }) => coverage);
+  return others.every(({ width, height }) => width === first.width && height === first.height)
+    ? first
+    : undefined;
+}
+
 const gamuts = { srgb: 'sRGB', p3: 'Display P3', rec2020: 'Rec. 2020' };
 const transparencies = { opaque: 'None', binary: 'Fully transparent parts', fractional: 'Yes' };
 

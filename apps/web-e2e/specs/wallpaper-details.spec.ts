@@ -137,9 +137,6 @@ test(
         await shown(pictureIn(direct));
         await expect(direct.getByRole("alert")).not.toBeVisible();
         await direct.keyboard.press("i");
-        await details(direct)
-          .getByRole("button", { name: "Try details again" })
-          .click();
         await expect(fact(details(direct), "Format")).toHaveText("PNG");
         expect(loads).toEqual([]);
       } finally {

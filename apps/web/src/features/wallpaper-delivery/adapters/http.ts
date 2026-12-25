@@ -44,27 +44,20 @@ export async function checkDelivery(
   }
 }
 
-export class OriginalFactsUnavailable extends Error {
-  readonly problem: DeliveryProblem;
-  constructor(problem: DeliveryProblem) {
-    super(`Original facts are not readable: ${problem.kind}`);
-    this.problem = problem;
-  }
-}
+export type OriginalFactsOutcome =
+  | { readonly facts: OriginalFacts; readonly problem?: undefined }
+  | { readonly facts?: undefined; readonly problem: DeliveryProblem };
 
 export async function readOriginalFacts(
   assetId: string,
   signal: AbortSignal
-): Promise<OriginalFacts> {
-  let problem = deliveryProblem();
+): Promise<OriginalFactsOutcome> {
   try {
     const response = await fetch(`${assetUrl}/assets/${encodeURIComponent(assetId)}/metadata`, {
       signal,
     });
-    if (response.ok) return await response.json();
-    problem = await problemOf(response);
+    return response.ok ? { facts: await response.json() } : { problem: await problemOf(response) };
   } catch {
-    // A connection that breaks at any point is temporary.
+    return { problem: deliveryProblem() };
   }
-  throw new OriginalFactsUnavailable(problem);
 }

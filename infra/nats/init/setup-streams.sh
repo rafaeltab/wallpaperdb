@@ -60,15 +60,11 @@ ensure_stream() {
   echo ""
 }
 
-# Create WALLPAPER stream. Keep publication history for ownership projection rebuilds.
-ensure_stream "WALLPAPER" "wallpaper.>" 0
-
-# Profile events hold personal data. Gateway rebuilds its Profiles from User instead of from them.
+# These events hold personal data. Gateway fills new indices from the owning services instead.
+# The limit equals DOMAIN_EVENT_RETENTION_MS in packages/events, which services check at startup.
+ensure_stream "WALLPAPER" "wallpaper.>" 7
 ensure_stream "PROFILE" "profile.>" 7
-
-# Accepted analysis inputs are retained for late and replayed analyses, and capability snapshots
-# for projection rebuilds.
-ensure_stream "ASSET" "asset.analysis-input.>,asset.capabilities" 0
+ensure_stream "ASSET" "asset.analysis-input.>,asset.capabilities" 7
 
 # Add more streams here as needed
 # Example:

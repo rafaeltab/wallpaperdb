@@ -18,10 +18,16 @@ const Tester = createDefaultTesterBuilder()
   .with(NatsTesterBuilder)
   .build();
 const tester = new Tester().withNats((n) => n.withJetstream()).withStream('ASSET');
-beforeAll(() => tester.setup());
+const day = 24 * 60 * 60 * 1_000_000_000;
+beforeAll(async () => {
+  await tester.setup();
+  const manager = await (await tester.nats.getConnection()).jetstreamManager();
+  await manager.streams.update('ASSET', { max_age: 7 * day });
+});
 afterAll(() => tester.destroy());
 
-async function restartWithQuarantineAge(maxAge: number) {
+/** A service process whose warnings are kept. */
+function service() {
   const options = {
     url: tester.nats.config.endpoints.fromHost,
     stream: 'ASSET',
@@ -41,6 +47,16 @@ async function restartWithQuarantineAge(maxAge: number) {
         Layer.provide(captureWarnings)
       )
     );
+  return { warnings, makeRuntime };
+}
+const outcome = (runtime: ReturnType<ReturnType<typeof service>['makeRuntime']>) =>
+  runtime.runPromise(AnalysisConsumerHealth).then(
+    () => undefined,
+    (error: unknown) => error
+  );
+
+async function restartWithQuarantineAge(maxAge: number) {
+  const { warnings, makeRuntime } = service();
   const manager = await (await tester.nats.getConnection()).jetstreamManager();
   const initial = makeRuntime();
   await initial.runPromise(AnalysisConsumerHealth);
@@ -54,10 +70,7 @@ async function restartWithQuarantineAge(maxAge: number) {
     .publish(subjects[0] ?? '', 'retained record');
   const restarted = makeRuntime();
   try {
-    const failure = await restarted.runPromise(AnalysisConsumerHealth).then(
-      () => undefined,
-      (error: unknown) => error
-    );
+    const failure = await outcome(restarted);
     const { config } = await manager.streams.info('COLOR_EXTRACTOR_QUARANTINE');
     const record = await manager.streams.getMessage('COLOR_EXTRACTOR_QUARANTINE', { seq });
     return { failure, warnings, maxAge: config.max_age, record: record.string() };
@@ -66,7 +79,6 @@ async function restartWithQuarantineAge(maxAge: number) {
     await manager.streams.update('COLOR_EXTRACTOR_QUARANTINE', { max_age: original });
   }
 }
-const day = 24 * 60 * 60 * 1_000_000_000;
 
 it.each([
   { maxAge: 60 * day, actual: '60d' },
@@ -116,5 +128,42 @@ it(
     });
     expect(restart.maxAge).toBe(13 * day);
     expect(restart.warnings).toEqual([]);
+  }
+);
+
+it(
+  'warns about a stream that keeps events longer than seven days and refuses a shorter one',
+  drivingAdapterIntegrationTests,
+  async () => {
+    const name = 'ASSET';
+    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    const startWithAge = async (max_age: number) => {
+      await manager.streams.update(name, { max_age });
+      const { warnings, makeRuntime } = service();
+      const runtime = makeRuntime();
+      try {
+        return { failure: await outcome(runtime), warnings };
+      } finally {
+        await runtime.dispose();
+        await manager.streams.update(name, { max_age: 7 * day });
+      }
+    };
+    expect(await startWithAge(0)).toEqual({
+      failure: undefined,
+      warnings: [
+        [
+          expect.stringContaining('longer than expected'),
+          expect.objectContaining({ 'stream.name': name, 'stream.age_limit': 'unlimited' }),
+        ],
+      ],
+    });
+    expect(await startWithAge(6 * day)).toMatchObject({
+      failure: {
+        _tag: 'ExtractionUnavailable',
+        operation: 'check-event-retention',
+        cause: expect.stringMatching(/at least 7d.*found 6d/),
+      },
+      warnings: [],
+    });
   }
 );

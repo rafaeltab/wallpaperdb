@@ -66,69 +66,60 @@ if (args[0] === 'stream' && args[1] === 'info') {
 	return { status, stderr, calls, change };
 }
 
+const domainStreams = ["WALLPAPER", "PROFILE", "ASSET"];
+const unlimited = { WALLPAPER: 0, PROFILE: 0, ASSET: 0 };
+
 // classification/uncertain: detail/unit — runs a real sh process over temp files; scripts/ tags this pattern service-composition/integration.
 describe("Event stream setup", functionalDetailTests, () => {
-	it("limits existing Profile events to seven days in place and keeps Wallpaper and Asset events", () => {
-		const { status, calls, change } = setupStreams({
-			WALLPAPER: 365 * day,
-			PROFILE: 0,
-			ASSET: 0,
-		});
+	it("limits existing events to seven days in place", () => {
+		const { status, calls, change } = setupStreams(unlimited);
 		expect(status).toBe(0);
-		for (const name of ["WALLPAPER", "ASSET"])
+		for (const name of domainStreams)
 			expect(change(name)).toEqual(
-				expect.arrayContaining([
-					"edit",
-					"--subjects",
-					"--max-age=0",
-					"--force",
-				]),
+				expect.arrayContaining(["edit", "--max-age=7d", "--force"]),
 			);
-		expect(change("PROFILE")).toEqual(
-			expect.arrayContaining(["edit", "--max-age=7d", "--force"]),
-		);
 		expect(calls.every((args) => ["info", "edit"].includes(args[1]))).toBe(
 			true,
 		);
 	});
 
-	it.each([7, 30])(
-		"keeps a Profile limit of %i days while applying the subjects",
-		(days) => {
-			const { status, change } = setupStreams({
-				WALLPAPER: 0,
-				PROFILE: days * day,
+	it.each(
+		domainStreams.flatMap((name) =>
+			[7, 365].map((days) => [name, days] as const),
+		),
+	)("keeps a %s limit of %i days while applying the subjects", (name, days) => {
+		const { status, change } = setupStreams({
+			...unlimited,
+			[name]: days * day,
+		});
+		expect(status).toBe(0);
+		expect(change(name)).toEqual(
+			expect.arrayContaining(["edit", "--subjects", "--force"]),
+		);
+		expect(change(name)?.join(" ")).not.toContain("--max-age");
+	});
+
+	it.each(domainStreams)(
+		"refuses a shorter %s limit without changing it",
+		(name) => {
+			const { status, stderr, change } = setupStreams({
+				...unlimited,
+				[name]: 7 * day - 1,
 			});
-			expect(status).toBe(0);
-			expect(change("PROFILE")).toEqual(
-				expect.arrayContaining(["edit", "--subjects", "profile.>", "--force"]),
-			);
-			expect(change("PROFILE")?.join(" ")).not.toContain("--max-age");
+			expect(status).toBe(1);
+			expect(stderr).toContain(`${name} keeps events for less than 7 days`);
+			expect(change(name)).toBeUndefined();
 		},
 	);
 
-	it("refuses a shorter Profile limit without changing it", () => {
-		const { status, stderr, change } = setupStreams({
-			WALLPAPER: 0,
-			PROFILE: 7 * day - 1,
-		});
-		expect(status).toBe(1);
-		expect(stderr).toContain("PROFILE keeps events for less than 7 days");
-		expect(change("PROFILE")).toBeUndefined();
-	});
-
-	it("creates streams that only expire Profile events", () => {
+	it("creates streams that expire events only by age", () => {
 		const { status, change } = setupStreams();
 		expect(status).toBe(0);
-		for (const [name, age] of [
-			["WALLPAPER", "0"],
-			["PROFILE", "7d"],
-			["ASSET", "0"],
-		])
+		for (const name of domainStreams)
 			expect(change(name)).toEqual(
 				expect.arrayContaining([
 					"add",
-					`--max-age=${age}`,
+					"--max-age=7d",
 					"--max-msgs=-1",
 					"--max-bytes=-1",
 				]),

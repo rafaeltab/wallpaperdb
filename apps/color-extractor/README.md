@@ -8,7 +8,7 @@ Color Extractor measures still images so users can discover wallpapers by color.
 - Composites transparency onto black, including fully transparent Sources.
 - Retries failed analysis or publication and retains invalid or repeatedly failing messages with their original bytes and CloudEvent metadata for investigation and operator recovery.
 
-Sharp decodes and resamples images in an isolated process so deadlines and shutdown can stop native image work. Complete measurement bytes travel inline in retained NATS JetStream events, allowing replay without rereading the Source. The [event contract](../../packages/events/src/schemas/wallpaper-colors-extracted.ts) binds measurements to the Asset, Source, original digest, and frozen descriptor definition. Gateway owns utility calculation and search ranking.
+Sharp decodes and resamples images in an isolated process so deadlines and shutdown can stop native image work. Complete measurement bytes travel inline in NATS JetStream events, so consumers never read the Source. The [event contract](../../packages/events/src/schemas/wallpaper-colors-extracted.ts) binds measurements to the Asset, Source, original digest, and frozen descriptor definition. Gateway owns utility calculation and search ranking.
 
 See the [domain context](GLOSSARY.md) and the decisions on [decoding isolation](docs/adr/0001-isolate-native-image-decoding.md) and [reading Sources from Asset](docs/adr/0002-read-first-default-sources-from-asset.md).
 

@@ -6,13 +6,13 @@ export async function startAssetApplication(settings: {
   natsUrl: string;
   token: string;
 }) {
-  const { url, stop } = await startOwnerProcess('asset', 'asset-owner-server', {
+  const { url, controlUrl, stop } = await startOwnerProcess('asset', 'asset-owner-server', {
     ASSET_OWNER_DATABASE_URL: settings.databaseUrl,
     ASSET_OWNER_NATS_URL: settings.natsUrl,
     ASSET_OWNER_BACKFILL_TOKEN: settings.token,
   });
   async function command(path: string, body: object) {
-    const response = await fetch(`${url}/test/${path}`, {
+    const response = await fetch(`${controlUrl}/test/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),

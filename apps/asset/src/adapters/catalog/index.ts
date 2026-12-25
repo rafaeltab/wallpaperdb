@@ -34,7 +34,7 @@ import {
   variants,
   wallpapers,
 } from '../../db/schema.js';
-import { storeGeometry } from './geometry.js';
+import { storeGeometry, withRememberedGeometry } from './geometry.js';
 
 class CatalogPersistenceError extends Data.TaggedError('CatalogPersistenceError')<{
   readonly message: string;
@@ -367,9 +367,10 @@ const implementations = Layer.effectContext(
     const catalog: Catalog = {
       findWallpaper: (id) =>
         Effect.tryPromise({
-          try: execute(
-            async (db) =>
-              (await db.select().from(wallpapers).where(eq(wallpapers.id, id)).limit(1))[0] ?? null
+          try: execute(async (db) =>
+            withRememberedGeometry(
+              (await db.select().from(wallpapers).where(eq(wallpapers.id, id)).limit(1))[0]
+            )
           ),
           catch: (cause) => new DeliveryUnavailable({ operation: 'find-wallpaper', cause }),
         }).pipe(
@@ -379,8 +380,8 @@ const implementations = Layer.effectContext(
         ),
       findSmallestVariant: (id, minWidth, minHeight) =>
         Effect.tryPromise({
-          try: execute(
-            async (db) =>
+          try: execute(async (db) =>
+            withRememberedGeometry(
               (
                 await db
                   .select({
@@ -405,7 +406,8 @@ const implementations = Layer.effectContext(
                     asc(variants.id)
                   )
                   .limit(1)
-              )[0] ?? null
+              )[0]
+            )
           ),
           catch: (cause) => new DeliveryUnavailable({ operation: 'find-variant', cause }),
         }).pipe(

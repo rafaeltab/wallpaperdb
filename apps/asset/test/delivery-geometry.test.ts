@@ -1,7 +1,12 @@
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { orientationFixture, samplePixelGrid } from '@wallpaperdb/test-utils/fixtures';
+import {
+  orientationCases,
+  orientationColors,
+  orientationFixture,
+  samplePixelGrid,
+} from '@wallpaperdb/test-utils/fixtures';
 import { limitedTransformer } from './fixtures/native.js';
 import {
   AssetReader,
@@ -269,4 +274,50 @@ describe('stored source geometry and real native output', drivenAdapterIntegrati
       }
     }
   );
+  // Each request runs twice, so the second delivery relies on the remembered geometry.
+  describe.each(['jpeg', 'progressive jpeg', 'png', 'webp'] as const)(
+    '%s camera files',
+    (format) => {
+      it.each(orientationCases)(
+        'delivers orientation $orientation upright from inspected and remembered geometry',
+        async ({ orientation, grid }) => {
+          const file = await orientationFixture(
+            format === 'progressive jpeg' ? 'jpeg' : format,
+            orientation
+          );
+          const input =
+            format === 'progressive jpeg'
+              ? await sharp(file).keepMetadata().jpeg({ progressive: true, quality: 95 }).toBuffer()
+              : file;
+          const columns = grid[0].length;
+          const result = await request(input, { height: 40, fit: 'contain' });
+          if (result._tag !== 'Found') throw new Error('Expected derivative');
+          expect(await sharp(result.bytes).metadata()).toMatchObject({
+            width: columns === 3 ? 60 : 27,
+            height: 40,
+          });
+          const nearestColor = (pixel: number[]) =>
+            Object.entries(orientationColors)
+              .map(([name, color]) => ({
+                name,
+                distance: Math.hypot(...color.map((value, i) => value - (pixel[i] ?? 0))),
+              }))
+              .sort((a, b) => a.distance - b.distance)[0]?.name;
+          const rows = await samplePixelGrid(result.bytes, columns, grid.length);
+          expect(rows.map((row) => row.map(nearestColor).join(''))).toEqual(grid);
+        }
+      );
+    }
+  );
+  it('fails for bytes that are not an image', async () => {
+    await expect(
+      request(Buffer.from('not an image'), { width: 40, fit: 'contain' })
+    ).rejects.toMatchObject({ _tag: 'DeliveryUnavailable', operation: 'inspect_image' });
+  });
+  it('fails for a file cut off inside its header', async () => {
+    const file = await orientationFixture('webp', 6);
+    await expect(
+      request(file.subarray(0, 24), { width: 40, fit: 'contain' })
+    ).rejects.toMatchObject({ _tag: 'DeliveryUnavailable', operation: 'inspect_image' });
+  });
 });

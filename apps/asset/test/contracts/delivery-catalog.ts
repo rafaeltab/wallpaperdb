@@ -84,4 +84,20 @@ export function rememberedGeometryContract(
       }
     }
   );
+  it('replaces remembered geometry and settles concurrent writers', classification, async () => {
+    const { port, close } = await open();
+    try {
+      const target = { ...contractWallpaper, source: 'original' } as const;
+      await Effect.runPromise(port.rememberGeometry(target, variant));
+      await Effect.runPromise(
+        Effect.all(
+          Array.from({ length: 20 }, () => port.rememberGeometry(target, original)),
+          { concurrency: 'unbounded' }
+        )
+      );
+      expect((await stored(port)).wallpaper?.inspectedGeometry).toEqual(original);
+    } finally {
+      await close();
+    }
+  });
 }

@@ -32,8 +32,8 @@ export const wallpapers = pgTable('wallpapers', {
   height: integer('height').notNull(),
   fileSizeBytes: bigint('file_size_bytes', { mode: 'number' }).notNull(),
   // Read from the stored bytes, unlike width and height above. Null until first needed.
-  inspectedGeometry:
-    jsonb('inspected_geometry').$type<import('../capabilities/delivery/index.js').ImageGeometry>(),
+  // Versioned: only the catalog adapter's parser may interpret it.
+  inspectedGeometry: jsonb('inspected_geometry'),
 
   // Timestamps
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -61,10 +61,8 @@ export const variants = pgTable(
     height: integer('height').notNull(),
     fileSizeBytes: bigint('file_size_bytes', { mode: 'number' }).notNull(),
     // Read from the stored bytes, unlike width and height above. Null until first needed.
-    inspectedGeometry:
-      jsonb('inspected_geometry').$type<
-        import('../capabilities/delivery/index.js').ImageGeometry
-      >(),
+    // Versioned: only the catalog adapter's parser may interpret it.
+    inspectedGeometry: jsonb('inspected_geometry'),
 
     // Timestamps
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

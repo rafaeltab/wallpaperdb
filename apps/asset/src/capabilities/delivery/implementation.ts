@@ -23,6 +23,37 @@ class PictureDeliveryError extends Data.TaggedError('PictureDeliveryError')<{
   readonly message: string;
 }> {}
 
+class RememberedTransformFailure extends Data.TaggedError('RememberedTransformFailure')<{
+  readonly cause: DeliveryUnavailable;
+}> {}
+
+/** How one pass over a request learns geometry, and whether it relied on a remembered value. */
+interface GeometryUse {
+  readonly trustRemembered: boolean;
+  usedRemembered: boolean;
+}
+
+/** Waits for the first bytes, so a transform that fails at once fails here and not mid-response. */
+const awaitFirstChunk = (body: AssetBody) =>
+  Effect.tryPromise({
+    try: async (signal): Promise<AssetBody> => {
+      signal.addEventListener('abort', () => body.close(), { once: true });
+      const iterator = body[Symbol.asyncIterator]();
+      const first = await iterator.next();
+      return {
+        close: () => body.close(),
+        async *[Symbol.asyncIterator]() {
+          try {
+            for (let item = first; !item.done; item = await iterator.next()) yield item.value;
+          } finally {
+            body.close();
+          }
+        },
+      };
+    },
+    catch: (cause) => new DeliveryUnavailable({ operation: 'resize', cause }),
+  });
+
 function exceedsOutputLimits(
   geometry: ImageGeometry,
   options: ResizeOptions,
@@ -178,15 +209,22 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
       });
       // Catalog facts retain their historical raw/nominal meaning. Only inspected
       // geometry of the immutable bytes may decide what a request receives.
-      const inspectedGeometry = (source: AssetSource, asset: Wallpaper | Variant) =>
-        asset.inspectedGeometry
-          ? Effect.succeed(asset.inspectedGeometry)
-          : RcMap.get(inspections, {
-              source,
-              id: asset.id,
-              storageBucket: asset.storageBucket,
-              storageKey: asset.storageKey,
-            }).pipe(Effect.scoped);
+      const inspectedGeometry = (
+        source: AssetSource,
+        asset: Wallpaper | Variant,
+        use: GeometryUse
+      ) => {
+        if (use.trustRemembered && asset.inspectedGeometry) {
+          use.usedRemembered = true;
+          return Effect.succeed(asset.inspectedGeometry);
+        }
+        return RcMap.get(inspections, {
+          source,
+          id: asset.id,
+          storageBucket: asset.storageBucket,
+          storageKey: asset.storageKey,
+        }).pipe(Effect.scoped);
+      };
 
       function* selectVariant(
         id: string,
@@ -207,11 +245,12 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
       function* openVariant(
         variant: Variant,
         geometry: ImageGeometry | undefined,
-        options: ResizeOptions | undefined
+        options: ResizeOptions | undefined,
+        use: GeometryUse
       ) {
         let renditionGeometry = geometry;
         if (options) {
-          renditionGeometry = yield* inspectedGeometry('variant', variant);
+          renditionGeometry = yield* inspectedGeometry('variant', variant, use);
           if (!renditionGeometry) return undefined;
           // Historical variants can advertise nominal bounds. Use their
           // inspected dimensions to decide whether they can serve the request.
@@ -252,13 +291,14 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
         wallpaper: Wallpaper,
         variant: Variant | null,
         geometry: ImageGeometry | undefined,
-        options: ResizeOptions | undefined
+        options: ResizeOptions | undefined,
+        use: GeometryUse
       ) {
         if (!variant) {
           if (options && !geometry) return { _tag: 'NotFound' } as const;
           return yield* openOriginal(wallpaper, geometry, false);
         }
-        const opened = yield* openVariant(variant, geometry, options);
+        const opened = yield* openVariant(variant, geometry, options, use);
         if (opened) return opened;
         if (!geometry) return { _tag: 'NotFound' } as const;
         yield* Metric.update(
@@ -275,17 +315,24 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
         opened: OpenedRendition,
         wallpaper: Wallpaper,
         variant: Variant | null,
-        options: ResizeOptions | undefined
+        options: ResizeOptions | undefined,
+        use: GeometryUse
       ) {
         const { body, rendition, renditionGeometry } = opened;
         const matchesRendition =
           !(rendition === variant && renditionGeometry?.requiresOrientation) &&
           matchesGeometry(options, renditionGeometry);
         if (options && !matchesRendition) {
-          const resized = yield* transformer.resize(body, {
-            ...options,
-            mimeType: wallpaper.mimeType,
-          });
+          const resize = transformer.resize(body, { ...options, mimeType: wallpaper.mimeType });
+          const resized = yield* use.usedRemembered
+            ? resize.pipe(
+                Effect.flatMap((output) =>
+                  awaitFirstChunk(output).pipe(
+                    Effect.mapError((cause) => new RememberedTransformFailure({ cause }))
+                  )
+                )
+              )
+            : resize;
           return { _tag: 'Found', body: resized, mimeType: wallpaper.mimeType } as const;
         }
         return {
@@ -298,16 +345,24 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
 
       function* deliver(
         wallpaper: Wallpaper,
-        geometry: ImageGeometry | undefined,
-        options: ResizeOptions | undefined
+        options: ResizeOptions | undefined,
+        use: GeometryUse
       ) {
+        const geometry = options && (yield* inspectedGeometry('original', wallpaper, use));
         const matchesOriginal = matchesGeometry(options, geometry);
         const rejection = rejectResizeLimits(matchesOriginal, geometry, options, limits);
         if (rejection) return rejection;
         const variant = yield* selectVariant(wallpaper.id, matchesOriginal, geometry, options);
-        const opened = yield* openRendition(wallpaper.id, wallpaper, variant, geometry, options);
+        const opened = yield* openRendition(
+          wallpaper.id,
+          wallpaper,
+          variant,
+          geometry,
+          options,
+          use
+        );
         if (opened._tag !== 'Opened') return opened;
-        return yield* serveRendition(opened, wallpaper, variant, options);
+        return yield* serveRendition(opened, wallpaper, variant, options, use);
       }
 
       return AssetDelivery.of({
@@ -327,15 +382,17 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
             options && (options.width !== undefined || options.height !== undefined)
               ? options
               : undefined;
-          const geometry = resize && (yield* inspectedGeometry('original', wallpaper));
-          const outcome = yield* deliver(wallpaper, geometry, resize);
-          if (outcome._tag === 'Found' || !resize || !wallpaper.inspectedGeometry) return outcome;
-          // Remembered geometry can outlive the original's bytes. Without them, decide again
-          // as for any missing original, so its retained variants stay deliverable.
-          const original = yield* assets.read(wallpaper, { source: 'original' });
-          if (!original) return yield* deliver(wallpaper, undefined, resize);
-          original.close();
-          return outcome;
+          const use: GeometryUse = { trustRemembered: true, usedRemembered: false };
+          const outcome = yield* Effect.gen(() => deliver(wallpaper, resize, use)).pipe(
+            Effect.catchTag('RememberedTransformFailure', () => Effect.succeed(undefined))
+          );
+          if (outcome && (outcome._tag === 'Found' || !use.usedRemembered)) return outcome;
+          // Remembered geometry may be wrong or outlive the original's bytes. Only the bytes may
+          // refuse a request, and inspecting them again replaces a wrong value.
+          const fromBytes: GeometryUse = { trustRemembered: false, usedRemembered: false };
+          return yield* Effect.gen(() => deliver(wallpaper, resize, fromBytes)).pipe(
+            Effect.catchTag('RememberedTransformFailure', ({ cause }) => Effect.fail(cause))
+          );
         }),
         picture: Effect.fn('asset.get_picture')(function* (id: string) {
           const asset = yield* catalog.findCurrentPicture(id);

@@ -33,15 +33,17 @@ function fixture({
   original = { width: 3840, height: 2160, requiresOrientation: false },
   variant = { width: 640, height: 360, requiresOrientation: false },
   variantSize = { width: 640, height: 360 },
+  remembered,
   geometryWritesFail = false,
 }: {
   original?: ImageGeometry;
   variant?: ImageGeometry;
   variantSize?: { width: number; height: number };
+  remembered?: { original?: ImageGeometry; variant?: ImageGeometry };
   geometryWritesFail?: boolean;
 } = {}) {
   const catalog = controlledDeliveryCatalog(
-    [wallpaper],
+    [{ ...wallpaper, inspectedGeometry: remembered?.original }],
     [
       {
         id: 'small',
@@ -49,6 +51,7 @@ function fixture({
         storageBucket: 'assets',
         storageKey: 'variant',
         ...variantSize,
+        inspectedGeometry: remembered?.variant,
       },
     ]
   );
@@ -58,6 +61,8 @@ function fixture({
   ]);
   const reads: string[] = [];
   const inspections: string[] = [];
+  const resizes: string[] = [];
+  let failingResizes = 0;
   const opened = new WeakMap<object, string>();
   let inspectWith: Effect.Effect<void, DeliveryUnavailable> = Effect.void;
   const keyOf = (body: object) => opened.get(body) ?? 'unknown';
@@ -94,11 +99,17 @@ function fixture({
           return geometry;
         }),
       resize: (body) =>
-        Effect.succeed({
-          close() {},
-          async *[Symbol.asyncIterator]() {
-            yield Buffer.from(`resized ${keyOf(body)}`);
-          },
+        Effect.sync(() => {
+          resizes.push(keyOf(body));
+          const fails = failingResizes > 0;
+          if (fails) failingResizes--;
+          return {
+            close() {},
+            async *[Symbol.asyncIterator]() {
+              if (fails) throw offline('resize');
+              yield Buffer.from(`resized ${keyOf(body)}`);
+            },
+          };
         }),
     }),
     Layer.succeed(PictureAuthority, { isAvailable: () => Effect.succeed(false) })
@@ -135,6 +146,10 @@ function fixture({
     start,
     reads,
     inspections,
+    resizes,
+    failResizes: (count: number) => {
+      failingResizes = count;
+    },
     lose: (key: 'original' | 'variant') => objects.delete(key),
     removeWallpaper: () => catalog.removeWallpaper('wall'),
     inspectWith: (effect: typeof inspectWith) => {
@@ -287,10 +302,44 @@ describe('delivery from remembered geometry', capabilityTests, () => {
     const tooTallForTheOriginal = { width: 3000, fit: 'contain' } as const;
     expect(await app.get(tooTallForTheOriginal)).toBe('Rejected');
     expect(await app.get(tooTallForTheOriginal)).toBe('Rejected');
-    expect(f.inspections).toEqual(['original']);
     f.lose('original');
     expect(await app.get(tooTallForTheOriginal)).toBe('resized variant');
     f.lose('variant');
     expect(await app.get(tooTallForTheOriginal)).toBe('NotFound');
+  });
+  it('corrects remembered geometry that would refuse a valid request', async () => {
+    const f = fixture({
+      remembered: { original: { width: 3840, height: 9000, requiresOrientation: false } },
+    });
+    const app = f.start();
+    const options = { width: 1920, fit: 'contain' } as const;
+    expect(await app.get(options)).toBe('resized original');
+    f.inspections.length = 0;
+    expect(await app.get(options)).toBe('resized original');
+    expect(f.inspections).toEqual([]);
+  });
+  it('inspects the bytes again and retries once when a transform fails on remembered geometry', async () => {
+    const f = fixture({
+      remembered: { original: { width: 3000, height: 2000, requiresOrientation: false } },
+    });
+    const app = f.start();
+    const options = { width: 1000, height: 500, fit: 'contain' } as const;
+    f.failResizes(1);
+    expect(await app.get(options)).toBe('resized original');
+    expect(f.inspections).toEqual(['original']);
+    expect(await app.get({ width: 3840, height: 2160, fit: 'contain' })).toBe('original');
+    f.resizes.length = 0;
+    f.failResizes(Number.POSITIVE_INFINITY);
+    await expect(app.get(options)).rejects.toThrow();
+    expect(f.resizes).toEqual(['original', 'original']);
+  });
+  it('delivers from two replicas that inspect the same object at the same time', async () => {
+    const f = fixture();
+    const replicas = [f.start(), f.start()];
+    const delivered = await Promise.all(replicas.map((replica) => replica.get()));
+    expect(delivered).toEqual(['variant', 'variant']);
+    f.inspections.length = 0;
+    expect(await Promise.all(replicas.map((replica) => replica.get()))).toEqual(delivered);
+    expect(f.inspections).toEqual([]);
   });
 });

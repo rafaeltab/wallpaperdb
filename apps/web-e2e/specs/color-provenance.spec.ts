@@ -81,8 +81,14 @@ async function searchByColor(page: Page, profileId: string, color: string) {
 async function expectCards(page: Page, wallpaperIds: readonly string[]) {
   const cards = page.getByRole("button", { name: /^Wallpaper / });
   await expect(cards).toHaveCount(wallpaperIds.length);
-  for (const [position, id] of wallpaperIds.entries())
-    await expect(cards.nth(position)).toHaveAccessibleName(`Wallpaper ${id}`);
+  for (const [position, id] of wallpaperIds.entries()) {
+    const card = cards.nth(position);
+    await expect(card).toHaveAccessibleName(`Wallpaper ${id}`);
+    // The card fades its picture in once it has loaded.
+    await expect(card.locator("img")).toHaveCSS("opacity", "1", {
+      timeout: 30000,
+    });
+  }
 }
 
 async function deliveredColor(page: Page, assetId: string) {

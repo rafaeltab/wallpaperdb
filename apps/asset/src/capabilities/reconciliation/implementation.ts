@@ -46,11 +46,16 @@ export const reconciliationLayer = Layer.effect(
       ).pipe(Effect.mapError(failure));
 
     const pass = Effect.fn('asset.reconciliation.pass')(function* () {
-      const found = {
+      const found: {
+        reclaimed: number;
+        waiting: number;
+        unowned: string[];
+        unrecorded: string[];
+      } = {
         reclaimed: 0,
         waiting: 0,
-        unowned: new Array<string>(),
-        unrecorded: new Array<string>(),
+        unowned: [],
+        unrecorded: [],
       };
       let after: string | null = null;
       do {

@@ -7,7 +7,7 @@ import {
   type FileIdentity,
   type FileOutcome,
   Reconciliation,
-  ReconciliationFailure,
+  type ReconciliationFailure,
   reconciliationLayer,
   ReconciliationStore,
   type StoredFile,

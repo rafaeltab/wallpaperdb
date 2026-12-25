@@ -71,6 +71,21 @@ const sourceEncoding = ({ info, bits }: HdrAvifEncoding): OutputEncoding => ({
   ...(info.clli ? { clli: info.clli } : {}),
 });
 
+/** The encoding of the input when it is the picture the caller planned for. */
+function planned(source: HdrAvifEncoding | undefined, run: HdrAvifTransform) {
+  const { width, height } = run.expected;
+  const described =
+    source?.info.orientedWidth === width &&
+    source.info.orientedHeight === height &&
+    run.accepts(source);
+  return described ? source : undefined;
+}
+
+const signaling = (target: OutputEncoding) => [
+  target.fullRange ? 'full' : 'limited',
+  ...(target.clli ? ['--clli', target.clli] : []),
+];
+
 const staging = (cause: unknown) => new SourceFailure({ operation: 'stage-rendition', cause });
 
 async function digestFile(path: string, signal: AbortSignal) {
@@ -117,20 +132,15 @@ export function transformHdrAvif(run: HdrAvifTransform) {
     )
   );
   return Effect.gen(function* () {
-    const { byteLength, digest, width, height } = run.expected;
+    const { byteLength, digest } = run.expected;
     const staged = yield* Effect.tryPromise({
       try: (signal) => stageBounded(run.input, paths.source, byteLength, signal),
       catch: staging,
     });
     if (staged.byteLength !== byteLength || staged.digest !== digest)
       return yield* persistent(new HdrAvifError('Input bytes differ from their facts'));
-    const source = hdrAvifEncoding(yield* tools.info(paths.source, true));
-    const described =
-      source?.info.orientedWidth === width &&
-      source.info.orientedHeight === height &&
-      run.accepts(source);
-    if (!source || !described)
-      return yield* persistent(new HdrAvifError('Input is not the qualified model'));
+    const source = planned(hdrAvifEncoding(yield* tools.info(paths.source, true)), run);
+    if (!source) return yield* persistent(new HdrAvifError('Input is not the qualified model'));
     const target = run.encoding ?? sourceEncoding(source);
     yield* tools.decode(paths.source, paths.decoded);
     yield* tools.ffmpeg([
@@ -176,8 +186,7 @@ export function transformHdrAvif(run: HdrAvifTransform) {
       '--cicp',
       target.cicp,
       '-r',
-      target.fullRange ? 'full' : 'limited',
-      ...(target.clli ? ['--clli', target.clli] : []),
+      ...signaling(target),
       '--ignore-exif',
       '--ignore-xmp',
       '--ignore-profile',

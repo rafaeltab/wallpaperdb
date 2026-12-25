@@ -253,6 +253,14 @@ export function renditionProcessorLayer(options: Options) {
         disposed && !error.bound
           ? new SourceFailure({ operation: error.operation, cause: error.cause, bound: 'shutdown' })
           : error;
+      /** HDR jobs also hold their intermediates' bytes for as long as they run. */
+      const reserveScratch = (job: RenditionProcessingJob, path: JobPath) => {
+        if (path.kind !== 'hdr-avif') return Effect.void;
+        const scratch = stagedBudget.reserve(hdrAvifScratchBytes(job.sourceFacts, job));
+        return scratch
+          ? Effect.addFinalizer(() => Effect.sync(scratch))
+          : Effect.fail(stagedLimitExceeded());
+      };
       const runInSlot = (
         job: RenditionProcessingJob,
         path: JobPath,
@@ -287,11 +295,7 @@ export function renditionProcessorLayer(options: Options) {
               return reserved;
             });
             if (!reservation) return yield* stagedLimitExceeded();
-            if (path.kind === 'hdr-avif') {
-              const scratch = stagedBudget.reserve(hdrAvifScratchBytes(job.sourceFacts, job));
-              if (!scratch) return yield* stagedLimitExceeded();
-              yield* Effect.addFinalizer(() => Effect.sync(scratch));
-            }
+            yield* reserveScratch(job, path);
             const work: Effect.Effect<
               z.infer<typeof workerOutcomeSchema>,
               SourceFailure

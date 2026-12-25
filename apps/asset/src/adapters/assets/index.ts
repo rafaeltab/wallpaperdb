@@ -12,7 +12,7 @@ import {
   DeliveryUnavailable,
   ImageTransformer,
   PictureAuthority,
-  type ResizeOptions,
+  transformDeadline,
 } from '../../capabilities/delivery/index.js';
 import { NativeWork } from '../native/index.js';
 
@@ -20,6 +20,14 @@ class AssetDeliveryAdapterError extends Data.TaggedError('AssetDeliveryAdapterEr
   readonly message: string;
   readonly cause?: unknown;
 }> {}
+
+const knownReasons = [
+  'unsupported_input',
+  'input_pixel_limit',
+  'corrupt_image',
+  'geometry_mismatch',
+  'encoding_failed',
+];
 
 export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutMs?: number }) =>
   Layer.effect(
@@ -38,7 +46,7 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
       );
       const admit = (
         body: AssetBody,
-        options: ResizeOptions & { mimeType: string; inspect?: boolean },
+        options: Parameters<ImageTransformer['resize']>[1] & { inspect?: boolean },
         restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
       ) => {
         const operation = options.inspect ? 'inspect_image' : 'resize';
@@ -102,12 +110,6 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
                     new AssetDeliveryAdapterError({ message: 'Image encoding failed' })
                   );
                 }
-                const knownReasons = [
-                  'unsupported_input',
-                  'input_pixel_limit',
-                  'corrupt_image',
-                  'encoding_failed',
-                ];
                 resolve({
                   code,
                   signal,
@@ -121,7 +123,10 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
               () => {
                 reason = 'deadline_exceeded';
                 output.destroy(
-                  new AssetDeliveryAdapterError({ message: 'Image encoding deadline exceeded' })
+                  new DeliveryUnavailable({
+                    operation: transformDeadline,
+                    cause: 'Image encoding deadline exceeded',
+                  })
                 );
                 stop();
               },

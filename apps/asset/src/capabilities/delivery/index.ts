@@ -15,5 +15,6 @@ export {
   ImageTransformer,
   AssetDelivery,
   PictureAuthority,
+  transformDeadline,
 } from './contract.js';
 export { deliveryLayer } from './implementation.js';

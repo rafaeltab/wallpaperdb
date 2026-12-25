@@ -92,12 +92,16 @@ export const PictureAuthority = Context.Service<PictureAuthority>(
   'wallpaperdb.asset.delivery.PictureAuthority'
 );
 
+/** Operation of the `DeliveryUnavailable` a transformed body throws when it ran out of time. */
+export const transformDeadline = 'resize_deadline';
+
 export interface ImageTransformer {
   /** Consumes and closes the byte source. Native work is bounded and reaped on interruption. */
   inspect(body: AssetBody): Effect.Effect<ImageGeometry, DeliveryUnavailable>;
+  /** With `expected`, fails before the first output byte when the source has other geometry. */
   resize(
     body: AssetBody,
-    options: ResizeOptions & { readonly mimeType: string }
+    options: ResizeOptions & { readonly mimeType: string; readonly expected?: ImageGeometry }
   ): Effect.Effect<AssetBody, DeliveryUnavailable>;
 }
 

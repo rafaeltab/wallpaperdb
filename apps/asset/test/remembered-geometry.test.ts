@@ -63,6 +63,7 @@ function fixture({
   const inspections: string[] = [];
   const resizes: string[] = [];
   let failingResizes = 0;
+  let resizeFailure = 'resize';
   const opened = new WeakMap<object, string>();
   let inspectWith: Effect.Effect<void, DeliveryUnavailable> = Effect.void;
   const keyOf = (body: object) => opened.get(body) ?? 'unknown';
@@ -106,7 +107,7 @@ function fixture({
           return {
             close() {},
             async *[Symbol.asyncIterator]() {
-              if (fails) throw offline('resize');
+              if (fails) throw offline(resizeFailure);
               yield Buffer.from(`resized ${keyOf(body)}`);
             },
           };
@@ -147,8 +148,9 @@ function fixture({
     reads,
     inspections,
     resizes,
-    failResizes: (count: number) => {
+    failResizes: (count: number, operation = 'resize') => {
       failingResizes = count;
+      resizeFailure = operation;
     },
     lose: (key: 'original' | 'variant') => objects.delete(key),
     removeWallpaper: () => catalog.removeWallpaper('wall'),
@@ -332,6 +334,17 @@ describe('delivery from remembered geometry', capabilityTests, () => {
     f.failResizes(Number.POSITIVE_INFINITY);
     await expect(app.get(options)).rejects.toThrow();
     expect(f.resizes).toEqual(['original', 'original']);
+  });
+  it('does not repeat a transform that ran out of time', async () => {
+    const f = fixture({
+      remembered: { original: { width: 3000, height: 2000, requiresOrientation: false } },
+    });
+    f.failResizes(1, 'resize_deadline');
+    await expect(f.start().get({ width: 1000, height: 500, fit: 'contain' })).rejects.toMatchObject(
+      { operation: 'resize_deadline' }
+    );
+    expect(f.resizes).toEqual(['original']);
+    expect(f.inspections).toEqual([]);
   });
   it('delivers from two replicas that inspect the same object at the same time', async () => {
     const f = fixture();

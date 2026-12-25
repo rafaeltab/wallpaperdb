@@ -16,6 +16,7 @@ import {
   ImageTransformer,
   AssetDelivery,
   PictureAuthority,
+  transformDeadline,
 } from './contract.js';
 import * as messages from './messages.js';
 
@@ -51,7 +52,10 @@ const awaitFirstChunk = (body: AssetBody) =>
         },
       };
     },
-    catch: (cause) => new DeliveryUnavailable({ operation: 'resize', cause }),
+    catch: (cause) =>
+      cause instanceof DeliveryUnavailable
+        ? cause
+        : new DeliveryUnavailable({ operation: 'resize', cause }),
   });
 
 function exceedsOutputLimits(
@@ -323,12 +327,21 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
           !(rendition === variant && renditionGeometry?.requiresOrientation) &&
           matchesGeometry(options, renditionGeometry);
         if (options && !matchesRendition) {
-          const resize = transformer.resize(body, { ...options, mimeType: wallpaper.mimeType });
+          const resize = transformer.resize(body, {
+            ...options,
+            mimeType: wallpaper.mimeType,
+            ...(use.usedRemembered ? { expected: renditionGeometry } : {}),
+          });
           const resized = yield* use.usedRemembered
             ? resize.pipe(
                 Effect.flatMap((output) =>
                   awaitFirstChunk(output).pipe(
-                    Effect.mapError((cause) => new RememberedTransformFailure({ cause }))
+                    // Running out of time says nothing about the geometry; a retry only adds load.
+                    Effect.mapError((cause) =>
+                      cause.operation === transformDeadline
+                        ? cause
+                        : new RememberedTransformFailure({ cause })
+                    )
                   )
                 )
               )

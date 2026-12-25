@@ -25,10 +25,11 @@ async function request(
   options: ResizeOptions | undefined,
   limits: Partial<DeliveryLimits> = {},
   variant?: Buffer,
-  missingOriginal = false
+  missingOriginal = false,
+  storedGeometry?: ImageGeometry
 ) {
   const stored = Buffer.from(input);
-  const remembered = new Map<string, ImageGeometry>();
+  const remembered = new Map(storedGeometry ? [['original', storedGeometry]] : []);
   const runtime = ManagedRuntime.make(
     deliveryLayer({
       maxResizeWidth: 7680,
@@ -104,6 +105,7 @@ async function request(
     expect(input).toEqual(stored);
     // Every outcome must be the same once the geometry is remembered.
     expect(await deliver()).toEqual(result);
+    if (storedGeometry) expect(remembered.get('original')).not.toEqual(storedGeometry);
     return result;
   } finally {
     expect(input).toEqual(stored);
@@ -309,6 +311,17 @@ describe('stored source geometry and real native output', drivenAdapterIntegrati
       );
     }
   );
+  it.each([
+    ['size', { width: 90, height: 120, requiresOrientation: true }],
+    ['orientation', { width: 80, height: 120, requiresOrientation: false }],
+  ])('replaces a wrong stored %s it finds while transforming', async (_, wrong) => {
+    const input = await orientationFixture('jpeg', 6);
+    const options = { width: 60, height: 90, fit: 'cover' } as const;
+    const expected = await request(input, options);
+    expect(expected._tag).toBe('Found');
+    const result = await request(input, options, {}, undefined, false, wrong);
+    expect(result).toEqual(expected);
+  });
   it('fails for bytes that are not an image', async () => {
     await expect(
       request(Buffer.from('not an image'), { width: 40, fit: 'contain' })

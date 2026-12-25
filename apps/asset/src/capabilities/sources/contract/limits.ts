@@ -26,3 +26,27 @@ export interface ReuseQualityGate {
   readonly losslessMinPsnrDb: number;
   readonly losslessMaxP999Levels: number;
 }
+/** Author policy values are admission limits, never measured native processing budgets. */
+export interface SourcePolicy {
+  readonly maxActiveSources: number;
+  readonly maxCandidates: number;
+  readonly aspectRatioTolerance: number;
+  readonly operations: readonly ('add' | 'replace-one' | 'replace-set')[];
+  readonly admission: {
+    readonly maxBytes: number;
+    readonly maxPixels: number;
+    readonly maxAxis: number;
+    readonly squareSize?: number;
+    readonly sourceModels: readonly string[];
+  };
+  readonly retention: { readonly evidenceMs: number; readonly candidateMs: number };
+  readonly temporaryInput: { readonly maxBytes: number; readonly abandonedMs: number };
+}
+/** What a client needs to prepare a Source that is accepted and displays. */
+export interface DescribedPolicy {
+  readonly kind: 'policy';
+  readonly policy: SourcePolicy;
+  /** An animated Source above either limit is accepted, but has no animated Renditions. */
+  readonly animation: { readonly maxFrames: number; readonly maxPixels: number };
+  readonly revision: string;
+}

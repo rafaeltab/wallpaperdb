@@ -83,7 +83,9 @@ function candidate(value: unknown): PictureCandidate {
 }
 
 function picturePolicy(value: unknown): PicturePolicy {
-  const { admission, temporaryInput } = object(object(value).policy);
+  const { policy, animation } = object(value);
+  const { admission, temporaryInput } = object(policy);
+  const { maxFrames, maxPixels } = object(animation);
   const { squareSize, maxBytes, sourceModels } = object(admission);
   if (!Array.isArray(sourceModels) || !sourceModels.includes('sdr-webp')) throw malformed();
   const size = positive(squareSize);
@@ -92,7 +94,10 @@ function picturePolicy(value: unknown): PicturePolicy {
     output: { width: size, height: size, mimeType: 'image/webp', colorSpace: 'srgb' },
     maxOutputBytes: positive(maxBytes),
     maxTemporaryInputBytes: positive(object(temporaryInput).maxBytes),
-    animation: { available: sourceModels.includes('animated-sdr-webp') },
+    animation: {
+      available: sourceModels.includes('animated-sdr-webp'),
+      maxFrames: Math.min(positive(maxFrames), Math.floor(positive(maxPixels) / (size * size))),
+    },
   };
 }
 

@@ -27,6 +27,7 @@ import {
   type SourcePolicy,
 } from './contract.js';
 import {
+  describePolicy,
   resolveRenditionLimits,
   resolveReuseQualityGate,
   resolveSourceOperations,
@@ -587,12 +588,12 @@ export function sourcesLayer(configuration: {
         withdraw: (owner, assetId, sourceId, revision, context) =>
           changeSource(owner, assetId, sourceId, revision, 'withdraw', context),
         policy: (owner, type) => {
-          const selected = Object.hasOwn(configuration.types, type)
+          const policy = Object.hasOwn(configuration.types, type)
             ? configuration.types[type]
             : undefined;
           return Effect.succeed(
-            validOwner(owner) && selected
-              ? { kind: 'policy', policy: selected, revision: configuration.revision }
+            validOwner(owner) && policy
+              ? describePolicy(policy, configuration, renditionLimits)
               : unavailable
           );
         },

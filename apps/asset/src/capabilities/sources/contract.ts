@@ -19,23 +19,8 @@ export * from './contract/materialized.js';
 export * from './contract/characteristics.js';
 export * from './contract/failure.js';
 export * from './contract/analysis-input.js';
-export type { RenditionLimits, ReuseQualityGate, SourceOperations } from './contract/limits.js';
-/** Author policy values are admission limits, never measured native processing budgets. */
-export interface SourcePolicy {
-  readonly maxActiveSources: number;
-  readonly maxCandidates: number;
-  readonly aspectRatioTolerance: number;
-  readonly operations: readonly ('add' | 'replace-one' | 'replace-set')[];
-  readonly admission: {
-    readonly maxBytes: number;
-    readonly maxPixels: number;
-    readonly maxAxis: number;
-    readonly squareSize?: number;
-    readonly sourceModels: readonly string[];
-  };
-  readonly retention: { readonly evidenceMs: number; readonly candidateMs: number };
-  readonly temporaryInput: { readonly maxBytes: number; readonly abandonedMs: number };
-}
+import type { DescribedPolicy, SourcePolicy } from './contract/limits.js';
+export * from './contract/limits.js';
 export interface SourceFacts {
   readonly model: string;
   readonly mimeType: string;
@@ -510,10 +495,7 @@ export interface SourcesPort {
   readonly policy: (
     owner: Owner,
     type: string
-  ) => Effect.Effect<
-    | { readonly kind: 'policy'; readonly policy: SourcePolicy; readonly revision: string }
-    | { readonly kind: 'unavailable' }
-  >;
+  ) => Effect.Effect<DescribedPolicy | { readonly kind: 'unavailable' }>;
   readonly list: (
     owner: Owner,
     assetId: string,

@@ -1,6 +1,7 @@
 import { expect, type Page, type Route, test } from "@playwright/test";
 import sharp from "sharp";
 
+import { longPicture } from "../fixtures/profile-fitting.ts";
 import { withDisposableOwner } from "../src/disposable-owner.ts";
 import { attachProfilePicture, call, signIn } from "./owner-asset.ts";
 import {
@@ -486,6 +487,42 @@ test(
       await applyPicture(editor);
       await expect(editor).not.toBeVisible();
       expect(uploads[0].length).toBeGreaterThan(40000);
+    });
+  },
+);
+
+test(
+  "A long animation is saved at a frame rate that Asset can display",
+  journeyTests,
+  async ({ page }) => {
+    test.setTimeout(180000);
+    await withDisposableOwner(process.env, async (owner) => {
+      const picture = await longPicture();
+      await signIn(page, owner);
+      await page.goto(settings);
+      const editor = await openPictureEditor(page);
+      await choosePicture(editor, picture);
+      await applyPicture(editor);
+      await expect(editor).not.toBeVisible({ timeout: 90000 });
+      const { pictureAssetId } = await ownerProfile(page);
+      const saved = await sharp(await savedPicture(page, pictureAssetId), {
+        animated: true,
+      }).metadata();
+      expect(saved.pages).toBeLessThanOrEqual(190);
+      expect(saved.pages).toBeGreaterThan(100);
+      expect(saved.delay?.reduce((total, delay) => total + delay, 0)).toBe(
+        picture.duration,
+      );
+      const image = profilePicture(page).locator("img");
+      await expect(image).toHaveCSS("opacity", "1", { timeout: 60000 });
+      const shown = await page.request.get(
+        await image.evaluate((element) =>
+          element instanceof HTMLImageElement ? element.currentSrc : "",
+        ),
+      );
+      expect(
+        (await sharp(await shown.body(), { animated: true }).metadata()).pages,
+      ).toBe(saved.pages);
     });
   },
 );

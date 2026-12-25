@@ -68,6 +68,7 @@ it(
               Effect.succeed({
                 kind: 'policy',
                 policy: initialSourcePolicies.wallpaper,
+                animation: { maxFrames: 100, maxPixels: 5000000 },
                 revision: 'revision-1',
               }),
             list: (_owner, _asset, cursor) => {
@@ -137,7 +138,11 @@ it(
         headers: { authorization: 'Bearer owner' },
       });
       expect(policy.statusCode).toBe(200);
-      expect(policy.json()).toMatchObject({ revision: 'revision-1', policy: { maxCandidates: 2 } });
+      expect(policy.json()).toMatchObject({
+        revision: 'revision-1',
+        policy: { maxCandidates: 2 },
+        animation: { maxFrames: 100, maxPixels: 5000000 },
+      });
       const saved = await app.inject({
         url: '/assets/asset_1/sources',
         headers: { authorization: 'Bearer owner' },

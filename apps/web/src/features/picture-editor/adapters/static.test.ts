@@ -81,7 +81,7 @@ it.each(['dom', 'offscreen'])(
     const policy: PictureEncodingPolicy = {
       output: { width: 320, height: 192, mimeType: 'image/webp', colorSpace: 'srgb' },
       maxOutputBytes: 5242880,
-      animation: { available: true },
+      animation: { available: true, maxFrames: 10000 },
       encoding: { staticQuality: 63, animationQuality: 20 },
     };
     const result = await staticPictureJob(

@@ -27,3 +27,4 @@ export const monitorDependency =
       Effect.tap(() => recordDependencyHealth(dependency, true)),
       Effect.tapError(() => recordDependencyHealth(dependency, false))
     );
+export { observeWorkflow } from './workflow.js';

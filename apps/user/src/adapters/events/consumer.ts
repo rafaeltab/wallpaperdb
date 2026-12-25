@@ -14,6 +14,7 @@ import {
   Schema,
   Stream,
 } from 'effect';
+import { WALLPAPER_DELETED_SUBJECT } from '@wallpaperdb/events/schemas';
 import { AckPolicy, type JsMsg } from 'nats';
 import { Maintenance, MaintenanceFailure } from '../../capabilities/maintenance/index.js';
 import { broker, EventsBroker, type EventsOptions } from './broker.js';
@@ -58,7 +59,7 @@ const processMessage = Effect.fn('profiles.events.consume')(function* (
     'event.subject': message.subject,
     'event.consumer': durable,
     'event.delivery_attempt': message.info.deliveryCount,
-    ...(input.kind !== 'invalid' ? input.attributes : {}),
+    ...(input.kind === 'invalid' ? {} : input.attributes),
   };
   yield* Effect.annotateCurrentSpan(attributes);
   return yield* Effect.gen(function* () {
@@ -72,11 +73,13 @@ const processMessage = Effect.fn('profiles.events.consume')(function* (
       message.ack();
       return 'error' as const;
     }
-    const effect =
+    const change =
       input.kind === 'ownership'
         ? maintenance.recordWallpaperOwnership(input.ownership)
-        : maintenance.recordAssetCapabilities(input.capabilities);
-    const completed = yield* effect.pipe(
+        : input.kind === 'deletion'
+          ? maintenance.wallpaperDeleted(input.wallpaperId)
+          : maintenance.recordAssetCapabilities(input.capabilities);
+    const completed = yield* change.pipe(
       Effect.match({ onSuccess: () => true, onFailure: () => false })
     );
     if (!completed) {
@@ -277,6 +280,14 @@ export const ownershipConsumerLayer = (options: EventsOptions) =>
         'user-wallpaper-publication-ownership',
         'wallpaper.published'
       );
+      const deleted = yield* ownershipSubscription(
+        service,
+        maintenance,
+        options,
+        options.stream,
+        'user-wallpaper-deletion',
+        WALLPAPER_DELETED_SUBJECT
+      );
       const capabilities = yield* ownershipSubscription(
         service,
         maintenance,
@@ -287,9 +298,9 @@ export const ownershipConsumerLayer = (options: EventsOptions) =>
       );
       return ConsumerHealth.of({
         check: () =>
-          Effect.all([published.check(), capabilities.check()]).pipe(
-            Effect.map((checks) => checks.every(Boolean))
-          ),
+          Effect.forEach([published, deleted, capabilities], (subscription) =>
+            subscription.check()
+          ).pipe(Effect.map((checks) => checks.every(Boolean))),
       });
     })
   );

@@ -51,7 +51,7 @@ describe('erasure requests', drivingAdapterUnitTests, () => {
       request: ({ profileId }) =>
         Effect.sync(() => {
           requested.push(profileId);
-          return { _tag: 'Accepted' };
+          return { _tag: 'Accepted', receiptToken: 'receipt-token' };
         }),
     });
     const response = await server.inject({
@@ -61,7 +61,7 @@ describe('erasure requests', drivingAdapterUnitTests, () => {
       payload: { profileId: 'user_other' },
     });
     expect(response.statusCode).toBe(202);
-    expect(response.json()).toEqual({ status: 'erasing' });
+    expect(response.json()).toEqual({ status: 'erasing', receiptToken: 'receipt-token' });
     expect(response.headers['cache-control']).toBe('no-store');
     expect(requested).toEqual(['user_owner']);
   });
@@ -93,6 +93,81 @@ describe('erasure requests', drivingAdapterUnitTests, () => {
     });
     expect(response.statusCode).toBe(503);
     expect(response.json().type).toMatch(/erasure-unavailable\.md$/);
+    expect(response.body).not.toContain('private-cause');
+  });
+});
+
+describe('erasure receipts', drivingAdapterUnitTests, () => {
+  const url = '/erasure-status/receipt-token';
+  const started = {
+    deletedWallpapers: null,
+    withdrawnAssets: null,
+    identityDeleted: false,
+    completedAt: null,
+  };
+
+  it('shows the progress to anyone who has the token', async () => {
+    const opened: string[] = [];
+    const server = await http({
+      receipt: (token) =>
+        Effect.sync(() => {
+          opened.push(token);
+          return started;
+        }),
+    });
+    const response = await server.inject({ url });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(opened).toEqual(['receipt-token']);
+    expect(response.json()).toEqual({
+      status: 'in-progress',
+      stages: {
+        profile: { state: 'deleted' },
+        wallpapers: { state: 'in-progress', deletedCount: null },
+        assets: { state: 'in-progress', withdrawnCount: null },
+        searchIndex: { state: 'requested' },
+        clerk: { state: 'in-progress' },
+      },
+      copiesExpireAt: null,
+    });
+  });
+
+  it('separates finished stages from a finished erasure', async () => {
+    let completedAt: Date | null = null;
+    const server = await http({
+      receipt: () =>
+        Effect.sync(() => ({
+          deletedWallpapers: 0,
+          withdrawnAssets: 4,
+          identityDeleted: true,
+          completedAt,
+        })),
+    });
+    const stages = {
+      profile: { state: 'deleted' },
+      wallpapers: { state: 'deleted', deletedCount: 0 },
+      assets: { state: 'withdrawn', withdrawnCount: 4 },
+      searchIndex: { state: 'requested' },
+      clerk: { state: 'deleted' },
+    };
+    expect((await server.inject({ url })).json()).toMatchObject({ status: 'in-progress', stages });
+    completedAt = new Date();
+    expect((await server.inject({ url })).json()).toMatchObject({ status: 'completed', stages });
+  });
+
+  it('answers a token without a receipt with a problem that does not repeat it', async () => {
+    const server = await http({ receipt: () => Effect.succeed(null) });
+    const response = await server.inject({ url });
+    expect(response.statusCode).toBe(404);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.json().type).toMatch(/erasure-receipt-unavailable\.md$/);
+    expect(response.body).not.toContain('receipt-token');
+  });
+
+  it('reports unavailable progress without its cause', async () => {
+    const server = await http({ receipt: unavailable });
+    const response = await server.inject({ url });
+    expect(response.statusCode).toBe(503);
     expect(response.body).not.toContain('private-cause');
   });
 });

@@ -46,6 +46,7 @@ export function services(
     Layer.succeed(Erasures, {
       request: unexpected,
       identityDeleted: unexpected,
+      receipt: unexpected,
       deleteIdentities: unexpected,
       removeExpired: unexpected,
       ...erasures,

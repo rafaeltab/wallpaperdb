@@ -3,6 +3,7 @@ import type {
   ProfileDeletedEvent,
   ProfileUpdatedEvent,
 } from '@wallpaperdb/events';
+import type { ErasureTarget } from '../capabilities/erasure/index.js';
 import type { PictureAttachment } from '../capabilities/picture-attachments/index.js';
 import { sql } from 'drizzle-orm';
 import {
@@ -19,6 +20,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  uuid,
 } from 'drizzle-orm/pg-core';
 
 export const profiles = pgTable(
@@ -251,6 +253,32 @@ export const attachmentSourceIntents = pgTable(
   ]
 );
 
+/** Names nobody. Counts are null until the owning service confirmed. */
+export const erasureReceipts = pgTable(
+  'erasure_receipts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    deletedWallpapers: integer('deleted_wallpapers'),
+    withdrawnAssets: integer('withdrawn_assets'),
+    identityDeleted: boolean('identity_deleted').notNull().default(false),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (t) => [index('erasure_receipts_completed_idx').on(t.completedAt)]
+);
+
+export const erasureReceiptTokens = pgTable(
+  'erasure_receipt_tokens',
+  {
+    /** The token itself is never stored. */
+    hash: text('hash').primaryKey(),
+    receiptId: uuid('receipt_id')
+      .notNull()
+      .references(() => erasureReceipts.id, { onDelete: 'cascade' }),
+    sequence: bigserial('sequence', { mode: 'number' }).notNull(),
+  },
+  (t) => [index('erasure_receipt_tokens_receipt_idx').on(t.receiptId, t.sequence)]
+);
+
 // Outlives the Profile, so it has no foreign key.
 export const profileErasures = pgTable(
   'profile_erasures',
@@ -260,9 +288,43 @@ export const profileErasures = pgTable(
     nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull(),
     /** Set once the identity is deleted. */
     expiresAt: timestamp('expires_at', { withTimezone: true }),
+    // Without a default, a replica from before the saga cannot start an erasure that never finishes.
+    receiptId: uuid('receipt_id')
+      .notNull()
+      .references(() => erasureReceipts.id),
   },
   (t) => [
     index('profile_erasures_due_idx').on(t.nextAttemptAt).where(sql`${t.expiresAt} is null`),
     index('profile_erasures_expiry_idx').on(t.expiresAt),
+    index('profile_erasures_receipt_idx').on(t.receiptId),
   ]
+);
+
+/** Commands that Wallpaper or Asset has not confirmed. */
+export const erasureCommands = pgTable(
+  'erasure_commands',
+  {
+    id: text('id').primaryKey(),
+    profileId: text('profile_id')
+      .notNull()
+      .references(() => profileErasures.profileId),
+    target: text('target').$type<ErasureTarget>().notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index('erasure_commands_due_idx').on(t.nextAttemptAt),
+    index('erasure_commands_profile_idx').on(t.profileId),
+    check('erasure_commands_target', sql`${t.target} IN ('wallpapers','assets')`),
+  ]
+);
+
+/** Keeps a late publication from restoring the ownership of a deleted Wallpaper. */
+export const deletedWallpapers = pgTable(
+  'deleted_wallpapers',
+  {
+    wallpaperId: text('wallpaper_id').primaryKey(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [index('deleted_wallpapers_deleted_idx').on(t.deletedAt)]
 );

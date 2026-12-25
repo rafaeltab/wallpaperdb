@@ -8,6 +8,7 @@ import {
   AttachmentHealth,
   PictureAttachments,
 } from '../src/capabilities/picture-attachments/index.js';
+import { noErasureResults } from './helpers/erasures.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const unexpected = () => Effect.die('No workflow work may run before broker acquisition');
@@ -57,7 +58,7 @@ it.each(['timeout', 'cancel', 'dispose'] as const)(
         retryDelayMs: 1,
         pollMs: 10,
         shutdownTimeoutMs: 100,
-      }).pipe(Layer.provide(dependencies))
+      }).pipe(Layer.provide(Layer.merge(dependencies, noErasureResults)))
     );
     const controller = new AbortController();
     const accepted = once(server, 'connection');

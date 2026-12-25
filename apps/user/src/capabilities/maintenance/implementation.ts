@@ -14,6 +14,8 @@ import {
 } from './contract.js';
 
 const publishedRetentionMs = 7 * 86_400_000;
+/** A publication can wait 7 days in its stream, then 14 in quarantine, then 7 in the stream again. */
+const deletedWallpaperMs = 28 * 86_400_000;
 
 /** Each workflow owns a cursor, but shares the rule that failed rows must not
  * block later pages and shutdown must preserve the last attempted position. */
@@ -82,6 +84,14 @@ export const maintenanceLayer = (policy: { retentionDays: number }) =>
         ),
         recordAssetCapabilities: Effect.fn('profiles.record-asset-capabilities')(
           (capabilities: AssetPictureCapabilities) => store.recordAssetCapabilities(capabilities)
+        ),
+        wallpaperDeleted: Effect.fn('profiles.wallpaper-deleted')((wallpaperId) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) => store.removeWallpaperOwnership(wallpaperId, new Date(now)))
+          )
+        ),
+        forgetDeletedWallpapers: Effect.fn('profiles.forget-deleted-wallpapers')((now) =>
+          store.forgetDeletedWallpapers(new Date(now.getTime() - deletedWallpaperMs))
         ),
         cleanupEvents: Effect.fn('profiles.cleanup-events')((now, isStopping = () => false) =>
           cleanupEvents(

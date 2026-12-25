@@ -2,6 +2,7 @@ import { and, eq, gt, inArray, isNull, isNotNull, lte, or, sql } from 'drizzle-o
 import { Effect, Layer } from 'effect';
 import {
   attachmentOutbox,
+  deletedWallpapers,
   handleClaims,
   outboxEvents,
   pictureAssetCapabilities,
@@ -13,6 +14,7 @@ import {
   databaseDiagnostic,
   isProfileErased,
   lockProfileIdentity,
+  type DatabaseTransaction,
 } from '../database/index.js';
 
 const published = ['profile.created', 'profile.updated', 'profile.deleted'];
@@ -23,6 +25,14 @@ const expired = (cutoff: Date) =>
     isNotNull(outboxEvents.publishedAt),
     lte(outboxEvents.createdAt, cutoff)
   );
+
+/** Taken after the Profile identity, so that a publication and a deletion that arrive together see
+ * each other. */
+async function lockWallpaper(tx: DatabaseTransaction, wallpaperId: string) {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`user.wallpaper:${wallpaperId}`}, 0))`
+  );
+}
 
 export const eventStoreLayer = () =>
   Layer.effect(
@@ -82,6 +92,12 @@ export const eventStoreLayer = () =>
             db.transaction(async (tx) => {
               await lockProfileIdentity(tx, ownership.profileId);
               if (await isProfileErased(tx, ownership.profileId)) return;
+              await lockWallpaper(tx, ownership.wallpaperId);
+              const deleted = await tx
+                .select({ id: deletedWallpapers.wallpaperId })
+                .from(deletedWallpapers)
+                .where(eq(deletedWallpapers.wallpaperId, ownership.wallpaperId));
+              if (deleted.length) return;
               await tx
                 .insert(wallpaperOwnership)
                 .values(ownership)
@@ -112,6 +128,26 @@ export const eventStoreLayer = () =>
                 },
                 setWhere: sql`not ${pictureAssetCapabilities.terminal} and (excluded.terminal or excluded.revision > ${pictureAssetCapabilities.revision})`,
               });
+          }),
+        removeWallpaperOwnership: (wallpaperId, now) =>
+          execute('remove-wallpaper-ownership', (db) =>
+            db.transaction(async (tx) => {
+              await lockWallpaper(tx, wallpaperId);
+              await tx
+                .insert(deletedWallpapers)
+                .values({ wallpaperId, deletedAt: now })
+                .onConflictDoUpdate({
+                  target: deletedWallpapers.wallpaperId,
+                  set: { deletedAt: now },
+                });
+              await tx
+                .delete(wallpaperOwnership)
+                .where(eq(wallpaperOwnership.wallpaperId, wallpaperId));
+            })
+          ),
+        forgetDeletedWallpapers: (cutoff) =>
+          execute('forget-deleted-wallpapers', async (db) => {
+            await db.delete(deletedWallpapers).where(lte(deletedWallpapers.deletedAt, cutoff));
           }),
         expiredEvents: (cutoff, after) =>
           execute('expired-events', (db) =>

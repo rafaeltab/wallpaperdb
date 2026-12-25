@@ -36,6 +36,13 @@ const source = {
     deliveryRevision: '1',
   },
 };
+const ownerErased = {
+  ...base,
+  type: 'asset.owner.erased',
+  causationid: 'erase-A:0',
+  correlationid: 'erase-A',
+  data: { commandId: 'erase-A', applicationReference: 'erase-A', deletedAssets: 3 },
+};
 const decode = (input: unknown) => decodeConfirmation(Buffer.from(JSON.stringify(input)));
 describe('Protected User Asset confirmation translation', drivingAdapterUnitTests, () => {
   it('preserves command, application, occurrence and causation identities for create and delete results', () => {
@@ -96,7 +103,18 @@ describe('Protected User Asset confirmation translation', drivingAdapterUnitTest
       },
     });
   });
+  it('reads an erased Owner as the confirmation of an erasure command', () => {
+    expect(decode(ownerErased)).toMatchObject({
+      kind: 'owner-erased',
+      erasure: { commandId: 'erase-A', target: 'assets', count: 3 },
+      context: { id: 'result-event' },
+    });
+  });
   it.each([
+    { ...ownerErased, causationsource: 'https://wallpaperdb/wallpaper' },
+    { ...ownerErased, data: { ...ownerErased.data, deletedAssets: -1 } },
+    { ...ownerErased, data: { ...ownerErased.data, ownerSubject: 'private' } },
+    { ...ownerErased, type: 'asset.command.result' },
     { ...base, source: 'https://forged.example/asset', data: result },
     { ...base, causationsource: 'https://wallpaperdb/wallpaper', data: result },
     { ...base, specversion: '0.3', data: result },

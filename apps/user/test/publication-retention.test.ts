@@ -34,6 +34,8 @@ async function prune(
                 expiredEvents: unused,
                 deleteExpiredEvent: unused,
                 recordAssetCapabilities: unused,
+                removeWallpaperOwnership: () => Effect.die('unexpected'),
+                forgetDeletedWallpapers: () => Effect.die('unexpected'),
                 recordWallpaperOwnership: unused,
                 prunePublishedAttachments: outbox.prune,
               }),

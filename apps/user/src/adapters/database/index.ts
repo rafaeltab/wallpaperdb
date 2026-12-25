@@ -134,6 +134,8 @@ export const databaseLayer = (config: { readonly databaseUrl: string }) =>
   );
 
 export {
+  addErasureCommands,
+  erasureCommandId,
   eraseProfile,
   isProfileErased,
   lockProfileIdentity,

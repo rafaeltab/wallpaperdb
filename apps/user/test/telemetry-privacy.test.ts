@@ -74,11 +74,15 @@ it(
 );
 
 it(
-  'names requested routes without the Handle, query string or Profile text they carry',
+  'names requested routes without the Handle, receipt token, query string or Profile text they carry',
   serviceCompositionTests,
   async () => {
     const exported = await exportFromChild('request');
-    for (const control of ['/profile/me/aliases/:handle', 'User request failed'])
+    for (const control of [
+      '/profile/me/aliases/:handle',
+      '/erasure-status/:token',
+      'User request failed',
+    ])
       expect(exported.includes(control), control).toBe(true);
     expect(exported.match(/private-[\w-]+-marker/g) ?? []).toEqual([]);
   }

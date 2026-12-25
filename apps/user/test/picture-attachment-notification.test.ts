@@ -26,6 +26,7 @@ import {
   type AttachmentPublication,
 } from '../src/capabilities/picture-attachments/index.js';
 import { runAttachmentOperator } from '../scripts/attachment-operator.js';
+import { noErasureResults } from './helpers/erasures.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 it(
@@ -183,7 +184,8 @@ it(
             shutdownTimeoutMs: 3000,
           }).pipe(
             Layer.provide(
-              Layer.merge(
+              Layer.mergeAll(
+                noErasureResults,
                 Layer.succeed(PictureAttachments, attachments),
                 Layer.succeed(AttachmentDelivery, {
                   ...current,

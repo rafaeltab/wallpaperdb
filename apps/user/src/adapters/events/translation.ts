@@ -3,6 +3,8 @@ import {
   ASSET_CAPABILITIES_SUBJECT,
   AssetCapabilitiesCloudEventSchema,
   type AssetCapabilities,
+  WALLPAPER_DELETED_SUBJECT,
+  WallpaperDeletedSchema,
   WallpaperPublishedSchema,
 } from '@wallpaperdb/events/schemas';
 import { Option } from 'effect';
@@ -31,7 +33,12 @@ const structuredPublication = envelope.extend({
 const capabilitiesEnvelope = envelope.extend({
   type: z.literal(ASSET_CAPABILITIES_SUBJECT),
 });
-function ownershipAttributes(
+const deletionEnvelope = envelope.extend({ type: z.literal(WALLPAPER_DELETED_SUBJECT) });
+const structuredDeletion = deletionEnvelope.extend({
+  datacontenttype: z.literal('application/json'),
+  data: WallpaperDeletedSchema,
+});
+function wallpaperAttributes(
   eventId: string,
   wallpaperId: string,
   metadata: CloudEventMetadata | undefined
@@ -47,27 +54,52 @@ function ownershipAttributes(
 
 export function translateOwnership(subject: string, bytes: Uint8Array, headers?: MsgHdrs) {
   if (subject === 'wallpaper.published') return translatePublication(bytes, headers);
+  if (subject === WALLPAPER_DELETED_SUBJECT) return translateDeletion(bytes, headers);
   if (subject === ASSET_CAPABILITIES_SUBJECT) return translateAssetCapabilities(bytes, headers);
   return { kind: 'invalid', reason: 'validation_error' } as const;
 }
 
-function translatePublication(bytes: Uint8Array, headers?: MsgHdrs) {
+/** Reads an event that exists only as a CloudEvent, reconciled with its headers. */
+function structured<A extends { id: string; type: string; time: string }>(
+  bytes: Uint8Array,
+  headers: MsgHdrs | undefined,
+  schema: z.ZodType<A, z.ZodTypeDef, unknown>,
+  metadataSchema: typeof envelope | typeof deletionEnvelope
+) {
   const raw = decode(bytes);
   if (Option.isNone(raw)) return { kind: 'invalid', reason: 'parse_error' } as const;
-  const parsed = structuredPublication.safeParse(raw.value);
+  const parsed = schema.safeParse(raw.value);
   if (!parsed.success) return { kind: 'invalid', reason: 'validation_error' } as const;
-  const external = parsed.data;
+  const event = parsed.data;
   const metadata = reconcileEventMetadata(
     raw.value,
     headers,
-    { eventId: external.id, eventType: external.type, timestamp: external.time },
-    (value) => envelope.safeParse(value).data
+    { eventId: event.id, eventType: event.type, timestamp: event.time },
+    (value) => metadataSchema.safeParse(value).data
   );
   if (!metadata.valid) return { kind: 'invalid', reason: 'validation_error' } as const;
+  return { kind: 'event', event, metadata: metadata.value } as const;
+}
+
+function translatePublication(bytes: Uint8Array, headers?: MsgHdrs) {
+  const read = structured(bytes, headers, structuredPublication, envelope);
+  if (read.kind === 'invalid') return read;
+  const { id, data } = read.event;
   return {
     kind: 'ownership' as const,
-    ownership: { wallpaperId: external.data.wallpaperId, profileId: external.data.contributorId },
-    attributes: ownershipAttributes(external.id, external.data.wallpaperId, metadata.value),
+    ownership: { wallpaperId: data.wallpaperId, profileId: data.contributorId },
+    attributes: wallpaperAttributes(id, data.wallpaperId, read.metadata),
+  };
+}
+
+function translateDeletion(bytes: Uint8Array, headers?: MsgHdrs) {
+  const read = structured(bytes, headers, structuredDeletion, deletionEnvelope);
+  if (read.kind === 'invalid') return read;
+  const { id, data } = read.event;
+  return {
+    kind: 'deletion' as const,
+    wallpaperId: data.wallpaperId,
+    attributes: wallpaperAttributes(id, data.wallpaperId, read.metadata),
   };
 }
 

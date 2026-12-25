@@ -15,6 +15,7 @@ import {
   protectedCommandsLayer,
   ProtectedCommandHealth,
   provisionAssetBroker,
+  provisionContributorErasure,
   renderBrokerConfiguration,
 } from '../../src/adapters/commands/index.js';
 import {
@@ -30,7 +31,7 @@ import { createHttpApp } from '../../src/http/index.js';
 import { firstSourceToken } from './first-source-http.js';
 import { unusedRenditionProcessorLayer } from './controlled-sources.js';
 const raw = authorityFixture();
-raw.applications.user.allowedOperations.push('delete');
+raw.applications.user.allowedOperations.push('delete', 'erase-owner');
 const authority = parseAuthority(raw);
 const setup = z.object({
   databaseUrl: z.string(),
@@ -132,6 +133,7 @@ try {
           application: { user: 'user-1', password: 'user-secret' },
           firstSourceToken,
           operator: { user: 'asset-operator_user', password: authority.broker.operator.password },
+          contributorErasure: authority.contributorErasure,
         };
       if (parsed.operation === 'configure') {
         options = setup.parse(parsed.options);
@@ -153,6 +155,16 @@ try {
           } finally {
             await connection.close();
           }
+        }
+        const erasureOperator = await connect({
+          servers: options.natsUrl,
+          user: authority.contributorErasure.operator.user,
+          pass: authority.contributorErasure.operator.password,
+        });
+        try {
+          await provisionContributorErasure(erasureOperator, authority);
+        } finally {
+          await erasureOperator.close();
         }
         const bytes = limitedSourceStorage({ ...options.storage, region: 'us-east-1' });
         const sources = sourcesLayer({

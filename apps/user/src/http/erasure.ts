@@ -2,7 +2,7 @@ import { verifyWebhook } from '@clerk/backend/webhooks';
 import { Effect } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { Erasures } from '../capabilities/erasure/index.js';
+import { type ErasureReceipt, Erasures } from '../capabilities/erasure/index.js';
 import type { Execution } from './execution.js';
 import { problem } from './problem.js';
 
@@ -17,6 +17,33 @@ function send(reply: FastifyReply, status: number, name: string, title: string) 
 }
 const failed = (reply: FastifyReply) =>
   send(reply, 503, 'erasure-unavailable', 'Erasure unavailable');
+
+/** Null until every stream, quarantine and backup that can hold a copy has an age limit (#1372,
+ * #1377). A date before that would be untrue. */
+const copiesExpireAt: string | null = null;
+
+/** Says only what each service confirmed. Nothing confirms the search index, and Asset doesn't
+ * confirm when the files are gone. */
+function representation(receipt: ErasureReceipt) {
+  const { deletedWallpapers, withdrawnAssets, identityDeleted, completedAt } = receipt;
+  return {
+    status: completedAt ? 'completed' : 'in-progress',
+    stages: {
+      profile: { state: 'deleted' },
+      wallpapers: {
+        state: deletedWallpapers === null ? 'in-progress' : 'deleted',
+        deletedCount: deletedWallpapers,
+      },
+      assets: {
+        state: withdrawnAssets === null ? 'in-progress' : 'withdrawn',
+        withdrawnCount: withdrawnAssets,
+      },
+      searchIndex: { state: 'requested' },
+      clerk: { state: identityDeleted ? 'deleted' : 'in-progress' },
+    },
+    copiesExpireAt,
+  };
+}
 
 /** The signature covers the exact bytes Clerk sent. */
 async function verifiedEvent(request: FastifyRequest, signingSecret: string) {
@@ -50,7 +77,7 @@ export async function registerErasureRoutes(
         Effect.match({
           onSuccess: (outcome) =>
             outcome._tag === 'Accepted'
-              ? reply.code(202).send({ status: 'erasing' })
+              ? reply.code(202).send({ status: 'erasing', receiptToken: outcome.receiptToken })
               : send(reply, 401, 'unauthorized', 'Unauthorized'),
           onFailure: () => failed(reply),
         })
@@ -59,6 +86,26 @@ export async function registerErasureRoutes(
       reply
     );
   });
+  app.get<{ Params: { token: string } }>(
+    '/erasure-status/:token',
+    { config: { skipAuth: true } },
+    (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return execution.run(
+        Erasures.use((erasures) => erasures.receipt(request.params.token)).pipe(
+          Effect.match({
+            onSuccess: (receipt) =>
+              receipt
+                ? reply.send(representation(receipt))
+                : send(reply, 404, 'erasure-receipt-unavailable', 'Erasure receipt unavailable'),
+            onFailure: () => failed(reply),
+          })
+        ),
+        request,
+        reply
+      );
+    }
+  );
   await app.register(async (webhooks) => {
     webhooks.removeAllContentTypeParsers();
     webhooks.addContentTypeParser(

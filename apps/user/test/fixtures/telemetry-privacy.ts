@@ -92,6 +92,8 @@ await Effect.runPromise(
         ['DELETE', '/profile/me/aliases/private-handle-marker?token=private-query-marker'],
         ['GET', '/unknown/private-handle-marker?token=private-query-marker'],
         ['POST', '/profile/me/ensure'],
+        ['GET', '/erasure-status/private-receipt-marker'],
+        ['GET', '/erasure-status/private-receipt-marker/private-receipt-marker'],
       ])
         yield* Effect.promise(() =>
           fetch(`${address}${path}`, { method, headers: auth }).then((response) => response.text())

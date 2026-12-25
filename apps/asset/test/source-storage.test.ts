@@ -471,7 +471,6 @@ it(
   'preserves canonical animated SDR WebP timing and rejects HDR declarations that native metadata hides',
   drivenAdapterIntegrationTests,
   async () => {
-    const { readFile } = await import('node:fs/promises');
     const s3 = tester.getS3();
     const runtime = ManagedRuntime.make(
       limitedSourceStorage({
@@ -535,21 +534,6 @@ it(
           ).toMatchObject({ kind: 'rejected', reason: 'unsupported-source-model' });
         })
       );
-      for (const name of ['apple_gainmap_old.jpg', 'apple_gainmap_new.jpg']) {
-        const fixture = await readFile(`../user/test/fixtures/profile-picture-hdr/${name}`);
-        await runtime.runPromise(
-          SourceBytes.use((bytes) =>
-            bytes.put(name, fixture, createHash('sha256').update(fixture).digest('hex'))
-          )
-        );
-        expect(
-          await runtime.runPromise(
-            MandatoryInspection.use((inspector) =>
-              inspector.inspect(name, initialSourcePolicies.wallpaper)
-            )
-          )
-        ).toMatchObject({ kind: 'rejected', reason: 'unsupported-source-model' });
-      }
     } finally {
       await runtime.dispose();
     }

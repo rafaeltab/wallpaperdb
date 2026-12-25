@@ -28,7 +28,7 @@
     "apps/asset/test/source-confirmation.test.ts": [23243],
     "apps/asset/test/source-postgres.test.ts": [57058],
     "apps/asset/test/source-renditions.test.ts": [171491],
-    "apps/asset/test/source-storage.test.ts": [39454],
+    "apps/asset/test/source-storage.test.ts": [38760],
     "apps/asset/test/sources-decisions.test.ts": [66820],
     "apps/color-extractor/test/events-consumer.test.ts": [32128],
     "apps/factory/README.md": [20821],

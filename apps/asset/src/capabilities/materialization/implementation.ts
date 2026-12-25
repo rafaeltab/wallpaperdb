@@ -282,9 +282,6 @@ export function makeMaterializationLayer(
           yield* Effect.annotateCurrentSpan({ 'asset.id': assetId });
           return yield* store.outcomes(assetId);
         }),
-        announce: Effect.fn('asset.materialization.announce')(function* (limit) {
-          return yield* store.announce(Math.max(1, Math.min(100, Math.floor(limit))));
-        }),
         run: Effect.fn('asset.materialization.run')(function* (limit) {
           let completed = 0,
             failed = 0;

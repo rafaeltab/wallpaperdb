@@ -218,6 +218,13 @@
       "when": 1798169788203,
       "tag": "0030_capability-announcements",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798174991254,
+      "tag": "0031_reannounce-capabilities",
+      "breakpoints": true
     }
   ]
 }

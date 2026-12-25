@@ -34,24 +34,38 @@ const inspectionRows = async (tx: Transaction, sources: SourceState['sources']) 
           )
         );
 
+const inspectedWith = (
+  assetId: string,
+  state: SourceState | undefined,
+  rows: ReadonlyMap<string, Row>
+): InspectedAsset => ({
+  assetId,
+  deliveryRevision: state?.deliveryRevision ?? '0',
+  defaultSourceId: state?.defaultSourceId ?? null,
+  sources: (state?.sources ?? []).map((source) => ({
+    sourceId: source.sourceId,
+    facts: source.facts,
+    inspection: sourceInspectionOfRow(rows.get(source.sourceId)),
+  })),
+});
+const bySource = (rows: readonly Row[]) => new Map(rows.map((row) => [row.sourceId, row]));
+
 /** The Asset as its capabilities are described from. No state means no Source yet. */
-export async function inspectedAsset(
+export const inspectedAsset = async (
   tx: Transaction,
   assetId: string,
   state: SourceState | undefined
-): Promise<InspectedAsset> {
-  const sources = state?.sources ?? [];
-  const rows = await inspectionRows(tx, sources);
-  return {
-    assetId,
-    deliveryRevision: state?.deliveryRevision ?? '0',
-    defaultSourceId: state?.defaultSourceId ?? null,
-    sources: sources.map((source) => ({
-      sourceId: source.sourceId,
-      facts: source.facts,
-      inspection: sourceInspectionOfRow(rows.find((row) => row.sourceId === source.sourceId)),
-    })),
-  };
+) => inspectedWith(assetId, state, bySource(await inspectionRows(tx, state?.sources ?? [])));
+
+/** The same for many Assets with one read of their inspections. */
+export async function inspectedAssets(tx: Transaction, states: readonly SourceState[]) {
+  const rows = bySource(
+    await inspectionRows(
+      tx,
+      states.flatMap((state) => state.sources)
+    )
+  );
+  return states.map((state) => inspectedWith(state.asset.id, state, rows));
 }
 
 /** Hydrates the inspection state of each of the Asset's Sources. */

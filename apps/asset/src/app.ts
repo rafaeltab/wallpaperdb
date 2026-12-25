@@ -47,6 +47,9 @@ import {
   AnnouncementAlertHealth,
   announcementAlertsLayer,
   announcementPostgresLayer,
+  ReannouncementHealth,
+  reannouncementPostgresLayer,
+  reannouncementWorkerLayer,
 } from './adapters/announcements/index.js';
 import { analysisInputPostgresLayer } from './adapters/analysis-inputs/index.js';
 import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
@@ -181,6 +184,16 @@ function authorityComposition(config: Config) {
   const announcementAlerts = announcementAlertsLayer(commandOptions).pipe(
     Layer.provide(announcements)
   );
+  const reannouncement = reannouncementWorkerLayer(authority.delivery).pipe(
+    Layer.provide(
+      reannouncementPostgresLayer({
+        databaseUrl: config.databaseUrl,
+        configuration: authority.identity,
+        ...support,
+        leaseMs: 30000,
+      })
+    )
+  );
   const cleanupPersistence = cleanupPostgresLayer({
     databaseUrl: config.databaseUrl,
     ...authority.delivery,
@@ -262,6 +275,7 @@ function authorityComposition(config: Config) {
       const materializationHealth = yield* MaterializationHealth;
       const planning = yield* BulkGenerationHealth;
       const alerts = yield* AnnouncementAlertHealth;
+      const reannouncing = yield* ReannouncementHealth;
       return {
         identity: identity.check,
         check: () =>
@@ -274,6 +288,7 @@ function authorityComposition(config: Config) {
             materializationHealth.check(),
             planning.check(),
             alerts.check(),
+            reannouncing.check(),
           ]).pipe(Effect.map((values) => values.every(Boolean))),
       };
     })
@@ -288,7 +303,8 @@ function authorityComposition(config: Config) {
         inspectionWorker,
         materializationWorker,
         planner,
-        announcementAlerts
+        announcementAlerts,
+        reannouncement
       )
     )
   );

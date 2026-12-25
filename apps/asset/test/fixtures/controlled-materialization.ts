@@ -185,7 +185,6 @@ export function controlledMaterializationStore(
         if (job?.status === 'quarantined' && job.notificationId === alert.notificationId)
           job.notified = true;
       }),
-    announce: () => Effect.succeed(0),
     outcomes: (assetId) => Effect.sync(() => outcomes.get(assetId) ?? []),
   };
   return {

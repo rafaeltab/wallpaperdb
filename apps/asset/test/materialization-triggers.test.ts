@@ -2,7 +2,6 @@ import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { activateLifecycle } from '../src/adapters/lifecycle/index.js';
 import { parseAuthority } from '../src/authority.js';
-import { Materialization } from '../src/capabilities/materialization/index.js';
 import { authorityFixture } from './fixtures/authority.js';
 import {
   authority,
@@ -141,40 +140,6 @@ describe('target reconciliation after Asset changes', serviceCompositionTests, (
       expect(stack.hooks.written).toEqual([]);
       const delivered = await stack.app.inject({ url: `/assets/${assetId}?w=1280&h=720` });
       expect(String(delivered.headers.etag)).toContain(stored.materializedId);
-    } finally {
-      await Effect.runPromise(activateLifecycle(url, authority));
-    }
-  });
-
-  it('announces changed delivery support through the capability revision', {
-    timeout: 180000,
-  }, async () => {
-    const assetId = await stack.createWallpaper();
-    await stack.add(assetId, '0', await photo(1920, 1080));
-    await stack.reconcile();
-    const revision = async () => {
-      const snapshot = await stack.app.inject({ url: `/assets/${assetId}/capabilities` });
-      expect(snapshot.statusCode).toBe(200);
-      return BigInt(snapshot.json<{ revision: string }>().revision);
-    };
-    const announce = () =>
-      stack.materialization.runPromise(Materialization.use((port) => port.announce(100)));
-    const before = await revision();
-    const raw = authorityFixture();
-    const stricter = parseAuthority({ ...raw, renditionReuse: { lossyMaxPsnrLossDb: 0 } });
-    expect(stricter.materialization.supportRevision).not.toBe(
-      authority.materialization.supportRevision
-    );
-    const url = stack.postgres.getConnectionUri();
-    await Effect.runPromise(activateLifecycle(url, stricter));
-    try {
-      while ((await announce()) > 0);
-      expect(await revision()).toBe(before + 1n);
-      // Announcing generates nothing.
-      expect(await stack.materializeUnder(stricter.materialization)).toEqual({
-        completed: 0,
-        failed: 0,
-      });
     } finally {
       await Effect.runPromise(activateLifecycle(url, authority));
     }

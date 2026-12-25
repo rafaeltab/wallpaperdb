@@ -48,3 +48,18 @@ export class AnnouncementOutbox extends Context.Service<
   AnnouncementOutbox,
   AnnouncementOutboxPort
 >()('wallpaperdb.asset.announcements.AnnouncementOutbox') {}
+
+/** Announces the Assets whose announced capabilities this process's processing support changed.
+ * Every Asset records the support it was last compared with, so work resumes where it stopped. */
+export interface ReannouncementPort {
+  /** Makes this process's support the announced one. Processes with another support then leave
+   * the announcements of their changes to it. */
+  readonly start: Effect.Effect<void, AnnouncementFailure>;
+  /** Compares at most `limit` Assets with their current state and announces the changed ones.
+   * Returns how many it compared: none once every Asset is up to date, or while another support
+   * is the announced one. */
+  readonly advance: (limit: number) => Effect.Effect<number, AnnouncementFailure>;
+}
+export class Reannouncement extends Context.Service<Reannouncement, ReannouncementPort>()(
+  'wallpaperdb.asset.announcements.Reannouncement'
+) {}

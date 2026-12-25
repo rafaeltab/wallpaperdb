@@ -112,11 +112,10 @@ export function materializationWorkerLayer(options: Options) {
       const worker = yield* Effect.gen(function* () {
         while (yield* Ref.get(accepting)) {
           const progress = yield* Effect.gen(function* () {
-            const announced = yield* materialization.announce(100);
             const progress = yield* materialization.run(1);
             const notified = yield* notify;
             yield* Ref.set(healthy, notified && progress.failed === 0);
-            return announced + progress.completed + progress.failed;
+            return progress.completed + progress.failed;
           }).pipe(
             Effect.catch((error) =>
               Effect.logError(

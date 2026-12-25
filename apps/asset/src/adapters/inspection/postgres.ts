@@ -23,6 +23,7 @@ import {
 import {
   type AnnouncedSupport,
   announceCapabilities,
+  type DescribedSupport,
   describeSupport,
 } from '../announcement-rows/index.js';
 import { inspectedAsset } from '../inspection-rows/index.js';
@@ -77,7 +78,7 @@ async function retire(tx: Transaction, where: SQL) {
 async function advanceDeliveryRevision(
   tx: Transaction,
   record: typeof assetSourceState.$inferSelect | undefined,
-  describe: Parameters<typeof announceCapabilities>[2],
+  support: DescribedSupport,
   context: CommandContext | null
 ) {
   if (!record)
@@ -90,14 +91,14 @@ async function advanceDeliveryRevision(
     .update(assetSourceState)
     .set({ state })
     .where(eq(assetSourceState.assetId, record.assetId));
-  await announceCapabilities(tx, state, describe, context ?? undefined);
+  await announceCapabilities(tx, state, support, context ?? undefined);
 }
 
 export function inspectionPostgresLayer(options: Options) {
   return Layer.effect(
     InspectionStore,
     Effect.gen(function* () {
-      const describe = yield* describeSupport(options);
+      const support = yield* describeSupport(options);
       const pool = yield* Effect.acquireRelease(
         Effect.sync(() => {
           const pool = new Pool({
@@ -261,7 +262,7 @@ export function inspectionPostgresLayer(options: Options) {
                 .set({ status: outcome.kind, facts, leaseId: null })
                 .where(leased(work));
               const changed = !isDeepStrictEqual(facts, row.facts);
-              if (changed) await advanceDeliveryRevision(tx, record, describe, row.context);
+              if (changed) await advanceDeliveryRevision(tx, record, support, row.context);
               // New facts or a conclusive refusal change what each target can select.
               if (changed || outcome.kind === 'uninspectable')
                 await scheduleMaterialization(
@@ -375,7 +376,7 @@ export function inspectionPostgresLayer(options: Options) {
                   ...(invalidate ? { facts: null } : {}),
                 })
                 .where(eq(sourceInspections.sourceId, sourceId));
-              if (invalidate) await advanceDeliveryRevision(tx, record, describe, row.context);
+              if (invalidate) await advanceDeliveryRevision(tx, record, support, row.context);
               return true;
             })
           ),

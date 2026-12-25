@@ -3,7 +3,7 @@ import type { drizzle } from 'drizzle-orm/node-postgres';
 import { blockingRunStates } from '../../capabilities/bulk-generation/index.js';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import type { SourceState } from '../../capabilities/sources/index.js';
-import { bulkGenerationRuns, deliveryAnnouncements, materializationJobs } from '../../db/schema.js';
+import { bulkGenerationRuns, materializationJobs } from '../../db/schema.js';
 
 type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
 
@@ -48,16 +48,6 @@ export async function scheduleOnSelectionChange(
     next.sources.every((source) => members.has(source.sourceId));
   if (sameMembers && next.defaultSourceId === prior.defaultSourceId) return;
   await scheduleMaterialization(tx, next.asset.id, next.asset.applicationId, context);
-}
-
-/** Restarts the announcement of every live Asset: support an activation withdrew is already
- * ineligible, and advancing delivery revisions makes the changed capabilities observable. */
-export async function announceSupport(tx: Transaction, supportRevision: string) {
-  const restart = { supportRevision, after: '', status: 'pending' };
-  await tx
-    .insert(deliveryAnnouncements)
-    .values({ id: 1, ...restart })
-    .onConflictDoUpdate({ target: deliveryAnnouncements.id, set: restart });
 }
 
 /** A run bound to another materialization revision never dispatches again, even if that

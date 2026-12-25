@@ -142,27 +142,9 @@ export const assetConfiguration = pgTable(
     materializationRevision: text('materialization_revision'),
     materializationTargets:
       jsonb('materialization_targets').$type<Readonly<Record<string, readonly string[]>>>(),
-    /** Activated delivery-support revision: limits, reuse gate and stored profiles. */
-    supportRevision: text('support_revision'),
   },
   (table) => [check('asset_configuration_singleton', sql`${table.id} = 1`)]
 );
-/** Announcement of changed delivery support: activation restarts it, and each bounded page
- * advances the delivery revision of the next live Assets after `after`. */
-export const deliveryAnnouncements = pgTable(
-  'delivery_announcements',
-  {
-    id: integer('id').primaryKey(),
-    supportRevision: text('support_revision').notNull(),
-    after: text('after').notNull().default(''),
-    status: text('status').notNull().default('pending'),
-  },
-  (table) => [
-    check('delivery_announcements_singleton', sql`${table.id} = 1`),
-    check('delivery_announcements_status', sql`${table.status} IN ('pending', 'announced')`),
-  ]
-);
-
 export const ownedAssets = pgTable(
   'owned_assets',
   {
@@ -230,10 +212,19 @@ export const assetResultOutbox = pgTable(
 );
 
 /** One serialization boundary per owned Asset, independent of legacy catalogue rows. */
-export const assetSourceState = pgTable('asset_source_state', {
-  assetId: text('asset_id').primaryKey(),
-  state: jsonb('state').notNull().$type<import('../capabilities/sources/index.js').SourceState>(),
-});
+export const assetSourceState = pgTable(
+  'asset_source_state',
+  {
+    assetId: text('asset_id').primaryKey(),
+    state: jsonb('state').notNull().$type<import('../capabilities/sources/index.js').SourceState>(),
+    /** The processing support the Asset was last compared with. Empty while an announcement is
+     * owed, as it is for every Asset from before announcements existed. */
+    announcedSupport: text('announced_support').notNull().default(''),
+    /** Digest of the last announced snapshot without its revision. */
+    announcedContent: text('announced_content'),
+  },
+  (table) => [index('asset_source_state_announced_support').on(table.announcedSupport)]
+);
 /** Accepted identities can only be inserted. Conflicting replay never updates facts. */
 /** Retained replay/status records are independent of active Source state. */
 export const sourceCandidates = pgTable(
@@ -471,4 +462,4 @@ export {
   bulkGenerationRuns,
 } from './bulk-generation.js';
 export { analysisInputs } from './analysis-inputs.js';
-export { capabilityAnnouncements } from './capability-announcements.js';
+export { capabilityAnnouncements, capabilitySupport } from './capability-announcements.js';

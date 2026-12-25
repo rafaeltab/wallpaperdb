@@ -19,9 +19,10 @@ import {
   assetCommands,
   assetConfiguration,
   assetResultOutbox,
+  capabilitySupport,
   ownedAssets,
 } from '../../db/schema.js';
-import { announceSupport, replanRuns } from '../materialization-rows/index.js';
+import { replanRuns } from '../materialization-rows/index.js';
 import { deleteAsset, LifecyclePersistenceError } from './deletion.js';
 
 interface PostgresOptions {
@@ -187,15 +188,12 @@ export interface ActivatedConfiguration {
   readonly identity: string;
   readonly materialization: {
     readonly revision: string;
-    /** Changes only with what decides delivery; a change announces every live Asset again. */
-    readonly supportRevision: string;
     readonly targets: Readonly<Record<string, readonly { readonly identity: string }[]>>;
   };
 }
 const configurationRow = ({ identity, materialization }: ActivatedConfiguration) => ({
   revision: identity,
   materializationRevision: materialization.revision,
-  supportRevision: materialization.supportRevision,
   materializationTargets: Object.fromEntries(
     Object.entries(materialization.targets).map(([type, targets]) => [
       type,
@@ -213,17 +211,12 @@ export function activateLifecycle(databaseUrl: string, configuration: ActivatedC
         connection(pool, signal, (db) =>
           db.transaction(async (tx) => {
             await tx.execute(sql`SELECT pg_advisory_xact_lock(466)`);
-            const [prior] = await tx
-              .select({ supportRevision: assetConfiguration.supportRevision })
-              .from(assetConfiguration)
-              .where(eq(assetConfiguration.id, 1))
-              .for('update');
             await tx
               .insert(assetConfiguration)
               .values({ id: 1, ...row })
               .onConflictDoUpdate({ target: assetConfiguration.id, set: row });
-            if (prior && prior.supportRevision !== row.supportRevision)
-              await announceSupport(tx, row.supportRevision);
+            // Processes of the prior configuration stop announcing until one of this one starts.
+            await tx.update(capabilitySupport).set({ revision: '' });
             await replanRuns(tx, row.materializationRevision);
           })
         )

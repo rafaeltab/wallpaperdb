@@ -1,40 +1,6 @@
 import { type CapabilitySnapshot, describeCapabilities } from '../inspection/index.js';
-import type { RenditionLimits, SourceFacts, SupplementaryFacts } from '../sources/index.js';
-
-const mimeTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'];
-const animations = [undefined, { frames: 2, loop: 0, delaysMs: [100, 100] }];
-const ranges = [null, 'sdr', 'hdr'] as const;
-const gamuts = [null, 'srgb', 'p3', 'rec2020'] as const;
-const alphas = [null, 'opaque', 'binary', 'fractional'] as const;
-const bits = [8, 10, 12, 16];
-const depths: readonly SupplementaryFacts['depth'][] = [
-  null,
-  ...bits.map((value) => ({ kind: 'single', bits: value }) as const),
-  ...bits.flatMap((baseBits) =>
-    bits.map((mapBits) => ({ kind: 'gain-map', baseBits, mapBits }) as const)
-  ),
-];
-
-function* sourceClasses(): Generator<[SourceFacts, SupplementaryFacts]> {
-  for (const mimeType of mimeTypes)
-    for (const animation of animations)
-      for (const range of ranges)
-        for (const gamut of gamuts)
-          for (const depth of depths)
-            for (const alpha of alphas)
-              yield [
-                {
-                  model: 'any',
-                  mimeType,
-                  width: 1,
-                  height: 1,
-                  byteLength: 1,
-                  digest: '',
-                  ...(animation ? { animation } : {}),
-                },
-                { range, gamut, depth, alpha },
-              ];
-}
+import type { RenditionLimits } from '../sources/index.js';
+import { sourceClasses } from './source-classes.js';
 
 type Row = CapabilitySnapshot['capabilities'][number];
 

@@ -42,14 +42,15 @@ const inspected: InspectionOutcome = {
 };
 
 /** Changes real Assets of one migrated database and reads what they announce. The database must be
- * activated as `revision-1`. Reads use the native tools exactly when `support` names a toolchain. */
+ * activated as `configuration`. Reads use the native tools exactly when `support` names a toolchain. */
 export async function announcingAssets(
   pool: Pool,
   databaseUrl: string,
   support: {
     readonly renditionLimits?: Partial<RenditionLimits>;
     readonly hdrToolchainDir?: string;
-  } = {}
+  } = {},
+  configuration = 'revision-1'
 ) {
   const options = {
     databaseUrl,
@@ -63,7 +64,7 @@ export async function announcingAssets(
     sourcePostgresLayer(options),
     inspectionPostgresLayer(options),
     announcementPostgresLayer(options),
-    lifecyclePostgresLayer({ ...options, revision: 'revision-1' })
+    lifecyclePostgresLayer({ ...options, revision: configuration })
   );
   const runtime = ManagedRuntime.make(
     makeInspectionLayer(support.renditionLimits).pipe(
@@ -105,7 +106,7 @@ export async function announcingAssets(
       runtime.runPromise(
         LifecycleStore.use((store) =>
           store.accept({
-            revision: 'revision-1',
+            revision: configuration,
             applicationId: 'wallpaper',
             canonical: commandId,
             correlation: { commandId, applicationReference: '' },

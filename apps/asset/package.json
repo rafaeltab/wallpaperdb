@@ -11,7 +11,7 @@
     "dev": "docker compose -p $COMPOSE_PROJECT_NAME -f ../../infra/docker-compose.apps.yml watch asset",
     "gen:swagger": "tsx src/gen_swagger.ts",
     "build": "node --experimental-strip-types esbuild.config.ts && pnpm run build:test",
-    "build:hdr-toolchain": "docker buildx build -f Dockerfile --target hdr_toolchain --output type=local,dest=.hdr-toolchain --quiet ../..",
+    "build:hdr-toolchain": "mkdir -p .turbo && docker buildx build -f Dockerfile --target hdr_toolchain --output type=local,dest=.hdr-toolchain --progress=plain ../.. > .turbo/hdr-toolchain-build.log 2>&1 || { tail -n 40 .turbo/hdr-toolchain-build.log >&2; exit 1; }",
     "build:docker": "docker build -t wallpaperdb-asset:latest -f Dockerfile ../..",
     "start": "node dist/index.mjs",
     "format": "biome format --write .",

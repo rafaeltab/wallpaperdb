@@ -61,7 +61,7 @@ import {
   materializationWorkerLayer,
   MaterializationHealth,
 } from './adapters/materialization/index.js';
-import { processNativeWorkLayer } from './adapters/native/index.js';
+import { openHdrToolchain, processNativeWorkLayer } from './adapters/native/index.js';
 import { makeBulkGenerationLayer } from './capabilities/bulk-generation/index.js';
 import {
   bulkGenerationPostgresLayer,
@@ -457,7 +457,15 @@ export function assetLayer(
     Layer.provideMerge(services)
   );
 }
-export function createApp(config: Config, options: AppOptions = {}): Promise<FastifyInstance> {
+export async function createApp(
+  config: Config,
+  options: AppOptions = {}
+): Promise<FastifyInstance> {
+  // A deployment never runs with HDR silently turned off.
+  if (config.hdrToolchainDir && !(await openHdrToolchain(config.hdrToolchainDir)))
+    throw new Error(
+      `ASSET_HDR_TOOLCHAIN_DIR ${config.hdrToolchainDir} does not hold the qualified HDR toolchain build. Rebuild it with "make hdr-toolchain", or unset the variable to run without HDR.`
+    );
   const authority = authorityComposition(config);
   return createHttpApp(
     { nodeEnv: config.nodeEnv, port: config.port },

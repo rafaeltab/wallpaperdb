@@ -116,9 +116,9 @@ describe('Opening a Profile', uiCompositionTests, () => {
     }
   );
 
-  it('replaces the loading screen as soon as a slow Profile arrives', async () => {
+  it('adds no minimum loading time to a Profile that takes over half a second', async () => {
     open('/profiles/@ada');
-    await elapse(250);
+    await elapse(550);
     expect(screen.getByText('Loading Profile…')).toBeInTheDocument();
 
     await answerProfileQuery(profileResponse());

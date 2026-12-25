@@ -114,6 +114,10 @@ function linearLightSteps(filter: HdrResizeFilter, unitNits: number) {
     output: alpha
       ? 'format=gbrap16le:alpha_modes=premultiplied,setparams=alpha_mode=straight,format=rgba64be:alpha_modes=straight[out]'
       : 'format=gbrp16le,format=rgb48be[out]',
+    /** The same in 8 bits. zimg rounds each sample to the nearest code without dithering. */
+    output8: alpha
+      ? 'format=gbrap:alpha_modes=premultiplied,setparams=alpha_mode=straight,format=rgba:alpha_modes=straight[out]'
+      : 'format=gbrp,format=rgb24[out]',
   };
 }
 
@@ -138,20 +142,37 @@ const sdrGrade = { exposure: 1.1, knee: 0.6, peakNits: 1000, outputScale: 0.99 }
 /** Linear light of the 0.90 sRGB signal that 203 cd/m2 reference white is anchored to. */
 const sdrWhiteLinear = ((0.9 + 0.055) / 1.055) ** 2.4;
 
+/** How the SDR grade is written: the transfer code point its samples are encoded with and the
+ * depth of the picture handed to the encoder. Eight bits of the sRGB transfer cannot hold the
+ * near-black tones of the grade; a pure 2.2 power spends more codes there. */
+export interface SdrCoding {
+  readonly transfer: 13 | 4;
+  readonly bits: 8 | 16;
+}
+export const sdrCodings = {
+  srgb16: { transfer: 13, bits: 16 },
+  gamma22in8: { transfer: 4, bits: 8 },
+} as const satisfies Record<string, SdrCoding>;
+
 /** The FFmpeg filter graph of the HDR to SDR path: resample as the same-transfer path does, map
  * tones with a Mobius curve that is linear below its knee, convert the primaries to sRGB and
  * clip what falls outside it, then encode the sRGB transfer. Every picture gets the same grade;
  * nothing adapts to its content. */
-export function hdrToSdrFilterGraph(filter: HdrResizeFilter): string {
+export function hdrToSdrFilterGraph(
+  filter: HdrResizeFilter,
+  coding: SdrCoding = sdrCodings.srgb16
+): string {
   const { exposure, knee, peakNits, outputScale } = sdrGrade;
   const unitNits = 203 / (sdrWhiteLinear * exposure);
-  const { resampled, output } = linearLightSteps(filter, unitNits);
+  const steps = linearLightSteps(filter, unitNits);
+  const { resampled } = steps;
+  const output = coding.bits === 8 ? steps.output8 : steps.output;
   const scale = ['rr', 'gg', 'bb'].map((channel) => `${channel}=${outputScale}`).join(':');
   return [
     ...resampled,
     `tonemap=mobius:param=${knee}:desat=0:peak=${peakNits / unitNits}`,
     `colorchannelmixer=${scale}`,
-    `zscale=primariesin=${cicpPrimaries[filter.gamut]}:primaries=1:transferin=linear:transfer=13:matrixin=0:matrix=0:rangein=full:range=full:agamma=0`,
+    `zscale=primariesin=${cicpPrimaries[filter.gamut]}:primaries=1:transferin=linear:transfer=${coding.transfer}:dither=none:matrixin=0:matrix=0:rangein=full:range=full:agamma=0`,
     output,
   ].join(',');
 }

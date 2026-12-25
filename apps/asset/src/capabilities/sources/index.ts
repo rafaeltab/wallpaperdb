@@ -72,8 +72,9 @@ export {
   hdrAvifQualification,
   maxHdrSourcePixels,
   qualifiedHdrJobDepthBits,
-  qualifiedHdrToSdrJobDepthBits,
+  qualifiedHdrToSdrJob,
   hdrToSdrAvifQualification,
+  hdrToSdrWebpQualification,
 } from './hdr-qualification.js';
 export {
   defaultRenditionQualification,

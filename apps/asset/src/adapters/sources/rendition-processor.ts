@@ -7,7 +7,7 @@ import {
   processorQualification,
   MaterializedBytes,
   qualifiedHdrJobDepthBits,
-  qualifiedHdrToSdrJobDepthBits,
+  qualifiedHdrToSdrJob,
   qualifiedJobDepthBits,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
@@ -107,6 +107,7 @@ type JobPath =
       readonly kind: 'hdr-avif';
       readonly bits: 8 | 10 | 12;
       readonly toSdr: boolean;
+      readonly webp: boolean;
       readonly toolchain: HdrToolchain;
     };
 
@@ -197,14 +198,18 @@ export function renditionProcessorLayer(options: Options) {
           ? materialized.read(job.assetId, job.input, lifetimeMs)
           : storage.read(job.sourceId, job.assetId, lifetimeMs);
       const workerPath = nativeWorkerPath('rendition-worker', import.meta.url);
+      const hdrWebpWorkerPath = nativeWorkerPath('hdr-webp-worker', import.meta.url);
       const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
       const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
         const depthBits = qualifiedJobDepthBits(job);
         if (depthBits) return { kind: 'sdr', depthBits };
         if (!hdrToolchain) return undefined;
         const kept = qualifiedHdrJobDepthBits(job);
-        const bits = kept ?? qualifiedHdrToSdrJobDepthBits(job);
-        return bits ? { kind: 'hdr-avif', bits, toSdr: !kept, toolchain: hdrToolchain } : undefined;
+        const mapped = kept ? undefined : qualifiedHdrToSdrJob(job);
+        const bits = kept ?? mapped?.bits;
+        if (!bits) return undefined;
+        const webp = mapped?.format === 'webp';
+        return { kind: 'hdr-avif', bits, toSdr: !kept, webp, toolchain: hdrToolchain };
       };
       const stagedBudget =
         options.stagedBudget ??
@@ -304,6 +309,7 @@ export function renditionProcessorLayer(options: Options) {
                   job,
                   bits: path.bits,
                   toSdr: path.toSdr,
+                  ...(path.webp ? { webpWorker: hdrWebpWorkerPath } : {}),
                   dir,
                   input: opened.bytes,
                   maxOutputBytes: reservation.bytes,

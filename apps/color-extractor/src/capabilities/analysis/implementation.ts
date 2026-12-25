@@ -45,7 +45,9 @@ export const measuredAssetsLayer = Layer.effect(
   MeasuredAssets,
   Effect.gen(function* () {
     const records = yield* MeasurementRecords;
-    return MeasuredAssets.of({ list: (page) => records.newest(page) });
+    return MeasuredAssets.of({
+      list: (page) => records.newest({ ...page, limit: Math.min(Math.max(1, page.limit), 201) }),
+    });
   })
 );
 

@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, isNotNull, lte, ne, or, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
   attachmentOutbox,
@@ -6,6 +6,7 @@ import {
   handleClaims,
   outboxEvents,
   pictureAssetCapabilities,
+  profileErasures,
   wallpaperOwnership,
 } from '../../db/schema.js';
 import { MaintenanceFailure, MaintenanceStore } from '../../capabilities/maintenance/index.js';
@@ -205,10 +206,15 @@ export const eventStoreLayer = () =>
             db
               .select({ id: outboxEvents.id, createdAt: outboxEvents.createdAt })
               .from(outboxEvents)
+              .leftJoin(profileErasures, eq(profileErasures.profileId, outboxEvents.aggregateId))
               .where(
                 and(
                   inArray(outboxEvents.subject, published),
                   isNull(outboxEvents.publishedAt),
+                  or(
+                    ne(outboxEvents.subject, 'profile.deleted'),
+                    isNotNull(profileErasures.recordedAt)
+                  ),
                   after
                     ? or(
                         gt(outboxEvents.createdAt, after.createdAt),

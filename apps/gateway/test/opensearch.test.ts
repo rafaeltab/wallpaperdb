@@ -294,6 +294,8 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           _tag: 'SearchRequestError',
           cause: {
             name: 'ResponseError',
+            statusCode: 503,
+            errorType: 'unavailable',
             meta: { statusCode: 503, body: { error: { type: 'unavailable' } } },
           },
         };

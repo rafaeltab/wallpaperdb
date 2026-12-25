@@ -17,9 +17,8 @@ export async function registerProfileBackfill(
     registerBackfillRoute(scope, {
       collection: 'profiles',
       token,
-      read: ({ after, limit, signal }) =>
+      read: ({ after, limit, headers, signal }) =>
         execution.runWithSignal(
-          // One Profile too many shows whether another page follows.
           Profiles.use((profiles) => profiles.listPublic({ after, limit: limit + 1 })).pipe(
             Effect.map((found) => {
               const page = found.slice(0, limit);
@@ -33,7 +32,8 @@ export async function registerProfileBackfill(
               };
             })
           ),
-          signal
+          signal,
+          headers
         ),
     });
   });

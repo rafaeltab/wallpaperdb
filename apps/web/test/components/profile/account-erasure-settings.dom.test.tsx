@@ -251,6 +251,19 @@ describe('Account deletion settings', componentTests, () => {
     expect((await openConfirmation(user)).getByRole('textbox')).toHaveValue('');
   });
 
+  it('never redirects a replacement session when an earlier erasure response arrives late', async () => {
+    const respond = holdResponse();
+    const { user, update } = renderSettings();
+    await confirm(user);
+    signIn('user_grace');
+    getToken.mockResolvedValue(credential('user_grace'));
+    update();
+    respond(accept());
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(openReceipt).not.toHaveBeenCalled();
+  });
+
   it('is absent for a signed-out visitor', () => {
     signIn(null);
     renderSettings();

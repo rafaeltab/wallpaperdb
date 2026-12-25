@@ -36,8 +36,6 @@ Exhausted Source confirmations, cleanup and inspection wait for an operator to r
 
 A longer limit doesn't save old creations: Asset rejects a creation issued more than 10 days ago, also after recovery from `ASSET_QUARANTINE`.
 
-You can also raise the 14-day limit of `USER_QUARANTINE` and `COLOR_EXTRACTOR_QUARANTINE`, but not to exactly 30 days. That was the former limit, so their services lower it to 14 at the next start. They warn about any other longer limit and refuse to start with a shorter one.
-
 Never recover a message that is more than 28 days old into the `WALLPAPER` or `ASSET` stream. By then, Gateway and User have forgotten which Wallpapers and Assets were deleted, so a deleted Wallpaper could come back.
 
 ## Processing and storage limits

@@ -46,7 +46,10 @@ export const assetCreationMessage = (wallpaper: LiveWallpaper, trace?: WorkflowT
   },
 });
 
-export const assetDeletionMessage = ({ commandId, wallpaperId, assetId }: AssetDeletion) => {
+export const assetDeletionMessage = (
+  { commandId, wallpaperId, assetId }: AssetDeletion,
+  trace?: WorkflowTrace
+) => {
   const id = `asset-delete:${wallpaperId}`;
   return {
     id,
@@ -54,6 +57,7 @@ export const assetDeletionMessage = ({ commandId, wallpaperId, assetId }: AssetD
     destination: 'asset-delete',
     event: {
       ...envelope(id, 'asset.command.delete', wallpaperId, new Date().toISOString()),
+      ...trace,
       data: DeleteAssetSchema.parse({ commandId, applicationReference: wallpaperId, assetId }),
     },
   };
@@ -92,7 +96,8 @@ export const publishedWallpaper = (wallpaper: LiveWallpaper): WallpaperSnapshot 
 
 export const wallpaperDeletedMessage = (
   announcement: NonNullable<Removal['announcement']>,
-  deletedAt: string
+  deletedAt: string,
+  trace?: WorkflowTrace
 ) => {
   const id = `deleted:${announcement.wallpaperId}`;
   return {
@@ -101,6 +106,7 @@ export const wallpaperDeletedMessage = (
     destination: 'deletion',
     event: {
       ...envelope(id, WALLPAPER_DELETED_SUBJECT, announcement.wallpaperId, deletedAt),
+      ...trace,
       data: WallpaperDeletedSchema.parse(announcement),
     },
   };

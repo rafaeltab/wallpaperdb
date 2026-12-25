@@ -19,9 +19,7 @@ import {
 import {
   AckPolicy,
   connect,
-  DiscardPolicy,
   headers,
-  StorageType,
   type ConsumerInfo,
   type ConsumerMessages,
   type JetStreamClient,
@@ -34,7 +32,7 @@ import { ProjectCatalogue, type ProjectionOutcome } from '../../capabilities/pro
 import { LiveProjection, LiveProjectionUnavailable } from '../../capabilities/backfill/index.js';
 import { broker, brokerError, notFound } from './broker.js';
 import { catchUp } from './catch-up.js';
-import { checkEventRetention } from './event-retention.js';
+import { checkEventRetention, ensureQuarantine } from './event-retention.js';
 import { deliveryLimit, subjectId } from './changes.js';
 import { ensureMessageBudgets, quarantineMessageBytes } from './message-budget.js';
 import { type Subscription, subscriptions } from './subscriptions.js';
@@ -137,36 +135,6 @@ export class NatsProjectionStartupError extends Schema.TaggedError<NatsProjectio
   'NatsProjectionStartupError',
   { cause: Schema.Defect() }
 ) {}
-
-const quarantineMaxAge = 14 * 24 * 60 * 60 * 1_000_000_000;
-
-/** Limits a stream created before the limit existed. An age an operator chose is kept. */
-const ensureQuarantine = Effect.fn('catalogue.events.ensureQuarantine')(function* (
-  manager: JetStreamManager,
-  options: NatsProjectionOptions
-) {
-  const name = options.quarantineStream ?? 'GATEWAY_QUARANTINE';
-  const quarantine = yield* broker('inspect quarantine', () => manager.streams.info(name)).pipe(
-    Effect.catchIf(
-      (error) => notFound(error.cause),
-      () =>
-        broker('create quarantine', () =>
-          manager.streams.add({
-            name,
-            subjects: [options.quarantineSubject ?? 'gateway.quarantine'],
-            storage: StorageType.File,
-            discard: DiscardPolicy.New,
-            max_msg_size: quarantineMessageBytes,
-            max_age: quarantineMaxAge,
-          })
-        )
-    )
-  );
-  if (quarantine.config.max_age === 0)
-    yield* broker('limit quarantine retention', () =>
-      manager.streams.update(name, { max_age: quarantineMaxAge })
-    );
-});
 
 function sourceStream({ stream }: Subscription, options: NatsProjectionOptions): string {
   return stream === 'WALLPAPER' ? (options.wallpaperStream ?? 'WALLPAPER') : stream;

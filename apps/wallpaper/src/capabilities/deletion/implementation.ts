@@ -1,5 +1,5 @@
 import { Clock, Effect, Layer } from 'effect';
-import type { LiveWallpaper } from '../creation/index.js';
+import type { LiveWallpaper, WorkflowTrace } from '../creation/index.js';
 import { Deletion, DeletionStore, type Removal } from './contract.js';
 
 /** Outlasts the contributor's session tokens and the 7 days a command can wait. */
@@ -9,7 +9,7 @@ const deletedVersion = 2;
 
 const now = Clock.currentTimeMillis.pipe(Effect.map((time) => new Date(time)));
 
-function removal(wallpaper: LiveWallpaper, deletedAt: Date): Removal {
+function removal(wallpaper: LiveWallpaper, deletedAt: Date, trace?: WorkflowTrace): Removal {
   const { id, assetId, state, commandId, creationEventId } = wallpaper;
   const deletionCommandId = `delete:${id}`;
   return {
@@ -29,6 +29,7 @@ function removal(wallpaper: LiveWallpaper, deletedAt: Date): Removal {
     ...(assetId && state === 'published'
       ? { announcement: { wallpaperId: id, assetId, version: deletedVersion } }
       : {}),
+    ...(trace ? { trace } : {}),
   };
 }
 
@@ -45,11 +46,17 @@ export function deletionLayer(ownerNamespace: string) {
         eraseContributor: Effect.fn('wallpaper.deletion.erase-contributor')(function* (command) {
           const contributor = { namespace: ownerNamespace, subject: command.contributorId };
           if ((yield* store.fence(contributor, command)) === 'conflict') return 'conflict';
+          const trace: WorkflowTrace = {
+            ...(command.occurrence.traceparent
+              ? { traceparent: command.occurrence.traceparent }
+              : {}),
+            ...(command.occurrence.tracestate ? { tracestate: command.occurrence.tracestate } : {}),
+          };
           for (;;) {
             const deletedAt = yield* now;
             const removed = yield* store.removeNext(
               command.commandId,
-              (wallpaper) => removal(wallpaper, deletedAt),
+              (wallpaper) => removal(wallpaper, deletedAt, trace),
               batchSize
             );
             if (removed === 0) break;

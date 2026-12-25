@@ -11,10 +11,15 @@ export const checkEventRetention = Effect.fnUntraced(function* (
 ) {
   const { config } = yield* broker('inspect-event-stream', () => manager.streams.info(stream));
   const retention = domainEventRetention(config);
-  if (retention.state === 'shorter')
+  if (retention.state === 'shorter') {
+    yield* Effect.logError(retention.message, {
+      ...retention.attributes,
+      cause: retention.message,
+    });
     return yield* Effect.fail(
       new ExtractionUnavailable({ operation: 'check-event-retention', cause: retention.message })
     );
+  }
   if (retention.state === 'longer')
     yield* Effect.logWarning(retention.message, retention.attributes);
 });

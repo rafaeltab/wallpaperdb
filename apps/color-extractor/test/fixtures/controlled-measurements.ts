@@ -4,6 +4,7 @@ import type {
   MeasurementRecords,
   RecordedMeasurement,
 } from '../../src/capabilities/analysis/index.js';
+import { colorAlgorithmRevision } from '../../src/capabilities/extraction/index.js';
 
 /** In-memory records that keep the first measurement of each Source. */
 export function controlledMeasurements() {
@@ -40,14 +41,17 @@ export function controlledMeasurements() {
       [...assets]
         .filter(([assetId]) => after === undefined || assetId > after)
         .sort(([left], [right]) => (left < right ? -1 : 1))
-        .slice(0, limit)
         .flatMap(([assetId, kept]) => {
-          const last = [...kept].at(-1);
+          const current = [...kept].filter(
+            ([key]) => JSON.parse(key)[1] === colorAlgorithmRevision
+          );
+          const last = current.at(-1);
           if (!last) return [];
           const [key, measurement] = last;
           const [sourceId] = JSON.parse(key);
           return [{ ...measurement, assetId, sourceId, measuredAt: '2026-12-24T10:00:00.000Z' }];
         })
+        .slice(0, limit)
     );
   return {
     find,

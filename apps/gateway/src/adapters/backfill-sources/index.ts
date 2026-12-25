@@ -87,12 +87,27 @@ export function httpBackfillSource(
       const { entities, nextCursor } = yield* Effect.tryPromise({
         try: (signal) => request(cursor, traceparent, signal),
         catch: (cause) => new BackfillSourceUnavailable({ cause: diagnostic(cause) }),
-      });
+      }).pipe(
+        Effect.tapError((error) =>
+          Effect.logError('Backfill source read failed', {
+            collection,
+            cause: error.cause,
+          })
+        )
+      );
       const changes: ProjectionChange[] = [];
       for (const { id, revision, snapshot } of entities) {
         const change = toChange({ id, revision, snapshot });
-        if (change === undefined)
-          return yield* new BackfillSourceUnavailable({ cause: { category: 'invalid-snapshot' } });
+        if (change === undefined) {
+          const failure = new BackfillSourceUnavailable({
+            cause: { category: 'invalid-snapshot' },
+          });
+          yield* Effect.logError('Backfill source returned invalid snapshot', {
+            collection,
+            cause: failure.cause,
+          });
+          return yield* failure;
+        }
         changes.push(change);
       }
       const page: BackfillPage = {

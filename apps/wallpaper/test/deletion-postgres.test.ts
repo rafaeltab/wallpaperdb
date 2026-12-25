@@ -14,7 +14,12 @@ import { publishedOutboxLayer } from '../src/adapters/retention/index.js';
 import { recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
 import { Creation, WorkflowDelivery } from '../src/capabilities/creation/index.js';
 import { PublishedOutbox } from '../src/capabilities/retention/index.js';
-import { deletionRuntime, deletionStoreContract, erase } from './contracts/deletion-store.js';
+import {
+  deletionRuntime,
+  deletionStoreContract,
+  erase,
+  erasureTrace,
+} from './contracts/deletion-store.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 let container: StartedTestContainer;
@@ -190,15 +195,19 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
     }
   });
 
-  it('names an erased contributor only in the fence, until it expires', async () => {
+  it('names an erased contributor only in the fence until sent and expired', async () => {
     await using s = setup();
-    const names = ['pg-scrubbed-contributor', 'pg-scrubbed-key'] as const;
-    await s.publish(names[0], `${names[1]}-published`);
-    await s.attach(names[0], `${names[1]}-attached`);
-    await s.begin(names[0], `${names[1]}-begun`);
+    const names = ['pg-erased', 'pg-key'] as const;
+    const { id } = await s.publish(names[0], `${names[1]}-p`);
+    await s.attach(names[0], `${names[1]}-a`);
+    await s.begin(names[0], `${names[1]}-b`);
     await s.deletion((d) => d.eraseContributor(erase('pg-scrubbed', names[0])));
+    expect((await s.claimed(id)).map((m) => m.event)).toMatchObject([erasureTrace, erasureTrace]);
     expect(await tablesHolding(...names)).toEqual(['contributor_erasures']);
-    await s.store((d) => d.removeExpired(new Date('9999-01-01T00:00:00.000Z')));
+    const far = new Date(9e13);
+    const due = await s.store((d) => d.claimResult(far, far));
+    if (due) await s.store((d) => d.resultSent(due));
+    await s.store((d) => d.removeExpired(far));
     expect(await tablesHolding(...names)).toEqual([]);
   });
 

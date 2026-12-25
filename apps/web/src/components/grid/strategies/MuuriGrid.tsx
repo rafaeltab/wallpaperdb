@@ -135,6 +135,7 @@ export function MuuriGrid({
     expandedItemKey: null,
     viewportCenter: null,
     marginOffset: gap / 2,
+    itemSizes: new Map(),
   });
 
   // Create stable layout function once (reads from ref for current state)
@@ -164,14 +165,6 @@ export function MuuriGrid({
 
   const numColumns = Math.max(1, Math.floor((containerWidth - gap) / (baseSize + gap)));
   const effectiveBaseSize = gridCellSize(containerWidth, baseSize, gap);
-
-  // Update ref synchronously during render (before children's effects run)
-  // This ensures the layout function sees the current state when refresh() is called
-  layoutStateRef.current = {
-    expandedItemKey: expandedId,
-    viewportCenter: expandedCenter,
-    marginOffset: gap / 2,
-  };
 
   const handleClick = useCallback(
     (item: GridItem) => {
@@ -243,6 +236,22 @@ export function MuuriGrid({
     [effectiveBaseSize, gap]
   );
 
+  const renderedItems = items.map((item) => {
+    const isExpanded = expandedId === item.id;
+    const span = getItemSpan(item);
+    const dimensions = getItemDimensions(item, span, isExpanded, containerWidth, viewportHeight);
+    return { item, isExpanded, span, dimensions };
+  });
+
+  // Update ref synchronously during render (before children's effects run)
+  // This ensures the layout function sees the current state when refresh() is called
+  layoutStateRef.current = {
+    expandedItemKey: expandedId,
+    viewportCenter: expandedCenter,
+    marginOffset: gap / 2,
+    itemSizes: new Map(renderedItems.map(({ item, dimensions }) => [item.id, dimensions])),
+  };
+
   return (
     <div ref={containerRef} style={{ width: '100%' }}>
       <MuuriGridComponent
@@ -251,36 +260,24 @@ export function MuuriGrid({
         layoutEasing="ease-out"
         style={{ position: 'relative', width: '100%' }}
       >
-        {items.map((item) => {
-          const isExpanded = expandedId === item.id;
-          const span = getItemSpan(item);
-          const { width, height, margin } = getItemDimensions(
-            item,
-            span,
-            isExpanded,
-            containerWidth,
-            viewportHeight
-          );
-
-          return (
-            <MuuriItem key={item.id}>
-              <div data-item-id={item.id} style={{ width: '100%', height: '100%' }}>
-                <GridItemWrapper
-                  item={item}
-                  isExpanded={isExpanded}
-                  span={span}
-                  width={width}
-                  height={height}
-                  margin={margin}
-                  ItemRenderer={ItemRenderer}
-                  onClick={() => handleClick(item)}
-                  onMouseEnter={() => handleMouseEnter(item)}
-                  onMouseLeave={() => handleMouseLeave(item)}
-                />
-              </div>
-            </MuuriItem>
-          );
-        })}
+        {renderedItems.map(({ item, isExpanded, span, dimensions: { width, height, margin } }) => (
+          <MuuriItem key={item.id}>
+            <div data-item-id={item.id} style={{ width: '100%', height: '100%' }}>
+              <GridItemWrapper
+                item={item}
+                isExpanded={isExpanded}
+                span={span}
+                width={width}
+                height={height}
+                margin={margin}
+                ItemRenderer={ItemRenderer}
+                onClick={() => handleClick(item)}
+                onMouseEnter={() => handleMouseEnter(item)}
+                onMouseLeave={() => handleMouseLeave(item)}
+              />
+            </div>
+          </MuuriItem>
+        ))}
       </MuuriGridComponent>
     </div>
   );

@@ -9,6 +9,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
@@ -45,6 +46,8 @@ async function stack(
     maxFiles?: number;
     maxPendingFiles?: number;
     maxStagedBytes?: number;
+    /** Deadlines then expire only when the test advances the clock. */
+    testClock?: boolean;
   } = {}
 ) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'native-composition-'));
@@ -81,7 +84,8 @@ async function stack(
         stagingDir,
         ...(options.maxStagedBytes !== undefined ? { maxStagedBytes: options.maxStagedBytes } : {}),
       }),
-      native
+      native,
+      options.testClock ? TestClock.layer() : Layer.empty
     ).pipe(Layer.provide(Layer.merge(native, storage)))
   );
   let disposed = false;
@@ -284,23 +288,31 @@ describe('native stack on one shared limiter', serviceCompositionTests, () => {
     expect(await run(await job('after-pressure'))).toEqual(Exit.succeed('320x320'));
   });
 
-  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1440
   it('kills and reaps a stored file at its deadline, and the waiting file meets its own', {
-    tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
     timeout: 60000,
   }, async () => {
-    const { runtime } = await stack({ timeoutMs: 2000, maxFiles: 1 });
+    const { runtime } = await stack({ timeoutMs: 2000, maxFiles: 1, testClock: true });
     const run = process1(runtime);
+    const advance = (ms: number) => runtime.runPromise(TestClock.adjust(ms));
     const storage = gate();
     const late = run(await job('late', { gate: storage.opened, stored: true }));
     const [child] = await childrenAtLeast(1);
     if (!child) throw new Error('Expected a native child');
-    // One deadline spans the slot wait, so a file queued behind the stuck one fails as well.
-    const waiting = run(await job('waiting'));
+    const waitingJob = await job('waiting', { gate: storage.opened });
+    await advance(1000);
+    let waitingEnded = false;
+    const waiting = run(waitingJob).finally(() => {
+      waitingEnded = true;
+    });
+    await advance(1000);
     expect(JSON.stringify(await late)).toContain('"bound":"deadline"');
     expect(alive(child.pid)).toBe(false);
+    expect(waitingEnded).toBe(false);
+    // One deadline spans the slot wait, so the second spent behind the stuck file counts.
+    await advance(1000);
     expect(JSON.stringify(await waiting)).toContain('"bound":"deadline"');
     expect(nativeChildren()).toEqual([]);
+    // The test clock stands still here, so the deadline cannot race the native child.
     expect(await run(await job('next'))).toEqual(Exit.succeed('320x320'));
     storage.open();
   });

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { encodingSignals, inspectSharpFacts } from '../native/index.js';
+import { encodingSignals, inspectSharpFacts, readGainMapJpeg } from '../native/index.js';
 class SupplementaryWorkerError extends Error {
   readonly _tag = 'SupplementaryWorkerError';
 }
@@ -36,7 +36,19 @@ try {
     throw new SupplementaryWorkerError('Source format changed');
   const signals = encodingSignals(input.format, bytes);
   const facts = await inspectSharpFacts(bytes, metadata, signals, options);
-  process.stdout.write(JSON.stringify({ facts }));
+  process.stdout.write(JSON.stringify({ facts: gainMapFacts() ?? facts }));
+  /** An admitted gain-map JPEG is an HDR picture in its base's primaries, with 8-bit samples
+   * in both images. Any other gain-map declaration keeps its range and depth unknown. */
+  function gainMapFacts() {
+    if (!signals.gainMap) return undefined;
+    try {
+      if (!readGainMapJpeg(bytes)) return undefined;
+    } catch {
+      return undefined;
+    }
+    const depth = { kind: 'gain-map' as const, baseBits: 8, mapBits: 8 };
+    return { ...facts, range: 'hdr' as const, depth };
+  }
 } catch {
   process.stdout.write(JSON.stringify({ uninspectable: true }));
 }

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { Deferred, Effect, Exit, Fiber, Layer, Logger, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
@@ -187,6 +188,29 @@ describe('native supplementary inspection', drivenAdapterIntegrationTests, () =>
       const animated = await animatedWithAlpha([1, 0.3]);
       expect(await inspect(r, await work('animated', animated, 'image/webp'))).toMatchObject({
         facts: { alpha: 'fractional' },
+      });
+    } finally {
+      await r.dispose();
+    }
+  });
+
+  it.each([
+    // Three files carry a Display P3 profile; the Ultra HDR file has none.
+    ['android-iso', 'p3'],
+    ['android-xmp', 'srgb'],
+    ['apple-new', 'p3'],
+    ['apple-old', 'p3'],
+  ] as const)('reports the %s gain-map JPEG as HDR in its base gamut %s', async (name, gamut) => {
+    const r = runtime();
+    try {
+      const file = readFileSync(`./test/fixtures/gain-map/gainmap-${name}.jpg`);
+      expect(await inspect(r, await work(name, file, 'image/jpeg'))).toMatchObject({
+        facts: {
+          range: 'hdr',
+          gamut,
+          depth: { kind: 'gain-map', baseBits: 8, mapBits: 8 },
+          alpha: 'opaque',
+        },
       });
     } finally {
       await r.dispose();

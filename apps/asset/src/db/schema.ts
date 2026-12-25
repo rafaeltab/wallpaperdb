@@ -220,6 +220,10 @@ export const sourceInspections = pgTable(
   },
   (table) => [
     index('source_inspections_ready').on(table.status, table.availableAt),
+    // Claim order, so a claim reads the oldest due rows instead of sorting the whole backlog.
+    index('source_inspections_due')
+      .on(table.availableAt, table.sourceId)
+      .where(sql`${table.status} IN ('pending', 'inspecting')`),
     index('source_inspections_asset').on(table.assetId),
     check(
       'source_inspections_status',

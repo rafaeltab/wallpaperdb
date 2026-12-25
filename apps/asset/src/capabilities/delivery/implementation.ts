@@ -1,9 +1,11 @@
-import { Data, Effect, Layer, Metric } from 'effect';
+import { Data, Effect, Layer, Metric, RcMap } from 'effect';
 import type {
   AssetBody,
+  AssetSource,
   DeliveryLimits,
   ResizeOptions,
   ImageGeometry,
+  InspectionTarget,
   Wallpaper,
   Variant,
 } from './contract.js';
@@ -162,13 +164,29 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
       const assets = yield* AssetReader;
       const transformer = yield* ImageTransformer;
       const authority = yield* PictureAuthority;
-      function* inspectOriginal(wallpaper: Wallpaper) {
-        // Catalog facts retain their historical raw/nominal meaning. Inspect
-        // immutable bytes to determine the geometry for this request.
-        const inspection = yield* assets.read(wallpaper, { source: 'original' });
-        if (!inspection) return undefined;
-        return yield* transformer.inspect(inspection);
-      }
+      // Requests for an uninspected object share one inspection. An entry lives only while a
+      // request waits for it, so failures are not reused and abandoned work stops.
+      const inspections = yield* RcMap.make({
+        lookup: Effect.fnUntraced(function* (target: InspectionTarget) {
+          const body = yield* assets.read(target, { source: target.source });
+          if (!body) return undefined;
+          const geometry = yield* transformer.inspect(body);
+          // Forgetting the result costs a later request another inspection, not this delivery.
+          yield* catalog.rememberGeometry(target, geometry).pipe(Effect.ignore);
+          return geometry;
+        }),
+      });
+      // Catalog facts retain their historical raw/nominal meaning. Only inspected
+      // geometry of the immutable bytes may decide what a request receives.
+      const inspectedGeometry = (source: AssetSource, asset: Wallpaper | Variant) =>
+        asset.inspectedGeometry
+          ? Effect.succeed(asset.inspectedGeometry)
+          : RcMap.get(inspections, {
+              source,
+              id: asset.id,
+              storageBucket: asset.storageBucket,
+              storageKey: asset.storageKey,
+            }).pipe(Effect.scoped);
 
       function* selectVariant(
         id: string,
@@ -187,20 +205,14 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
       }
 
       function* openVariant(
-        wallpaper: Wallpaper,
         variant: Variant,
         geometry: ImageGeometry | undefined,
         options: ResizeOptions | undefined
       ) {
-        const source = {
-          ...wallpaper,
-          storageKey: variant.storageKey,
-          storageBucket: variant.storageBucket,
-        };
         let renditionGeometry = geometry;
-        let body = yield* assets.read(source, { source: 'variant' });
-        if (body && options) {
-          renditionGeometry = yield* transformer.inspect(body);
+        if (options) {
+          renditionGeometry = yield* inspectedGeometry('variant', variant);
+          if (!renditionGeometry) return undefined;
           // Historical variants can advertise nominal bounds. Use their
           // inspected dimensions to decide whether they can serve the request.
           const variantTooSmall = wouldUpscale(options, renditionGeometry);
@@ -216,8 +228,8 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
               } as const;
             return undefined;
           }
-          body = yield* assets.read(source, { source: 'variant' });
         }
+        const body = yield* assets.read(variant, { source: 'variant' });
         if (!body) return undefined;
         return { _tag: 'Opened', body, rendition: variant, renditionGeometry } as const;
       }
@@ -246,7 +258,7 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
           if (options && !geometry) return { _tag: 'NotFound' } as const;
           return yield* openOriginal(wallpaper, geometry, false);
         }
-        const opened = yield* openVariant(wallpaper, variant, geometry, options);
+        const opened = yield* openVariant(variant, geometry, options);
         if (opened) return opened;
         if (!geometry) return { _tag: 'NotFound' } as const;
         yield* Metric.update(
@@ -284,6 +296,20 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
         } as const;
       }
 
+      function* deliver(
+        wallpaper: Wallpaper,
+        geometry: ImageGeometry | undefined,
+        options: ResizeOptions | undefined
+      ) {
+        const matchesOriginal = matchesGeometry(options, geometry);
+        const rejection = rejectResizeLimits(matchesOriginal, geometry, options, limits);
+        if (rejection) return rejection;
+        const variant = yield* selectVariant(wallpaper.id, matchesOriginal, geometry, options);
+        const opened = yield* openRendition(wallpaper.id, wallpaper, variant, geometry, options);
+        if (opened._tag !== 'Opened') return opened;
+        return yield* serveRendition(opened, wallpaper, variant, options);
+      }
+
       return AssetDelivery.of({
         wallpaper: Effect.fn('asset.get_wallpaper_resized')(function* (
           id: string,
@@ -301,15 +327,13 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
             options && (options.width !== undefined || options.height !== undefined)
               ? options
               : undefined;
-          let geometry: ImageGeometry | undefined;
-          if (resize) geometry = yield* inspectOriginal(wallpaper);
-          const matchesOriginal = matchesGeometry(resize, geometry);
-          const rejection = rejectResizeLimits(matchesOriginal, geometry, resize, limits);
-          if (rejection) return rejection;
-          const variant = yield* selectVariant(id, matchesOriginal, geometry, resize);
-          const opened = yield* openRendition(id, wallpaper, variant, geometry, resize);
-          if (opened._tag !== 'Opened') return opened;
-          return yield* serveRendition(opened, wallpaper, variant, resize);
+          const geometry = resize && (yield* inspectedGeometry('original', wallpaper));
+          const outcome = yield* deliver(wallpaper, geometry, resize);
+          // Remembered geometry can outlive the original's bytes. Decide again as for any
+          // missing original, so its retained variants stay deliverable.
+          if (outcome._tag === 'NotFound' && resize && wallpaper.inspectedGeometry)
+            return yield* deliver(wallpaper, undefined, resize);
+          return outcome;
         }),
         picture: Effect.fn('asset.get_picture')(function* (id: string) {
           const asset = yield* catalog.findCurrentPicture(id);

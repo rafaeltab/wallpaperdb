@@ -55,6 +55,7 @@ function fixture({ disappearsAfterOpening }: { disappearsAfterOpening?: string }
             .filter((r) => r.width >= width && r.height >= height)
             .sort((a, b) => a.width * a.height - b.width * b.height)[0] ?? null
         ),
+      rememberGeometry: () => Effect.void,
       findCurrentPicture: () => Effect.succeed(null),
     }),
     Layer.succeed(AssetReader, {

@@ -2,6 +2,8 @@ export type {
   AssetBody,
   DeliveryLimits,
   AssetOutcome,
+  ImageGeometry,
+  InspectionTarget,
   ResizeOptions,
   Variant,
   Wallpaper,

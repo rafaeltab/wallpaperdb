@@ -34,6 +34,7 @@ import {
   variants,
   wallpapers,
 } from '../../db/schema.js';
+import { storeGeometry } from './geometry.js';
 
 class CatalogPersistenceError extends Data.TaggedError('CatalogPersistenceError')<{
   readonly message: string;
@@ -388,6 +389,7 @@ const implementations = Layer.effectContext(
                     storageBucket: sql<string>`coalesce(${variants.storageBucket}, ${wallpapers.storageBucket})`,
                     width: variants.width,
                     height: variants.height,
+                    inspectedGeometry: variants.inspectedGeometry,
                   })
                   .from(variants)
                   .innerJoin(wallpapers, eq(wallpapers.id, variants.wallpaperId))
@@ -410,6 +412,18 @@ const implementations = Layer.effectContext(
           observeQuery('variants', 'find_smallest_suitable'),
           Effect.tapError((error) => Effect.logError('Catalog read failed', error)),
           Effect.withSpan('asset.catalog.find-variant')
+        ),
+      rememberGeometry: (target, inspectedGeometry) =>
+        Effect.tryPromise({
+          try: execute((db) => storeGeometry(db, target, inspectedGeometry)),
+          catch: (cause) => new DeliveryUnavailable({ operation: 'remember-geometry', cause }),
+        }).pipe(
+          observeQuery(
+            target.source === 'original' ? 'wallpapers' : 'variants',
+            'remember_geometry'
+          ),
+          Effect.tapError((error) => Effect.logError('Catalog geometry write failed', error)),
+          Effect.withSpan('asset.catalog.remember-geometry')
         ),
       findCurrentPicture: (id) =>
         Effect.tryPromise({

@@ -5,7 +5,20 @@ export interface StoredAsset {
   readonly storageKey: string;
 }
 
-export interface Wallpaper extends StoredAsset {
+/** Dimensions after applying source orientation, independent of stored catalog facts. */
+export interface ImageGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly requiresOrientation: boolean;
+}
+
+/** Geometry an earlier Inspection of these immutable bytes established, absent until then.
+ * It says nothing about whether the bytes can still be read. */
+interface InspectedAsset {
+  readonly inspectedGeometry?: ImageGeometry | null;
+}
+
+export interface Wallpaper extends StoredAsset, InspectedAsset {
   readonly id: string;
   readonly mimeType: string;
   readonly fileSizeBytes: number;
@@ -13,7 +26,7 @@ export interface Wallpaper extends StoredAsset {
   readonly height: number;
 }
 
-export interface Variant extends StoredAsset {
+export interface Variant extends StoredAsset, InspectedAsset {
   readonly id: string;
   readonly storageKey: string;
   readonly width: number;
@@ -31,6 +44,14 @@ export class DeliveryUnavailable extends Schema.TaggedError<DeliveryUnavailable>
   { operation: Schema.String, cause: Schema.Defect() }
 ) {}
 
+export type AssetSource = 'original' | 'variant';
+
+/** One catalog entry and the exact object its geometry was read from. */
+export interface InspectionTarget extends StoredAsset {
+  readonly source: AssetSource;
+  readonly id: string;
+}
+
 export interface Catalog {
   findWallpaper(id: string): Effect.Effect<Wallpaper | null, DeliveryUnavailable>;
   findSmallestVariant(
@@ -38,6 +59,12 @@ export interface Catalog {
     minWidth: number,
     minHeight: number
   ): Effect.Effect<Variant | null, DeliveryUnavailable>;
+  /** Keeps geometry for later lookups of the same entry. Does nothing when the entry is gone or
+   * now names another object. */
+  rememberGeometry(
+    target: InspectionTarget,
+    geometry: ImageGeometry
+  ): Effect.Effect<void, DeliveryUnavailable>;
   findCurrentPicture(id: string): Effect.Effect<StoredAsset | null, DeliveryUnavailable>;
 }
 
@@ -51,7 +78,7 @@ export interface AssetBody extends AsyncIterable<Uint8Array> {
 export interface AssetReader {
   read(
     asset: StoredAsset,
-    context?: { readonly source: 'original' | 'variant'; readonly fallback?: boolean }
+    context?: { readonly source: AssetSource; readonly fallback?: boolean }
   ): Effect.Effect<AssetBody | null, DeliveryUnavailable>;
 }
 
@@ -64,13 +91,6 @@ export interface PictureAuthority {
 export const PictureAuthority = Context.Service<PictureAuthority>(
   'wallpaperdb.asset.delivery.PictureAuthority'
 );
-
-/** Dimensions after applying source orientation, independent of stored catalog facts. */
-export interface ImageGeometry {
-  readonly width: number;
-  readonly height: number;
-  readonly requiresOrientation: boolean;
-}
 
 export interface ImageTransformer {
   /** Consumes and closes the byte source. Native work is bounded and reaped on interruption. */

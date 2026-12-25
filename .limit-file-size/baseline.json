@@ -12,7 +12,7 @@
     "apps/asset/test/catalog-postgres.test.ts": [22529],
     "apps/asset/test/cleanup-postgres.test.ts": [32566],
     "apps/asset/test/contracts/rendition-processor.ts": [28314],
-    "apps/asset/test/delivery.test.ts": [22874],
+    "apps/asset/test/delivery.test.ts": [22831],
     "apps/asset/test/durable-commands.test.ts": [28133],
     "apps/asset/test/event-consumption.test.ts": [28787],
     "apps/asset/test/events-consumer.test.ts": [44816],

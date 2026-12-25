@@ -10,6 +10,7 @@ import {
   PictureAuthority,
   deliveryLayer,
   type DeliveryLimits,
+  type ImageGeometry,
   type ResizeOptions,
 } from '../src/capabilities/delivery/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -22,6 +23,7 @@ async function request(
   missingOriginal = false
 ) {
   const stored = Buffer.from(input);
+  const remembered = new Map<string, ImageGeometry>();
   const runtime = ManagedRuntime.make(
     deliveryLayer({
       maxResizeWidth: 7680,
@@ -35,7 +37,8 @@ async function request(
           Layer.succeed(Catalog, {
             // Existing rows contain the raw dimensions. No ingestion or catalog rewrite.
             findWallpaper: () =>
-              Effect.succeed({
+              Effect.sync(() => ({
+                inspectedGeometry: remembered.get('original'),
                 id: 'oriented',
                 storageBucket: 'owned-fixtures',
                 storageKey: 'original',
@@ -43,11 +46,12 @@ async function request(
                 height: 80,
                 fileSizeBytes: input.length,
                 mimeType: 'image/png',
-              }),
+              })),
             findSmallestVariant: () =>
-              Effect.succeed(
+              Effect.sync(() =>
                 variant
                   ? {
+                      inspectedGeometry: remembered.get('variant'),
                       id: 'nominal-variant',
                       storageBucket: 'owned-fixtures',
                       storageKey: 'variant',
@@ -56,6 +60,10 @@ async function request(
                     }
                   : null
               ),
+            rememberGeometry: ({ storageKey }, geometry) =>
+              Effect.sync(() => {
+                remembered.set(storageKey, geometry);
+              }),
             findCurrentPicture: () => Effect.succeed(null),
           }),
           Layer.succeed(AssetReader, {
@@ -76,15 +84,22 @@ async function request(
       )
     )
   );
-  try {
+  const deliver = async () => {
     const result = await runtime.runPromise(
       AssetDelivery.use((d) => d.wallpaper('oriented', options))
     );
     if (result._tag !== 'Found') return result;
     const chunks = [];
     for await (const chunk of result.body) chunks.push(chunk);
+    const { body: _consumed, ...outcome } = result;
+    return { ...outcome, bytes: Buffer.concat(chunks) };
+  };
+  try {
+    const result = await deliver();
     expect(input).toEqual(stored);
-    return { ...result, bytes: Buffer.concat(chunks) };
+    // Every outcome must be the same once the geometry is remembered.
+    expect(await deliver()).toEqual(result);
+    return result;
   } finally {
     expect(input).toEqual(stored);
     await runtime.dispose();

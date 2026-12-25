@@ -68,6 +68,7 @@ function fixture(
             : null
         );
       },
+      rememberGeometry: () => Effect.void,
       findCurrentPicture: () => Effect.succeed(original),
     }),
     Layer.succeed(AssetReader, {
@@ -433,14 +434,7 @@ describe('asset delivery', capabilityTests, () => {
         for await (const chunk of outcome.body) chunks.push(...chunk);
         expect(chunks).toEqual([1, 2, 3]);
       }
-      expect(f.reads).toEqual([
-        'original',
-        'original',
-        'original',
-        'original',
-        'original',
-        'original',
-      ]);
+      expect(f.reads).toEqual(Array.from({ length: 6 }, () => 'original'));
       expect(f.resizes).toEqual([]);
       expect(f.queries).toEqual([]);
     }

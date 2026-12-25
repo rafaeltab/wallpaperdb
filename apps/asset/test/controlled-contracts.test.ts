@@ -74,3 +74,13 @@ materializedBytesContract(drivenAdapterUnitTests, async () => ({
   port: controlledMaterializedBytes(),
   close: async () => {},
 }));
+import { controlledDeliveryCatalog } from './fixtures/controlled-delivery-catalog.js';
+import {
+  contractVariant,
+  contractWallpaper,
+  rememberedGeometryContract,
+} from './contracts/delivery-catalog.js';
+rememberedGeometryContract(drivenAdapterUnitTests, async () => ({
+  port: controlledDeliveryCatalog([contractWallpaper], [contractVariant]).port,
+  close: async () => {},
+}));

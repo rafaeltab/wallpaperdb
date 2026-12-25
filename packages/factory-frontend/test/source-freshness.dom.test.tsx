@@ -53,3 +53,43 @@ it(
     expect(label()).toContain('2026-12-25T03:00:02.000Z');
   }
 );
+
+it(
+  'fetches the board again when an earlier response was never displayed',
+  componentTests,
+  async () => {
+    const app = fakeV2Server();
+    const board = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+    await app.close();
+    const etag = '"1"';
+    const client = new FactoryClient(async (_path, init) =>
+      new Headers(init?.headers).get('if-none-match') === etag
+        ? new Response(null, { status: 304, headers: { etag } })
+        : new Response(JSON.stringify(board), { headers: { etag } })
+    );
+    await client.board();
+
+    // An idle factory makes no other revision that could replace the missing board.
+    await act(async () => {
+      render(<FactoryApp client={client} />);
+    });
+    expect(screen.getByRole('button', { name: 'Factory settings' })).toBeTruthy();
+  }
+);
+
+it(
+  'ignores the date of a response that arrives after its poll was aborted',
+  componentTests,
+  async () => {
+    const poll = new AbortController();
+    const client = new FactoryClient(async () => {
+      poll.abort();
+      return new Response(null, {
+        status: 304,
+        headers: { 'x-factory-observed-at': '2026-12-25T03:00:00.000Z' },
+      });
+    });
+    await expect(client.board(poll.signal)).rejects.toThrow('Aborted');
+    expect(client.observedAt).toBeNull();
+  }
+);

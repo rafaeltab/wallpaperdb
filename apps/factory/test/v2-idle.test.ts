@@ -109,3 +109,83 @@ it(
     expect(status()).toBe('conflict');
   }
 );
+
+const controlled = (concurrency: number, jobsObservedAt: number): ScheduleSnapshot => ({
+  ...initial,
+  state: { ...initial.state, concurrency },
+  observations: { ...initial.observations, jobsObservedAt },
+});
+
+it(
+  'shows every rapid change to five polling tabs between idle confirmations',
+  drivingAdapterUnitTests,
+  async () => {
+    const board = await liveBoard({ scopeId: 'five-tabs', initial: controlled(1, 1000) });
+    const app = factoryServer(board);
+    const tabs = Array.from({ length: 5 }, () => ({ etag: '', shown: 0, bodies: 0 }));
+    const poll = async (tab: (typeof tabs)[number]) => {
+      const response = await app.inject({
+        url: '/api/v2/board',
+        headers: tab.etag ? { 'if-none-match': tab.etag } : {},
+      });
+      if (response.statusCode === 304) return;
+      const { limit } = response.json<FactoryV2Snapshot>().meta.factory.concurrency;
+      tab.shown = limit.kind === 'limited' ? limit.maximum : -1;
+      tab.etag = String(response.headers.etag);
+      tab.bodies++;
+    };
+    try {
+      for (let step = 1; step <= 20; step++) {
+        // Polls race the publication, so some tabs read just before it and some just after.
+        await Promise.all([
+          ...tabs.slice(0, 3).map(poll),
+          board.publish(controlled(step, step * 1000)),
+          ...tabs.slice(3).map(poll),
+        ]);
+        await board.publish(controlled(step, step * 1000 + 500));
+        await Promise.all(tabs.map(poll));
+        expect(tabs.map((tab) => tab.shown)).toEqual(tabs.map(() => step));
+      }
+      // One body per revision: no change was missed and no idle confirmation was resent.
+      expect(tabs.map((tab) => tab.bodies)).toEqual(tabs.map(() => 20));
+    } finally {
+      await app.close();
+    }
+  }
+);
+
+it(
+  'sends event-stream and long-poll clients the next real change and no idle confirmation',
+  drivingAdapterUnitTests,
+  async () => {
+    const board = await liveBoard({ scopeId: 'idle-stream', initial: controlled(1, 1000) });
+    const app = factoryServer(board);
+    const from = board.snapshot().cursor;
+    const query = `after=${encodeURIComponent(from)}`;
+    try {
+      const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+      const stream = await fetch(`${origin}/api/v2/board/events?${query}`);
+      const longPoll = fetch(`${origin}/api/v2/board/changes?${query}&waitMs=20000`);
+      for (const at of [2000, 3000, 4000]) await board.publish(controlled(1, at));
+      await board.publish(controlled(2, 5000));
+
+      const change = { fromCursor: from, toCursor: board.snapshot().cursor };
+      expect(await (await longPoll).json()).toMatchObject({ kind: 'changes', batches: [change] });
+      let received = '';
+      for await (const chunk of (stream.body ?? new ReadableStream()).pipeThrough(
+        new TextDecoderStream()
+      )) {
+        received += chunk;
+        if (/^data: .*\n\n/m.test(received)) break;
+      }
+      expect(received.match(/^event: .*/gm)).toEqual(['event: change']);
+      const data = JSON.parse(/^data: (.*)$/m.exec(received)?.[1] ?? 'null');
+      expect(data).toMatchObject({
+        ...change,
+        meta: { factory: { concurrency: { limit: { maximum: 2 } } } },
+      });
+    } finally {
+      await app.close();
+    }
+  }
+);

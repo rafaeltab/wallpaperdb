@@ -14,32 +14,41 @@ export function stable(input: ScheduleSnapshot) {
   };
 }
 
-/** Everything a revision shows, without the times at which its jobs were last confirmed. */
-export function shown({
-  snapshot,
-  details,
-  ...targets
-}: Omit<BoardRecord, 'history' | 'inputVersion'>) {
-  const { cursor: _cursor, committedAt: _committedAt, meta, entities } = snapshot;
+/** The whole projection except the dates that only restate when jobs were last confirmed, and
+ * the versions derived from them. Anything not named here makes a revision when it changes. */
+export function shown(projection: Omit<BoardRecord, 'history' | 'inputVersion'>) {
+  const { snapshot, details } = projection;
+  const { meta, entities } = snapshot;
   return {
-    ...targets,
-    meta: { ...meta, activity: { ...meta.activity, observedAt: undefined } },
-    entities: {
-      ...entities,
-      sources: {
-        ...entities.sources,
-        [local]: { ...entities.sources[local], observedAt: undefined, version: undefined },
-      },
-      jobs: Object.values(entities.jobs).map(({ version: _version, observation, ...job }) => ({
-        ...job,
-        observation: {
-          failing: observation?.failedAt !== undefined,
-          error: observation?.error,
+    ...projection,
+    snapshot: {
+      ...snapshot,
+      cursor: undefined,
+      committedAt: undefined,
+      meta: { ...meta, activity: { ...meta.activity, observedAt: undefined } },
+      entities: {
+        ...entities,
+        sources: {
+          ...entities.sources,
+          [local]: { ...entities.sources[local], observedAt: undefined, version: undefined },
         },
-      })),
+        jobs: mapValues(entities.jobs, (job) => ({
+          ...job,
+          version: undefined,
+          observation: job.observation && {
+            ...job.observation,
+            generation: undefined,
+            sequence: undefined,
+            attemptedAt: undefined,
+            observedAt: undefined,
+            failedAt: job.observation.failedAt !== undefined,
+          },
+        })),
+      },
     },
-    details: Object.fromEntries(
-      Object.entries(details).map(([id, detail]) => [id, { ...detail, observedAt: undefined }])
-    ),
+    details: mapValues(details, (detail) => ({ ...detail, observedAt: undefined })),
   };
 }
+
+const mapValues = <T, R>(record: Readonly<Record<string, T>>, map: (value: T) => R) =>
+  Object.fromEntries(Object.entries(record).map(([key, value]) => [key, map(value)]));

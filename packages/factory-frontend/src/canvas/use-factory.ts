@@ -19,7 +19,8 @@ export function useFactory(client: FactoryClient) {
   const [revision, setRevision] = useState(0);
   const mounted = useRef(false),
     reserved = useRef(false),
-    fresh = useRef(false);
+    fresh = useRef(false),
+    shown = useRef<FactoryV2Snapshot>(undefined);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
   useEffect(() => {
     mounted.current = true;
@@ -43,7 +44,7 @@ export function useFactory(client: FactoryClient) {
       let ownDeadline: ReturnType<typeof setTimeout> | undefined;
       try {
         const next = await Promise.race([
-          client.board(ownController.signal),
+          client.board(ownController.signal, shown.current),
           new Promise<never>((_resolve, reject) => {
             ownDeadline = setTimeout(() => {
               reject(new Error('Board refresh timed out'));
@@ -54,6 +55,7 @@ export function useFactory(client: FactoryClient) {
         ]);
         if (!active || ownGeneration !== generation) return;
         if (next) {
+          shown.current = next;
           setBoard(next);
           interval = Math.max(1000, Math.min(2000, next.meta.transport.suggestedPollMs));
         }

@@ -9,8 +9,12 @@ import {
 import { context, propagation, trace } from '@opentelemetry/api';
 import { Clock, Data, Effect, Exit, Option, type Semaphore } from 'effect';
 import { headers, type JetStreamClient } from 'nats';
-import type { AnalysisRequest, SourceColorEvents } from '../../capabilities/analysis/index.js';
-import { ExtractionUnavailable, type MeasuredImage } from '../../capabilities/extraction/index.js';
+import type {
+  AnalysisRequest,
+  RecordedMeasurement,
+  SourceColorEvents,
+} from '../../capabilities/analysis/index.js';
+import { ExtractionUnavailable } from '../../capabilities/extraction/index.js';
 import { broker } from './broker-operation.js';
 
 class ColorEventBudgetError extends Data.TaggedError('ColorEventBudgetError')<{
@@ -35,7 +39,7 @@ export function colorEvents(
 ): SourceColorEvents {
   const publish = Effect.fn('colors.events.publish')(function* (
     request: AnalysisRequest,
-    { measurements, originalSha256 }: MeasuredImage
+    { measurements, originalSha256, revision }: RecordedMeasurement
   ) {
     // The measured Source names the event, so any redelivery repeats the same occurrence.
     const id = createHash('sha256')
@@ -62,6 +66,7 @@ export function colorEvents(
         schemaVersion: 2,
         assetId: request.assetId,
         sourceId: request.sourceId,
+        revision,
         provenance: {
           referenceCommit: COLOR_REFERENCE_COMMIT,
           anchorsSha256: COLOR_ANCHORS_SHA256,

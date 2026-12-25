@@ -9,8 +9,9 @@ import {
   SourceMeasurements,
   type AnalysisRequest,
   type InputState,
+  type RecordedMeasurement,
 } from '../src/capabilities/analysis/index.js';
-import { ExtractionUnavailable, type MeasuredImage } from '../src/capabilities/extraction/index.js';
+import { ExtractionUnavailable } from '../src/capabilities/extraction/index.js';
 import { measuredSource, measurementRecordsContract } from './contracts/measurement-records.js';
 import { controlledMeasurements } from './fixtures/controlled-measurements.js';
 import { measuredImage } from './fixtures/measurements.js';
@@ -31,7 +32,7 @@ measurementRecordsContract(drivenAdapterUnitTests, (use) => Effect.runPromise(us
 
 function harness() {
   const records = controlledMeasurements();
-  const published: { sourceId: string; measured: MeasuredImage }[] = [];
+  const published: { sourceId: string; measured: RecordedMeasurement }[] = [];
   const measuredBytes: Uint8Array[] = [];
   const input: { state: InputState; failure?: ExtractionUnavailable; onMeasure?: () => void } = {
     state: 'available',
@@ -85,8 +86,13 @@ it(
     const f = harness();
     expect(await f.analyze()).toEqual({ _tag: 'Analyzed' });
     expect(f.measuredBytes).toEqual([bytes]);
-    expect(f.published).toEqual([{ sourceId: 'source_first', measured: measuredImage('red') }]);
-    expect(await Effect.runPromise(f.records.find(source))).toEqual(measuredImage('red'));
+    expect(f.published).toEqual([
+      { sourceId: 'source_first', measured: { ...measuredImage('red'), revision: 1 } },
+    ]);
+    expect(await Effect.runPromise(f.records.find(source))).toEqual({
+      ...measuredImage('red'),
+      revision: 1,
+    });
   }
 );
 
@@ -103,7 +109,9 @@ it('publishes the measurements another analysis recorded first', capabilityTests
   const f = harness();
   f.input.onMeasure = () => Effect.runSync(f.records.record(source, measuredImage('dark-red')));
   await f.analyze();
-  expect(f.published.map((p) => p.measured)).toEqual([measuredImage('dark-red')]);
+  expect(f.published.map((p) => p.measured)).toEqual([
+    { ...measuredImage('dark-red'), revision: 1 },
+  ]);
 });
 
 it.each([

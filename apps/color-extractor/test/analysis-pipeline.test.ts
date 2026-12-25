@@ -146,6 +146,7 @@ it(
       schemaVersion: 2,
       assetId,
       sourceId,
+      revision: 1,
       provenance: { originalSha256 },
       measurements,
     });

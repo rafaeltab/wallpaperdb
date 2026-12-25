@@ -51,7 +51,7 @@ const colors = (data: Record<string, unknown>) => ({
     ...data,
   },
 });
-const asset = { schemaVersion: 2, assetId: "asset_1", sourceId: "source_1" };
+const asset = { schemaVersion: 2, assetId: "asset_1", sourceId: "source_1", revision: 3 };
 
 it("binds one analysis purpose to the exact first Default Source", contractDetailTests, () => {
   expect(AssetAnalysisInputAcceptedCloudEventSchema.parse(accepted)).toEqual(accepted);
@@ -88,6 +88,16 @@ it.each([
       original: { owner: "legacy", id: "wallpaper_1" },
     },
   ],
+  ["a revision before the first", { ...asset, revision: 0 }],
+  ["a fractional revision", { ...asset, revision: 1.5 }],
 ])("rejects Asset colors carrying %s", contractDetailTests, (_name, subject) => {
   expect(WallpaperColorsExtractedCloudEventSchema.safeParse(colors(subject)).success).toBe(false);
+});
+
+it("reads Asset colors from before revisions as the first revision", contractDetailTests, () => {
+  const { revision: _missing, ...earlier } = asset;
+  expect(WallpaperColorsExtractedCloudEventSchema.parse(colors(earlier)).data).toMatchObject({
+    assetId: "asset_1",
+    revision: 1,
+  });
 });

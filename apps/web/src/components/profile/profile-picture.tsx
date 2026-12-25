@@ -1,11 +1,17 @@
+import {
+  activePictureHdrPolicy,
+  usePictureDisplayEnvironment,
+} from '@/components/profile/hdr-display';
 import { pictureGeneration, showsCurrentPicture } from '@/components/profile/reused-picture';
 import {
+  acceptsHdrProfilePicture,
   isPictureAsset,
   profileInitials,
   profileFallbackColor,
   projectionRetryDelay,
   profilePictureImage,
   resolveProfilePicture,
+  type ProfilePictureHdr,
   type ProfilePictureSlot,
 } from '@/features/public-profile';
 import { cn } from '@/lib/utils';
@@ -26,18 +32,26 @@ const slotClassNames: Record<ProfilePictureSlot, string> = {
 interface ProfilePictureProps {
   profile:
     | Pick<Profile, 'id' | 'displayName' | 'picture' | 'version'>
-    | Pick<OwnerProfile, 'id' | 'displayName' | 'pictureAssetId'>;
+    | Pick<OwnerProfile, 'id' | 'displayName' | 'pictureAssetId' | 'pictureHdr'>;
   slot?: ProfilePictureSlot;
 }
 
 export function ProfilePicture({ profile, slot = 'profile' }: ProfilePictureProps) {
   const { profile: cachedOwner, refreshedAt } = useOwnerProfile(profile.id);
   const resolved = resolveProfilePicture(profile, cachedOwner);
+  const environment = usePictureDisplayEnvironment();
+  const acceptedHdr = acceptsHdrProfilePicture(resolved.hdr, environment, activePictureHdrPolicy())
+    ? resolved.hdr
+    : null;
+  const hdrKey = acceptedHdr
+    ? `${acceptedHdr.format}:${acceptedHdr.motion}:${acceptedHdr.gamut}`
+    : '';
   const publicVersion = 'version' in profile ? profile.version : 0;
   return (
     <ProfilePictureLoad
-      key={`${profile.id}:${resolved.pictureId ?? ''}:${refreshedAt}:${publicVersion}`}
+      key={`${profile.id}:${resolved.pictureId ?? ''}:${hdrKey}:${refreshedAt}:${publicVersion}`}
       profile={resolved}
+      hdr={acceptedHdr}
       slot={slot}
       refreshedAt={refreshedAt}
     />
@@ -63,11 +77,13 @@ function watchSelectedWidth(image: HTMLImageElement, reload: () => void) {
 
 type PictureStatus = 'loading' | 'waiting' | 'ready' | 'unavailable';
 
-function usePictureLoad(pictureId: string | null) {
+function usePictureLoad(pictureId: string | null, preferHdr: boolean) {
   const [status, setStatus] = useState<PictureStatus>('loading');
   const [retries, setRetries] = useState(0);
+  const [fellBackToSdr, setFellBackToSdr] = useState(false);
   const [element, setElement] = useState(() => ({ reloads: 0, generation: pictureGeneration() }));
   const pending = Boolean(pictureId) && (status === 'loading' || status === 'waiting');
+  const usingHdr = preferHdr && !fellBackToSdr;
 
   useEffect(() => {
     const delay = projectionRetryDelay(retries, false);
@@ -88,6 +104,7 @@ function usePictureLoad(pictureId: string | null) {
   useEffect(() => {
     if (!pictureId || status !== 'unavailable') return;
     const retry = () => {
+      setFellBackToSdr(false);
       setRetries(0);
       setStatus('loading');
     };
@@ -104,19 +121,23 @@ function usePictureLoad(pictureId: string | null) {
     };
   }, [status, pictureId]);
 
+  const failToSdr = () => {
+    setFellBackToSdr(true);
+    setRetries(0);
+    setElement((current) => ({ ...current, reloads: current.reloads + 1 }));
+  };
+
   return {
     status,
+    usingHdr,
     /** Changes when the picture needs a new image element. */
     element,
     decoded: () => setStatus((current) => (current === 'loading' ? 'ready' : current)),
-    failed: () =>
-      setStatus((current) =>
-        current === 'loading'
-          ? projectionRetryDelay(retries, false) === undefined
-            ? 'unavailable'
-            : 'waiting'
-          : current
-      ),
+    failed: () => {
+      if (status !== 'loading') return;
+      if (usingHdr) return failToSdr();
+      setStatus(projectionRetryDelay(retries, false) === undefined ? 'unavailable' : 'waiting');
+    },
     reload: () => {
       setElement(({ reloads }) => ({ reloads: reloads + 1, generation: pictureGeneration() }));
       setRetries(0);
@@ -127,10 +148,12 @@ function usePictureLoad(pictureId: string | null) {
 
 function ProfilePictureLoad({
   profile,
+  hdr,
   slot,
   refreshedAt,
 }: {
   profile: ReturnType<typeof resolveProfilePicture>;
+  hdr: ProfilePictureHdr | null;
   slot: ProfilePictureSlot;
   refreshedAt: number;
 }) {
@@ -139,7 +162,10 @@ function ProfilePictureLoad({
     'flex shrink-0 items-center justify-center rounded-full text-white',
     slotClassNames[slot]
   );
-  const { status, element, decoded, failed, reload } = usePictureLoad(pictureId);
+  const { status, usingHdr, element, decoded, failed, reload } = usePictureLoad(
+    pictureId,
+    Boolean(hdr)
+  );
   const accessibleName = `${profile.displayName}'s profile picture`;
 
   if (pictureId && status !== 'unavailable') {
@@ -184,7 +210,8 @@ function ProfilePictureLoad({
           pictureId,
           slot,
           import.meta.env.VITE_ASSET_URL || '/asset',
-          element.generation
+          element.generation,
+          usingHdr ? hdr : null
         )}
         alt={accessibleName}
         aria-hidden="true"

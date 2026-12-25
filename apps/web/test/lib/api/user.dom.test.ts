@@ -353,4 +353,29 @@ describe('User API client', drivenAdapterUnitTests, () => {
       message: 'User API returned a Profile for another User',
     });
   });
+
+  it('accepts valid pictureHdr facts and rejects malformed ones', async () => {
+    const valid = {
+      ...profile,
+      pictureAssetId: 'asset_hdr',
+      pictureHdr: { format: 'avif', motion: 'static', gamut: 'rec2020' },
+    };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(valid), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ...profile,
+            pictureHdr: { format: 'gif', motion: 'static', gamut: 'p3' },
+          }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal('fetch', fetch);
+    const client = createUserApiClient({ baseUrl: '/user', tokenProvider: async () => 'token' });
+
+    await expect(client.ensureProfile()).resolves.toEqual(valid);
+    await expect(client.ensureProfile()).rejects.toMatchObject({ status: 502 });
+  });
 });

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
@@ -140,5 +140,28 @@ describe('saving an edited Profile picture', componentTests, () => {
     await waitFor(() => expect(processPicture).toHaveBeenCalledTimes(2));
     expect(processPicture.mock.calls[0][1]).toEqual(picturePolicy);
     expect(processPicture.mock.calls[1][1]).toEqual(smaller);
+  });
+
+  it('finds the current picture on Retry when another tab removed the known one', async () => {
+    vi.mocked(pictureStorage.asset).mockRejectedValue(new PictureSaveError('missing', 'Gone'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(profileQueryKey(profile.id), { ...profile, pictureAssetId: 'asset_gone' });
+    function CurrentSettings() {
+      const { data } = useQuery({
+        queryKey: profileQueryKey(profile.id),
+        queryFn: async () => ({ ...profile, version: 3 }),
+        staleTime: Number.POSITIVE_INFINITY,
+      });
+      return data && <ProfilePictureSettings profile={data} tokenProvider={async () => 'token'} />;
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <CurrentSettings />
+      </QueryClientProvider>
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Edit profile picture' }));
+    await user.click(await screen.findByRole('button', { name: /retry/i }));
+    await waitFor(() => expect(screen.getByLabelText('Choose picture')).toBeEnabled());
   });
 });

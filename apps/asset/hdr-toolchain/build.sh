@@ -2,6 +2,25 @@
 # Builds the pinned, statically linked HDR tools from the checksummed archives in /src.
 set -eu
 
+# The compiler and build tools come from the pinned base image's package index, which moves.
+# These packages decide the generated code. Another version of one makes another build than the
+# qualified one, which the service would refuse to open.
+apk info -v | sort > /tmp/build-packages
+grep -E '^(binutils|gcc|g\+\+|libstdc\+\+-dev|linux-headers|musl|musl-dev|nasm)-[0-9]' \
+    /tmp/build-packages > /tmp/code-generators
+if ! diff -U0 /src/code-generators /tmp/code-generators > /tmp/changed; then
+    {
+        echo "Alpine changed packages that generate the HDR tools' code (- qualified, + installed):"
+        grep '^[+-][^+-]' /tmp/changed
+        echo "This build would not be the qualified one, and the image would run without HDR."
+        echo "To requalify: copy the installed versions into apps/asset/hdr-toolchain/code-generators,"
+        echo "raise apps/asset/hdr-toolchain/revision, run 'make hdr-toolchain', record the new revision"
+        echo "and .hdr-toolchain/inputs.sha256 in apps/asset/src/adapters/native/tools.ts, and run"
+        echo "make test-focused PACKAGE=asset ARGS='hdr-' against the new bundle."
+    } >&2
+    exit 1
+fi
+
 prefix=/opt/hdr
 jobs="$(nproc)"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
@@ -90,11 +109,7 @@ done
 (cd /src && sha256sum zlib.tar.gz libpng.tar.gz libjpeg-turbo.tar.gz aom.tar.gz dav1d.tar.xz \
     zimg.tar.gz libavif.tar.gz argparse.tar.gz ffmpeg.tar.xz libavif-sequence-transform.patch \
     libavif-avifdec-exit.patch build.sh > /bundle/sources.sha256)
-# The compiler and build tools come from the pinned base image's package index, which moves.
-apk info -v | sort > /bundle/build-packages
-# The packages that decide the generated code. The service qualifies a bundle only when these
-# and the sources are the ones its evidence was measured with.
-grep -E '^(binutils|gcc|g\+\+|libstdc\+\+-dev|linux-headers|musl|musl-dev|nasm)-[0-9]' \
-    /bundle/build-packages > /bundle/code-generators
+cp /tmp/build-packages /tmp/code-generators /bundle/
+# The service opens a bundle only when its sources and code generators are the measured ones.
 cat /bundle/sources.sha256 /bundle/code-generators | sha256sum | cut -d' ' -f1 > /bundle/inputs.sha256
 cp /src/revision /bundle/revision

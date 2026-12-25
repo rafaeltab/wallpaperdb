@@ -1,0 +1,8 @@
+binutils-2.45.1-r1
+g++-15.2.0-r5
+gcc-15.2.0-r5
+libstdc++-dev-15.2.0-r5
+linux-headers-7.0.0-r1
+musl-1.2.6-r3
+musl-dev-1.2.6-r3
+nasm-3.01-r0

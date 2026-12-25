@@ -32,13 +32,13 @@ docs {
   
   ## Expected Response
   
-  When the wallpaper ID is invalid (doesn't start with `wlpr_`), you get a GraphQL error:
+  When the wallpaper ID is invalid (doesn't start with `wlp_` or `wlpr_`), you get a GraphQL error:
   
   ```json
   {
     "errors": [
       {
-        "message": "wallpaperId must start with \"wlpr_\"",
+        "message": "wallpaperId must start with \"wlp_\" or \"wlpr_\"",
         "locations": [
           {
             "line": 2,
@@ -58,7 +58,7 @@ docs {
   
   The `wallpaperId` parameter must:
   1. Not be empty
-  2. Start with the prefix `wlpr_`
+  2. Start with the prefix `wlp_` or `wlpr_`
   
   ## Other Invalid Examples
   
@@ -76,7 +76,7 @@ docs {
     "wallpaperId": "123456"
   }
   ```
-  Response: `"wallpaperId must start with \"wlpr_\""`
+  Response: `"wallpaperId must start with \"wlp_\" or \"wlpr_\""`
   
   ## How to handle in client code
   

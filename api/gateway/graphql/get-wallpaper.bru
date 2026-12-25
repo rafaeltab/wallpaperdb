@@ -43,7 +43,7 @@ docs {
   
   ## Parameters
   
-  - `wallpaperId` (ID!, required): The unique wallpaper identifier (must start with `wlpr_`)
+  - `wallpaperId` (ID!, required): The unique wallpaper identifier (must start with `wlp_` or `wlpr_`)
   
   ## Returns
   
@@ -92,7 +92,7 @@ docs {
   {
     "errors": [
       {
-        "message": "wallpaperId must start with \"wlpr_\"",
+        "message": "wallpaperId must start with \"wlp_\" or \"wlpr_\"",
         "locations": [{"line": 2, "column": 3}],
         "path": ["getWallpaper"]
       }
@@ -105,5 +105,5 @@ docs {
   
   1. Replace the `wallpaperId` variable with an actual wallpaper ID from your database
   2. You can get wallpaper IDs by first running the "Search Wallpapers" query
-  3. The wallpaper ID must start with `wlpr_` prefix
+  3. The wallpaper ID must start with the `wlp_` or `wlpr_` prefix
 }

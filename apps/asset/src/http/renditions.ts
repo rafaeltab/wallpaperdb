@@ -262,7 +262,7 @@ const renditionDescription = [
   '',
   '**Readiness.** Transformations that need supplementary facts still being inspected return 503 `metadata-pending` with `Retry-After`; terminal unreadable facts return 422 `source-uninspectable`; exhausted inspection returns 500 `inspection-failed`. Other ready Sources and provable exact bytes stay available meanwhile.',
   '',
-  '**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification, so HEAD can answer 200 where GET then fails 422 for an output over the cap or an animation that collapses. Problems use `Cache-Control: no-store` and never include internal causes.',
+  '**Caching.** Responses use `Cache-Control: no-cache` and strong ETags built from the delivery revision, the selected Source, any stored rendition used, how the output is generated and the actual bytes; `If-None-Match` uses weak comparison and accepts `*`. HEAD omits the ETag and Content-Length when they need generation or stored-byte verification, so HEAD can answer 200 where GET then fails 422 for an output over the cap or an animation that collapses. Problems use `Cache-Control: no-store` and never include internal causes.',
 ].join('\n');
 
 /** Public delivery of exact Source bytes and qualified proportional SDR Renditions at the

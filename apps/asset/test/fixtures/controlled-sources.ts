@@ -2,6 +2,7 @@ import { Effect, Layer } from 'effect';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  canonicalJson,
   defaultRenditionQualification,
   MaterializedBytes,
   qualifiedJobDepthBits,
@@ -23,6 +24,7 @@ import {
 type Change = ReturnType<Parameters<SourceStorePort['transact']>[2]>;
 
 export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
+  outputKey: () => 'unused',
   qualification: defaultRenditionQualification,
   process: () => Effect.die('unused'),
   forAsset: () => Effect.die('unused'),
@@ -85,6 +87,7 @@ export function controlledMaterializedBytes(
 
 export function controlledRenditionProcessor(
   options: {
+    readonly revision?: string;
     readonly qualification?: RenditionQualification;
     readonly onJob?: (job: RenditionProcessingJob) => void;
     readonly onProcess?: (
@@ -97,6 +100,8 @@ export function controlledRenditionProcessor(
 ): RenditionProcessorPort {
   const qualification = options.qualification ?? defaultRenditionQualification;
   const port: RenditionProcessorPort = {
+    outputKey: (job) =>
+      sha256(new TextEncoder().encode(canonicalJson([options.revision ?? 'processor-1', job]))),
     qualification,
     forAsset: (assetId) =>
       Effect.acquireRelease(
@@ -114,7 +119,7 @@ export function controlledRenditionProcessor(
       const payload = new TextEncoder().encode(
         `resized:${job.sourceId}:${job.width}x${job.height}`
       );
-      const digest = `${job.width}x${job.height}`.padEnd(64, 'a');
+      const digest = sha256(payload);
       return Effect.succeed({
         kind: 'processed',
         facts: {

@@ -26,3 +26,19 @@ export interface RenditionRequest {
 export type RenditionRequestNormalization =
   | { readonly kind: 'valid'; readonly request: RenditionRequest }
   | { readonly kind: 'invalid'; readonly reason: string };
+export type RenditionFormat = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
+export type RenditionFraming = 'proportional' | 'contain' | 'cover' | 'fill';
+export interface ResolvedRenditionGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly exact: boolean;
+  readonly fullFrameProportional: boolean;
+  readonly framing: 'exact' | RenditionFraming;
+  readonly contentWidth: number;
+  readonly contentHeight: number;
+}
+/** `knownValidators` lists validators the caller holds; `any` accepts every Rendition. */
+export interface RenditionRead {
+  readonly bytes: boolean;
+  readonly knownValidators?: 'any' | readonly string[];
+}

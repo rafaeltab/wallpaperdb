@@ -74,6 +74,7 @@ export async function announcingAssets(
       Layer.provide(
         Layer.merge(
           Layer.succeed(RenditionProcessor, {
+            outputKey: () => 'unused',
             qualification,
             process: () => Effect.die('unused'),
             forAsset: () => Effect.die('unused'),

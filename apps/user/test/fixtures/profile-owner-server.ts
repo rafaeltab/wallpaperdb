@@ -37,6 +37,7 @@ const app = await createApp(
         Effect.succeed({ displayName: `Name of ${profileId}`, firstName: null, lastName: null }),
     },
     identityDeletion: { delete: () => Effect.void },
+    erasureLedger: { record: () => Effect.void },
   }
 );
 try {

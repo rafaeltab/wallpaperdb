@@ -104,6 +104,14 @@ function flags(info: string) {
   };
 }
 
+/** Coded and displayed size; a quarter turn swaps the displayed axes. */
+const sizes = (width: number, height: number, turned: boolean) => ({
+  width,
+  height,
+  orientedWidth: turned ? height : width,
+  orientedHeight: turned ? width : height,
+});
+
 /** Reads the container facts `avifdec --info` prints. Anything it does not state is unknown,
  * which no caller treats as a default. */
 function parseAvifInfo(info: string): AvifInfo | undefined {
@@ -118,15 +126,8 @@ function parseAvifInfo(info: string): AvifInfo | undefined {
   const stated = flags(info);
   if (!resolution || !codes || !alpha || !stated) return undefined;
   const [bits = 0, primaries = 0, transfer = 0, matrix = 0] = codes;
-  const width = Number(resolution[1]);
-  const height = Number(resolution[2]);
-  const turned = stated.orientation >= 5;
-  const frames = /,\s*(\d+) frames?\s*$/m.exec(info)?.[1];
   return {
-    width,
-    height,
-    orientedWidth: turned ? height : width,
-    orientedHeight: turned ? width : height,
+    ...sizes(Number(resolution[1]), Number(resolution[2]), stated.orientation >= 5),
     bits,
     primaries,
     transfer,
@@ -137,7 +138,7 @@ function parseAvifInfo(info: string): AvifInfo | undefined {
       .exec(field(info, 'CLLI') ?? '')
       ?.slice(1)
       .join(','),
-    frames: frames ? Number(frames) : 1,
+    frames: Number(/,\s*(\d+) frames?\s*$/m.exec(info)?.[1] ?? 1),
   };
 }
 
@@ -199,19 +200,11 @@ const ownExit = (cause: unknown) =>
     ? cause.exit
     : undefined;
 
-const blamesBytes = (cause: unknown, ...stated: readonly string[]) => {
-  const diagnostics = ownExit(cause)?.diagnostics ?? '';
-  return stated.some((error) => diagnostics.includes(error)) && !diagnostics.includes('memory');
-};
-
-/** Reading container facts also decodes the first frame, so only a stated parse or decode
- * error blames the bytes; a failed allocation or a killed tool is a host fault. */
-const avifUnreadable = (cause: unknown) =>
-  blamesBytes(cause, 'Failed to parse', 'Failed to decode');
-
-/** The decode also writes an intermediate, so only its stated decode error blames the bytes;
- * a full disk or failed allocation is a host fault. */
-const avifUndecodable = (cause: unknown) => blamesBytes(cause, 'Failed to decode');
+/** The exit code of the pinned avifdec when it could not parse or decode the file it read.
+ * Every other failure, such as a failed allocation, a full disk or a killed tool, is a host
+ * fault and exits differently. */
+const avifdecFileAtFault = 3;
+const blamesBytes = (cause: unknown) => ownExit(cause)?.code === avifdecFileAtFault;
 
 /** Writes at most `maxBytes` of a stream to a new file and reports what arrived. */
 export async function stageBounded(
@@ -271,7 +264,7 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
           path,
         ],
         maxStdoutBytes: 16384,
-        onError: (cause) => options.onError(cause, source && avifUnreadable(cause)),
+        onError: (cause) => options.onError(cause, source && blamesBytes(cause)),
         ...active,
       }).pipe(Effect.map((stdout) => parseAvifInfo(stdout.toString('utf8')))),
     /** Decodes with dav1d to an oriented 16-bit PNG. */
@@ -293,7 +286,7 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
           png,
         ],
         maxStdoutBytes: 16384,
-        onError: (cause) => options.onError(cause, avifUndecodable(cause)),
+        onError: (cause) => options.onError(cause, blamesBytes(cause)),
         ...active,
       }),
     /** Scans the alpha of a 16-bit PNG at the coded depth. */

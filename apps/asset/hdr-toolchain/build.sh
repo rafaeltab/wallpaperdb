@@ -52,6 +52,8 @@ unpack zimg.tar.gz zimg
 unpack libavif.tar.gz libavif
 # Animated orientation: sequence properties must reach the actual output stream.
 patch -d libavif -p1 < /src/libavif-sequence-transform.patch
+# avifdec exits with 3 when the file is at fault, so callers need not read its messages.
+patch -d libavif -p1 < /src/libavif-avifdec-exit.patch
 unpack argparse.tar.gz libavif/ext/libargparse
 cmake -S libavif -B libavif-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
     -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_EXE_LINKER_FLAGS="$static" \
@@ -87,7 +89,12 @@ done
 (cd /bundle/bin && sha256sum avifdec avifenc ffmpeg > ../binaries.sha256)
 (cd /src && sha256sum zlib.tar.gz libpng.tar.gz libjpeg-turbo.tar.gz aom.tar.gz dav1d.tar.xz \
     zimg.tar.gz libavif.tar.gz argparse.tar.gz ffmpeg.tar.xz libavif-sequence-transform.patch \
-    > /bundle/sources.sha256)
-# The compiler and build tools come from the pinned base image's package index.
+    libavif-avifdec-exit.patch build.sh > /bundle/sources.sha256)
+# The compiler and build tools come from the pinned base image's package index, which moves.
 apk info -v | sort > /bundle/build-packages
+# The packages that decide the generated code. The service qualifies a bundle only when these
+# and the sources are the ones its evidence was measured with.
+grep -E '^(binutils|gcc|g\+\+|libstdc\+\+-dev|linux-headers|musl|musl-dev|nasm)-[0-9]' \
+    /bundle/build-packages > /bundle/code-generators
+cat /bundle/sources.sha256 /bundle/code-generators | sha256sum | cut -d' ' -f1 > /bundle/inputs.sha256
 cp /src/revision /bundle/revision

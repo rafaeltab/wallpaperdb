@@ -23,7 +23,7 @@ import {
 } from '../src/capabilities/sources/index.js';
 import { encodeTransfer, hdrChart, mapColor, resample } from './fixtures/hdr-color.js';
 import { type Chart, chartSource, pq10 } from './fixtures/hdr-processing.js';
-import { encodeAvif, hdrToolchainDir } from './fixtures/hdr-tools.js';
+import { encodeAvif, hdrToolchainDir, markQualifiedBuild } from './fixtures/hdr-tools.js';
 import { limitedSourceStorage } from './fixtures/native.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -69,7 +69,7 @@ async function stubToolchain(script: string) {
   const dir = await mkdtemp(join(tmpdir(), 'hdr-inspection-stub-'));
   scratch.push(dir);
   await mkdir(join(dir, 'bin'));
-  await writeFile(join(dir, 'revision'), 'hdr-toolchain-1\n');
+  await markQualifiedBuild(dir);
   for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
     const path = join(dir, 'bin', tool);
     await writeFile(path, `#!/bin/sh\necho $$ > '${join(dir, 'pid')}'\n${script}\n`);

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -9,6 +9,13 @@ const run = promisify(execFile);
 
 /** The bundle `build:hdr-toolchain` exports from the deployment image. */
 export const hdrToolchainDir = resolve('.hdr-toolchain');
+
+/** Marks a directory of stand-in tools as the qualified build, with the revision and inputs
+ * the real bundle records. */
+export async function markQualifiedBuild(dir: string) {
+  for (const record of ['revision', 'inputs.sha256'])
+    await copyFile(join(hdrToolchainDir, record), join(dir, record));
+}
 const tool = (name: string) => join(hdrToolchainDir, 'bin', name);
 
 async function inScratch<A>(use: (dir: string) => Promise<A>) {

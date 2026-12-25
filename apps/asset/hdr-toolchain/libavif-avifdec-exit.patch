@@ -1,0 +1,29 @@
+--- a/apps/avifdec.c
++++ b/apps/avifdec.c
+@@ -304,6 +304,10 @@
+ 
+     // ------ After this point, use 'goto cleanup;' in case of failure ------
+     int returnCode = 1;
++    // Exit code 3 says the file is at fault; 1 stays every other failure.
++#define AVIF_FILE_AT_FAULT(r)                                                                        \
++    ((r) != AVIF_RESULT_OUT_OF_MEMORY && (r) != AVIF_RESULT_IO_ERROR && (r) != AVIF_RESULT_WAITING_ON_IO && \
++     (r) != AVIF_RESULT_NO_CODEC_AVAILABLE && (r) != AVIF_RESULT_UNKNOWN_ERROR && (r) != AVIF_RESULT_INVALID_ARGUMENT)
+     avifDecoder * decoder = avifDecoderCreate();
+     if (!decoder) {
+         fprintf(stderr, "Memory allocation failure\n");
+@@ -330,6 +334,7 @@
+     result = avifDecoderParse(decoder);
+     if (result != AVIF_RESULT_OK) {
+         fprintf(stderr, "ERROR: Failed to parse image: %s\n", avifResultToString(result));
++        returnCode = AVIF_FILE_AT_FAULT(result) ? 3 : 1;
+         goto cleanup;
+     }
+ 
+@@ -466,6 +471,7 @@
+     }
+     if (result != AVIF_RESULT_OK) {
+         fprintf(stderr, "ERROR: Failed to decode %s: %s\n", isSequence ? "frame" : "image", avifResultToString(result));
++        returnCode = AVIF_FILE_AT_FAULT(result) ? 3 : 1;
+         goto cleanup;
+     }
+ 

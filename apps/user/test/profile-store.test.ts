@@ -59,9 +59,12 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
     unknown
   >;
   beforeAll(async () => {
-    database = await new PostgreSqlContainer('postgres:16-alpine').start();
+    database = await new PostgreSqlContainer('postgres:16-alpine')
+      .withCommand(['postgres', '-c', 'shared_preload_libraries=pg_stat_statements'])
+      .start();
     const databaseUrl = database.getConnectionUri().replace('localhost', '127.0.0.1');
     sql = postgres(databaseUrl);
+    await sql`create extension pg_stat_statements`;
     const migrations = new URL('../drizzle/', import.meta.url);
     for (const name of readdirSync(migrations)
       .filter((name) => name.endsWith('.sql'))
@@ -287,6 +290,28 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
       )
     ).toBe(false);
     expect(await sql`select subject from outbox_events`).toHaveLength(4);
+  });
+  it('finds Handle history without reading the Profile edits that left the Handle alone', async () => {
+    await run((profiles) => profiles.ensure({ profileId: 'owner' }));
+    await run((profiles) => profiles.changeHandle({ profileId: 'owner' }, 'Countess Ada', 1));
+    await sql`insert into outbox_events(id,subject,aggregate_id,payload)
+      select 'edit-' || n, 'profile.updated', 'owner', jsonb_build_object('change', jsonb_build_object(
+        'type', 'biography-changed', 'before', '', 'after',
+        (select string_agg(md5(n || '-' || part), '') from generate_series(1,150) part)))
+      from generate_series(1,500) n`;
+    await sql`analyze outbox_events`;
+    await sql`select pg_stat_statements_reset()`;
+    await run((profiles) => profiles.ensure({ profileId: 'owner' }));
+    const [work] = await sql`select coalesce(sum(calls),0)::int as calls,
+        coalesce(sum(rows),0)::int as rows,
+        coalesce(sum(shared_blks_hit + shared_blks_read),0)::int as blocks from pg_stat_statements
+      where query like 'select "created_at", case when %from "outbox_events"%'`;
+    if (!work) throw new Error('Missing Handle history query statistics');
+    expect(work.calls).toBeGreaterThan(0);
+    // The Profile's creation and its one Handle change.
+    expect(work.rows).toBe(work.calls * 2);
+    // Sixteen 8-KiB pages per lookup allow index traversal but cannot cover 500 biographies.
+    expect(work.blocks).toBeLessThanOrEqual(work.calls * 16);
   });
   it('commits the winning details command with its event and rejects the stale concurrent writer', async () => {
     await run((profiles) => profiles.ensure({ profileId: 'owner' }));

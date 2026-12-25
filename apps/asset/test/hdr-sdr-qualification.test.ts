@@ -5,7 +5,10 @@ import {
   defaultRenditionQualification,
   hdrAvifQualification,
   hdrToSdrAvifQualification,
+  hdrToSdrJpegQualification,
+  hdrToSdrPngQualification,
   hdrToSdrWebpQualification,
+  processorQualification,
   qualifiedHdrToSdrJob,
   type RenditionProcessingJob,
   type RenditionRequest,
@@ -280,5 +283,151 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
     expect(runs({ storedProfile: 'sdr-hq-2' })).toBeUndefined();
     expect(runs({ width: 7680, contentWidth: 7680 })).toBeUndefined();
     expect(runs({ framing: 'contain', padding: '#000000' })).toBeUndefined();
+  });
+
+  const opaque: SupplementaryFacts = { ...pq10, alpha: 'opaque' };
+  const jpg = { format: 'jpg', mimeType: 'image/jpeg' } as const;
+  const png = { format: 'png', mimeType: 'image/png' } as const;
+
+  it('maps an opaque HDR AVIF Source to a static 8-bit sRGB-gamut JPEG', () => {
+    const qualified = (changes: Partial<QualifiedRenditionTarget> = {}, sup = opaque) =>
+      hdrToSdrJpegQualification.qualify({
+        source: source(),
+        supplementary: sup,
+        target: target({ ...jpg, ...changes }),
+      });
+    expect(qualified()).toEqual({
+      path: 'hdr-to-sdr',
+      ...jpg,
+      motion: 'static',
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'opaque',
+      gamutOperation: 'convert',
+      alphaOperation: { kind: 'keep' },
+    });
+    expect(qualified(exact(8))?.depth).toEqual({ kind: 'single', bits: 8 });
+    expect(qualified(exact(16))).toBeUndefined();
+    // JPEG has no alpha, and this path composites nothing.
+    expect(qualified({}, pq10)).toBeUndefined();
+    expect(qualified({}, { ...pq10, alpha: 'binary' })).toBeUndefined();
+    expect(qualified({ transparency: { kind: 'background', color: '#000000' } })).toBeUndefined();
+    expect(qualified({ motion: 'animated' })).toBeUndefined();
+    expect(qualified({ range: 'hdr' })).toBeUndefined();
+    expect(qualified({ gamut: 'p3' })).toBeUndefined();
+    expect(qualified(png)).toBeUndefined();
+  });
+
+  it('maps an HDR AVIF Source to a static 16-bit sRGB PNG with its alpha', () => {
+    const qualified = (changes: Partial<QualifiedRenditionTarget> = {}, sup = pq10) =>
+      hdrToSdrPngQualification.qualify({
+        source: source(),
+        supplementary: sup,
+        target: target({ ...png, ...changes }),
+      });
+    expect(qualified()).toEqual({
+      path: 'hdr-to-sdr',
+      ...png,
+      motion: 'static',
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 16 },
+      alpha: 'fractional',
+      gamutOperation: 'convert',
+      alphaOperation: { kind: 'keep' },
+    });
+    expect(qualified({}, opaque)?.alpha).toBe('opaque');
+    expect(qualified(exact(16))?.depth).toEqual({ kind: 'single', bits: 16 });
+    // Eight bits of the sRGB transfer cannot hold the near-black tones of the grade.
+    expect(qualified(exact(8))).toBeUndefined();
+    expect(qualified({ motion: 'animated' })).toBeUndefined();
+    expect(qualified({ range: 'hdr' })).toBeUndefined();
+    expect(qualified(jpg)).toBeUndefined();
+  });
+
+  it('gives JPEG and PNG the first frame of an animated Source and never its motion', () => {
+    const animated = source({
+      model: 'animated-hdr-pq-avif',
+      hasAlpha: false,
+      animation: { frames: 2, loop: 0, delaysMs: [100, 100] },
+    });
+    for (const [qualification, format] of [
+      [hdrToSdrJpegQualification, jpg],
+      [hdrToSdrPngQualification, png],
+    ] as const) {
+      const input = { source: animated, supplementary: opaque };
+      expect(qualification.qualify({ ...input, target: target(format) })?.motion).toBe('static');
+      expect(
+        qualification.qualify({ ...input, target: target({ ...format, motion: 'animated' }) })
+      ).toBeUndefined();
+      expect(
+        qualification.outputs(animated.facts, opaque, limits).map((output) => output.motion)
+      ).toEqual(['static']);
+    }
+  });
+
+  it('declares JPEG for opaque Sources only and PNG for every alpha', () => {
+    const fits = ['inside', 'cover', 'fill'];
+    const still = { motion: 'static', range: 'sdr', gamut: 'srgb' } as const;
+    expect(hdrToSdrJpegQualification.outputs(source().facts, pq10, limits)).toEqual([]);
+    expect(hdrToSdrJpegQualification.outputs(source().facts, opaque, limits)).toEqual([
+      { ...still, format: 'jpg', depth: { kind: 'single', bits: 8 }, alpha: 'opaque', fits },
+    ]);
+    expect(hdrToSdrPngQualification.outputs(source().facts, pq10, limits)).toEqual([
+      { ...still, format: 'png', depth: { kind: 'single', bits: 16 }, alpha: 'fractional', fits },
+    ]);
+    const formats = (hdrTools: boolean) =>
+      processorQualification(hdrTools)
+        .outputs(source().facts, opaque, limits)
+        .filter((output) => output.range === 'sdr')
+        .map((output) => output.format);
+    expect(formats(true)).toEqual(['avif', 'webp', 'jpg', 'png']);
+    expect(formats(false)).toEqual([]);
+  });
+
+  it('keeps a JPEG or PNG request possible until inspected facts rule it out', () => {
+    const possible =
+      (qualification: typeof hdrToSdrJpegQualification, format: 'jpg' | 'png') =>
+      (changes: Partial<RenditionRequest> = {}, sourceSup: SupplementaryFacts | null = opaque) =>
+        qualification.mayQualify({
+          source: source(),
+          reference: source(),
+          request: request({ format, ...changes }),
+          target: { width: 1920, height: 1080, exact: false, framing: 'proportional' },
+          sourceSup,
+          refSup: sourceSup,
+        });
+    const jpeg = possible(hdrToSdrJpegQualification, 'jpg');
+    expect(jpeg()).toBe(true);
+    expect(jpeg({}, null)).toBe(true);
+    expect(jpeg({ depth: 8 })).toBe(true);
+    expect(jpeg({ depth: 16 })).toBe(false);
+    expect(jpeg({}, pq10)).toBe(false);
+    expect(jpeg({ motion: 'animated' })).toBe(false);
+    expect(jpeg({ range: 'hdr' })).toBe(false);
+    expect(jpeg({ format: 'png' })).toBe(false);
+    const png16 = possible(hdrToSdrPngQualification, 'png');
+    expect(png16()).toBe(true);
+    expect(png16({}, pq10)).toBe(true);
+    expect(png16({ depth: 16 })).toBe(true);
+    expect(png16({ depth: 8 })).toBe(false);
+    expect(png16({ motion: 'animated' })).toBe(false);
+    expect(png16({ gamut: 'p3' })).toBe(false);
+  });
+
+  it('runs JPEG jobs of opaque pictures at 8 bits and PNG jobs at 16', () => {
+    const still = (changes: Partial<RenditionProcessingJob>) => qualifiedHdrToSdrJob(job(changes));
+    const jpeg8 = { format: 'jpg', depth: { kind: 'single', bits: 8 }, alpha: 'opaque' } as const;
+    const png16 = { format: 'png', depth: { kind: 'single', bits: 16 } } as const;
+    expect(still(jpeg8)).toEqual({ format: 'jpg', bits: 8 });
+    expect(still({ ...jpeg8, alpha: 'fractional' })).toBeUndefined();
+    expect(still({ ...jpeg8, depth: { kind: 'single', bits: 16 } })).toBeUndefined();
+    expect(still({ ...jpeg8, motion: 'animated' })).toBeUndefined();
+    expect(still(png16)).toEqual({ format: 'png', bits: 16 });
+    expect(still({ ...png16, alpha: 'opaque' })).toEqual({ format: 'png', bits: 16 });
+    expect(still({ ...png16, depth: { kind: 'single', bits: 8 } })).toBeUndefined();
+    expect(still({ ...png16, motion: 'animated' })).toBeUndefined();
+    expect(still({ ...png16, gamutOperation: 'keep' })).toBeUndefined();
   });
 });

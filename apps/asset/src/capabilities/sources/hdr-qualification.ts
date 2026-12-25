@@ -113,14 +113,32 @@ function qualifyHdrAvif({
   };
 }
 
-type SdrFormat = 'avif' | 'webp';
+const sdrFormats = ['avif', 'webp', 'jpg', 'png'] as const;
+type SdrFormat = (typeof sdrFormats)[number];
+type SdrBits = HdrBits | 16;
 /** The coded depth of each SDR output format. With the sRGB transfer, near-black tones measured
- * outside the tone policy at 8 and 10 bits, so AVIF is written at 12. WebP has 8 bits only and
- * is written with a 2.2 power transfer, which its ICC profile declares. */
-const sdrBits = { avif: 12, webp: 8 } as const satisfies Record<SdrFormat, HdrBits>;
-const sdrMimeTypes = { avif: 'image/avif', webp: 'image/webp' } as const;
+ * outside the tone policy at 8 and 10 bits, so AVIF is written at 12 and PNG at 16. WebP and
+ * JPEG have 8 bits only and are written with a 2.2 power transfer, which their ICC profile
+ * declares. */
+const sdrBits = { avif: 12, webp: 8, jpg: 8, png: 16 } as const satisfies Record<
+  SdrFormat,
+  SdrBits
+>;
+const sdrMimeTypes = {
+  avif: 'image/avif',
+  webp: 'image/webp',
+  jpg: 'image/jpeg',
+  png: 'image/png',
+} as const;
+/** Formats without motion: an animated Source gives them its first frame only. */
+const stillSdrFormats: ReadonlySet<SdrFormat> = new Set(['jpg', 'png']);
+const sdrMotionAllowed = (format: SdrFormat, motion: RenditionMotion) =>
+  motion === 'static' || !stillSdrFormats.has(format);
+/** JPEG has no alpha and nothing is composited here, so only an opaque Source is written. */
+const sdrAlphaAllowed = (format: SdrFormat, alpha: RenditionAlpha) =>
+  format !== 'jpg' || alpha === 'opaque';
 
-function sdrDepth(target: QualifiedRenditionTarget, format: SdrFormat): HdrBits | undefined {
+function sdrDepth(target: QualifiedRenditionTarget, format: SdrFormat): SdrBits | undefined {
   const bits = sdrBits[format];
   if (target.depth.kind === 'auto') return bits;
   const requested = target.depth.depth;
@@ -149,6 +167,8 @@ const qualifyHdrToSdr =
     if (!src || !hdrFramings.has(target.framing) || !motionAllowed(src, target.motion))
       return undefined;
     if (target.format !== format || target.range !== 'sdr') return undefined;
+    if (!sdrMotionAllowed(format, target.motion) || !sdrAlphaAllowed(format, src.alpha))
+      return undefined;
     if (target.gamut !== 'srgb' || !keepsAlpha(target) || !sdrDepth(target, format))
       return undefined;
     return {
@@ -199,6 +219,7 @@ function mayKeepEncoding(input: RenditionPotentialInput, format: SdrFormat) {
   if (requestedFormat(request, 'avif', reference.facts) !== format) return false;
   const motion = pendingMotion(input);
   if (motion === 'animated' && !animatedAvif(source.facts)) return false;
+  if (!sdrMotionAllowed(format, motion)) return false;
   return keptTransparency.has(request.transparency);
 }
 
@@ -235,8 +256,15 @@ function mayMapToSrgb(input: RenditionPotentialInput) {
 const mayWriteSdrDepth = ({ request }: RenditionPotentialInput, format: SdrFormat) =>
   typeof request.depth !== 'number' || request.depth === sdrBits[format];
 
+/** Alpha that is not known yet may still turn out to suit the format. */
+const mayWriteSdrAlpha = ({ source, sourceSup }: RenditionPotentialInput, format: SdrFormat) => {
+  const alpha = sourceSup ? effectiveAlpha(source.facts, sourceSup) : undefined;
+  return !alpha || sdrAlphaAllowed(format, alpha);
+};
+
 const mayQualifyHdrToSdr = (format: SdrFormat) => (input: RenditionPotentialInput) =>
   mayRunHdrAvif(input, format) &&
+  mayWriteSdrAlpha(input, format) &&
   mayMapToSdr(input) &&
   mayMapToSrgb(input) &&
   mayWriteSdrDepth(input, format);
@@ -253,11 +281,10 @@ const hdrToSdrQualification = (format: SdrFormat): RenditionQualification => ({
   mayQualify: mayQualifyHdrToSdr(format),
   outputs: (facts, supplementary, limits) => {
     const src = hdrAvifSource(facts, supplementary);
-    if (!src) return [];
-    return offeredMotions(facts, src, limits).map((motion) => ({
-      ...sdrOutput(format, src.alpha, motion),
-      fits: hdrFits,
-    }));
+    if (!src || !sdrAlphaAllowed(format, src.alpha)) return [];
+    return offeredMotions(facts, src, limits)
+      .filter((motion) => sdrMotionAllowed(format, motion))
+      .map((motion) => ({ ...sdrOutput(format, src.alpha, motion), fits: hdrFits }));
   },
 });
 
@@ -296,6 +323,13 @@ export const hdrToSdrAvifQualification = hdrToSdrQualification('avif');
 /** The same grade as an 8-bit lossless WebP whose samples use a 2.2 power transfer. */
 export const hdrToSdrWebpQualification = hdrToSdrQualification('webp');
 
+/** The same grade of an opaque Source as an 8-bit JPEG whose samples use a 2.2 power
+ * transfer. */
+export const hdrToSdrJpegQualification = hdrToSdrQualification('jpg');
+
+/** The same grade as a static 16-bit sRGB PNG with the same alpha. */
+export const hdrToSdrPngQualification = hdrToSdrQualification('png');
+
 /** One processor's qualification from the paths it runs, earlier paths first. */
 export function combinedQualification(
   ...paths: readonly RenditionQualification[]
@@ -323,7 +357,9 @@ export const processorQualification = (hdrTools: boolean): RenditionQualificatio
         gainMapBaseQualification,
         hdrAvifQualification,
         hdrToSdrAvifQualification,
-        hdrToSdrWebpQualification
+        hdrToSdrWebpQualification,
+        hdrToSdrJpegQualification,
+        hdrToSdrPngQualification
       )
     : combinedQualification(defaultRenditionQualification, gainMapBaseQualification);
 
@@ -333,6 +369,8 @@ const jobMotionAllowed = (job: RenditionProcessingJob) =>
 const writesHdrOutput = (job: RenditionProcessingJob, format: SdrFormat) =>
   job.format === format &&
   jobMotionAllowed(job) &&
+  sdrMotionAllowed(format, job.motion) &&
+  sdrAlphaAllowed(format, job.alpha) &&
   job.alphaOperation.kind === 'keep' &&
   !job.storedProfile;
 
@@ -369,9 +407,9 @@ export function qualifiedHdrJobDepthBits(job: RenditionProcessingJob): HdrBits |
  * job. */
 export function qualifiedHdrToSdrJob(
   job: RenditionProcessingJob
-): { readonly format: SdrFormat; readonly bits: HdrBits } | undefined {
+): { readonly format: SdrFormat; readonly bits: SdrBits } | undefined {
   if (job.path !== 'hdr-to-sdr' || job.input || !supportedAvif(job.sourceFacts)) return undefined;
-  const format = (['avif', 'webp'] as const).find((candidate) => mapsJobToSdr(job, candidate));
+  const format = sdrFormats.find((candidate) => mapsJobToSdr(job, candidate));
   if (!format || !keepsJobGeometry(job)) return undefined;
   const bits = sdrBits[format];
   return job.depth.kind === 'single' && job.depth.bits === bits ? { format, bits } : undefined;

@@ -75,7 +75,11 @@ export async function withLegacyCatalogueEntries<A>(
         );
       },
       analysisInputs: async () =>
-        (await manager.streams.info("ASSET")).state.last_seq,
+        (
+          await manager.streams.info("ASSET", {
+            subjects_filter: "asset.analysis-input.accepted",
+          })
+        ).state.subjects?.["asset.analysis-input.accepted"] ?? 0,
     });
   } finally {
     // A card image can still be loading when the journey ends.

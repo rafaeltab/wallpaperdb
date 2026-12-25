@@ -12,7 +12,7 @@
     },
     "test:integration": {
       "cache": true,
-      "inputs": ["$TURBO_DEFAULT$"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/infra/nats/init/setup-streams.sh"],
       "outputs": ["coverage/integration/**"],
       "dependsOn": ["build", "^build", "build:hdr-toolchain"],
       "passThroughEnv": ["MISE_TRUSTED_CONFIG_PATHS", "MISE_LOCKED", "MISE_AUTO_INSTALL"]

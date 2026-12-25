@@ -11,7 +11,7 @@ import {
   largestSnapshot,
 } from '../../capabilities/announcements/index.js';
 import { observeWorkflow } from '../telemetry/index.js';
-import { broker, BrokerFailure, NatsBroker, type NatsEventsOptions } from './broker.js';
+import { broker, NatsBroker, type NatsEventsOptions } from './broker.js';
 import { outboxWorker, type OutboxWorkerHealth } from './outbox-worker.js';
 
 export const CapabilityPublisherHealth = Context.Service<OutboxWorkerHealth>(
@@ -20,7 +20,7 @@ export const CapabilityPublisherHealth = Context.Service<OutboxWorkerHealth>(
 const source = 'https://wallpaperdb/asset';
 
 /** Encodes the whole message, headers included, or explains why it can never be published. */
-export function encodeCapabilities(announcement: CapabilityAnnouncement, stream: string) {
+function encodeCapabilities(announcement: CapabilityAnnouncement, stream: string) {
   const { id, context } = announcement;
   const event = AssetCapabilitiesCloudEventSchema.safeParse({
     specversion: '1.0',
@@ -85,15 +85,21 @@ const publish = Effect.fn('asset.events.publish-capabilities')(function* (
   announcement: CapabilityAnnouncement
 ) {
   const encoded = encodeCapabilities(announcement, stream);
-  if (encoded.kind === 'unpublishable')
-    return yield* new BrokerFailure({ operation: 'encode-capabilities', cause: encoded.cause });
-  yield* broker('publish-capabilities', () =>
-    service.client.publish(ASSET_CAPABILITIES_SUBJECT, encoded.data, {
-      headers: encoded.headers,
-      timeout: 5000,
-    })
+  if (encoded.kind === 'unpublishable') return encoded;
+  return yield* broker('publish-capabilities', () =>
+    service.client
+      .publish(ASSET_CAPABILITIES_SUBJECT, encoded.data, {
+        headers: encoded.headers,
+        timeout: 5000,
+      })
+      .then(
+        () => ({ kind: 'published' }) as const,
+        (cause: unknown) => {
+          if (exceedsBroker(cause)) return { kind: 'unpublishable', cause } as const;
+          throw cause;
+        }
+      )
   );
-  return 'published' as const;
 });
 const describe = ({ id, snapshot, context }: CapabilityAnnouncement) => ({
   'event.id': id,
@@ -120,21 +126,17 @@ export function capabilityPublisherLayer(
     Effect.gen(function* () {
       const service = yield* NatsBroker;
       const outbox = yield* AnnouncementOutbox;
-      const setAside = ({ id }: CapabilityAnnouncement, { operation, cause }: BrokerFailure) =>
-        Effect.logError('Capability snapshot cannot be published', { operation, cause }).pipe(
-          Effect.andThen(outbox.quarantine(id)),
-          Effect.as('quarantined' as const)
-        );
-      const settle = (announcement: CapabilityAnnouncement) =>
-        publish(service, options.stream, announcement).pipe(
-          Effect.tap(() => outbox.published(announcement.id)),
-          Effect.catchIf(
-            (failure): failure is BrokerFailure =>
-              failure instanceof BrokerFailure &&
-              (failure.operation === 'encode-capabilities' || exceedsBroker(failure.cause)),
-            (failure) => setAside(announcement, failure)
-          )
-        );
+      const settle = Effect.fnUntraced(function* (announcement: CapabilityAnnouncement) {
+        const outcome = yield* publish(service, options.stream, announcement);
+        if (outcome.kind === 'published') yield* outbox.published(announcement.id);
+        else {
+          yield* Effect.logError('Capability snapshot cannot be published', {
+            cause: outcome.cause,
+          });
+          yield* outbox.quarantine(announcement.id);
+        }
+        return outcome.kind;
+      });
       return yield* outboxWorker(service, options, {
         pending: () => outbox.pending(16),
         publish: (announcement) =>

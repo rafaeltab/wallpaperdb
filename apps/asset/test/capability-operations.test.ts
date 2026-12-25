@@ -137,6 +137,28 @@ it(
         await expect(recover('capabilities_guess')).rejects.toThrow(
           'exact capability announcement ID required'
         );
+        // Invalidation announces too, so it needs to know which outputs the service delivers.
+        const invalidate = () =>
+          runOperator([
+            'recover-inspection',
+            '--invalidate',
+            '--id',
+            'source_unknown',
+            '--authority-file',
+            path,
+          ]);
+        const configured = process.env.ASSET_HDR_TOOLCHAIN_DIR;
+        try {
+          delete process.env.ASSET_HDR_TOOLCHAIN_DIR;
+          await expect(invalidate()).rejects.toThrow('set ASSET_HDR_TOOLCHAIN_DIR');
+          process.env.ASSET_HDR_TOOLCHAIN_DIR = directory;
+          await expect(invalidate()).rejects.toThrow('set ASSET_HDR_TOOLCHAIN_DIR');
+          process.env.ASSET_HDR_TOOLCHAIN_DIR = '';
+          expect(await invalidate()).toEqual({ recovered: false });
+        } finally {
+          if (configured === undefined) delete process.env.ASSET_HDR_TOOLCHAIN_DIR;
+          else process.env.ASSET_HDR_TOOLCHAIN_DIR = configured;
+        }
         // An alert whose application is gone stays durable and visible in health.
         await pool.query(
           `UPDATE capability_announcements SET application_id = 'retired', notified_at = NULL WHERE id = $1`,

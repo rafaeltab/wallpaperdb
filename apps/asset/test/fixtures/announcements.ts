@@ -31,7 +31,7 @@ export const announcementContext: CommandContext = {
   traceparent: '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01',
   tracestate: 'vendor=value',
 };
-export const inspected: InspectionOutcome = {
+const inspected: InspectionOutcome = {
   kind: 'inspected',
   facts: {
     range: 'sdr',
@@ -133,6 +133,13 @@ export async function announcingAssets(
           [assetId]
         )
       ).rows.map((row) => row.snapshot),
+    lastContext: async (assetId: string): Promise<CommandContext | null> =>
+      (
+        await pool.query(
+          'SELECT context FROM capability_announcements WHERE asset_id = $1 ORDER BY position DESC LIMIT 1',
+          [assetId]
+        )
+      ).rows[0]?.context,
     pending: async (assetId: string) =>
       (await runtime.runPromise(outbox.pending(1000))).filter(
         (announcement) => announcement.snapshot.assetId === assetId

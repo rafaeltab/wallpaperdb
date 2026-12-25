@@ -23,6 +23,7 @@ import { AnnouncementOutbox } from '../src/capabilities/announcements/index.js';
 import { announcementPostgresLayer } from '../src/adapters/announcements/index.js';
 import { InspectionStore } from '../src/capabilities/inspection/index.js';
 import { inspectionPostgresLayer } from '../src/adapters/inspection/index.js';
+import { openHdrToolchain } from '../src/adapters/native/index.js';
 
 async function usingConnection<A>(
   url: string,
@@ -107,13 +108,22 @@ export async function runOperator(args: readonly string[]) {
       throw new Error('DATABASE_URL and exact Source ID required');
     const id = values.id;
     const invalidate = values.invalidate === true;
+    const hdrToolchainDir = process.env.ASSET_HDR_TOOLCHAIN_DIR;
+    if (
+      invalidate &&
+      (hdrToolchainDir === undefined ||
+        (hdrToolchainDir !== '' && !(await openHdrToolchain(hdrToolchainDir))))
+    )
+      throw new Error(
+        "Invalidation announces capabilities: set ASSET_HDR_TOOLCHAIN_DIR to the service's toolchain, or leave it empty if the service has none"
+      );
     const runtime = ManagedRuntime.make(
       inspectionPostgresLayer({
         databaseUrl,
         ...authority.delivery,
         leaseMs: 30000,
         renditionLimits: authority.renditionProcessing,
-        hdrToolchainDir: process.env.ASSET_HDR_TOOLCHAIN_DIR,
+        hdrToolchainDir,
       })
     );
     try {

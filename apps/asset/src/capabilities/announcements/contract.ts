@@ -26,7 +26,8 @@ export interface AnnouncementAlert {
 }
 /** Announcements commit with the change they describe and are never edited afterwards. */
 export interface AnnouncementOutboxPort {
-  /** Unpublished announcements in commit order per Asset. Publication is at least once. */
+  /** The oldest unpublished announcement of each Asset, so none overtakes an earlier one.
+   * Publication is at least once. */
   readonly pending: (
     limit: number
   ) => Effect.Effect<readonly CapabilityAnnouncement[], AnnouncementFailure>;
@@ -39,7 +40,8 @@ export interface AnnouncementOutboxPort {
     limit: number
   ) => Effect.Effect<readonly AnnouncementAlert[], AnnouncementFailure>;
   readonly alerted: (alert: AnnouncementAlert) => Effect.Effect<void, AnnouncementFailure>;
-  /** Makes a quarantined announcement publishable again, unchanged. */
+  /** Makes a quarantined announcement publishable again, unchanged. A newer snapshot of the same
+   * Asset replaces it, so then it stays quarantined. */
   readonly recover: (id: string) => Effect.Effect<boolean, AnnouncementFailure>;
 }
 export class AnnouncementOutbox extends Context.Service<

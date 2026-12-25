@@ -147,24 +147,18 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
           ) : null}
           {/* Image container - takes all available space, prevents overflow */}
           <div className="flex-1 flex items-center justify-center min-h-0 overflow-hidden">
-            {asset ? (
-              <WallpaperDisplay key={asset.url} asset={asset} />
-            ) : (
-              <p className="text-sm text-muted-foreground">This image isn't available here.</p>
-            )}
+            <WallpaperDisplay key={wallpaper.asset.url} asset={wallpaper.asset} />
           </div>
 
           {/* Bottom controls - should be at bottom */}
           <div className="shrink-0">
             <div className="flex justify-center gap-2">
-              {asset && (
-                <DownloadPanel
-                  asset={asset}
-                  open={isDownloadOpen}
-                  onOpenChange={setIsDownloadOpen}
-                  refresh={refreshAsset}
-                />
-              )}
+              <DownloadPanel
+                asset={wallpaper.asset}
+                open={isDownloadOpen}
+                onOpenChange={setIsDownloadOpen}
+                refresh={refreshAsset}
+              />
 
               {/* Share button */}
               <Button variant="outline" onClick={handleShare}>

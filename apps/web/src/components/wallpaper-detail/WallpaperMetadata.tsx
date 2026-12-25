@@ -65,7 +65,7 @@ export function WallpaperMetadata({ wallpaper }: { wallpaper: Wallpaper }) {
         </CardContent>
       </Card>
 
-      {wallpaper.asset && <OriginalCard asset={wallpaper.asset} />}
+      <OriginalCard asset={wallpaper.asset} />
 
       {/* Keyboard Shortcuts */}
       <details className="group">

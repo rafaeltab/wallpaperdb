@@ -190,7 +190,7 @@ describe('Biography Markdown', componentTests, () => {
     expect(request).toHaveBeenCalledTimes(5);
   });
 
-  it('retries missing and unrenderable own wallpapers until its Asset arrives', async () => {
+  it('retries missing own wallpapers until its projection arrives', async () => {
     vi.useFakeTimers();
     const wallpaper: Wallpaper = {
       wallpaperId: 'wlpr_own',
@@ -201,7 +201,7 @@ describe('Biography Markdown', componentTests, () => {
     };
     vi.mocked(request)
       .mockResolvedValueOnce({ getWallpaper: null })
-      .mockResolvedValueOnce({ getWallpaper: { ...wallpaper, asset: null } })
+      .mockResolvedValueOnce({ getWallpaper: null })
       .mockResolvedValue({ getWallpaper: wallpaper });
     const client = new QueryClient();
     render(

@@ -1,5 +1,5 @@
 export { detailShortcut, shareWallpaperLink } from './decisions';
-export { downloadOriginal, downloadWallpaper } from './download';
+export { downloadOriginal } from './download';
 export {
   describeOriginal,
   gamutNames,

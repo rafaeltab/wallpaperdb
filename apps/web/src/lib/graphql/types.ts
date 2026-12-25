@@ -4,20 +4,9 @@ export interface Wallpaper {
   wallpaperId: string;
   profileId: string;
   profile?: Profile | null;
-  /** Null for a Wallpaper from the old upload pipeline. */
-  asset: IdentifiedWallpaperAsset | null;
+  asset: IdentifiedWallpaperAsset;
   uploadedAt: string;
   updatedAt: string;
-}
-
-export interface Variant {
-  width: number;
-  height: number;
-  aspectRatio: number;
-  format: string;
-  fileSizeBytes: number;
-  createdAt: string;
-  url: string; // Computed by Gateway - no need to construct URLs manually
 }
 
 /** The delivery facts that choosing an image needs. Null means unknown. */
@@ -63,10 +52,9 @@ export interface IdentifiedWallpaperAsset extends WallpaperAsset {
   capabilities: DetailedAssetCapability[];
 }
 
-/** A Wallpaper as search results list it. It has either an Asset or variants. */
+/** A Wallpaper as search results list it. */
 export interface ListedWallpaper extends Pick<Wallpaper, 'wallpaperId' | 'profileId'> {
-  asset?: WallpaperAsset | null;
-  variants: Array<Pick<Variant, 'width' | 'height' | 'format' | 'url'>>;
+  asset: WallpaperAsset;
 }
 
 export interface PageInfo {

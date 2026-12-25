@@ -75,3 +75,10 @@ export {
   type AssetAnalysisInputAccepted,
   ASSET_ANALYSIS_INPUT_ACCEPTED_SUBJECT,
 } from "./asset-analysis-input.js";
+export {
+  AssetCapabilitiesSchema,
+  AssetCapabilitiesCloudEventSchema,
+  type AssetCapabilities,
+  ASSET_CAPABILITIES_SUBJECT,
+  ASSET_CAPABILITIES_MAX_BYTES,
+} from "./asset-capabilities.js";

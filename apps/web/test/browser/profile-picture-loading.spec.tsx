@@ -292,7 +292,15 @@ describe('an HDR Asset picture with an accepted policy', componentTests, () => {
         slot="menu"
       />
     );
-    // First release invalid bytes to fail the HDR request; the component falls back to SDR WebP.
+    await expect
+      .poll(() =>
+        screen
+          .queryByAltText<HTMLImageElement>("Ada Lovelace's profile picture")
+          ?.getAttribute('src')
+      )
+      .toBe(
+        `${DELAYED_IMAGE_PREFIX}${token}/assets/asset_hdr_browser?w=24&h=24&format=avif&motion=static&range=hdr&gamut=rec2020`
+      );
     await release(token, new Blob(['not-an-image']));
     await expect
       .poll(() => {

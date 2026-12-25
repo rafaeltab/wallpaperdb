@@ -21,7 +21,6 @@ function readDisplayEnvironment(dynamicRangeHigh: boolean): PictureDisplayEnviro
   return detectPictureDisplayEnvironment({ userAgent, maxTouchPoints, dynamicRangeHigh });
 }
 
-/** Reads the display's HDR capability and browser/OS identity without reading screen density. */
 export function usePictureDisplayEnvironment(): PictureDisplayEnvironment {
   const [dynamicRangeHigh, setDynamicRangeHigh] = useState(readDynamicRangeHigh);
   useEffect(() => {

@@ -248,6 +248,10 @@ function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst
     firstSourceExecution
   );
 }
+const allowedOrigins = ({ nodeEnv }: HttpConfig) =>
+  nodeEnv === 'development'
+    ? [/^https?:\/\/localhost:\d+$/, /^https?:\/\/127\.0\.0\.1:\d+$/]
+    : false;
 export async function createHttpApp<
   E,
   EAuthor = never,
@@ -333,10 +337,7 @@ export async function createHttpApp<
   try {
     const { run } = await runtime.runPromise(HttpExecution, { signal: options.signal });
     await app.register(cors, {
-      origin:
-        config.nodeEnv === 'development'
-          ? [/^https?:\/\/localhost:\d+$/, /^https?:\/\/127\.0\.0\.1:\d+$/]
-          : false,
+      origin: allowedOrigins(config),
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
       allowedHeaders: [
         'Content-Type',

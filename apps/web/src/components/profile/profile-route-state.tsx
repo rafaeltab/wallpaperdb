@@ -45,7 +45,7 @@ export function ProfileQueryStatus({ pending = false }: { pending?: boolean }) {
   );
 }
 
-export function ProfileRoutePending() {
+function ProfileRoutePending() {
   return <ProfileQueryStatus pending />;
 }
 

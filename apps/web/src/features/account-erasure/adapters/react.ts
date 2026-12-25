@@ -1,18 +1,8 @@
-import {
-  type QueryClient,
-  useIsMutating,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
-import {
-  createErasureRequest,
-  type ErasureOutcome,
-  type ErasureReading,
-  isReceiptToken,
-} from '../index';
-import { readErasureReceipt, sendErasureRequest } from './http';
-import { openReceipt } from './location';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useState, useSyncExternalStore } from 'react';
+import { type ErasureReading, isReceiptToken, laterOutcome } from '../index';
+import { readErasureReceipt } from './http';
+import { erasureOf, startErasure, subscribeToErasures, unresolvedErasureOwner } from './requests';
 
 const POLL_MS = 5_000;
 const RETRY_MS = 15_000;
@@ -30,45 +20,37 @@ function subjectOf(credential: string): string | null {
   }
 }
 
-type ErasureRequest = ReturnType<typeof createErasureRequest>;
-const requests = new WeakMap<QueryClient, Map<string, ErasureRequest>>();
-
-/** Shared by every page visit, so that leaving the page neither allows a second request nor
- * forgets that one may have started. */
-function requestOf(client: QueryClient, ownerId: string): ErasureRequest {
-  const owners = requests.get(client) ?? new Map<string, ErasureRequest>();
-  requests.set(client, owners);
-  const request =
-    owners.get(ownerId) ?? createErasureRequest({ send: sendErasureRequest, open: openReceipt });
-  owners.set(ownerId, request);
-  return request;
-}
-
 /** Opens the receipt even when the page is gone by then, because only that response has the link. */
-export function useErasureRequest(ownerId: string, getToken: () => Promise<string | null>) {
+export function useErasureRequest(
+  ownerId: string,
+  signedIn: boolean,
+  getToken: () => Promise<string | null>
+) {
   const client = useQueryClient();
-  const mutationKey = ['account-erasure', ownerId];
-  const pending = useIsMutating({ mutationKey }) > 0;
-  const mutation = useMutation({
-    mutationKey,
-    mutationFn: (running: Promise<ErasureOutcome>) => running,
-    networkMode: 'always',
-    retry: false,
-    gcTime: 0,
-  });
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeToErasures(client, listener),
+    [client]
+  );
+  const erasure = useSyncExternalStore(subscribe, () => erasureOf(client, ownerId));
+  const outcome = erasure?.outcome ?? null;
+  const [earlier] = useState(outcome);
   // Another User can sign in after the confirmation, and an erasure can't be undone.
   async function currentCredential() {
     const credential = await getToken();
     return credential && subjectOf(credential) === ownerId ? credential : null;
   }
   return {
-    pending,
-    outcome: mutation.data ?? null,
-    submit: () => {
-      const running = requestOf(client, ownerId)(currentCredential);
-      if (running) mutation.mutate(running);
-    },
+    pending: erasure?.pending ?? false,
+    outcome: outcome === earlier ? laterOutcome(outcome, signedIn) : outcome,
+    submit: () => startErasure(client, ownerId, currentCredential),
   };
+}
+
+/** Where a signed-out visitor continues, as the erasure can end the session before its answer. */
+export function useUnresolvedErasureOwner(): string | null {
+  const client = useQueryClient();
+  const [ownerId] = useState(() => unresolvedErasureOwner(client));
+  return ownerId;
 }
 
 const isFinal = (reading: ErasureReading | undefined) =>

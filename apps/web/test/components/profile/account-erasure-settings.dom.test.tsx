@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileSettingsPage } from '@/components/profile/profile-settings-page';
+import { ProfileBootstrap } from '@/components/profile-bootstrap';
 import { openReceipt } from '@/features/account-erasure/adapters/location';
 import { componentTests } from '../../helpers/tags';
 
@@ -57,6 +58,13 @@ function renderSettings() {
     user: userEvent.setup(),
     update: () => view.rerender(page()),
     leave: () => view.unmount(),
+    visitElsewhere: () => {
+      view = render(
+        <QueryClientProvider client={client}>
+          <ProfileBootstrap />
+        </QueryClientProvider>
+      );
+    },
     comeBack: () => {
       view = render(page());
     },
@@ -141,6 +149,55 @@ describe('Account deletion settings', componentTests, () => {
     respond(accept());
     await waitFor(() => expect(openReceipt).toHaveBeenCalledOnce());
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each(['user_ada', null])(
+    'still offers the retry after leaving during a request that fails (%s)',
+    async (returning) => {
+      const respond = holdResponse();
+      const { user, leave, comeBack } = renderSettings();
+      await confirm(user);
+      leave();
+      signIn(returning);
+      if (!returning) getToken.mockResolvedValue(null);
+      comeBack();
+      respond(new Response(null, { status: 503 }));
+      const dialog = await openConfirmation(user);
+      expect(await dialog.findByText("We couldn't confirm the deletion")).toBeInTheDocument();
+      leave();
+      comeBack();
+      const later = await openConfirmation(user);
+      expect(later.getByText("We couldn't confirm the deletion")).toBeInTheDocument();
+      fetcher.mockResolvedValueOnce(accept());
+      await user.type(later.getByRole('textbox'), 'delete my account{Enter}');
+      await waitFor(() => expect(openReceipt).toHaveBeenCalledWith(receiptToken));
+    }
+  );
+
+  it("doesn't offer an unresolved deletion after another User has signed in", async () => {
+    fetcher.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { user, leave, visitElsewhere, comeBack } = renderSettings();
+    const dialog = await confirm(user);
+    await dialog.findByText("We couldn't confirm the deletion");
+    leave();
+    signIn('user_grace');
+    visitElsewhere();
+    leave();
+    signIn(null);
+    comeBack();
+    expect(screen.queryByRole('button', { name: 'Delete account' })).not.toBeInTheDocument();
+  });
+
+  it('starts a new visit without the message of a request that was never sent', async () => {
+    getToken.mockResolvedValueOnce(null);
+    const { user, leave, comeBack } = renderSettings();
+    const dialog = await confirm(user);
+    await dialog.findByText('Your session has ended');
+    leave();
+    comeBack();
+    expect(
+      (await openConfirmation(user)).queryByText('Your session has ended')
+    ).not.toBeInTheDocument();
   });
 
   it('gets a link by trying again after a failure, even when signed out meanwhile', async () => {

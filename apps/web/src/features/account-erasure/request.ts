@@ -16,6 +16,16 @@ export interface ErasureRequestPorts {
   open(receiptToken: string): void;
 }
 
+/** What a later page visit still shows of an outcome. */
+export function laterOutcome(
+  outcome: ErasureOutcome | null,
+  signedIn: boolean
+): ErasureOutcome | null {
+  if (!outcome || outcome.kind === 'accepted') return outcome;
+  if (!outcome.mayHaveStarted) return null;
+  return signedIn ? { kind: 'failed', mayHaveStarted: true } : outcome;
+}
+
 /** A credential of the User who confirmed, or null when that User is no longer signed in. */
 type CurrentCredential = () => Promise<string | null>;
 
@@ -42,12 +52,13 @@ export function createErasureRequest(ports: ErasureRequestPorts) {
     }
     const credential = current ?? fallback;
     if (!credential) return { kind: 'signed-out', mayHaveStarted };
-    lastCredential = credential;
+    lastCredential = null;
     const result = await ports.send(credential);
     if (result.kind === 'unauthorized') return { kind: 'signed-out', mayHaveStarted };
     if (result.kind === 'accepted' && isReceiptToken(result.receiptToken))
       return { kind: 'accepted', receiptToken: result.receiptToken };
     mayHaveStarted = true;
+    lastCredential = credential;
     return { kind: 'failed', mayHaveStarted };
   }
 

@@ -16,7 +16,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { confirmationPhrase, type ErasureOutcome, isConfirmed } from '@/features/account-erasure';
 import { receiptUrl } from '@/features/account-erasure/adapters/location';
-import { useErasureRequest } from '@/features/account-erasure/adapters/react';
+import {
+  useErasureRequest,
+  useUnresolvedErasureOwner,
+} from '@/features/account-erasure/adapters/react';
 
 interface AccountErasureSettingsProps {
   userId: string | null;
@@ -25,7 +28,8 @@ interface AccountErasureSettingsProps {
 
 /** The erasure ends the session, so its outcome stays visible after the User is signed out. */
 export function AccountErasureSettings({ userId, tokenProvider }: AccountErasureSettingsProps) {
-  const [ownerId, setOwnerId] = useState(userId);
+  const unresolvedOwnerId = useUnresolvedErasureOwner();
+  const [ownerId, setOwnerId] = useState(userId ?? unresolvedOwnerId);
   if (userId && userId !== ownerId) setOwnerId(userId);
   if (!ownerId) return null;
   return (
@@ -47,7 +51,7 @@ function AccountErasure({
   signedIn: boolean;
   tokenProvider: () => Promise<string | null>;
 }) {
-  const { pending, outcome, submit } = useErasureRequest(ownerId, tokenProvider);
+  const { pending, outcome, submit } = useErasureRequest(ownerId, signedIn, tokenProvider);
   const [open, setOpen] = useState(false);
   const headingId = useId();
   if (!signedIn && !pending && !outcome) return null;

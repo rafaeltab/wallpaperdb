@@ -7,6 +7,7 @@ const publicAdapters = new Set([
   'account-erasure/adapters/http.ts',
   'account-erasure/adapters/location.ts',
   'account-erasure/adapters/react.ts',
+  'account-erasure/adapters/requests.ts',
   'authentication/adapters/navigation.ts',
   'bulk-generation/adapters/http.ts',
   'grid-layout/adapters/muuri.ts',

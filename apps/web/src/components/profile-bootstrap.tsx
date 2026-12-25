@@ -1,13 +1,14 @@
-import { pictureImportPollInterval, shouldClearOwnerProfile } from '@/features/profile-management';
 import { useAuth } from '@clerk/react';
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { forgetErasuresOfOthers } from '@/features/account-erasure/adapters/requests';
+import { pictureImportPollInterval, shouldClearOwnerProfile } from '@/features/profile-management';
+import {
+  profileQueryKey,
+  ownerProfileQueryRoot as profileQueryRoot,
+} from '@/features/profile-management/adapters/query';
 import { userApi } from '@/lib/api/user';
 
-import {
-  ownerProfileQueryRoot as profileQueryRoot,
-  profileQueryKey,
-} from '@/features/profile-management/adapters/query';
 export { profileQueryKey } from '@/features/profile-management/adapters/query';
 
 export function ProfileBootstrap() {
@@ -25,6 +26,7 @@ export function ProfileBootstrap() {
       void queryClient.cancelQueries({ queryKey: profileQueryRoot });
       queryClient.removeQueries({ queryKey: profileQueryRoot });
     }
+    if (activeUserId) forgetErasuresOfOthers(queryClient, activeUserId);
     previousUserId.current = activeUserId;
   }, [activeUserId, isLoaded, queryClient]);
 

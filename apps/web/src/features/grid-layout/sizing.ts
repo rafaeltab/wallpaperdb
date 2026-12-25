@@ -1,4 +1,5 @@
-import type { Wallpaper } from '@/lib/graphql/types';
+import { wallpaperImage } from '@/features/wallpaper-delivery';
+import type { ListedWallpaper } from '@/lib/graphql/types';
 import type { GridItem, ItemSpan } from './items';
 
 /**
@@ -85,36 +86,24 @@ export function getExpandedSpan(baseSpan: ItemSpan): ItemSpan {
   };
 }
 
-/**
- * Convert a Wallpaper from the GraphQL API to a GridItem.
- * Uses the first variant for dimensions and URL.
- */
-function wallpaperToGridItem(wallpaper: Wallpaper): GridItem | null {
+function wallpaperToGridItem(wallpaper: ListedWallpaper): GridItem | null {
+  const { asset } = wallpaper;
   const variant = wallpaper.variants[0];
-  if (!variant) {
-    return null;
-  }
-
-  return {
-    id: wallpaper.wallpaperId,
-    src: variant.url,
-    width: variant.width,
-    height: variant.height,
-    aspectRatio: variant.aspectRatio,
-    metadata: {
-      profileId: wallpaper.profileId,
-      uploadedAt: wallpaper.uploadedAt,
-      variantCount: wallpaper.variants.length,
-      wallpaper: wallpaper, // Store full wallpaper for actions (download, share, view)
-    },
-  };
+  const image = asset
+    ? { ...wallpaperImage(asset), fallbackSrc: asset.url }
+    : variant && { src: variant.url, width: variant.width, height: variant.height };
+  return image
+    ? {
+        id: wallpaper.wallpaperId,
+        ...image,
+        aspectRatio: image.width / image.height,
+        metadata: { wallpaper },
+      }
+    : null;
 }
 
-/**
- * Convert an array of Wallpapers to GridItems.
- * Filters out wallpapers without variants.
- */
-export function wallpapersToGridItems(wallpapers: Wallpaper[]): GridItem[] {
+/** Leaves out Wallpapers that have neither an Asset nor variants. */
+export function wallpapersToGridItems(wallpapers: ListedWallpaper[]): GridItem[] {
   return wallpapers.map(wallpaperToGridItem).filter((item): item is GridItem => item !== null);
 }
 

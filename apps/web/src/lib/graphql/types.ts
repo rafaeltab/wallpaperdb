@@ -19,6 +19,27 @@ export interface Variant {
   url: string; // Computed by Gateway - no need to construct URLs manually
 }
 
+/** The delivery facts that choosing an image needs. Null means unknown. */
+export interface AssetCapability {
+  kind: 'QUALIFIED' | 'ORIGINAL_ONLY';
+  format: 'JPG' | 'PNG' | 'WEBP' | 'AVIF' | 'GIF';
+  range: 'SDR' | 'HDR' | null;
+  gamut: 'SRGB' | 'P3' | 'REC2020' | null;
+  coverage: Array<{ width: number; height: number }>;
+}
+
+export interface WallpaperAsset {
+  /** The original. Asset's query parameters select a Rendition of it. */
+  url: string;
+  capabilities: AssetCapability[];
+}
+
+/** A Wallpaper as search results list it. It has either an Asset or variants. */
+export interface ListedWallpaper extends Omit<Wallpaper, 'profile' | 'variants'> {
+  asset?: WallpaperAsset | null;
+  variants: Array<Pick<Variant, 'width' | 'height' | 'format' | 'url'>>;
+}
+
 export interface PageInfo {
   hasNextPage: boolean;
   hasPreviousPage: boolean;
@@ -27,7 +48,7 @@ export interface PageInfo {
 }
 
 export interface WallpaperEdge {
-  node: Wallpaper;
+  node: ListedWallpaper;
 }
 
 export interface WallpaperConnection {

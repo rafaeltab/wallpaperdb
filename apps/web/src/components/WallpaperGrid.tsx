@@ -1,8 +1,8 @@
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { ListedWallpaper } from '@/lib/graphql/types';
 import { MuuriGrid, WallpaperGridSkeleton, wallpapersToGridItems } from './grid';
 
 interface WallpaperGridProps {
-  wallpapers: Wallpaper[];
+  wallpapers: ListedWallpaper[];
   /** Whether the initial results are being loaded */
   isLoading?: boolean;
   /** Whether more items are being loaded */

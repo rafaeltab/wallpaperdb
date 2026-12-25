@@ -14,13 +14,23 @@ export const SEARCH_WALLPAPERS = gql`
           profileId
           uploadedAt
           updatedAt
+          asset {
+            url
+            capabilities {
+              kind
+              format
+              range
+              gamut
+              coverage {
+                width
+                height
+              }
+            }
+          }
           variants {
             width
             height
-            aspectRatio
             format
-            fileSizeBytes
-            createdAt
             url
           }
         }

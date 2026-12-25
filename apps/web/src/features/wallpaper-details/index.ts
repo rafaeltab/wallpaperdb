@@ -1,2 +1,2 @@
 export { resolveVariantIndex, detailShortcut, shareWallpaperLink } from './decisions';
-export { downloadWallpaper } from './download';
+export { downloadOriginal, downloadWallpaper } from './download';

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { downloadWallpaper } from '@/features/wallpaper-details';
+import { downloadOriginal, downloadWallpaper } from '@/features/wallpaper-details';
 import { capabilityTests } from '../helpers/tags';
 const variant = { url: '/image', width: 1200, height: 800, format: 'image/jpeg' };
 it('downloads cached payloads without network traffic', capabilityTests, async () => {
@@ -39,5 +39,19 @@ it(
     ).rejects.toThrow('Write failed');
     expect(write).toHaveBeenCalledWith('/image', 'network');
     expect(save).not.toHaveBeenCalled();
+  }
+);
+it.each([
+  ['inline; filename="asset_1.png"', 'asset_1.png'],
+  [null, 'wallpaper'],
+])(
+  'saves the delivered original under the name in %s',
+  capabilityTests,
+  async (disposition, filename) => {
+    const save = vi.fn();
+    const fetchOriginal = vi.fn(async () => ({ payload: 'bytes', disposition }));
+    await downloadOriginal('/assets/asset_1', { fetchOriginal, save });
+    expect(fetchOriginal).toHaveBeenCalledExactlyOnceWith('/assets/asset_1');
+    expect(save).toHaveBeenCalledExactlyOnceWith('bytes', filename);
   }
 );

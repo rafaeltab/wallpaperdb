@@ -116,7 +116,8 @@ export function controlledPictureServices(saved?: { asset: PictureAsset; picture
       step('accept', () => {
         const accepted = candidate(id);
         if (intent.expectedSourceSetRevision !== String(revision)) throw conflict();
-        if (accepted.status !== 'ready') throw conflict();
+        if (accepted.status !== 'ready')
+          throw new PictureSaveError('unavailable', 'The save ended before acceptance');
         revision++;
         accepted.status = 'accepted';
         const picture = accepted.bytes ?? '';
@@ -175,6 +176,11 @@ export function controlledPictureServices(saved?: { asset: PictureAsset; picture
     replaceElsewhere(picture: string) {
       revision++;
       if (shown) shown = { ...shown, picture };
+    },
+    /** Another session needs the room this save takes. */
+    withdrawElsewhere() {
+      for (const open of candidates.values())
+        if (unfinished.includes(open.status)) open.status = 'cancelled';
     },
     /** Any other Profile change ends an unfinished attachment. */
     changeProfile() {

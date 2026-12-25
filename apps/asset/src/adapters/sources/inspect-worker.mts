@@ -5,8 +5,7 @@ import { checkEncodedPolicy } from './encoded-policy.js';
 class SourceInspectionError extends Error {
   readonly _tag = 'SourceInspectionError';
 }
-/** Frames times pixels in one decode: 190 frames of a 512x512 picture. libvips streams them, so 132
- * noisy frames in one pass took 0.9 s and no more memory than 24 s of single-frame passes. */
+/** Frames times pixels in one decode: 190 frames of a 512x512 picture. */
 const animationDecodePixels = 50000000;
 const options = z
   .object({

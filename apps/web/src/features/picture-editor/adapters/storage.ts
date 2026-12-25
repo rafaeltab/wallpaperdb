@@ -113,6 +113,11 @@ function requestError(status: number, reason: string): PictureSaveError {
       'conflict',
       'Your saved picture changed before this one was saved.'
     );
+  if (reason === 'candidate-not-ready' || reason === 'candidate-expired')
+    return new PictureSaveError(
+      'unavailable',
+      'Saving stopped before it finished. Your edit is still here. Try again.'
+    );
   if (status === 413 || status === 422)
     return new PictureSaveError(
       'rejected',

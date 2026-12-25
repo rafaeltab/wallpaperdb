@@ -144,12 +144,16 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     pause(retryDelay(retryAfter, DEFAULT_COOLDOWN.rate_limit * 2 ** retries));
   }
 
-  function pauseForOutage(id: string, error: UploadError, startedIn: number) {
-    // An offline browser explains the failure, and a stopped queue keeps its files for later.
-    const online = dependencies.isOnline();
-    if (!online) resetOutage();
-    const failures = online && !state.isStopped ? (outageFailures.get(id) ?? 0) + 1 : 0;
-    outageFailures.set(id, failures);
+  /** An offline browser explains the failure, and a stopped queue keeps its files for later. */
+  function countOutageFailure(id: string) {
+    if (!dependencies.isOnline()) resetOutage();
+    else if (!state.isStopped) outageFailures.set(id, (outageFailures.get(id) ?? 0) + 1);
+    else outageFailures.delete(id);
+    return outageFailures.get(id) ?? 0;
+  }
+
+  function pauseForOutage({ id, round: startedIn }: Attempt, error: UploadError) {
+    const failures = countOutageFailure(id);
     // An upload from before the last pause says nothing about the service after it.
     const startsPause = !cooldownCharged && startedIn === round;
     if (startsPause) {
@@ -188,7 +192,14 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     if (enabled && !state.isStopped) cancelTimer = dependencies.clock.schedule(delay, resumeQueue);
   }
 
-  function settle({ id, round: startedIn }: Attempt, result: UploadResult) {
+  function fail(attempt: Attempt, error: UploadError) {
+    updateFile(attempt.id, { status: 'failed', error });
+    if (error.type === 'rate_limit') pauseForRateLimit(attempt.id, error.retryAfter);
+    if (error.type === 'unavailable') pauseForOutage(attempt, error);
+  }
+
+  function settle(attempt: Attempt, result: UploadResult) {
+    const { id } = attempt;
     if (result.error?.type !== 'unavailable') outagePauses = 0;
     if (result.pending && result.response) {
       updateFile(id, { status: 'confirming', response: result.response, error: undefined });
@@ -200,10 +211,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
         error: undefined,
       });
     } else {
-      const error = result.error ?? { type: 'server', message: 'Upload returned no result' };
-      updateFile(id, { status: 'failed', error });
-      if (error.type === 'rate_limit') pauseForRateLimit(id, error.retryAfter);
-      if (error.type === 'unavailable') pauseForOutage(id, error, startedIn);
+      fail(attempt, result.error ?? { type: 'server', message: 'Upload returned no result' });
     }
     state = { ...state, isProcessing: active.size > 0 };
     if (

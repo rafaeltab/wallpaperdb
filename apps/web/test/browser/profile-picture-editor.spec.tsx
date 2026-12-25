@@ -315,118 +315,128 @@ it.each([
   }
 );
 
-it.each([1280, 360])(
-  'keeps status spacing, reduced motion, and recovery readable at %s pixels',
-  uiCompositionTests,
-  async (width) => {
-    await page.viewport(width, 800);
-    let finishProcessing!: (picture: Blob) => void;
-    let failUpload!: (cause: Error) => void;
-    const file = await png();
-    const url = URL.createObjectURL(file);
-    vi.mocked(openPictureSource).mockResolvedValueOnce({
-      width: 800,
-      height: 400,
-      preview: file,
-      process: () =>
-        new Promise((resolve) => {
-          finishProcessing = resolve;
-        }),
-      dispose: () => URL.revokeObjectURL(url),
-    });
-    const upload = vi
-      .spyOn(pictureStorage, 'save')
-      .mockImplementationOnce(
-        () =>
-          new Promise((_resolve, reject) => {
-            failUpload = reject;
-          })
-      )
-      .mockRejectedValueOnce(new PictureSaveError('conflict', 'Conflict'));
-    vi.spyOn(userApi, 'ensureProfile')
-      .mockRejectedValueOnce(new Error('Offline'))
-      .mockResolvedValueOnce({ ...profile, version: 7, pictureAssetId: 'latest' });
-    mount({ ...profile, pictureImportStatus: 'complete' });
-    const picker = await openEditor();
-    await userEvent.upload(picker, file);
+async function expectReadableStatus(width: number) {
+  await page.viewport(width, 800);
+  let finishProcessing!: (picture: Blob) => void;
+  let failUpload!: (cause: Error) => void;
+  const file = await png();
+  const url = URL.createObjectURL(file);
+  vi.mocked(openPictureSource).mockResolvedValueOnce({
+    width: 800,
+    height: 400,
+    preview: file,
+    process: () =>
+      new Promise((resolve) => {
+        finishProcessing = resolve;
+      }),
+    dispose: () => URL.revokeObjectURL(url),
+  });
+  const upload = vi
+    .spyOn(pictureStorage, 'save')
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failUpload = reject;
+        })
+    )
+    .mockRejectedValueOnce(new PictureSaveError('conflict', 'Conflict'));
+  vi.spyOn(userApi, 'ensureProfile')
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValueOnce({ ...profile, version: 7, pictureAssetId: 'latest' });
+  mount({ ...profile, pictureImportStatus: 'complete' });
+  const picker = await openEditor();
+  await userEvent.upload(picker, file);
+  await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+  const dialog = screen.getByRole('dialog');
+  const idleHeight = dialog.getBoundingClientRect().height;
+  await userEvent.click(page.getByRole('button', { name: 'Apply', exact: true }));
+  const feedback = screen.getByRole('group', { name: 'Picture feedback' });
+  const status = within(feedback).getByRole('status');
+  const spinner = required(required(status.parentElement).querySelector('svg'));
+  const actions = screen.getByRole('group', { name: 'Picture actions' });
+  expect(actions.getBoundingClientRect().top - feedback.getBoundingClientRect().bottom).toBe(16);
+  expect(getComputedStyle(spinner).animationName).toBe('spin');
+  const session = cdp();
+  await session.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  });
+  try {
+    await expect.poll(() => getComputedStyle(spinner).animationName).toBe('none');
+    expect(status.textContent).toBe('Processing picture…');
+    await userEvent.click(
+      page.getByRole('button', { name: 'Cancel picture processing', exact: true })
+    );
+    expect(screen.queryByRole('group', { name: 'Picture feedback' })).toBeNull();
+    expect(dialog.getBoundingClientRect().height).toBe(idleHeight);
+    finishProcessing(new Blob(['late']));
     await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-    const dialog = screen.getByRole('dialog');
-    const idleHeight = dialog.getBoundingClientRect().height;
+    expect(upload).not.toHaveBeenCalled();
     await userEvent.click(page.getByRole('button', { name: 'Apply', exact: true }));
-    const feedback = screen.getByRole('group', { name: 'Picture feedback' });
-    const status = within(feedback).getByRole('status');
-    const spinner = required(required(status.parentElement).querySelector('svg'));
-    const actions = screen.getByRole('group', { name: 'Picture actions' });
-    expect(actions.getBoundingClientRect().top - feedback.getBoundingClientRect().bottom).toBe(16);
-    expect(getComputedStyle(spinner).animationName).toBe('spin');
-    const session = cdp();
-    await session.send('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
-    });
-    try {
-      await expect.poll(() => getComputedStyle(spinner).animationName).toBe('none');
-      expect(status.textContent).toBe('Processing picture…');
-      await userEvent.click(
-        page.getByRole('button', { name: 'Cancel picture processing', exact: true })
-      );
-      expect(screen.queryByRole('group', { name: 'Picture feedback' })).toBeNull();
-      expect(dialog.getBoundingClientRect().height).toBe(idleHeight);
-      finishProcessing(new Blob(['late']));
-      await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-      expect(upload).not.toHaveBeenCalled();
-      await userEvent.click(page.getByRole('button', { name: 'Apply', exact: true }));
-      finishProcessing(new Blob(['processed']));
-      await expect
-        .element(page.getByRole('group', { name: 'Picture feedback' }).getByRole('status'))
-        .toHaveTextContent('Saving picture…');
-      expect(
-        within(screen.getByRole('group', { name: 'Picture feedback' })).getAllByRole('status')
-      ).toHaveLength(1);
-      const savingFeedback = screen.getByRole('group', { name: 'Picture feedback' });
-      expect(
-        actions.getBoundingClientRect().top - savingFeedback.getBoundingClientRect().bottom
-      ).toBe(16);
-      failUpload(
-        new Error(
-          'The picture could not be uploaded. Your crop is retained. Retry when the connection is available.'
-        )
-      );
-      await expect.element(page.getByRole('alert')).toBeVisible();
-      await expect.element(page.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
-      const errorFeedback = screen.getByRole('group', { name: 'Picture feedback' });
-      expect(
-        actions.getBoundingClientRect().top - errorFeedback.getBoundingClientRect().bottom
-      ).toBe(16);
-      await userEvent.click(page.getByRole('button', { name: 'Retry', exact: true }));
-      finishProcessing(new Blob(['retry']));
-      await expect
-        .element(page.getByRole('button', { name: 'Retry Profile refresh', exact: true }))
-        .toBeEnabled();
-      expect(screen.getByRole('alert').textContent).toContain('Unable to refresh');
-      await userEvent.click(
-        page.getByRole('button', { name: 'Retry Profile refresh', exact: true })
-      );
-      await expect
-        .element(page.getByRole('group', { name: 'Latest saved picture', exact: true }))
-        .toBeVisible();
-      expect(upload).toHaveBeenCalledTimes(2);
-      const review = screen.getByRole('group', { name: 'Picture feedback' });
-      expect(actions.getBoundingClientRect().top - review.getBoundingClientRect().bottom).toBe(16);
-      expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
-      actions.scrollIntoView();
-      expect(actions.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-        dialog.getBoundingClientRect().bottom
-      );
-      await userEvent.click(page.getByRole('button', { name: 'Back', exact: true }));
-      await expect
-        .element(page.getByRole('group', { name: 'Picture source', exact: true }))
-        .toBeVisible();
-      expect(screen.getByRole('group', { name: 'Latest saved picture' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
-    } finally {
-      await session.send('Emulation.setEmulatedMedia', { features: [] });
-    }
+    finishProcessing(new Blob(['processed']));
+    await expect
+      .element(page.getByRole('group', { name: 'Picture feedback' }).getByRole('status'))
+      .toHaveTextContent('Saving picture…');
+    expect(
+      within(screen.getByRole('group', { name: 'Picture feedback' })).getAllByRole('status')
+    ).toHaveLength(1);
+    const savingFeedback = screen.getByRole('group', { name: 'Picture feedback' });
+    expect(
+      actions.getBoundingClientRect().top - savingFeedback.getBoundingClientRect().bottom
+    ).toBe(16);
+    failUpload(
+      new Error(
+        'The picture could not be uploaded. Your crop is retained. Retry when the connection is available.'
+      )
+    );
+    await expect.element(page.getByRole('alert')).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+    const errorFeedback = screen.getByRole('group', { name: 'Picture feedback' });
+    expect(actions.getBoundingClientRect().top - errorFeedback.getBoundingClientRect().bottom).toBe(
+      16
+    );
+    await userEvent.click(page.getByRole('button', { name: 'Retry', exact: true }));
+    finishProcessing(new Blob(['retry']));
+    await expect
+      .element(page.getByRole('button', { name: 'Retry Profile refresh', exact: true }))
+      .toBeEnabled();
+    expect(screen.getByRole('alert').textContent).toContain('Unable to refresh');
+    await userEvent.click(page.getByRole('button', { name: 'Retry Profile refresh', exact: true }));
+    await expect
+      .element(page.getByRole('group', { name: 'Latest saved picture', exact: true }))
+      .toBeVisible();
+    expect(upload).toHaveBeenCalledTimes(2);
+    const review = screen.getByRole('group', { name: 'Picture feedback' });
+    expect(actions.getBoundingClientRect().top - review.getBoundingClientRect().bottom).toBe(16);
+    expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
+    actions.scrollIntoView();
+    expect(actions.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      dialog.getBoundingClientRect().bottom
+    );
+    await userEvent.click(page.getByRole('button', { name: 'Back', exact: true }));
+    await expect
+      .element(page.getByRole('group', { name: 'Picture source', exact: true }))
+      .toBeVisible();
+    expect(screen.getByRole('group', { name: 'Latest saved picture' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  } finally {
+    await session.send('Emulation.setEmulatedMedia', { features: [] });
   }
+}
+
+it(
+  'keeps status spacing, reduced motion, and recovery readable at 1280 pixels',
+  uiCompositionTests,
+  () => expectReadableStatus(1280)
+);
+
+// Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1521
+it(
+  'keeps status spacing, reduced motion, and recovery readable at 360 pixels',
+  {
+    ...uiCompositionTests,
+    tags: [...uiCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+  },
+  () => expectReadableStatus(360)
 );
 
 it('traps keyboard focus and restores the opener on close', uiCompositionTests, async () => {

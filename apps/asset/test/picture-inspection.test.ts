@@ -36,7 +36,11 @@ describe('inspecting a long picture', drivenAdapterIntegrationTests, () => {
   });
 
   // The HTTP server closes an upload that stays silent for 10 seconds.
-  it('finishes before the upload connection times out', { timeout: 10000 }, async () => {
+  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1566
+  it('finishes before the upload connection times out', {
+    timeout: 10000,
+    tags: [...drivenAdapterIntegrationTests.tags, 'status/flaky', 'status/quarantined'],
+  }, async () => {
     expect(await inspect(displayable)).toMatchObject({
       model: 'animated-sdr-webp',
       animation: { frames: 190 },

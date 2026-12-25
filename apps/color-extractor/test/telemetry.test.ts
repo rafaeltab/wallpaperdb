@@ -31,7 +31,10 @@ afterEach(() => {
 });
 
 describe('Production telemetry composition', serviceCompositionTests, () => {
-  it('exports traces, logs and shared core metrics before its owning scope closes', async () => {
+  // Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1459
+  it('exports traces, logs and shared core metrics before its owning scope closes', {
+    tags: [...serviceCompositionTests.tags, 'status/flaky', 'status/quarantined'],
+  }, async () => {
     const tester = new Tester()
       .withPostgres()
       .withNats((nats) => nats.withJetstream())

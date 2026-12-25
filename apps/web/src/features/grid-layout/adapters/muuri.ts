@@ -5,17 +5,20 @@ export interface GridLayoutState {
   expandedItemKey: string | null;
   viewportCenter: { x: number; y: number } | null;
   marginOffset: number;
+  /** The sizes the cards are styled with. */
+  itemSizes: ReadonlyMap<string, { width: number; height: number }>;
 }
 
 type MeasuredItem = Pick<MuuriItemInstance, 'getElement' | 'getWidth' | 'getHeight'>;
 
 /**
- * Measuring a card while it moves adds a tiny error, and identical cards must stay identical.
- * Browsers size boxes in steps of 1/64 device pixel, so snap to the step the card really has.
+ * The size a browser gives a box styled with this size, in whole steps of 1/64 device pixel.
+ * Measuring it instead adds an error while the card moves, which grows further down the page.
  */
-function toLayoutStep(size: number) {
+function boxSize(styledSize: number) {
   const stepsPerPixel = 64 * window.devicePixelRatio;
-  return Math.round(size * stepsPerPixel) / stepsPerPixel;
+  const floatError = 1e-6;
+  return Math.floor(styledSize * stepsPerPixel + floatError) / stepsPerPixel;
 }
 
 export function createMuuriLayout(readState: () => GridLayoutState) {
@@ -32,14 +35,18 @@ export function createMuuriLayout(readState: () => GridLayoutState) {
       styles: { height: string };
     }) => void
   ) => {
-    const { expandedItemKey, viewportCenter, marginOffset } = readState();
-    const measured = items.map((item, index) => ({
-      id:
+    const { expandedItemKey, viewportCenter, marginOffset, itemSizes } = readState();
+    const measured = items.map((item, index) => {
+      const id =
         item.getElement()?.querySelector('[data-item-id]')?.getAttribute('data-item-id') ??
-        `muuri-${index}`,
-      width: toLayoutStep(item.getWidth()),
-      height: toLayoutStep(item.getHeight()),
-    }));
+        `muuri-${index}`;
+      const styled = itemSizes.get(id);
+      return {
+        id,
+        width: styled ? boxSize(styled.width) : item.getWidth(),
+        height: styled ? boxSize(styled.height) : item.getHeight(),
+      };
+    });
     const { slots, height } = layoutGrid({
       items: measured,
       gridWidth,

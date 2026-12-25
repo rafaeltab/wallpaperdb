@@ -20,9 +20,35 @@ const startsWith = (data: Buffer, prefix: Buffer) => data.subarray(0, prefix.len
 const usable = (value: number | undefined): value is number =>
   value !== undefined && Number.isFinite(value);
 
+type Triple = readonly [number, number, number];
+
 interface LogGain {
-  readonly max: number;
+  readonly min: Triple;
+  readonly max: Triple;
+  readonly gamma: Triple;
+  readonly offsetSdr: Triple;
+  readonly offsetHdr: Triple;
   readonly headroomStops: number;
+}
+
+interface IsoChannel {
+  readonly low: number;
+  readonly high: number;
+  readonly gamma: number;
+  readonly baseOffset: number;
+  readonly altOffset: number;
+}
+
+function toTriple(values: readonly number[]): Triple | undefined {
+  if (values.length === 1 && values[0] !== undefined) return [values[0], values[0], values[0]];
+  if (
+    values.length === 3 &&
+    values[0] !== undefined &&
+    values[1] !== undefined &&
+    values[2] !== undefined
+  )
+    return [values[0], values[1], values[2]];
+  return undefined;
 }
 
 function readIsoFraction(data: Buffer, at: number, signed: boolean): number | undefined {
@@ -31,7 +57,7 @@ function readIsoFraction(data: Buffer, at: number, signed: boolean): number | un
   return (signed ? data.readInt32BE(at) : data.readUInt32BE(at)) / denominator;
 }
 
-function readIsoChannelHigh(data: Buffer, at: number): number | undefined {
+function readIsoChannel(data: Buffer, at: number): IsoChannel | undefined {
   const low = readIsoFraction(data, at, true);
   const high = readIsoFraction(data, at + 8, true);
   const gamma = readIsoFraction(data, at + 16, false);
@@ -39,26 +65,50 @@ function readIsoChannelHigh(data: Buffer, at: number): number | undefined {
   const altOffset = readIsoFraction(data, at + 32, true);
   const valid =
     usable(low) && usable(high) && usable(gamma) && usable(baseOffset) && usable(altOffset);
-  return valid && high >= low && gamma > 0 ? high : undefined;
+  return valid && high >= low && gamma > 0
+    ? { low, high, gamma, baseOffset, altOffset }
+    : undefined;
+}
+
+function readIsoChannels(
+  data: Buffer,
+  channels: 1 | 3
+): Omit<LogGain, 'headroomStops'> | undefined {
+  const read: IsoChannel[] = [];
+  for (let channel = 0; channel < channels; channel++) {
+    const parsed = readIsoChannel(data, 21 + 40 * channel);
+    if (!parsed) return undefined;
+    read.push(parsed);
+  }
+  const min = toTriple(read.map((c) => c.low));
+  const max = toTriple(read.map((c) => c.high));
+  const gamma = toTriple(read.map((c) => c.gamma));
+  const offsetSdr = toTriple(read.map((c) => c.baseOffset));
+  const offsetHdr = toTriple(read.map((c) => c.altOffset));
+  if (!min || !max || !gamma || !offsetSdr || !offsetHdr) return undefined;
+  return { min, max, gamma, offsetSdr, offsetHdr };
+}
+
+function validIsoHeader(
+  data: Buffer
+): { readonly data: Buffer; readonly channels: 1 | 3 } | undefined {
+  if (data.length < 5) return undefined;
+  const flags = data[4] ?? 0;
+  const channels = (flags & 0x80) !== 0 ? 3 : 1;
+  // A newer minimum version, reserved flags or a different length is a model not read here.
+  if (data.readUInt16BE(0) !== 0 || (flags & 0x3f) !== 0 || data.length !== 21 + 40 * channels)
+    return undefined;
+  return { data, channels };
 }
 
 function isoPayload(
   map: readonly Segment[]
 ): { readonly data: Buffer; readonly channels: 1 | 3 } | 'unusable' | undefined {
-  const found = map.filter(
-    ({ marker, data }) =>
-      marker === 0xe2 && startsWith(data, isoHeader) && data.length > isoHeader.length + 4
-  );
+  const found = map.filter(({ marker, data }) => marker === 0xe2 && startsWith(data, isoHeader));
   const [segment, second] = found;
   if (!segment) return undefined;
   if (second) return 'unusable';
-  const data = segment.data.subarray(isoHeader.length);
-  const flags = data[4] ?? 0;
-  const channels = (flags & 0x80) !== 0 ? 3 : 1;
-  // A newer minimum version, reserved flags or a different length is a model not read here.
-  if (data.readUInt16BE(0) !== 0 || (flags & 0x3f) !== 0 || data.length !== 21 + 40 * channels)
-    return 'unusable';
-  return { data, channels };
+  return validIsoHeader(segment.data.subarray(isoHeader.length)) ?? 'unusable';
 }
 
 /** ISO 21496-1 metadata: versions, flags, two headrooms, then five fractions per channel. */
@@ -70,13 +120,8 @@ function isoGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
   const headroomStops = readIsoFraction(data, 13, false);
   // The base must be the SDR rendition, with the alternate above it.
   if (baseHeadroom !== 0 || !usable(headroomStops) || headroomStops <= 0) return 'unusable';
-  let max: number | undefined;
-  for (let channel = 0; channel < channels; channel++) {
-    const high = readIsoChannelHigh(data, 21 + 40 * channel);
-    if (high === undefined) return 'unusable';
-    max ??= high;
-  }
-  return max === undefined ? 'unusable' : { max, headroomStops };
+  const parsed = readIsoChannels(data, channels);
+  return parsed ? { ...parsed, headroomStops } : 'unusable';
 }
 
 const xmpPackets = (segments: readonly Segment[]) =>
@@ -98,21 +143,23 @@ const numbers = (xmp: string, name: string, fallback: number): readonly number[]
     fallback,
   ];
 
-const validChannelCount = (count: number) => count === 1 || count === 3;
+function validChannelRanges(min: Triple, max: Triple, gamma: Triple): boolean {
+  return [0, 1, 2].every((i) => (max[i] ?? 0) >= (min[i] ?? 0) && (gamma[i] ?? 0) > 0);
+}
 
-function readUltraHdrMax(xmp: string): number | undefined {
-  const max = property(xmp, 'hdrgm:GainMapMax') ? numbers(xmp, 'hdrgm:GainMapMax', 0) : [];
-  const min = numbers(xmp, 'hdrgm:GainMapMin', 0);
-  const gamma = numbers(xmp, 'hdrgm:Gamma', 1);
-  const offsets = [
-    ...numbers(xmp, 'hdrgm:OffsetSDR', 1 / 64),
-    ...numbers(xmp, 'hdrgm:OffsetHDR', 1 / 64),
-  ];
-  const counts = [max.length, min.length, gamma.length].every(validChannelCount);
-  if (!counts || ![...max, ...min, ...gamma, ...offsets].every(usable)) return undefined;
-  const lowest = Math.max(...min);
-  if (max.some((value) => value < lowest) || gamma.some((value) => value <= 0)) return undefined;
-  return max[0];
+function readUltraHdrChannels(xmp: string): Omit<LogGain, 'headroomStops'> | undefined {
+  const max = toTriple(
+    property(xmp, 'hdrgm:GainMapMax') ? numbers(xmp, 'hdrgm:GainMapMax', 0) : []
+  );
+  const min = toTriple(numbers(xmp, 'hdrgm:GainMapMin', 0));
+  const gamma = toTriple(numbers(xmp, 'hdrgm:Gamma', 1));
+  const offsetSdr = toTriple(numbers(xmp, 'hdrgm:OffsetSDR', 1 / 64));
+  const offsetHdr = toTriple(numbers(xmp, 'hdrgm:OffsetHDR', 1 / 64));
+  if (!max || !min || !gamma || !offsetSdr || !offsetHdr) return undefined;
+  if (![...max, ...min, ...gamma, ...offsetSdr, ...offsetHdr].every(usable)) return undefined;
+  return validChannelRanges(min, max, gamma)
+    ? { min, max, gamma, offsetSdr, offsetHdr }
+    : undefined;
 }
 
 function readUltraHdrHeadroom(xmp: string): number | undefined {
@@ -123,16 +170,24 @@ function readUltraHdrHeadroom(xmp: string): number | undefined {
   return usable(low) && usable(high) && low >= 0 && high > low ? high : undefined;
 }
 
+function ultraHdrBaseIsSdr(xmp: string): boolean {
+  const declared = property(xmp, 'hdrgm:BaseRenditionIsHDR')?.[0]?.trim().toLowerCase();
+  return declared === undefined || declared === 'false';
+}
+
 /** Ultra HDR version 1 gain, from the `hdrgm` properties on the gain-map image. */
 function ultraHdrGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
   const packets = xmpPackets(map).filter((xmp) => xmp.includes('hdrgm:Version'));
   const [xmp, second] = packets;
   if (xmp === undefined) return undefined;
-  if (second !== undefined || property(xmp, 'hdrgm:Version')?.[0] !== '1.0') return 'unusable';
-  if (property(xmp, 'hdrgm:BaseRenditionIsHDR')?.[0]?.toLowerCase() === 'true') return 'unusable';
-  const max = readUltraHdrMax(xmp);
+  if (second !== undefined || property(xmp, 'hdrgm:Version')?.[0]?.trim() !== '1.0')
+    return 'unusable';
+  if (!ultraHdrBaseIsSdr(xmp)) return 'unusable';
+  const channels = readUltraHdrChannels(xmp);
   const headroomStops = readUltraHdrHeadroom(xmp);
-  return max !== undefined && headroomStops !== undefined ? { max, headroomStops } : 'unusable';
+  return channels !== undefined && headroomStops !== undefined
+    ? { ...channels, headroomStops }
+    : 'unusable';
 }
 
 function tiffDirectory(data: Buffer, offset: number, little: boolean) {
@@ -185,7 +240,7 @@ function readMakerRational(
 ): number | undefined {
   const field = fields.get(tag);
   if (field?.type !== 10 || field.count !== 1 || field.value + 8 > maker.length) return undefined;
-  const denominator = maker.readUInt32BE(field.value + 4);
+  const denominator = maker.readInt32BE(field.value + 4);
   return denominator === 0 ? undefined : maker.readInt32BE(field.value) / denominator;
 }
 
@@ -244,9 +299,17 @@ function appleGain(
   return version === '131072' && declared !== undefined ? appleDeclaredGain(xmp) : 'unusable';
 }
 
+const triplesAgree = (a: Triple, b: Triple) =>
+  [0, 1, 2].every((i) => Math.abs((a[i] ?? 0) - (b[i] ?? 0)) <= 0.01);
+
 /** Two declarations of one gain must describe the same gain. */
 const agree = (a: LogGain, b: LogGain) =>
-  Math.abs(a.max - b.max) <= 0.01 && Math.abs(a.headroomStops - b.headroomStops) <= 0.01;
+  Math.abs(a.headroomStops - b.headroomStops) <= 0.01 &&
+  triplesAgree(a.min, b.min) &&
+  triplesAgree(a.max, b.max) &&
+  triplesAgree(a.gamma, b.gamma) &&
+  triplesAgree(a.offsetSdr, b.offsetSdr) &&
+  triplesAgree(a.offsetHdr, b.offsetHdr);
 
 function resolveLogGain(
   iso: LogGain | undefined,

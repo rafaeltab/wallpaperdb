@@ -90,5 +90,37 @@ it(
       parseAuthority({ ...raw, assetTypes: { ...raw.assetTypes, picture: configured } }).assetTypes
         .picture
     ).toMatchObject(configured);
+
+    const gainMapModels = [
+      'gain-map-iso-jpeg',
+      'gain-map-ultra-hdr-jpeg',
+      'gain-map-apple-jpeg',
+      'gain-map-apple-maker-note-jpeg',
+    ] as const;
+    const withGainMaps = {
+      ...raw.assetTypes.wallpaper,
+      admission: {
+        ...raw.assetTypes.wallpaper.admission,
+        sourceModels: [...raw.assetTypes.wallpaper.admission.sourceModels, ...gainMapModels],
+      },
+    };
+    expect(
+      parseAuthority({ ...raw, assetTypes: { ...raw.assetTypes, wallpaper: withGainMaps } })
+        .assetTypes.wallpaper?.admission.sourceModels
+    ).toEqual(expect.arrayContaining([...gainMapModels]));
+    for (const model of gainMapModels) {
+      expect(() =>
+        parseAuthority({
+          ...raw,
+          assetTypes: {
+            ...raw.assetTypes,
+            picture: {
+              ...picture,
+              admission: { ...picture.admission, sourceModels: [model] },
+            },
+          },
+        })
+      ).toThrow();
+    }
   }
 );

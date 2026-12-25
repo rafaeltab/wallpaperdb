@@ -19,11 +19,7 @@ const framings: ReadonlySet<QualifiedRenditionTarget['framing']> = new Set([
   'fill',
 ]);
 
-/** The largest base decoded for this path, the bound the other HDR Sources have. */
-const maxPixels = 16777216;
-
-const staticJpeg = (facts: SourceFacts) =>
-  facts.mimeType === 'image/jpeg' && !animated(facts) && facts.width * facts.height <= maxPixels;
+const staticJpeg = (facts: SourceFacts) => facts.mimeType === 'image/jpeg' && !animated(facts);
 
 /** An admitted gain-map JPEG: an 8-bit authored SDR base in sRGB or Display P3 primaries with
  * an 8-bit gain map. The base is opaque. */
@@ -91,7 +87,7 @@ const matchesPendingSource = ({ source, sourceSup }: RenditionPotentialInput) =>
 
 const matchesPendingFormat = ({ request, reference, target }: RenditionPotentialInput) =>
   (target.framing === 'exact' || framings.has(target.framing)) &&
-  requestedFormat(request, 'webp', reference.facts) === 'webp' &&
+  requestedFormat(request, 'jpg', reference.facts) === 'webp' &&
   requestedMotion(request.motion, 'static', motionOf(reference.facts)) === 'static';
 
 const matchesPendingColor = (input: RenditionPotentialInput) => {

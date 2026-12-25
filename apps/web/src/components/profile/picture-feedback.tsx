@@ -5,6 +5,11 @@ import { Button } from '@/components/ui/button';
 import type { PictureEditorSnapshot } from '@/features/picture-editor';
 import type { Profile } from '@/lib/api/user';
 
+/** An open edit can fill the dialog and leave its messages below the visible part. */
+function reveal(message: HTMLElement | null) {
+  message?.scrollIntoView({ block: 'nearest' });
+}
+
 export function PictureFeedback({
   profile,
   importing,
@@ -73,7 +78,7 @@ export function PictureFeedback({
         </Alert>
       )}
       {refusal && (
-        <Alert variant="destructive" className="min-w-0">
+        <Alert ref={reveal} variant="destructive" className="min-w-0">
           <AlertDescription>{refusal}</AlertDescription>
         </Alert>
       )}

@@ -19,6 +19,7 @@ import {
   PictureImportStore,
 } from '../src/capabilities/picture-imports/index.js';
 import { Identities, Profiles, profilesLayer } from '../src/capabilities/profile/index.js';
+import { pictureImportStoreContract } from './contracts/picture-import-store.js';
 import { profilePolicy } from './helpers/profiles.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -83,42 +84,15 @@ describe('Picture import persistence', drivenAdapterIntegrationTests, () => {
     await container?.stop();
   });
 
-  it('pages due imports in stable deadline order without revisiting an earlier failing batch', async () => {
-    await sql`insert into profiles(id, display_name, handle) select 'import_' || lpad(i::text, 3, '0'), 'Import', 'import_' || lpad(i::text, 3, '0') from generate_series(0, 102) i`;
-    await sql`insert into profile_picture_imports(profile_id, source_url, next_attempt_at) select id, 'https://img.clerk.com/source', ${now} from profiles where id like 'import_%'`;
-    await sql`update profile_picture_imports set lease_until = ${new Date(now.getTime() + 1000)} where profile_id = 'import_102'`;
-    const first = await run((store) => store.due(now));
-    expect(first).toHaveLength(100);
-    expect(first[0]).toEqual({ profileId: 'import_000', nextAttemptAt: now });
-    const cursor = first.at(-1);
-    if (!cursor) throw new Error('Expected a full import page');
-    expect(cursor.profileId).toBe('import_099');
-    // Nothing was claimed: a poisoned first page must not prevent later discovery.
-    expect(await run((store) => store.due(now, cursor))).toEqual([
-      { profileId: 'import_100', nextAttemptAt: now },
-      { profileId: 'import_101', nextAttemptAt: now },
-    ]);
-    expect(await run((store) => store.due(now))).toEqual(first);
-  });
-
-  it('fences retry writes after a later replica replaces the import lease', async () => {
-    await sql`insert into profile_picture_imports(profile_id, source_url, next_attempt_at) values ('owner', 'https://img.clerk.com/private', ${now})`;
-    const first = await run((store) => store.claim('owner', now, 1000));
-    expect(first).toMatchObject({ profileId: 'owner', attempts: 0 });
-    expect(await run((store) => store.claim('owner', now, 1000))).toBeNull();
-    const second = await run((store) => store.claim('owner', new Date(now.getTime() + 1000), 1000));
-    expect(second).toMatchObject({ profileId: 'owner', attempts: 1 });
-    if (!first || !second) throw new Error('Expected both lease generations');
-    expect(second.leaseToken).not.toBe(first.leaseToken);
-    await run((store) => store.end(first));
-    expect(await sql`select source_url, lease_token from profile_picture_imports`).toEqual([
-      { source_url: 'https://img.clerk.com/private', lease_token: second.leaseToken },
-    ]);
-    await run((store) => store.end(second));
-    expect(
-      await sql`select source_url, status, lease_token, lease_until from profile_picture_imports`
-    ).toEqual([{ source_url: null, status: 'complete', lease_token: null, lease_until: null }]);
-  });
+  pictureImportStoreContract(async () => ({
+    store: await run(Effect.succeed),
+    add: async (profileIds, at) => {
+      for (const id of profileIds) {
+        await sql`insert into profiles (id, display_name, handle) values (${id}, 'Import', ${id}) on conflict do nothing`;
+        await sql`insert into profile_picture_imports (profile_id, source_url, next_attempt_at) values (${id}, 'https://img.clerk.com/source', ${at})`;
+      }
+    },
+  }));
 
   it('preserves diagnostic SQLSTATE without exposing captured source credentials in failures or logs', async () => {
     await sql`insert into profile_picture_imports(profile_id, source_url, next_attempt_at) values ('owner', 'https://img.clerk.com/private?token=private-credential', ${now})`;
@@ -244,6 +218,19 @@ describe('Picture import persistence', drivenAdapterIntegrationTests, () => {
     expect(await attachments((service) => service.beginImport(job))).toEqual({ kind: 'conflict' });
     expect(await sql`select id from picture_attachment_intents`).toHaveLength(1);
     expect(await sql`select id from profile_picture_assets`).toEqual([]);
+  });
+
+  it("continues the worker's trace in the command to Asset", async () => {
+    const job = await claimed();
+    const traceId = await attachments((service) =>
+      Effect.gen(function* () {
+        yield* service.beginImport(job);
+        return (yield* Effect.currentSpan).traceId;
+      }).pipe(Effect.withSpan('import'))
+    );
+    expect(
+      await sql`select destination, event->>'traceparent' as trace from picture_attachment_outbox`
+    ).toEqual([{ destination: 'asset-create', trace: expect.stringContaining(traceId) }]);
   });
 
   it('attaches nothing when the Profile event cannot be recorded, and can repeat it', async () => {

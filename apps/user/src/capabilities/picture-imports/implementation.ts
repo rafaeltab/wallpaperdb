@@ -114,10 +114,9 @@ export const pictureImportsLayer = (policy: { readonly leaseDurationMs: number }
           );
         }).pipe(
           Effect.catchTag('PictureImportUnavailable', (error) =>
-            Effect.logError('Picture import failed; will retry', {
-              profileId,
-              cause: error.cause,
-            }).pipe(Effect.as(false))
+            Effect.logError('Picture import failed; will retry', { cause: error.cause }).pipe(
+              Effect.as(false)
+            )
           )
         );
       return PictureImports.of({

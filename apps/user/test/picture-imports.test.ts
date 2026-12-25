@@ -16,6 +16,8 @@ import {
   PictureSource,
 } from '../src/capabilities/picture-imports/index.js';
 import { Pictures, PictureUnavailable } from '../src/capabilities/pictures/index.js';
+import { pictureImportStoreContract } from './contracts/picture-import-store.js';
+import { controlledImportStore } from './helpers/picture-imports.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const leaseDurationMs = 61_000;
@@ -56,23 +58,9 @@ const target = { assetId: 'asset', profileId: 'owner', intentId: 'attachment' };
 /** Every step succeeds unless a test replaces it; `calls` lists the outside effects in order. */
 function setup(ids = ['owner']) {
   const calls: unknown[] = [];
-  const jobs = new Map(
-    ids.map((profileId) => [
-      profileId,
-      {
-        status: 'pending',
-        attempts: 0,
-        nextAttemptAt: 0,
-        leaseUntil: 0,
-        lease: 0,
-      },
-    ])
-  );
-  const job = (profileId = 'owner') => {
-    const current = jobs.get(profileId);
-    if (!current) throw new Error(`No import for ${profileId}`);
-    return current;
-  };
+  const imports = controlledImportStore();
+  for (const id of ids) imports.add(id, new Date(0));
+  const job = (profileId = 'owner') => imports.job(profileId);
   const respond = {
     claim: (_profileId: string): Effect.Effect<void, PictureImportUnavailable> => Effect.void,
     settle: (_profileId: string): Effect.Effect<void, PictureImportUnavailable> => Effect.void,
@@ -96,76 +84,27 @@ function setup(ids = ['owner']) {
       Effect.succeed({ kind: 'attachment', attachment: acceptingSource }),
     accept: (): ReturnType<AssetPictures['accept']> => Effect.succeed('accepted'),
   };
-  const held = (claim: { profileId: string; leaseToken: string }) => {
-    const current = job(claim.profileId);
-    return current.leaseUntil > 0 && String(current.lease) === claim.leaseToken
-      ? current
-      : undefined;
-  };
   const runtime = ManagedRuntime.make(
     pictureImportsLayer({ leaseDurationMs }).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(PictureImportStore, {
-            due: (now, cursor) =>
-              Effect.sync(() =>
-                [...jobs]
-                  .map(([profileId, current]) => ({
-                    profileId,
-                    current,
-                    nextAttemptAt: new Date(current.nextAttemptAt),
-                  }))
-                  .filter(
-                    ({ profileId, current, nextAttemptAt }) =>
-                      current.status !== 'complete' &&
-                      nextAttemptAt <= now &&
-                      current.leaseUntil <= now.getTime() &&
-                      (!cursor ||
-                        nextAttemptAt > cursor.nextAttemptAt ||
-                        (nextAttemptAt.getTime() === cursor.nextAttemptAt.getTime() &&
-                          profileId > cursor.profileId))
-                  )
-                  .sort(
-                    (a, b) =>
-                      a.nextAttemptAt.getTime() - b.nextAttemptAt.getTime() ||
-                      a.profileId.localeCompare(b.profileId)
-                  )
-                  .slice(0, 100)
-                  .map(({ profileId, nextAttemptAt }) => ({ profileId, nextAttemptAt }))
-              ),
+            ...imports.store,
             claim: (profileId, now, duration) =>
-              Effect.gen(function* () {
-                yield* respond.claim(profileId);
-                const current = job(profileId);
-                if (current.status === 'complete' || current.leaseUntil > now.getTime())
-                  return null;
-                current.lease++;
-                current.leaseUntil = now.getTime() + duration;
-                return {
-                  profileId,
-                  sourceUrl: `https://img.clerk.com/${profileId}`,
-                  leaseToken: String(current.lease),
-                  attempts: current.attempts++,
-                };
-              }),
-            reschedule: (claim, { at, attempts, retrying }) =>
-              Effect.gen(function* () {
-                yield* respond.settle(claim.profileId);
-                const current = held(claim);
-                if (!current) return;
-                current.attempts = attempts;
-                current.nextAttemptAt = at.getTime();
-                current.leaseUntil = 0;
-                if (retrying) current.status = 'retrying';
-              }),
+              Effect.andThen(
+                Effect.suspend(() => respond.claim(profileId)),
+                imports.store.claim(profileId, now, duration)
+              ),
+            reschedule: (claim, next) =>
+              Effect.andThen(
+                Effect.suspend(() => respond.settle(claim.profileId)),
+                imports.store.reschedule(claim, next)
+              ),
             end: (claim) =>
               Effect.gen(function* () {
                 yield* respond.settle(claim.profileId);
-                const current = held(claim);
-                if (!current) return;
+                yield* imports.store.end(claim);
                 calls.push(['end', claim.profileId]);
-                current.status = 'complete';
-                current.leaseUntil = 0;
               }),
           }),
           Layer.succeed(PictureAttachments, {
@@ -233,6 +172,18 @@ function setup(ids = ['owner']) {
 }
 const rejected = () => Effect.succeed({ _tag: 'Rejected', message: 'Removed' } as const);
 
+describe('Controlled picture import store', capabilityTests, () => {
+  pictureImportStoreContract(() => {
+    const { store, add } = controlledImportStore();
+    return {
+      store,
+      add: async (profileIds, at) => {
+        for (const profileId of profileIds) add(profileId, at);
+      },
+    };
+  });
+});
+
 describe('One step of a picture import', capabilityTests, () => {
   it('reserves an attachment and gives Asset time to answer', async () => {
     const test = setup();
@@ -269,15 +220,21 @@ describe('One step of a picture import', capabilityTests, () => {
   });
 
   it.each([
-    { name: 'the Asset', current: attachment() },
-    { name: 'the confirmation', current: acceptingSource },
+    { name: 'the Asset', current: attachment(), asks: [] },
+    {
+      name: 'the confirmation',
+      current: acceptingSource,
+      asks: Array.from({ length: 50 }, () => ['accept', target, 'candidate']),
+    },
   ])(
     'waits for $name ever longer without using up attempts or reporting a problem',
-    async ({ current }) => {
+    async ({ current, asks }) => {
       const test = setup();
-      test.respond.begin = () => Effect.succeed(found(current));
+      let now = 60_000;
+      await test.tick(now);
+      const createdAt = new Date(now).toISOString();
+      test.respond.begin = () => Effect.succeed(found({ ...current, createdAt }));
       const delays: number[] = [];
-      let now = 0;
       for (let step = 0; step < 50; step++) {
         expect(await test.run()).toEqual({ failed: 0 });
         const delay = test.job().nextAttemptAt - now;
@@ -288,6 +245,7 @@ describe('One step of a picture import', capabilityTests, () => {
       expect(delays.slice(0, 8)).toEqual([1000, 1000, 2000, 4000, 8000, 16_000, 32_000, 60_000]);
       expect(Math.max(...delays)).toBe(60_000);
       expect(test.job()).toMatchObject({ status: 'pending', attempts: 0 });
+      expect(test.calls).toEqual(asks);
     }
   );
 
@@ -430,6 +388,16 @@ describe('One step of a picture import', capabilityTests, () => {
 });
 
 describe('A batch of picture imports', capabilityTests, () => {
+  it('leaves a job that another replica claimed first', async () => {
+    const test = setup();
+    test.respond.claim = () =>
+      Effect.sync(() => {
+        test.job().leaseUntil = leaseDurationMs;
+      });
+    expect(await test.run()).toEqual({ failed: 0 });
+    expect(test.calls).toEqual([]);
+  });
+
   it('continues after a claim fails and reports it', async () => {
     const test = setup(['a_failed', 'b_healthy']);
     test.respond.download = rejected;

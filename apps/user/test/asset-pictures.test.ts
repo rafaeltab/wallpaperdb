@@ -12,7 +12,7 @@ const candidate = { candidateId: 'candidate/1', status: 'ready', expiresAt: 'lat
 
 async function asset(
   answer: { status: number; body?: unknown; headers?: Record<string, string> } | 'silence',
-  timeoutMs?: number
+  timeoutMs = 60_000
 ) {
   const requests: {
     method?: string;
@@ -47,7 +47,7 @@ async function asset(
             assetPicturesLayer({
               origin: `http://127.0.0.1:${address.port}`,
               token: 'private-token',
-              ...(timeoutMs ? { timeoutMs } : {}),
+              timeoutMs,
             })
           ),
           Effect.provide(Logger.layer([Logger.make(({ message }) => logs.push(message))]))
@@ -99,13 +99,10 @@ describe('Asset client for imported pictures', drivenAdapterIntegrationTests, ()
       answer: { status: 200, body: { ...candidate, status: 'rejected', reason: 'square-size' } },
       outcome: 'lasting',
     },
-    {
-      answer: {
-        status: 200,
-        body: { ...candidate, status: 'rejected', reason: 'candidate-expired' },
-      },
+    ...['candidate-expired', 'temporary-input-expired'].map((reason) => ({
+      answer: { status: 200, body: { ...candidate, status: 'rejected', reason } },
       outcome: 'temporary',
-    },
+    })),
     { answer: { status: 200, body: { ...candidate, status: 'cancelled' } }, outcome: 'temporary' },
     { answer: { status: 404 }, outcome: 'temporary' },
     { answer: { status: 409 }, outcome: 'temporary' },

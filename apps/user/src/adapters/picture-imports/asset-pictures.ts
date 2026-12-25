@@ -15,7 +15,8 @@ class AssetAnswerError extends Data.TaggedError('AssetAnswerError')<{
 interface Options {
   readonly origin: string;
   readonly token: string;
-  readonly timeoutMs?: number;
+  /** Bounds each call. */
+  readonly timeoutMs: number;
 }
 const refused = (lasting: boolean) => ({ _tag: 'Refused' as const, lasting });
 const candidateSchema = z.object({
@@ -31,6 +32,8 @@ type Answer =
 const verdicts = [404, 409, 413, 422];
 /** The verdicts about the picture itself. */
 const pictureVerdicts = [413, 422];
+/** Rejections that only mean the upload took too long. */
+const expiries = ['candidate-expired', 'temporary-input-expired'];
 
 async function readAnswer(response: Response): Promise<Answer> {
   if (verdicts.includes(response.status)) return { kind: 'refused', status: response.status };
@@ -66,7 +69,7 @@ export function assetPicturesLayer(options: Options) {
           headers,
           ...(body ? { body: new Uint8Array(body) } : {}),
           redirect: 'error',
-          signal: AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs ?? 60_000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)]),
         });
         try {
           return await readAnswer(response);
@@ -89,7 +92,7 @@ export function assetPicturesLayer(options: Options) {
       const { candidateId, status, reason } = answer.candidate;
       if (status === 'ready' || status === 'accepted')
         return { _tag: 'Ready' as const, candidateId };
-      return refused(status === 'rejected' && reason !== 'candidate-expired');
+      return refused(status === 'rejected' && !expiries.includes(reason ?? ''));
     }),
     accept: Effect.fn('pictures.import.accept')(function* (
       target: AssetPicture,

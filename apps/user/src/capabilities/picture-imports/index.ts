@@ -1,4 +1,4 @@
-export type { AssetPicture, PictureImport } from './contract.js';
+export type { AssetPicture, PictureImport, PictureImportCursor } from './contract.js';
 export {
   AssetPictures,
   PictureImports,

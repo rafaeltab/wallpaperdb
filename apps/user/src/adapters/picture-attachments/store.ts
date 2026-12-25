@@ -10,6 +10,7 @@ import {
   type AttachmentStore as Store,
   type AttachmentSnapshot,
   type AttachmentSelector,
+  type AttachmentTrace,
   type AttachmentTransition,
 } from '../../capabilities/picture-attachments/index.js';
 import {
@@ -22,10 +23,12 @@ import {
 import {
   Database,
   appendProfileEvent,
+  currentTrace,
   databaseDiagnostic,
   endPictureImport,
   hasStoredPicture,
   persistAttachment,
+  type ProfileEventTraceMetadata,
   retireStoredPicture,
 } from '../database/index.js';
 import { makeDelivery } from './delivery.js';
@@ -189,9 +192,18 @@ function decideMissingAttachment<A>(
   }).result;
 }
 
+const attachmentTrace = ({
+  traceParent,
+  traceState,
+}: ProfileEventTraceMetadata): AttachmentTrace | undefined =>
+  traceParent
+    ? { traceparent: traceParent, ...(traceState ? { tracestate: traceState } : {}) }
+    : undefined;
+
 function draftAttachment(
   selector: AttachmentSelector,
-  profile: typeof profiles.$inferSelect
+  profile: typeof profiles.$inferSelect,
+  trace: AttachmentTrace | undefined
 ): PictureAttachment | null {
   const id = `pic_${randomUUID()}`;
   return selector.kind === 'begin' || selector.kind === 'import'
@@ -211,7 +223,7 @@ function draftAttachment(
         sourceIntent: null,
         sourceId: null,
         deletion: 'none',
-        ...(selector.kind === 'begin' && selector.trace ? { trace: selector.trace } : {}),
+        ...(trace ? { trace } : {}),
       }
     : null;
 }
@@ -264,11 +276,12 @@ async function loadLockedSnapshot(
   tx: AttachmentTransaction,
   selector: AttachmentSelector,
   profile: typeof profiles.$inferSelect,
-  selectedId: string | undefined
+  selectedId: string | undefined,
+  trace: AttachmentTrace | undefined
 ) {
   const importing = await isImporting(tx, selector, profile);
   const { slot, record, previous } = await loadLockedIntents(tx, selector, profile.id, selectedId);
-  const draft = draftAttachment(selector, profile);
+  const draft = draftAttachment(selector, profile, trace);
   const before = record?.state ?? null;
   const registered = await hasRegisteredSource(tx, before, selector);
   const slotIntentId = slot?.intentId;
@@ -326,43 +339,53 @@ export function attachmentPostgresLayer(options: {
         );
       const store: Store = {
         change: (selector, decide) =>
-          query('transition', (db) =>
-            db.transaction(async (tx) => {
-              const { profileId, selectedId } = await resolveIntentSelection(tx, selector);
-              if (!profileId) return decideMissingAttachment(decide);
-              const [profile] = await tx
-                .select()
-                .from(profiles)
-                .where(eq(profiles.id, profileId))
-                .for('update');
-              if (!profile) return decideMissingAttachment(decide);
-              const { snapshot, slotIntentId, creationId } = await loadLockedSnapshot(
-                tx,
-                selector,
-                profile,
-                selectedId
-              );
-              const changed = decideAttachment(decide, snapshot);
-              await persistIntentTransition(tx, profileId, changed, creationId);
-              if (changed.attach) {
-                assertLockedAttachment(
-                  snapshot.profile,
-                  slotIntentId,
-                  changed.intent,
-                  changed.attach
-                );
-                await attachToLockedProfile(
+          Effect.gen(function* () {
+            // An import has no request to continue from, only the worker's own span.
+            const trace =
+              selector.kind === 'begin'
+                ? selector.trace
+                : selector.kind === 'import'
+                  ? attachmentTrace(yield* currentTrace)
+                  : undefined;
+            return yield* query('transition', (db) =>
+              db.transaction(async (tx) => {
+                const { profileId, selectedId } = await resolveIntentSelection(tx, selector);
+                if (!profileId) return decideMissingAttachment(decide);
+                const [profile] = await tx
+                  .select()
+                  .from(profiles)
+                  .where(eq(profiles.id, profileId))
+                  .for('update');
+                if (!profile) return decideMissingAttachment(decide);
+                const { snapshot, slotIntentId, creationId } = await loadLockedSnapshot(
                   tx,
-                  profileId,
+                  selector,
                   profile,
-                  changed.attach,
-                  changed.intent?.origin,
-                  options.profileEvidenceRetentionDays
+                  selectedId,
+                  trace
                 );
-              }
-              return changed.result;
-            })
-          ),
+                const changed = decideAttachment(decide, snapshot);
+                await persistIntentTransition(tx, profileId, changed, creationId);
+                if (changed.attach) {
+                  assertLockedAttachment(
+                    snapshot.profile,
+                    slotIntentId,
+                    changed.intent,
+                    changed.attach
+                  );
+                  await attachToLockedProfile(
+                    tx,
+                    profileId,
+                    profile,
+                    changed.attach,
+                    changed.intent?.origin,
+                    options.profileEvidenceRetentionDays
+                  );
+                }
+                return changed.result;
+              })
+            );
+          }),
       };
       return Context.make(AttachmentStore, store).pipe(
         Context.add(AttachmentDelivery, makeDelivery(query, options))

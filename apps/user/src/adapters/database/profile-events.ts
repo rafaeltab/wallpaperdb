@@ -6,7 +6,9 @@ import {
   ProfileUpdatedEventSchema,
   type ProfileUpdatedEvent,
 } from '@wallpaperdb/events';
+import { context, trace } from '@opentelemetry/api';
 import { and, eq } from 'drizzle-orm';
+import { Effect } from 'effect';
 import { ulid } from 'ulid';
 import type { OwnerProfile, Profile } from '../../capabilities/profile/index.js';
 import { handleClaims, outboxEvents } from '../../db/schema.js';
@@ -17,6 +19,17 @@ export type ProfileEventTraceMetadata = {
   readonly traceParent: string | null;
   readonly traceState: string | null;
 };
+
+/** The span that asks for a durable effect, for the work that continues from it. */
+export const currentTrace = Effect.currentSpan.pipe(
+  Effect.match({
+    onFailure: (): ProfileEventTraceMetadata => ({ traceParent: null, traceState: null }),
+    onSuccess: (span): ProfileEventTraceMetadata => ({
+      traceParent: `00-${span.traceId}-${span.spanId}-${span.sampled ? '01' : '00'}`,
+      traceState: trace.getSpanContext(context.active())?.traceState?.serialize() ?? null,
+    }),
+  })
+);
 
 export async function activeProfileAliases(
   reader: DatabaseReader,

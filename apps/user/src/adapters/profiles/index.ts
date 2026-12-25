@@ -1,4 +1,3 @@
-import { context, trace } from '@opentelemetry/api';
 import type { ProfileUpdatedEvent } from '@wallpaperdb/events';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
@@ -27,6 +26,7 @@ import {
 import {
   activeProfileAliases,
   appendProfileEvent,
+  currentTrace,
   Database,
   type DatabaseTransaction,
   databaseDiagnostic,
@@ -109,15 +109,7 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
         use: (db: Db, metadata: ProfileEventTraceMetadata) => Promise<A>
       ) =>
         Effect.gen(function* () {
-          const metadata = yield* Effect.currentSpan.pipe(
-            Effect.match({
-              onFailure: (): ProfileEventTraceMetadata => ({ traceParent: null, traceState: null }),
-              onSuccess: (span): ProfileEventTraceMetadata => ({
-                traceParent: `00-${span.traceId}-${span.spanId}-${span.sampled ? '01' : '00'}`,
-                traceState: trace.getSpanContext(context.active())?.traceState?.serialize() ?? null,
-              }),
-            })
-          );
+          const metadata = yield* currentTrace;
           return yield* Effect.tryPromise({
             try: (signal) => database.run((db) => use(db, metadata), signal),
             catch: (cause) =>

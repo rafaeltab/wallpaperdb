@@ -1,12 +1,12 @@
 import { databaseFailure } from '@wallpaperdb/telemetry';
-import { and, asc, eq, gt } from 'drizzle-orm';
+import { asc, gt } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Effect, Layer } from 'effect';
 import {
   AnnouncedCapabilities,
   AnnouncementFailure,
 } from '../../capabilities/announcements/index.js';
-import { announcedCapabilities, ownedAssets } from '../../db/schema.js';
+import { announcedCapabilities } from '../../db/schema.js';
 import { databasePool } from '../database/index.js';
 
 export function announcedCapabilitiesPostgresLayer(options: { readonly databaseUrl: string }) {
@@ -16,7 +16,7 @@ export function announcedCapabilitiesPostgresLayer(options: { readonly databaseU
       const pool = yield* databasePool(options.databaseUrl, 'asset.announcements', { max: 2 });
       const db = drizzle(pool);
       return AnnouncedCapabilities.of({
-        list: ({ assetType, after, limit }) =>
+        list: ({ after, limit }) =>
           Effect.tryPromise({
             try: async () => {
               const rows = await db
@@ -25,13 +25,7 @@ export function announcedCapabilitiesPostgresLayer(options: { readonly databaseU
                   announcedAt: announcedCapabilities.announcedAt,
                 })
                 .from(announcedCapabilities)
-                .innerJoin(ownedAssets, eq(ownedAssets.id, announcedCapabilities.assetId))
-                .where(
-                  and(
-                    eq(ownedAssets.assetType, assetType),
-                    after === undefined ? undefined : gt(announcedCapabilities.assetId, after)
-                  )
-                )
+                .where(after === undefined ? undefined : gt(announcedCapabilities.assetId, after))
                 .orderBy(asc(announcedCapabilities.assetId))
                 .limit(limit);
               return rows.map(({ snapshot, announcedAt }) => ({

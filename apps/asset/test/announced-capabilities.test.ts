@@ -37,9 +37,7 @@ const withListing = (
     );
     const list = async (page: Page = {}) => [
       ...(await runtime.runPromise(
-        AnnouncedCapabilities.use((port) =>
-          port.list({ assetType: 'wallpaper', after: undefined, limit: 100, ...page })
-        )
+        AnnouncedCapabilities.use((port) => port.list({ after: undefined, limit: 100, ...page }))
       )),
     ];
     try {
@@ -166,7 +164,7 @@ describe('listing what Asset announced last', drivenAdapterIntegrationTests, () 
       expect(listed).toEqual(expect.arrayContaining(announced));
     }));
 
-  it('leaves out Assets that announced nothing and Assets of another type', () =>
+  it('leaves out Assets that announced nothing, and lists every type', () =>
     withListing(async ({ start, pool, list }) => {
       const process = await start();
       await process.create();
@@ -174,10 +172,10 @@ describe('listing what Asset announced last', drivenAdapterIntegrationTests, () 
       await process.sources.prepare(proposed, 'never accepted', add, '0');
       const picture = await process.createInspected();
       await pool.query("UPDATE owned_assets SET asset_type = 'picture' WHERE id = $1", [picture]);
-      expect(await list()).toEqual([]);
-      expect(
-        (await list({ assetType: 'picture' })).map(({ snapshot }) => snapshot.assetId)
-      ).toEqual([picture]);
+      const wallpaper = await process.createInspected();
+      expect((await list()).map(({ snapshot }) => snapshot.assetId).sort()).toEqual(
+        [picture, wallpaper].sort()
+      );
     }));
 
   it('continues each page after the last Asset, in one order', () =>

@@ -7,7 +7,7 @@ import {
   backfillRequestSchema,
 } from "./contract.js";
 
-/** Reads up to `limit` live entities, ordered by ID, whose ID comes after `after`. The comparison
+/** Reads up to `limit` entities, ordered by ID, whose ID comes after `after`. The comparison
  * and the order use the same collation. `nextCursor` is the last ID that was read, also when that
  * entity was left out of the page. Only the last page has none. A failure rejects; the owner logs
  * its cause. */

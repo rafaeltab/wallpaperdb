@@ -165,6 +165,33 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     update({ refusal });
     return !refusal;
   }
+  async function openSelection(file: Input) {
+    const selected: PictureSelection<Input, Bytes> = {
+      file,
+      expectedVersion: state.recovery === 'required' ? null : profile.version,
+      asset: profile.asset,
+      source: null,
+      crop: null,
+      previewUrl: null,
+    };
+    const controller = dependencies.createOperation();
+    operation = controller;
+    update({ selection: selected, processing: true });
+    try {
+      await decode(selected, controller);
+    } catch (cause) {
+      if (!controller.signal.aborted && state.selection === selected)
+        update({
+          error:
+            cause instanceof Error ? cause.message : 'Unable to decode this picture. Try again.',
+        });
+    } finally {
+      if (operation === controller) {
+        operation = null;
+        update({ processing: false });
+      }
+    }
+  }
   function applyAdmission(policy: PictureEncodingPolicy | undefined) {
     if (
       !current(session) ||
@@ -338,31 +365,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       const result = pictureSelection(file, policy.acceptedSourceFormats);
       update({ error: result.error });
       if (!result.selected) return;
-      const selected: PictureSelection<Input, Bytes> = {
-        file: result.selected,
-        expectedVersion: state.recovery === 'required' ? null : profile.version,
-        asset: profile.asset,
-        source: null,
-        crop: null,
-        previewUrl: null,
-      };
-      const controller = dependencies.createOperation();
-      operation = controller;
-      update({ selection: selected, processing: true });
-      try {
-        await decode(selected, controller);
-      } catch (cause) {
-        if (!controller.signal.aborted && state.selection === selected)
-          update({
-            error:
-              cause instanceof Error ? cause.message : 'Unable to decode this picture. Try again.',
-          });
-      } finally {
-        if (operation === controller) {
-          operation = null;
-          update({ processing: false });
-        }
-      }
+      await openSelection(result.selected);
     },
   };
 }

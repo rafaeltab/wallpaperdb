@@ -39,6 +39,20 @@ async function profileIsHdr(chunk: DataView<ArrayBuffer>, signal: AbortSignal): 
   return Boolean(await profileTransfer(pictureBytes(profile, signal)));
 }
 
+/** Why one chunk rules a picture out, or null when it does not. */
+async function colorRefusal(
+  bytes: PictureBytes,
+  { type, start, length }: { type: string; start: number; length: number },
+  signal: AbortSignal
+): Promise<RecognizedPicture | null> {
+  if (type !== 'cICP' && type !== 'iCCP') return null;
+  if (type === 'cICP' && length !== 4) return { kind: 'refused', reason: 'unclear' };
+  const content = await bytes.read(start, length);
+  const hdr =
+    type === 'cICP' ? hdrTransfer(content.getUint8(1)) : await profileIsHdr(content, signal);
+  return hdr ? { kind: 'refused', reason: 'unsupported-hdr' } : null;
+}
+
 /** Reads the chunks before the pixels, where all color information has to be. */
 export async function recognizePng(
   bytes: PictureBytes,
@@ -51,13 +65,8 @@ export async function recognizePng(
       const length = header.getUint32(0);
       const type = text(header, 4, 4);
       if (type === 'IDAT' || type === 'IEND') break;
-      if (type === 'cICP') {
-        if (length !== 4) return { kind: 'refused', reason: 'unclear' };
-        if (hdrTransfer((await bytes.read(offset + 8, 4)).getUint8(1)))
-          return { kind: 'refused', reason: 'unsupported-hdr' };
-      }
-      if (type === 'iCCP' && (await profileIsHdr(await bytes.read(offset + 8, length), signal)))
-        return { kind: 'refused', reason: 'unsupported-hdr' };
+      const refusal = await colorRefusal(bytes, { type, start: offset + 8, length }, signal);
+      if (refusal) return refusal;
       if (type === 'mDCV' || type === 'cLLI') mastering = true;
       offset += 12 + length;
     }

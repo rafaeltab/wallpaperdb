@@ -5,6 +5,7 @@ export {
   cicpPrimaries,
   cicpTransfers,
   decodedPngBytes,
+  decodedSequenceFramePath,
   type HdrAvifEncoding,
   type HdrGamut,
   type HdrTransfer,

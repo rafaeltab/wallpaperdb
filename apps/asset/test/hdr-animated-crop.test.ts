@@ -37,6 +37,14 @@ const hdr10Thresholds = {
   luminanceFloorNits: 0.025,
 };
 
+const avif8Thresholds = {
+  deltaEMean: 1.5,
+  deltaEP95: 3,
+  deltaEMax: 8,
+  luminanceRelativeP95: 0.08,
+  luminanceFloorNits: 0.1,
+};
+
 async function cropper(maxAnimationFrames = 10000, maxAnimationPixels = 50000000) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'hdr-anim-crop-'));
   scratch.push(stagingDir);
@@ -156,8 +164,8 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
     }
   });
 
-  it('fits an oversized animated PQ crop within maxOutputBytes while preserving duration and speed', async () => {
-    const frames = [1, 2, 3, 4].map((seed) => makeNoisyFrame(64, 64, seed));
+  it('fits an oversized crop via q98 and short-frame merging while keeping avif-8 fidelity and refuses when it cannot', async () => {
+    const frames = [1, 2, 3, 4, 5, 6].map((seed) => makeNoisyFrame(64, 64, seed));
     const body = await encodeAnimatedAvif(frames, {
       primaries: 9,
       transfer: 16,
@@ -165,9 +173,13 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       bits: 10,
       alpha: true,
       timescale: 1000,
-      durations: [100, 100, 100, 100],
+      durations: [25, 25, 25, 25, 25, 25],
       repetitionCount: 1,
     });
+    const sourceDecoded = await decodeAnimatedAvif(body);
+    const sourceLights = sourceDecoded.frames.map((frame) =>
+      mapColor(frame, (rgb) => decodeTransfer('pq', 'rec2020', rgb))
+    );
     const sourceFacts: SourceFacts = {
       model: 'animated-hdr-pq-avif',
       mimeType: 'image/avif',
@@ -175,14 +187,13 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       height: 64,
       hasAlpha: true,
       orientation: 1,
-      animation: { frames: 4, loop: 2, delaysMs: [100, 100, 100, 100] },
+      animation: { frames: 6, loop: 2, delaysMs: [25, 25, 25, 25, 25, 25] },
       byteLength: body.length,
       digest: createHash('sha256').update(body).digest('hex'),
     };
 
     const { runtime, stagingDir, stagedBudget } = await cropper();
     try {
-      // First measure lossless output size at 64x64, then require a tighter cap that forces reduction.
       const lossless = await runtime.runPromise(
         PictureCrop.use((port) =>
           port.crop({
@@ -197,7 +208,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
         )
       );
       if (lossless.kind !== 'cropped') throw new Error(lossless.kind);
-      const tightLimit = Math.floor(lossless.bytes.length * 0.75);
+      const tightLimit = Math.floor(lossless.bytes.length * 0.55);
 
       const fitted = await runtime.runPromise(
         PictureCrop.use((port) =>
@@ -214,12 +225,22 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       );
       if (fitted.kind !== 'cropped') throw new Error(`Expected fitted crop, got ${fitted.kind}`);
       expect(fitted.bytes.length).toBeLessThanOrEqual(tightLimit);
-      expect(fitted.facts.animation?.loop).toBe(2);
-      expect(fitted.facts.animation?.frames).toBeGreaterThanOrEqual(2);
-      const totalDuration = fitted.facts.animation?.delaysMs.reduce((a, b) => a + b, 0);
-      expect(totalDuration).toBe(400);
+      expect(fitted.facts.animation).toEqual({
+        frames: 3,
+        loop: 2,
+        delaysMs: [50, 50, 50],
+      });
+      const decodedFitted = await decodeAnimatedAvif(fitted.bytes);
+      expect(decodedFitted.frames).toHaveLength(3);
+      for (const [keptPosition, sourceIndex] of [0, 2, 4].entries()) {
+        const actual = mapColor(decodedFitted.frames[keptPosition]!, (rgb) =>
+          decodeTransfer('pq', 'rec2020', rgb)
+        );
+        expect(
+          compareAppearance(sourceLights[sourceIndex]!, actual, 'rec2020', avif8Thresholds).failures
+        ).toEqual([]);
+      }
 
-      // An impossibly small limit fails cleanly as output-limit-exceeded.
       const tooSmall = await runtime.runPromise(
         PictureCrop.use((port) =>
           port.crop({
@@ -241,9 +262,19 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
     }
   });
 
-  it('thins frames on upscaled crops to stay within maxAnimationPixels while preserving total duration', async () => {
+  it('merges only short frames on upscaled crops to stay within maxAnimationPixels and refuses slow frames', async () => {
     const frames = [1, 2, 3, 4].map((seed) => makeNoisyFrame(64, 64, seed));
-    const body = await encodeAnimatedAvif(frames, {
+    const shortBody = await encodeAnimatedAvif(frames, {
+      primaries: 9,
+      transfer: 16,
+      matrix: 0,
+      bits: 10,
+      alpha: true,
+      timescale: 1000,
+      durations: [25, 25, 25, 25],
+      repetitionCount: 1,
+    });
+    const slowBody = await encodeAnimatedAvif(frames, {
       primaries: 9,
       transfer: 16,
       matrix: 0,
@@ -253,57 +284,70 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       durations: [100, 100, 100, 100],
       repetitionCount: 1,
     });
-    const sourceFacts: SourceFacts = {
+    const factsFor = (body: Buffer, delaysMs: number[]): SourceFacts => ({
       model: 'animated-hdr-pq-avif',
       mimeType: 'image/avif',
       width: 64,
       height: 64,
       hasAlpha: true,
       orientation: 1,
-      animation: { frames: 4, loop: 2, delaysMs: [100, 100, 100, 100] },
+      animation: { frames: 4, loop: 2, delaysMs },
       byteLength: body.length,
       digest: createHash('sha256').update(body).digest('hex'),
-    };
+    });
 
-    // Input (4 * 64 * 64 = 16,384) fits, but 4 upscaled 512x512 frames exceed 2 * 512 * 512.
     const { runtime, stagingDir, stagedBudget } = await cropper(10000, 2 * 512 * 512);
     try {
-      const result = await runtime.runPromise(
+      const merged = await runtime.runPromise(
         PictureCrop.use((port) =>
           port.crop({
             bytes: (async function* () {
-              yield body;
+              yield shortBody;
             })(),
-            facts: sourceFacts,
+            facts: factsFor(shortBody, [25, 25, 25, 25]),
             region: fullSquare,
             size: 512,
             maxOutputBytes: 5242880,
           })
         )
       );
-      if (result.kind !== 'cropped') throw new Error(`Expected cropped, got ${result.kind}`);
-      expect(result.facts.animation).toEqual({
+      if (merged.kind !== 'cropped') throw new Error(`Expected cropped, got ${merged.kind}`);
+      expect(merged.facts.animation).toEqual({
         frames: 2,
         loop: 2,
-        delaysMs: [200, 200],
+        delaysMs: [50, 50],
       });
-      expect(result.facts.animation!.frames * 512 * 512).toBeLessThanOrEqual(2 * 512 * 512);
+      expect(merged.facts.animation!.frames * 512 * 512).toBeLessThanOrEqual(2 * 512 * 512);
+
+      const refused = await runtime.runPromise(
+        PictureCrop.use((port) =>
+          port.crop({
+            bytes: (async function* () {
+              yield slowBody;
+            })(),
+            facts: factsFor(slowBody, [100, 100, 100, 100]),
+            region: fullSquare,
+            size: 512,
+            maxOutputBytes: 5242880,
+          })
+        )
+      );
+      expect(refused).toEqual({ kind: 'output-limit-exceeded' });
       expect(stagedBudget.usedBytes()).toBe(0);
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
     }
 
-    // When maxAnimationPixels cannot hold even 2 output frames, crop returns output-limit-exceeded.
     const tooTight = await cropper(10000, 512 * 512);
     try {
       const result = await tooTight.runtime.runPromise(
         PictureCrop.use((port) =>
           port.crop({
             bytes: (async function* () {
-              yield body;
+              yield shortBody;
             })(),
-            facts: sourceFacts,
+            facts: factsFor(shortBody, [25, 25, 25, 25]),
             region: fullSquare,
             size: 512,
             maxOutputBytes: 5242880,

@@ -12,11 +12,7 @@ function files(directory: string): string[] {
     return entry.isDirectory() ? files(filename) : /\.tsx?$/.test(filename) ? [filename] : [];
   });
 }
-// Quarantined: https://github.com/rafaeltab/wallpaperdb/issues/1491
-const quarantinedDetailTests = {
-  tags: [...functionalDetailTests.tags, 'status/flaky', 'status/quarantined'],
-};
-it('keeps feature imports public, pure and acyclic', quarantinedDetailTests, () => {
+it('keeps feature imports public, pure and acyclic', functionalDetailTests, () => {
   const sources = new Map(
     [...files(src), ...files(path.resolve(src, '../test'))].map((filename) => [
       filename,
@@ -82,6 +78,35 @@ describe('feature dependency enforcement', functionalDetailTests, () => {
         'features/profile-editor/adapters/helper.ts': '',
       }).join('\n')
     ).toContain('entry point');
+  });
+  it.each([
+    'import "@/features/management/policy";',
+    "export * from '../features/management/policy.ts';",
+    'type Policy = import("@/features/management/policy").Policy;',
+    'void import(`@/features/management/policy`);',
+    'require("@/features/management/policy");',
+    'import "@/f\\u0065atures/management/policy";',
+    'import "@/f\\eatures/management/policy";',
+    'import "@/features\\/management/policy";',
+    'import "@/feat\\\nures/management/policy";',
+    'import "@/features/management"; import "@/features/management/policy";',
+  ])('rejects private feature imports from outside features: %j', (content) => {
+    expect(
+      check({
+        'components/field.tsx': content,
+        'features/management/index.ts': '',
+        'features/management/policy.ts': '',
+      })
+    ).toEqual([expect.stringContaining('use the management public entry point')]);
+  });
+  it('allows private feature paths that are not imports outside features', () => {
+    expect(
+      check({
+        'components/field.tsx': '// See "@/features/management/policy".',
+        'features/management/index.ts': '',
+        'features/management/policy.ts': '',
+      })
+    ).toEqual([]);
   });
   it.each([
     'import "react";',

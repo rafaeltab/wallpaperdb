@@ -39,6 +39,8 @@ const browserGlobals = new Set([
   'clearTimeout',
   'Date',
 ]);
+// Escapes that can stand for a character of "features/", or split it over two lines.
+const escapedPathCharacter = /\\[uxeas/0-7\r\n\u2028\u2029]/;
 
 export function featureArchitectureErrors(src: string, sources: Map<string, string>) {
   const root = path.join(src, 'features');
@@ -65,11 +67,32 @@ export function featureArchitectureErrors(src: string, sources: Map<string, stri
       ) ?? target
     );
   }
+  function publicEntry(target: string) {
+    return (
+      target === path.join(root, owner(target) ?? '', 'index.ts') ||
+      publicAdapters.has(path.relative(root, target))
+    );
+  }
+  // Outside features, only an import of a private feature file is an error, and its path must
+  // spell out "features/". Rule that out from the text, because parsing every file is slow.
+  function mayImportPrivately(filename: string, content: string) {
+    if (escapedPathCharacter.test(content)) return true;
+    return content
+      .replace(/(["'`])([^"'`\s\\]*)\1/g, (quoted, _quote, specifier: string) => {
+        const target = resolve(filename, specifier);
+        return target && owner(target) && publicEntry(target) ? '' : quoted;
+      })
+      .includes('features/');
+  }
   for (const [filename, content] of sources) {
     const feature = owner(filename);
+    if (!feature && !mayImportPrivately(filename, content)) continue;
     const core = Boolean(feature && !adapter(filename));
     if (feature && !graph.has(feature)) graph.set(feature, new Set());
-    const source = ts.createSourceFile(filename, content, ts.ScriptTarget.Latest, true);
+    const source = ts.createSourceFile(filename, content, {
+      languageVersion: ts.ScriptTarget.Latest,
+      jsDocParsingMode: ts.JSDocParsingMode.ParseNone,
+    });
     function checkImport(specifier: string) {
       const target = resolve(filename, specifier);
       const destination = target && owner(target);
@@ -81,7 +104,7 @@ export function featureArchitectureErrors(src: string, sources: Map<string, stri
       )
         errors.push(`${filename}: core cannot import ${specifier}`);
       if (destination && destination !== feature) {
-        if (!publicCore && !publicAdapters.has(path.relative(root, target)))
+        if (!publicEntry(target))
           errors.push(`${filename}: use the ${destination} public entry point`);
         if (feature) graph.get(feature)?.add(destination);
       }

@@ -358,7 +358,20 @@ describe('keeping announcements until they are published', drivenAdapterIntegrat
     expect(terminal.snapshot.terminal).toBe(true);
     await run((outbox) => outbox.published(terminal.id));
     expect(await run((outbox) => outbox.recover(replaced.id))).toBe(false);
+    // Pruning removes published announcements, which must not reopen the ended Asset.
+    await pool.query('DELETE FROM capability_announcements WHERE id = $1', [terminal.id]);
+    expect(await run((outbox) => outbox.recover(replaced.id))).toBe(false);
     expect(await assets.pending(assetId)).toEqual([]);
+  });
+
+  it('recovers a quarantined terminal announcement', async () => {
+    const assetId = await assets.create();
+    await assets.delete(assetId);
+    const [terminal] = await assets.pending(assetId);
+    if (!terminal) throw new Error('Expected the terminal announcement');
+    await run((outbox) => outbox.quarantine(terminal.id));
+    expect(await run((outbox) => outbox.recover(terminal.id))).toBe(true);
+    expect(await assets.pending(assetId)).toEqual([terminal]);
   });
 
   it('reports the quarantines of configured applications first', async () => {

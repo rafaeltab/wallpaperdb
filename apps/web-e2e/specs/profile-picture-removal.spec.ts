@@ -66,7 +66,8 @@ test(
       await page.reload();
       const editor = await openPictureEditor(page);
       await save(editor, "blue");
-      await expect(editor).not.toBeVisible();
+      // Asset has just started, so attaching can take longer than the default 5 s.
+      await expect(editor).not.toBeVisible({ timeout: 30000 });
       const later = await ownerProfile(page);
       expect(later.pictureAssetId).toMatch(/^asset_/);
       expect(later.pictureAssetId).not.toBe(removedId);

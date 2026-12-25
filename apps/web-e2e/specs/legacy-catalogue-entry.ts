@@ -10,15 +10,13 @@ import { connect } from "nats";
  * Variant pipelines skip it: colors can only come from the Asset's first Default Source.
  */
 export async function withLegacyCatalogueEntries<A>(
+  page: Page,
   use: (events: {
-    readonly show: (
-      page: Page,
-      wallpaper: {
-        readonly wallpaperId: string;
-        readonly assetId: string;
-        readonly ownerId: string;
-      },
-    ) => Promise<void>;
+    readonly show: (wallpaper: {
+      readonly wallpaperId: string;
+      readonly assetId: string;
+      readonly ownerId: string;
+    }) => Promise<void>;
     /** How many analysis inputs Asset has ever published. */
     readonly analysisInputs: () => Promise<number>;
   }) => Promise<A>,
@@ -30,7 +28,7 @@ export async function withLegacyCatalogueEntries<A>(
     const stream = connection.jetstream();
     const manager = await connection.jetstreamManager();
     return await use({
-      show: async (page, { wallpaperId, assetId, ownerId }) => {
+      show: async ({ wallpaperId, assetId, ownerId }) => {
         const timestamp = new Date().toISOString();
         const size = { width: 1280, height: 720, aspectRatio: 16 / 9 };
         const publish = (eventType: string, fact: object) =>
@@ -80,6 +78,8 @@ export async function withLegacyCatalogueEntries<A>(
         (await manager.streams.info("ASSET")).state.last_seq,
     });
   } finally {
+    // A card image can still be loading when the journey ends.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await connection.close();
   }
 }

@@ -12,7 +12,8 @@
     "adapters/native",
     "adapters/inspection-rows",
     "adapters/materialization-rows",
-    "adapters/announcement-rows"
+    "adapters/announcement-rows",
+    "adapters/capability-message"
   ],
   "sharedAdapterModules": [
     "adapters/nats",
@@ -20,6 +21,7 @@
     "adapters/native",
     "adapters/inspection-rows",
     "adapters/materialization-rows",
-    "adapters/announcement-rows"
+    "adapters/announcement-rows",
+    "adapters/capability-message"
   ]
 }

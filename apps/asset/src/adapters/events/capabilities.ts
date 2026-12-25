@@ -1,15 +1,11 @@
-import {
-  ASSET_CAPABILITIES_MAX_BYTES,
-  ASSET_CAPABILITIES_SUBJECT,
-  AssetCapabilitiesCloudEventSchema,
-} from '@wallpaperdb/events/schemas';
+import { ASSET_CAPABILITIES_SUBJECT } from '@wallpaperdb/events/schemas';
 import { Context, Effect, Layer } from 'effect';
 import { headers, NatsError } from 'nats';
 import {
   AnnouncementOutbox,
   type CapabilityAnnouncement,
-  largestSnapshot,
 } from '../../capabilities/announcements/index.js';
+import { capabilitiesSource, encodeCapabilities } from '../capability-message/index.js';
 import { observeWorkflow } from '../telemetry/index.js';
 import { broker, NatsBroker, type NatsEventsOptions } from './broker.js';
 import { outboxWorker, type OutboxWorkerHealth } from './outbox-worker.js';
@@ -17,63 +13,6 @@ import { outboxWorker, type OutboxWorkerHealth } from './outbox-worker.js';
 export const CapabilityPublisherHealth = Context.Service<OutboxWorkerHealth>(
   'wallpaperdb.asset.events.CapabilityPublisherHealth'
 );
-const source = 'https://wallpaperdb/asset';
-
-/** Encodes the whole message, headers included, or explains why it can never be published. */
-function encodeCapabilities(announcement: CapabilityAnnouncement, stream: string) {
-  const { id, context } = announcement;
-  const event = AssetCapabilitiesCloudEventSchema.safeParse({
-    specversion: '1.0',
-    source,
-    id,
-    type: ASSET_CAPABILITIES_SUBJECT,
-    time: announcement.announcedAt,
-    datacontenttype: 'application/json',
-    correlationid: context?.correlationId,
-    causationid: context?.occurrence.id,
-    causationsource: context?.occurrence.source,
-    traceparent: context?.traceparent,
-    tracestate: context?.tracestate,
-    data: announcement.snapshot,
-  });
-  if (!event.success) return { kind: 'unpublishable', cause: event.error } as const;
-  const metadata = headers();
-  metadata.set('content-type', 'application/cloudevents+json');
-  for (const name of ['traceparent', 'tracestate'] as const) {
-    const value = context?.[name];
-    // NATS refuses a header with a line break, which must not hold back the snapshot.
-    if (value && /^[ -~]+$/.test(value)) metadata.set(name, value);
-  }
-  metadata.set('Nats-Msg-Id', JSON.stringify([source, id]));
-  metadata.set('Nats-Expected-Stream', stream);
-  const data = new TextEncoder().encode(JSON.stringify(event.data));
-  const bytes = data.byteLength + Buffer.byteLength(metadata.toString());
-  return bytes > ASSET_CAPABILITIES_MAX_BYTES
-    ? ({ kind: 'unpublishable', cause: `${bytes} bytes exceed the message limit` } as const)
-    : ({ kind: 'message', data, headers: metadata, bytes } as const);
-}
-
-/** The largest message an Asset could announce, with every bounded field at its worst encoding. */
-export const largestCapabilitiesMessage = (policy: Parameters<typeof largestSnapshot>[0]) => {
-  // One control byte takes six bytes of JSON, and header values repeat printable ones.
-  const escaped = (bytes: number) => '\u0001'.repeat(bytes);
-  return encodeCapabilities(
-    {
-      id: 'i'.repeat(128),
-      applicationId: 'any',
-      announcedAt: '2026-12-25T00:00:00.000Z',
-      snapshot: largestSnapshot(policy),
-      context: {
-        occurrence: { id: escaped(128), source: escaped(256) },
-        correlationId: escaped(256),
-        traceparent: 't'.repeat(128),
-        tracestate: 't'.repeat(512),
-      },
-    },
-    'ASSET'
-  );
-};
-
 /** The broker's own size limits. Retrying an unchanged message cannot pass them. */
 const exceedsBroker = (cause: unknown) =>
   cause instanceof NatsError &&
@@ -86,10 +25,12 @@ const publish = Effect.fn('asset.events.publish-capabilities')(function* (
 ) {
   const encoded = encodeCapabilities(announcement, stream);
   if (encoded.kind === 'unpublishable') return encoded;
+  const metadata = headers();
+  for (const [name, value] of encoded.headers) metadata.set(name, value);
   return yield* broker('publish-capabilities', () =>
     service.client
       .publish(ASSET_CAPABILITIES_SUBJECT, encoded.data, {
-        headers: encoded.headers,
+        headers: metadata,
         timeout: 5000,
       })
       .then(
@@ -103,7 +44,7 @@ const publish = Effect.fn('asset.events.publish-capabilities')(function* (
 });
 const describe = ({ id, snapshot, context }: CapabilityAnnouncement) => ({
   'event.id': id,
-  'event.source': source,
+  'event.source': capabilitiesSource,
   'event.type': ASSET_CAPABILITIES_SUBJECT,
   'asset.id': snapshot.assetId,
   'asset.delivery_revision': snapshot.revision,

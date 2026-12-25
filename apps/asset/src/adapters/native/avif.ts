@@ -34,6 +34,15 @@ const keptMatrices: ReadonlySet<number> = new Set([0, 1, 6, 9]);
 /** Bytes of the 16-bit RGBA picture the decoder writes, with room for its container. */
 export const decodedPngBytes = (width: number, height: number) => width * height * 8 + 65536;
 
+/** The file path `avifdec --index all` writes for one 0-based frame given its output template. */
+export function decodedSequenceFramePath(outputTemplate: string, index: number): string {
+  const suffix = `-${String(index).padStart(10, '0')}`;
+  const dot = outputTemplate.lastIndexOf('.');
+  return dot === -1
+    ? `${outputTemplate}${suffix}`
+    : `${outputTemplate.slice(0, dot)}${suffix}${outputTemplate.slice(dot)}`;
+}
+
 export interface AvifInfo {
   /** Coded size, before the container's rotation and mirroring. */
   readonly width: number;
@@ -369,6 +378,31 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
           png,
         ],
         maxStdoutBytes: 16384,
+        onError: (cause) => options.onError(cause, blamesBytes(cause)),
+        ...active,
+      }),
+    /** Decodes every composed sequence frame in one pass to oriented 16-bit PNGs named by
+     * `decodedSequenceFramePath(pngTemplate, index)`. */
+    decodeAllFrames: (source: string, pngTemplate: string) =>
+      runNativeTool({
+        path: toolchain.avifdec,
+        args: [
+          '-j',
+          threads,
+          '-c',
+          'dav1d',
+          '-d',
+          '16',
+          '--png-compress',
+          '0',
+          '--size-limit',
+          String(options.maxPixels),
+          '--index',
+          'all',
+          source,
+          pngTemplate,
+        ],
+        onStdout: () => undefined,
         onError: (cause) => options.onError(cause, blamesBytes(cause)),
         ...active,
       }),

@@ -7,11 +7,14 @@ import { createUploadQueue, type UploadResult } from '../index';
 const MAX_ACTIVE_UPLOADS = 12;
 /** Asset lets an unused creation expire after a day. */
 const UNUSED_LIFETIME_MS = 60 * 60 * 1000;
+/** Asset can give up on a Wallpaper without reporting it. This is just longer than the queue keeps
+ * retrying by itself, so only a later retry replaces the Wallpapers that are still not ready. */
+const LONGEST_PREPARATION_MS = 5 * 60 * 1000;
 
 interface Creation {
   readonly key: string;
   readonly order: number;
-  readonly expiresAt: number;
+  readonly createdAt: number;
   readonly reused: boolean;
 }
 
@@ -24,15 +27,10 @@ function unusedCreations() {
   return {
     take(): Creation {
       const now = Date.now();
-      unused = unused.filter(({ expiresAt }) => expiresAt > now);
+      unused = unused.filter(({ createdAt }) => now - createdAt < UNUSED_LIFETIME_MS);
       const creation = unused.shift();
       if (creation) return { ...creation, reused: true };
-      return {
-        key: browserUuid(),
-        order: ++created,
-        expiresAt: now + UNUSED_LIFETIME_MS,
-        reused: false,
-      };
+      return { key: browserUuid(), order: ++created, createdAt: now, reused: false };
     },
     giveBack(creation: Creation) {
       unused.push(creation);
@@ -40,14 +38,20 @@ function unusedCreations() {
     sent({ order }: Creation) {
       newestSent = Math.max(newestSent, order);
     },
-    /** Asset was ready for a later Wallpaper, so it is not just slow. */
-    isStuck: ({ order }: Creation) => order < newestSent,
+    giveBackNotReady(creation: Creation) {
+      // Asset was ready for a later Wallpaper, so it is not just slow.
+      const isStuck = creation.order < newestSent;
+      if (!isStuck && Date.now() - creation.createdAt < LONGEST_PREPARATION_MS)
+        unused.push(creation);
+    },
   };
 }
 
 /** Asset did not prepare the Wallpaper in time. No image was sent, so there is nothing to confirm. */
 const isNotReady = (result: UploadResult) =>
   result.pending === true && result.response?.assetId === null;
+const isTemporary = ({ error }: UploadResult) =>
+  error?.type === 'unavailable' || error?.type === 'rate_limit';
 const NOT_READY: UploadResult = {
   success: false,
   isDuplicate: false,
@@ -97,17 +101,15 @@ export function createBrowserUploadQueue() {
         return isFinal && unsent?.reused ? begin(key, signal) : wallpaper;
       };
       const settle = (result: UploadResult) => {
-        const notReady = isNotReady(result);
-        if (unsent) {
-          // Only an interrupted creation is known to accept another file.
-          const interrupted =
-            controller.signal.aborted ||
-            result.error?.type === 'unavailable' ||
-            result.error?.type === 'rate_limit';
-          if (interrupted || (notReady && !creations.isStuck(unsent))) creations.giveBack(unsent);
-          else if (!notReady) keep(unsent);
+        if (isNotReady(result)) {
+          if (unsent) creations.giveBackNotReady(unsent);
+          return NOT_READY;
         }
-        return notReady ? NOT_READY : result;
+        // Only an interrupted creation is known to accept another file.
+        const interrupted = controller.signal.aborted || isTemporary(result);
+        if (unsent && interrupted) creations.giveBack(unsent);
+        else if (unsent) keep(unsent);
+        return result;
       };
       return {
         // The batch asks for the key once this file may create its Wallpaper.

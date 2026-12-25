@@ -238,6 +238,23 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
       expect(new Set(keys).size).toBe(8);
     });
 
+    it.each([1, 20])('replaces Wallpapers that never become ready for %i files', async (count) => {
+      const { keys, held } = slowAsset(
+        (key) => ![...new Set(keys)].slice(0, Math.min(count, 5)).includes(key)
+      );
+      const queue = createBrowserUploadQueue();
+      queue.activate();
+      queue.addFiles(images(count));
+      await sendImages(held, 285);
+      expect(queue.getSnapshot().counts).toMatchObject({ failed: count });
+      const dead = new Set(keys).size;
+      expect(dead).toBe(Math.min(count, 5));
+      queue.retryFailed();
+      await sendImages(held, 100);
+      expect(queue.getSnapshot().counts).toMatchObject({ success: count });
+      expect(new Set(keys).size).toBe(dead + count);
+    });
+
     it('replaces a Wallpaper that stays unready while later ones are not', async () => {
       const { keys, held } = slowAsset((key) => key !== keys[1]);
       const queue = createBrowserUploadQueue();

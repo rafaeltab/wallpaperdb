@@ -126,13 +126,22 @@ it(
   }
 );
 
-it(
-  'does not count an interrupted storage operation as failed',
+it.each([
+  ['an unreachable storage', { cause: 'unreachable' }, 'false'],
+  ['bytes that are gone', { cause: 'gone', missing: true as const }, 'missing'],
+  ['a full transfer budget', { cause: 'full', bound: 'capacity' as const }, 'capacity'],
+  ['a shutdown', { cause: 'stopping', bound: 'shutdown' as const }, 'shutdown'],
+  ['a client that left', undefined, 'cancelled'],
+])(
+  'records %s as its own storage outcome',
   drivingAdapterUnitTests,
-  async () => {
+  async (_name, failure, success) => {
+    const operation = failure
+      ? Effect.fail(new SourceFailure({ operation: 'put-candidate', ...failure }))
+      : Effect.interrupt;
     const snapshots = await Effect.runPromise(
       Effect.gen(function* () {
-        yield* Effect.exit(observeSourceStorage('put-candidate', Effect.interrupt));
+        yield* Effect.exit(observeSourceStorage('put-candidate', operation));
         return yield* Metric.snapshot;
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
     );
@@ -140,6 +149,6 @@ it(
       snapshots
         .filter((metric) => metric.id === 'asset.source_storage.operations.total')
         .map((metric) => metric.attributes)
-    ).toEqual([{ operation_name: 'put-candidate', operation_success: 'cancelled' }]);
+    ).toEqual([{ operation_name: 'put-candidate', operation_success: success }]);
   }
 );

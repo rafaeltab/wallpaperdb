@@ -4,6 +4,7 @@ import { Cause, Clock, Effect, Exit, Metric, Option } from 'effect';
 import type { CleanupWork } from '../../capabilities/cleanup/index.js';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import type { MaterializationWork } from '../../capabilities/materialization/index.js';
+import type { SourceFailure } from '../../capabilities/sources/index.js';
 
 export function observeWorkflow<A extends string, E, R>(
   name: string,
@@ -51,13 +52,20 @@ export function observeWorkflow<A extends string, E, R>(
   return parent ? observed.pipe(OtelTracer.withSpanContext(parent)) : observed;
 }
 
-/** A client that leaves interrupts its operation, which says nothing about storage. */
-function storageSuccess(exit: Exit.Exit<unknown, unknown>) {
+/** Only `false` means that storage failed. Alerts depend on that. */
+function storageSuccess(exit: Exit.Exit<unknown, SourceFailure>) {
   if (Exit.isSuccess(exit)) return 'true';
-  return Cause.hasInterrupts(exit.cause) ? 'cancelled' : 'false';
+  if (Cause.hasInterrupts(exit.cause)) return 'cancelled';
+  const failure = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+  if (failure?.missing) return 'missing';
+  if (failure?.bound === 'capacity' || failure?.bound === 'shutdown') return failure.bound;
+  return 'false';
 }
 
-export function observeSourceStorage<A, E, R>(operation: string, effect: Effect.Effect<A, E, R>) {
+export function observeSourceStorage<A, R>(
+  operation: string,
+  effect: Effect.Effect<A, SourceFailure, R>
+) {
   return Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
     return yield* effect.pipe(

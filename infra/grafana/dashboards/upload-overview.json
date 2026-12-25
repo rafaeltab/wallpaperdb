@@ -615,7 +615,7 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(increase({__name__=~\"(wallpaper|asset)_workflow_transitions_total\",outcome=\"failed\"}[$__rate_interval])) by (transition)",
+					"expr": "sum(increase({__name__=~\"(wallpaper|asset)_workflow_transitions_total\",outcome=~\"failed|retry|retry-recorded|quarantined.*\"}[$__rate_interval])) by (transition)",
 					"legendFormat": "{{transition}}",
 					"refId": "A"
 				}

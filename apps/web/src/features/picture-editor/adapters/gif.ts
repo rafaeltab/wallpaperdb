@@ -1,6 +1,8 @@
 import {
   decodePictureGif,
   encodePictureAnimation,
+  pictureAnimationFrameBytes,
+  pictureAnimationHeaderBytes,
   pictureAnimationFramePlan,
   type PictureEncodedFrame,
   type PictureGifStep,
@@ -22,11 +24,9 @@ import {
   type PictureCanvas,
 } from './canvas';
 
-interface GifAttempt {
-  result: Extract<PictureJobResult, { ok: true }>;
-  animated: boolean;
-  durations: number[];
-}
+type GifAttempt =
+  | { kind: 'fitted'; result: Extract<PictureJobResult, { ok: true }> }
+  | { kind: 'oversized'; durations: number[] };
 
 function decodedFrameCapacity({ output }: PictureEncodingPolicy, limits: PictureDecodedLimits) {
   return Math.floor(limits.maxDecodedBytes / (output.width * output.height * 4));
@@ -157,6 +157,8 @@ async function gifPictureAttempt(
   const frames: PictureEncodedFrame[] = [];
   const durations: number[] = [];
   let encodedBytes = 0;
+  let plannedFrames = 0;
+  let animationBytes = pictureAnimationHeaderBytes;
 
   function initializeCanvases(value: Extract<PictureGifStep, { kind: 'size' }>) {
     source = canvas(value.width, value.height, offscreen);
@@ -167,9 +169,16 @@ async function gifPictureAttempt(
     outputContext.imageSmoothingQuality = 'high';
   }
 
+  /** A single frame may still become a static picture, which has no animation overhead. */
+  function animationIsOversized() {
+    return frames.length > 1 && animationBytes > job.policy.maxOutputBytes;
+  }
+
   async function retainFrame(value: Extract<PictureGifStep, { kind: 'frame' }>, duration: number) {
-    if (frames.length > 0 && frames.length + 1 > capacity)
+    plannedFrames++;
+    if (plannedFrames > 1 && plannedFrames > capacity)
       throw new OutputFrameLimitError(job.policy, limits);
+    if (animationIsOversized()) return;
     const frameCanvas = await renderFrame(value);
     signal.throwIfAborted();
     const blob = await encode(
@@ -188,15 +197,17 @@ async function gifPictureAttempt(
     if (blob.size > retainedLimit - encodedBytes)
       throw new Error('This GIF exceeds the decoded byte limit.');
     encodedBytes += blob.size;
-    frames.push({ bytes: new Uint8Array(await blob.arrayBuffer()), duration });
+    const frame = new Uint8Array(await blob.arrayBuffer());
+    frames.push({ bytes: frame, duration });
     if (frames.length > 1 && !job.policy.animation.available)
       throw new Error('Animated pictures are unavailable under the current picture rules.');
+    animationBytes += pictureAnimationFrameBytes(frame);
   }
 
   function validateCompletedAnimation(animated: boolean) {
     if (animated && !job.policy.animation.available)
       throw new Error('Animated pictures are unavailable under the current picture rules.');
-    if (animated && frames.length > capacity) throw new OutputFrameLimitError(job.policy, limits);
+    if (animated && plannedFrames > capacity) throw new OutputFrameLimitError(job.policy, limits);
   }
 
   try {
@@ -218,12 +229,14 @@ async function gifPictureAttempt(
     if (!source || !output || !frames.length) throw new Error('Unable to decode this GIF picture.');
     await yieldPictureWork(signal, offscreen);
     validateCompletedAnimation(step.value.animated);
+    if (animationIsOversized()) return { kind: 'oversized', durations };
     const blob = await encodeGifResult(job, output, frames, step.value, quality, signal);
     signal.throwIfAborted();
+    if (step.value.animated && blob.size > job.policy.maxOutputBytes)
+      return { kind: 'oversized', durations };
     return {
+      kind: 'fitted',
       result: { ok: true, blob, width: source.width, height: source.height },
-      animated: step.value.animated,
-      durations,
     };
   } finally {
     decoder.return({ loop: 1, frameCount: 0, animated: false });
@@ -327,9 +340,8 @@ export async function gifPictureJob(
       );
       break;
     }
+    if (attempt.kind === 'fitted') return attempt.result;
     durations = attempt.durations;
-    if (!attempt.animated || attempt.result.blob.size <= job.policy.maxOutputBytes)
-      return attempt.result;
   }
   return fitReducedFrames(job);
 
@@ -363,7 +375,7 @@ export async function gifPictureJob(
           quality,
           frames
         );
-        if (attempt.result.blob.size <= processJob.policy.maxOutputBytes) return attempt.result;
+        if (attempt.kind === 'fitted') return attempt.result;
       }
     }
     if (frameLimitError && !usablePlan) throw frameLimitError;

@@ -60,6 +60,15 @@ const NOT_READY: UploadResult = {
     message: 'The upload service is not ready for this image yet. Try again with the same file.',
   },
 };
+const NOT_CONFIRMED: UploadResult = {
+  success: false,
+  isDuplicate: false,
+  error: {
+    type: 'unavailable',
+    message:
+      'The upload service has not confirmed this Wallpaper yet. Try again with the same file.',
+  },
+};
 
 export function createBrowserUploadQueue() {
   /** The Wallpaper that a file's image may have reached, or that failed for good. */
@@ -105,11 +114,11 @@ export function createBrowserUploadQueue() {
           if (unsent) creations.giveBackNotReady(unsent);
           return NOT_READY;
         }
-        // Only an interrupted creation is known to accept another file.
+        // Only an interrupted creation before transfer is known to accept another file.
         const interrupted = controller.signal.aborted || isTemporary(result);
         if (unsent && interrupted) creations.giveBack(unsent);
         else if (unsent) keep(unsent);
-        return result;
+        return result.pending ? NOT_CONFIRMED : result;
       };
       return {
         // The batch asks for the key once this file may create its Wallpaper.

@@ -72,8 +72,8 @@ ensure_stream "ASSET" "asset.analysis-input.>,asset.capabilities" 0
 
 # Add more streams here as needed
 # Example:
-# ensure_stream "ANALYTICS" "analytics.>"
-# ensure_stream "NOTIFICATIONS" "notifications.>"
+# ensure_stream "ANALYTICS" "analytics.>" 7
+# ensure_stream "NOTIFICATIONS" "notifications.>" 7
 
 echo "================================================"
 echo "✅ All streams setup complete!"

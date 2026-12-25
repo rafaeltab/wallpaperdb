@@ -1,0 +1,75 @@
+import type { ErasureReceipt } from './receipt';
+
+/**
+ * PROVISIONAL (#1375, #1376): how long a receipt can be read, and that the date for remaining
+ * copies is unknown until #1372 and #1377, still await confirmation. Keep every text that depends
+ * on them here.
+ */
+export const receiptLifetime =
+  'This page stays available until 14 days after the deletion completes.';
+export function copiesText(expiryDate: string | null): string {
+  return expiryDate
+    ? `Copies that remain in message queues and backups expire by ${expiryDate}.`
+    : "Copies can remain in message queues and backups for a while. The date when the last of them expires isn't known yet.";
+}
+
+export interface ErasureStep {
+  readonly name: string;
+  readonly state: string;
+  readonly detail?: string;
+  /** This page won't show more progress for the step. */
+  readonly settled: boolean;
+}
+
+function wallpaperCount(count: number | null): string | undefined {
+  if (count === null) return undefined;
+  return count === 1 ? '1 Wallpaper deleted.' : `${count} Wallpapers deleted.`;
+}
+
+const inProgress = { state: 'In progress', settled: false };
+const deleted = { state: 'Deleted', settled: true };
+
+export function erasureSteps(receipt: ErasureReceipt): ErasureStep[] {
+  return [
+    { name: 'Profile', ...deleted },
+    {
+      name: 'Wallpapers',
+      ...(receipt.wallpapers === 'deleted' ? deleted : inProgress),
+      detail: wallpaperCount(receipt.deletedWallpapers),
+    },
+    {
+      name: 'Image files',
+      ...(receipt.assets === 'withdrawn'
+        ? {
+            state: 'No longer available',
+            settled: true,
+            detail: 'Their removal from storage is scheduled and can take longer.',
+          }
+        : inProgress),
+    },
+    {
+      name: 'Search',
+      state: 'Removal requested',
+      settled: true,
+      detail: "Search doesn't confirm the removal, so this step stays as it is.",
+    },
+    { name: 'Sign-in account', ...(receipt.identity === 'deleted' ? deleted : inProgress) },
+  ];
+}
+
+export function summaryText(receipt: ErasureReceipt): { title: string; detail: string } {
+  if (receipt.completed)
+    return {
+      title: 'Deletion completed',
+      detail: 'Every service that confirms its part has done so.',
+    };
+  if (erasureSteps(receipt).every((step) => step.settled))
+    return {
+      title: 'Deletion in progress',
+      detail: 'Every step below is done. The services are confirming it a last time.',
+    };
+  return {
+    title: 'Deletion in progress',
+    detail: 'This page updates by itself. You can close it and come back with your link.',
+  };
+}

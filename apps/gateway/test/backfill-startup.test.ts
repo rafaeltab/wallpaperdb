@@ -34,6 +34,24 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
         ),
       mapping
     );
+  /** Serves a deployment without run records, whose creation OpenSearch answers with an error. */
+  const withoutRecords = (error: string, status: number) =>
+    withSearchEndpoint(
+      (request, response) => {
+        if (request.method === 'HEAD') response.writeHead(404).end();
+        else if (request.method === 'PUT')
+          json(response, { error: { type: error }, status }, status);
+        else json(response, caughtUp);
+      },
+      (options) =>
+        Effect.runPromise(
+          Effect.scoped(Layer.build(openSearchLayer(options))).pipe(
+            Effect.map((services) => Context.get(services, BackfillStore).caughtUp),
+            Effect.result
+          )
+        ),
+      mapping
+    );
   const caughtUp = { docs: [{ _id: 'build:caught-up', found: true }] };
   const unreadable = {
     docs: [{ _id: 'build:caught-up', error: { type: 'no_shard_available_action_exception' } }],
@@ -45,6 +63,19 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
       (store) => Effect.succeed(store.caughtUp)
     );
     expect(opened).toBe(true);
+  });
+
+  it('opens when another replica creates the records first', async () => {
+    const opened = await withoutRecords('resource_already_exists_exception', 400);
+    expect(opened).toMatchObject({ _tag: 'Success', success: true });
+  });
+
+  it('does not start when the records cannot be created', async () => {
+    const opened = await withoutRecords('cluster_block_exception', 403);
+    expect(opened).toMatchObject({
+      _tag: 'Failure',
+      failure: { diagnostic: { operation: 'create-index', statusCode: 403 } },
+    });
   });
 
   it('waits a moment for records that cannot be read yet', async () => {

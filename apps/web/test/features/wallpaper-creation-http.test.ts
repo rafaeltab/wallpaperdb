@@ -143,7 +143,7 @@ it(
 
 describe('creating a batch of Wallpapers', drivenAdapterUnitTests, () => {
   const policy = { policy: { admission: { maxBytes: 100, maxPixels: 100, maxAxis: 10 } } };
-  const quiet = { onCreate: () => {}, onTransfer: () => {} };
+  const quiet = { creationKey: () => 'key', onTransfer: () => {} };
   const image = () => new File(['image'], 'wallpaper.png');
 
   /** Answers each request only when the test releases it. */

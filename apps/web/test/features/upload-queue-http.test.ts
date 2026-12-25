@@ -179,6 +179,77 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
     deactivate();
   });
 
+  describe('when Asset never becomes ready', () => {
+    /** Leaves the Wallpapers that `isReady` refuses without an Asset. */
+    function slowAsset(isReady: (key: string) => boolean) {
+      const context = services();
+      const respond = fetch;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const response = await respond(url, init);
+        if (!url.startsWith('/wallpaper/') || url.endsWith('/first-source')) return response;
+        const wallpaper = await response.json();
+        const id = wallpaper.wallpaperId;
+        if (!isReady(id))
+          return Response.json({ ...wallpaper, assetId: null, state: 'creating-asset' });
+        const sent = context.held.some(({ asset }) => asset === id);
+        return Response.json({ ...wallpaper, state: sent ? 'published' : 'awaiting-source' });
+      });
+      return context;
+    }
+    async function sendImages(held: ReturnType<typeof services>['held'], seconds: number) {
+      for (let i = 0; i < seconds; i++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        for (const { release } of held) release();
+      }
+    }
+
+    it('creates no more than five Wallpapers and lets the user retry every file', async () => {
+      let ready = false;
+      const { keys, held } = slowAsset(() => ready);
+      const queue = createBrowserUploadQueue();
+      queue.activate();
+      queue.addFiles(images(20));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(new Set(keys).size).toBe(5);
+      expect(queue.getSnapshot()).toMatchObject({
+        counts: { failed: 20, confirming: 0 },
+        state: { isProcessing: false, isPaused: false },
+      });
+      expect(queue.getSnapshot().state.files[0].error?.message).toContain('not ready');
+      ready = true;
+      queue.retryFailed();
+      await sendImages(held, 30);
+      expect(queue.getSnapshot().counts).toMatchObject({ success: 20 });
+      expect(new Set(held.map(({ asset }) => asset)).size).toBe(20);
+      expect(new Set(keys).size).toBe(20);
+    });
+
+    it('continues the same Wallpapers by itself once Asset is ready', async () => {
+      let ready = false;
+      const { keys, held } = slowAsset(() => ready);
+      const queue = createBrowserUploadQueue();
+      queue.activate();
+      queue.addFiles(images(8));
+      await vi.advanceTimersByTimeAsync(40_000);
+      ready = true;
+      await sendImages(held, 100);
+      expect(queue.getSnapshot().counts).toMatchObject({ success: 8 });
+      expect(new Set(held.map(({ asset }) => asset)).size).toBe(8);
+      expect(new Set(keys).size).toBe(8);
+    });
+
+    it('replaces a Wallpaper that stays unready while later ones are not', async () => {
+      const { keys, held } = slowAsset((key) => key !== keys[1]);
+      const queue = createBrowserUploadQueue();
+      queue.activate();
+      queue.addFiles(images(20));
+      await sendImages(held, 40);
+      expect(queue.getSnapshot().counts).toMatchObject({ success: 20 });
+      expect(new Set(keys).size).toBe(21);
+      expect(held.map(({ asset }) => asset)).not.toContain(keys[1]);
+    });
+  });
+
   it('gives the unused Wallpapers of a cleared queue to the next files', async () => {
     const { keys, held } = services();
     const queue = createBrowserUploadQueue();
@@ -213,6 +284,7 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
       await vi.advanceTimersByTimeAsync(0);
       const [, unused] = keys;
       queue.cancelAll();
+      await vi.advanceTimersByTimeAsync(0);
       const respond = fetch;
       vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
         const response = await respond(url, init);

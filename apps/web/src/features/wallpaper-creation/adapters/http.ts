@@ -224,8 +224,7 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
-/** Enough to always have an image ready to send. A cleared queue leaves at most this many
- * Wallpapers without an image. */
+/** Enough to always have an image ready to send. */
 const MAX_UNSENT_CREATIONS = 5;
 
 function slots(count: number) {
@@ -260,17 +259,17 @@ function slots(count: number) {
 
 /** Files that are created at the same time share one policy request and send their images in turn.
  * Asset closes a connection that stays silent for 10 seconds, which images that queue for its
- * inspection reach. `onCreate` runs before a file's Wallpaper is requested and `onTransfer` when
- * its own turn to send starts. Call `finish` when the upload settles. */
+ * inspection reach. A file gets its `creationKey` when it may create its Wallpaper, and
+ * `onTransfer` runs when its own turn to send starts. Call `finish` when the upload settles. */
 export function browserCreationBatch(): (events: {
-  onCreate: () => void;
+  creationKey: () => string;
   onTransfer: () => void;
 }) => CreationApi<File> & { finish: () => void } {
   const api = browserCreationApi();
   let policy: ReturnType<typeof api.policy> | undefined;
   let lastTransfer: Promise<unknown> = Promise.resolve();
   const creations = slots(MAX_UNSENT_CREATIONS);
-  return ({ onCreate, onTransfer }) => {
+  return ({ creationKey, onTransfer }) => {
     let creating = false;
     const finish = () => {
       if (creating) creations.free();
@@ -279,11 +278,10 @@ export function browserCreationBatch(): (events: {
     return {
       ...api,
       finish,
-      async begin(key, signal) {
+      async begin(_key, signal) {
         if (!creating) await creations.take(signal);
         creating = true;
-        onCreate();
-        return api.begin(key, signal);
+        return api.begin(creationKey(), signal);
       },
       policy(signal) {
         // One file's cancellation must not end the request that the other files wait for.

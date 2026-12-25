@@ -372,7 +372,6 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     cancelAll() {
       clearTimer();
       cancelAttempts([...active.values()]);
-      for (const { file } of state.files) dependencies.discard(file);
       resetRetries();
       state = initialState<TFile>();
       publish();

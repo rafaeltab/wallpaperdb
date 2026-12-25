@@ -282,6 +282,13 @@ restore-replay: ## Erase erased Users again after a database restore (requires R
 	@$(APPS_COMPOSE) exec -T user pnpm --silent run erasure:operator replay --restored-to '$(RESTORED_TO)'
 	@$(APPS_COMPOSE) exec -T asset pnpm --silent run authority:operator reconcile --report /tmp/unowned-files.json
 	@umask 077; mkdir -p "$(dir $(REPORT))" && $(APPS_COMPOSE) exec -T asset cat /tmp/unowned-files.json > "$(REPORT)"
+	@umask 077; dir="$$(mktemp -d)" && trap 'rm -rf "$$dir"' EXIT && \
+		$(APPS_COMPOSE) exec -T color-extractor pnpm --silent run operator measured-assets > "$$dir/measured" && \
+		$(APPS_COMPOSE) exec -T asset sh -c 'umask 077; cat > /tmp/measured-assets.json' < "$$dir/measured" && \
+		$(APPS_COMPOSE) exec -T asset pnpm --silent run authority:operator ended-assets --measured /tmp/measured-assets.json > "$$dir/ended" && \
+		$(APPS_COMPOSE) exec -T wallpaper pnpm --silent run operator deleted-assets >> "$$dir/ended" && \
+		$(APPS_COMPOSE) exec -T color-extractor sh -c 'umask 077; cat > /tmp/ended-assets.jsonl' < "$$dir/ended" && \
+		$(APPS_COMPOSE) exec -T color-extractor pnpm --silent run operator forget-assets --ended /tmp/ended-assets.jsonl
 	@$(SEAWEEDFS_VACUUM)
 	@echo "Restore replay complete. Files without an Asset: $(REPORT)"
 

@@ -34,7 +34,8 @@ afterAll(async () => {
   await container?.stop();
 });
 beforeEach(async () => {
-  await pool.query('TRUNCATE contributor_erasures');
+  // A claim takes the ten oldest messages, so none may be left by an earlier test.
+  await pool.query('TRUNCATE contributor_erasures, wallpaper_workflow_outbox');
 });
 function setup() {
   const fixture = deletionRuntime(

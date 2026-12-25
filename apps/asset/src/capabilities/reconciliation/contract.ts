@@ -65,6 +65,10 @@ export class ReconciliationStore extends Context.Service<
     readonly settle: (
       files: readonly FileIdentity[]
     ) => Effect.Effect<readonly FileOutcome[], ReconciliationFailure>;
+    /** Which of these Assets exist and aren't deleted. */
+    readonly live: (
+      assetIds: readonly string[]
+    ) => Effect.Effect<ReadonlySet<string>, ReconciliationFailure>;
     /** Counts the cleanup that is due now and that waits for an operator. */
     readonly outstanding: () => Effect.Effect<
       { readonly due: number; readonly quarantined: number },
@@ -93,6 +97,11 @@ export class Reconciliation extends Context.Service<
     /** Makes the stored files agree with a restored database: finishes all due cleanup, then
      * reclaims every file that came back although its deletion was finished. */
     readonly run: () => Effect.Effect<ReconciliationOutcome, ReconciliationFailure>;
+    /** Which of these Assets are deleted or unknown here. Another service that restored its own
+     * database holds data of them that must go. */
+    readonly ended: (
+      assetIds: readonly string[]
+    ) => Effect.Effect<readonly string[], ReconciliationFailure>;
     /** Reclaims files from an earlier report. Skips each one that has an owner by now. */
     readonly purgeUnowned: (
       keys: readonly string[]

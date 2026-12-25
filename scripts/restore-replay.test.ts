@@ -12,6 +12,11 @@ import { expect, test } from "vitest";
 import { commandTests } from "./test-tags.ts";
 
 const unowned = '{"unowned":["wallpapers/a"]}\n';
+const measured = '{"measured":["a","b"]}';
+const ended = [
+	'{"owner":"asset","ended":["a"]}',
+	'{"owner":"wallpaper","ended":[]}',
+];
 
 /** Runs the real recipes with a Docker that records each call and fails the one that matches. */
 function restoreStack({ ingress = "", failing = "never" } = {}) {
@@ -28,6 +33,11 @@ case "$*" in
   *'quiet caddy') printf '%s' '${ingress}' ;;
   *'cat /tmp/unowned-files.json') printf '%s' '${unowned}' ;;
   *'cat > /tmp/purge-files.json') cat >> '${calls}' ;;
+  *' measured-assets') echo '${measured}' ;;
+  *' ended-assets '*) echo '${ended[0]}' ;;
+  *' deleted-assets') echo '${ended[1]}' ;;
+  *'cat > /tmp/measured-assets.json' | *'cat > /tmp/ended-assets.jsonl') cat >> '${calls}' ;;
+  *' forget-assets '*) echo '{"forgotten":1}' ;;
 esac
 `,
 		{ mode: 0o755 },
@@ -56,15 +66,33 @@ esac
 const replay = ["restore-replay", "RESTORED_TO=2026-01-31T04:00:00Z"];
 
 test(
-	"restore-replay erases Users again, then reconciles files, then frees their disk space",
+	"restore-replay erases Users again, reconciles files, removes measurements, then frees disk space",
 	commandTests,
 	() => {
 		const stack = restoreStack();
 		const result = stack.run(...replay);
 		expect(result.status, result.stderr).toBe(0);
 		expect(stack.calls()).toMatch(
-			/erasure:operator replay --restored-to 2026-01-31T04:00:00Z\n.* reconcile --report .*\n.*cat .*\n.*maintain\.sh seaweedfs-maintenance vacuum\n$/,
+			/erasure:operator replay --restored-to 2026-01-31T04:00:00Z\n.* reconcile --report .*\n.*cat .*\n.* measured-assets\n[^]*maintain\.sh seaweedfs-maintenance vacuum\n$/,
 		);
+		// Asset judges the measured Assets, and Color Extractor gets the answers of both owners.
+		expect(
+			stack
+				.calls()
+				.split("\n")
+				.filter((line) => /-assets|^\{/.test(line))
+				.map((line) => line.replace(/^compose .* exec -T /, "")),
+		).toEqual([
+			"color-extractor pnpm --silent run operator measured-assets",
+			"asset sh -c umask 077; cat > /tmp/measured-assets.json",
+			measured,
+			"asset pnpm --silent run authority:operator ended-assets --measured /tmp/measured-assets.json",
+			"wallpaper pnpm --silent run operator deleted-assets",
+			"color-extractor sh -c umask 077; cat > /tmp/ended-assets.jsonl",
+			...ended,
+			"color-extractor pnpm --silent run operator forget-assets --ended /tmp/ended-assets.jsonl",
+		]);
+		expect(result.stdout).toContain('{"forgotten":1}');
 		expect(readFileSync(stack.report, "utf8")).toBe(unowned);
 		expect(statSync(stack.report).mode & 0o077).toBe(0);
 	},
@@ -90,6 +118,12 @@ for (const failing of [
 	"erasure:operator",
 	"reconcile",
 	"cat /tmp",
+	"operator measured-assets",
+	"cat > /tmp/measured",
+	"ended-assets --measured",
+	"deleted-assets",
+	"cat > /tmp/ended",
+	"forget-assets",
 	"vacuum",
 ])
 	test(`restore-replay stops when "${failing}" fails`, commandTests, () => {

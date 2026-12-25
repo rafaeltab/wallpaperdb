@@ -22,3 +22,8 @@ export const reconciliationReport = {
     ),
   read: async (path: string) => schema.parse(JSON.parse(await readFile(path, 'utf8'))),
 };
+
+const measuredSchema = z.object({ measured: z.array(z.string().min(1).max(256)) }).strict();
+/** Color Extractor's own list, which fails to parse unless it is complete. */
+export const measuredAssets = async (path: string) =>
+  measuredSchema.parse(JSON.parse(await readFile(path, 'utf8')));

@@ -1,6 +1,6 @@
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
-import { and, count, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Clock, Effect, Layer } from 'effect';
 import {
@@ -213,6 +213,19 @@ export function reconciliationPostgresLayer(options: { readonly databaseUrl: str
       return {
         settle: (files) =>
           run('settle', (db, now) => db.transaction((tx) => settle(tx, files, now))),
+        live: (assetIds) =>
+          run('live', async (db) => {
+            const rows = await db
+              .select({ id: ownedAssets.id })
+              .from(ownedAssets)
+              .where(
+                and(
+                  sql`${ownedAssets.id} = ANY(${sql.param(assetIds)}::text[])`,
+                  isNull(ownedAssets.deletedAt)
+                )
+              );
+            return new Set(rows.map(({ id }) => id));
+          }),
         outstanding: () =>
           run('outstanding', async (db, now) => {
             const [due] = await db

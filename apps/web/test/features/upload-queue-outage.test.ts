@@ -97,6 +97,44 @@ describe('uploading through an outage', capabilityTests, () => {
     expect(attempts).toBeLessThanOrEqual(6);
   });
 
+  it('sends the other files when the first ones fail one by one, long after each other', async () => {
+    const { queue, uploads, advance } = setup(12);
+    const isBad = (file: string) => Number(file) < 12;
+    queue.addFiles(names(62));
+    // Images are sent in turn, so uploads that started together can fail minutes apart.
+    for (let next = 0; next < uploads.length && next < 300; next++) {
+      const good = !isBad(uploads[next].file);
+      await complete(uploads[next], good ? success : unavailable);
+      if (!good) advance(20_000);
+    }
+    expect(queue.getSnapshot().counts).toMatchObject({ success: 50, failed: 12 });
+  });
+
+  it('tests the service again while an upload from before the outage still hangs', async () => {
+    const { queue, uploads, advance } = setup(2);
+    queue.addFiles(['a', 'hanging', 'b']);
+    await complete(uploads[0], unavailable);
+    advance(2000);
+    await complete(uploads[2], unavailable);
+    advance(4000);
+    expect(uploads.map(({ file }) => file)).toEqual(['a', 'hanging', 'a', 'b']);
+  });
+
+  it('gives a resumed queue the full time to survive an outage again', async () => {
+    const { queue, uploads, advance, answer } = setup(1);
+    queue.addFiles(names(5));
+    for (const pause of [2000, 4000, 8000, 16_000]) {
+      await answer(() => unavailable);
+      advance(pause);
+    }
+    await answer(() => unavailable);
+    queue.stopQueue();
+    advance(3_600_000);
+    queue.resumeQueue();
+    await complete(uploads[5], unavailable);
+    expect(queue.getSnapshot().counts).toMatchObject({ pending: 5, failed: 0 });
+  });
+
   it('spends no retries while the browser is offline and continues soon after', async () => {
     const { queue, network, advance, answer } = setup(12);
     network.online = false;

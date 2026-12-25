@@ -35,7 +35,14 @@ export async function uploadFirstSource<TFile>(
   if (!canContinueRetainedCandidate(candidate)) return { kind: 'pending', wallpaper };
   const intent = wallpaper.wallpaperId;
   // Register intent durably before any acceptance can generate its confirmation.
-  await api.expectSource(wallpaper.wallpaperId, candidate.candidateId, intent, signal);
+  try {
+    await api.expectSource(wallpaper.wallpaperId, candidate.candidateId, intent, signal);
+  } catch (error) {
+    // An accepted Source can publish the Wallpaper first, which then refuses the repeated intent.
+    if (candidate.status !== 'accepted') throw error;
+    wallpaper = await api.status(wallpaper.wallpaperId, signal);
+    if (wallpaper.state !== 'published') throw error;
+  }
   if (needsBytes(candidate)) {
     candidate = await uploadCandidate(api, asset, candidate.candidateId, file.value, signal);
     if (!isReadyForAcceptance(candidate)) return { kind: 'pending', wallpaper };

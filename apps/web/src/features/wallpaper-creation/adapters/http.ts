@@ -280,7 +280,7 @@ export function browserCreationBatch(): (events: {
       ...api,
       finish,
       async begin(key, signal) {
-        await creations.take(signal);
+        if (!creating) await creations.take(signal);
         creating = true;
         onCreate();
         return api.begin(key, signal);

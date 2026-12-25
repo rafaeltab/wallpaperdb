@@ -158,35 +158,32 @@ describe('temporary picture routes', drivingAdapterUnitTests, () => {
     { bound: 'deadline', reason: 'processing-timeout', retryAfter: undefined },
     { bound: 'shutdown', reason: 'service-unavailable', retryAfter: undefined },
     { bound: undefined, reason: 'service-unavailable', retryAfter: undefined },
-  ] as const)(
-    'tells busy processing from an outage: $bound',
-    async ({ bound, reason, retryAfter }) => {
-      const app = await http({
-        crop: () =>
-          Effect.fail(
-            new SourceFailure({
-              operation: 'crop-picture',
-              cause: 'secret cause',
-              ...(bound ? { bound } : {}),
-            })
-          ),
+  ] as const)('answers a $bound failure with $reason', async ({ bound, reason, retryAfter }) => {
+    const app = await http({
+      crop: () =>
+        Effect.fail(
+          new SourceFailure({
+            operation: 'crop-picture',
+            cause: 'secret cause',
+            ...(bound ? { bound } : {}),
+          })
+        ),
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: `${path}/crop`,
+        headers,
+        payload: region,
       });
-      try {
-        const response = await app.inject({
-          method: 'POST',
-          url: `${path}/crop`,
-          headers,
-          payload: region,
-        });
-        expect(response.statusCode).toBe(503);
-        expect(response.json().type).toMatch(new RegExp(`/${reason}\\.md$`));
-        expect(response.headers['retry-after']).toBe(retryAfter);
-        expect(response.body).not.toContain('secret cause');
-      } finally {
-        await app.close();
-      }
+      expect(response.statusCode).toBe(503);
+      expect(response.json().type).toMatch(new RegExp(`/${reason}\\.md$`));
+      expect(response.headers['retry-after']).toBe(retryAfter);
+      expect(response.body).not.toContain('secret cause');
+    } finally {
+      await app.close();
     }
-  );
+  });
 
   it('refuses anonymous and malformed requests before Asset sees them', async () => {
     const app = await http({});

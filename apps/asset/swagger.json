@@ -3453,7 +3453,7 @@
             }
           },
           "503": {
-            "description": "Processing is busy or temporarily unavailable. Retry-After says when to retry",
+            "description": "Processing is busy, took too long or is temporarily unavailable. Retry-After says when to retry",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3581,7 +3581,7 @@
             }
           },
           "503": {
-            "description": "Processing is busy or temporarily unavailable. Retry-After says when to retry",
+            "description": "Processing is busy, took too long or is temporarily unavailable. Retry-After says when to retry",
             "content": {
               "application/problem+json": {
                 "schema": {

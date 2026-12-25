@@ -56,6 +56,41 @@ function scanEnd(bytes: Buffer, start: number): number {
   return invalid();
 }
 
+const unexpectedMarker = (marker: number) =>
+  marker === 0xd8 || marker === 0 || marker === 1 || isRestart(marker);
+
+function readMarkerAt(
+  bytes: Buffer,
+  start: number
+): { readonly marker: number; readonly at: number } {
+  if (bytes[start] !== 0xff) invalid();
+  let at = start;
+  while (bytes[at + 1] === 0xff) at++;
+  return { marker: bytes[at + 1] ?? invalid(), at };
+}
+
+function readSegment(
+  bytes: Buffer,
+  at: number,
+  marker: number
+): { readonly data: Buffer; readonly next: number } {
+  if (unexpectedMarker(marker) || at + 4 > bytes.length) invalid();
+  const length = bytes.readUInt16BE(at + 2);
+  if (length < 2 || at + 2 + length > bytes.length) invalid();
+  const data = bytes.subarray(at + 4, at + 2 + length);
+  const next = marker === 0xda ? scanEnd(bytes, at + 2 + length) : at + 2 + length;
+  return { data, next };
+}
+
+function parseFrame(
+  existing: Image['frame'] | undefined,
+  marker: number,
+  data: Buffer
+): Image['frame'] {
+  if (existing || data.length < 6) invalid();
+  return { marker, bits: data.readUInt8(0), components: data.readUInt8(5) };
+}
+
 /** Walks one JPEG image from its start marker to the byte after its end marker. */
 function readImage(bytes: Buffer, start: number): Image {
   if (bytes[start] !== 0xff || bytes[start + 1] !== 0xd8) invalid();
@@ -63,25 +98,13 @@ function readImage(bytes: Buffer, start: number): Image {
   let frame: Image['frame'] | undefined;
   let at = start + 2;
   for (;;) {
-    if (bytes[at] !== 0xff) invalid();
-    while (bytes[at + 1] === 0xff) at++;
-    const marker = bytes[at + 1] ?? invalid();
-    if (marker === 0xd9) break;
-    if (marker === 0xd8 || marker === 0 || marker === 1 || isRestart(marker)) invalid();
-    if (at + 4 > bytes.length) invalid();
-    const length = bytes.readUInt16BE(at + 2);
-    if (length < 2 || at + 2 + length > bytes.length) invalid();
-    const data = bytes.subarray(at + 4, at + 2 + length);
-    segments.push({ marker, data });
-    if (isFrame(marker)) {
-      if (frame || data.length < 6) invalid();
-      frame = { marker, bits: data.readUInt8(0), components: data.readUInt8(5) };
-    }
-    at += 2 + length;
-    if (marker === 0xda) at = scanEnd(bytes, at);
+    const found = readMarkerAt(bytes, at);
+    if (found.marker === 0xd9) return frame ? { end: found.at + 2, segments, frame } : invalid();
+    const segment = readSegment(bytes, found.at, found.marker);
+    segments.push({ marker: found.marker, data: segment.data });
+    if (isFrame(found.marker)) frame = parseFrame(frame, found.marker, segment.data);
+    at = segment.next;
   }
-  if (!frame) return invalid();
-  return { end: at + 2, segments, frame };
 }
 
 const mpfHeader = Buffer.from('MPF\0', 'latin1');
@@ -92,9 +115,7 @@ interface MpfEntry {
   readonly offset: number;
 }
 
-/** The image list of a Multi-Picture Format index. Offsets count from its TIFF header. */
-function mpfEntries(data: Buffer): readonly MpfEntry[] {
-  const tiff = data.subarray(mpfHeader.length);
+function mpfReaders(tiff: Buffer) {
   const order = tiff.toString('latin1', 0, 2);
   if (tiff.length < 8 || (order !== 'II' && order !== 'MM')) invalid();
   const little = order === 'II';
@@ -103,12 +124,26 @@ function mpfEntries(data: Buffer): readonly MpfEntry[] {
   const u32 = (at: number) =>
     at + 4 > tiff.length ? invalid() : little ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at);
   if (u16(2) !== 42) invalid();
-  const directory = u32(4);
+  return { u16, u32 };
+}
+
+function readMpfFields(
+  u16: (at: number) => number,
+  u32: (at: number) => number,
+  directory: number
+) {
   const fields = new Map<number, { count: number; value: number }>();
   for (let i = 0, count = u16(directory); i < count; i++) {
     const at = directory + 2 + 12 * i;
     fields.set(u16(at), { count: u32(at + 4), value: u32(at + 8) });
   }
+  return fields;
+}
+
+/** The image list of a Multi-Picture Format index. Offsets count from its TIFF header. */
+function mpfEntries(data: Buffer): readonly MpfEntry[] {
+  const { u16, u32 } = mpfReaders(data.subarray(mpfHeader.length));
+  const fields = readMpfFields(u16, u32, u32(4));
   const images = fields.get(0xb001)?.value ?? invalid();
   const list = fields.get(0xb002) ?? invalid();
   if (images < 1 || images > 64 || list.count !== images * 16) invalid();

@@ -21,7 +21,7 @@ const token = 'gateway-backfill-token-of-more-than-32-characters';
 const operatorToken = 'gateway-operator-token-of-more-than-32-characters';
 const contributor = 'user_contributor';
 const waiting = { timeout: 60_000, interval: 100 };
-const sources = ['wallpapers', 'wallpaper-assets', 'asset-colors'] as const;
+const sources = ['wallpapers', 'asset-capabilities', 'asset-colors'] as const;
 /** Every order of the writes is covered against the store itself. */
 const orders = [sources, [...sources].reverse()];
 const PostgresTester = createDefaultTesterBuilder()
@@ -175,7 +175,7 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
   async function startNew(projectionVersion: number) {
     const networks = {
       wallpapers: await slowNetwork(wallpapers.url),
-      'wallpaper-assets': await slowNetwork(assets.url),
+      'asset-capabilities': await slowNetwork(assets.url),
       'asset-colors': await slowNetwork(colors.url),
     };
     for (const network of Object.values(networks)) {
@@ -187,7 +187,7 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
     const gateway = await start(projectionVersion, {
       userServiceUrl: profiles.origin,
       wallpaperServiceUrl: networks.wallpapers.origin,
-      assetPrivateUrl: networks['wallpaper-assets'].origin,
+      assetPrivateUrl: networks['asset-capabilities'].origin,
       colorExtractorServiceUrl: networks['asset-colors'].origin,
     });
     return { ...gateway, networks };

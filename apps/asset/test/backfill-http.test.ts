@@ -19,15 +19,11 @@ const announced = (assetId: string, revision = '1', terminal = false): Announced
   snapshot: { assetId, revision, terminal, nativeCoverage: [], limits: [], capabilities: [] },
 });
 type List = AnnouncedCapabilitiesPort['list'];
-/** Holds one type of Asset, in ID order. */
+/** Holds the Assets in ID order. */
 const listing =
-  (assets: readonly AnnouncedSnapshot[], type = 'wallpaper'): List =>
-  ({ assetType, after = '', limit }) =>
-    Effect.succeed(
-      assetType === type
-        ? assets.filter(({ snapshot }) => snapshot.assetId > after).slice(0, limit)
-        : []
-    );
+  (assets: readonly AnnouncedSnapshot[]): List =>
+  ({ after = '', limit }) =>
+    Effect.succeed(assets.filter(({ snapshot }) => snapshot.assetId > after).slice(0, limit));
 
 /** Asks for the two Assets after `asset_a`. */
 async function request(
@@ -46,7 +42,7 @@ async function request(
   try {
     return await app.inject({
       method: 'POST',
-      url: '/internal/backfill/wallpaper-assets',
+      url: '/internal/backfill/asset-capabilities',
       headers: options.headers ?? gateway,
       payload: { limit: 2, cursor: 'asset_a' },
     });
@@ -71,11 +67,6 @@ describe('Asset backfill HTTP adapter', drivingAdapterUnitTests, () => {
     ).toEqual(
       [live, ended].map(({ announcedAt, snapshot }) => ({ announcedAt, capabilities: snapshot }))
     );
-  });
-
-  it('leaves out Profile pictures', async () => {
-    const response = await request(listing([announced('asset_b')], 'picture'));
-    expect(response.json()).toEqual({ entities: [] });
   });
 
   it.each([

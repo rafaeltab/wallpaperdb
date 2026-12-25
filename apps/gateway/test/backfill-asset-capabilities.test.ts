@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { wallpaperAssetCollection } from '../src/adapters/backfill-sources/index.js';
+import { assetCapabilitiesCollection } from '../src/adapters/backfill-sources/index.js';
 import { nothing, originalOnly } from './helpers/capabilities.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
-const { toChange } = wallpaperAssetCollection('http://asset.example.test');
+const { toChange } = assetCapabilitiesCollection('http://asset.example.test');
 /** Beyond the safe integers of JavaScript, where a number would read as ...300. */
 const revision = '900719925474099301';
 const live = { assetId: 'asset_1', revision, terminal: false, ...originalOnly };

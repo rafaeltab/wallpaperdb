@@ -16,7 +16,7 @@ import {
   httpBackfillSource,
   type OwnerCollection,
   profileCollection,
-  wallpaperAssetCollection,
+  assetCapabilitiesCollection,
   wallpaperCollection,
 } from './adapters/backfill-sources/index.js';
 import { backfillLayer, Backfills, BackfillSources } from './capabilities/backfill/index.js';
@@ -40,7 +40,7 @@ function catalogueBackfills(config: Config): readonly CatalogueBackfill[] {
     { index: 'profiles', ...profileCollection(config.userServiceUrl) },
     { index: 'wallpapers', ...wallpaperCollection(config.wallpaperServiceUrl) },
     { index: 'wallpapers', ...assetColorsCollection(config.colorExtractorServiceUrl) },
-    { index: 'wallpapers', ...wallpaperAssetCollection(config.assetPrivateUrl) },
+    { index: 'wallpapers', ...assetCapabilitiesCollection(config.assetPrivateUrl) },
   ];
 }
 

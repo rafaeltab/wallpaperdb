@@ -38,7 +38,7 @@ import {
   BackfillExecution,
   type BackfillOptions,
   backfillExecutionOf,
-  registerWallpaperAssetBackfill,
+  registerCapabilitiesBackfill,
 } from './backfill.js';
 import type { FirstSources } from '../capabilities/first-sources/index.js';
 import {
@@ -497,7 +497,7 @@ export async function createHttpApp<
         await runtime.runPromise(AnalysisInputExecution),
         options.analysisServiceToken
       );
-    await registerWallpaperAssetBackfill(app, options, () => runtime.runPromise(BackfillExecution));
+    await registerCapabilitiesBackfill(app, options, () => runtime.runPromise(BackfillExecution));
     if (options.sourceServices) {
       const execution = await runtime.runPromise(SourceExecution);
       registerSourceRoutes(app, execution);

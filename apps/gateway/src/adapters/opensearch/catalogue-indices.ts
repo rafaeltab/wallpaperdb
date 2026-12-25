@@ -51,7 +51,7 @@ export const openIndices = Effect.fnUntraced(function* (
   ) => ensureIndex(request, client, { name, mapping, projectionVersion, backfills: sources });
   const wallpaperBuild = yield* open(names.wallpapers, wallpapersIndexMapping, wallpapers);
   const profileBuild = yield* open(names.profiles, profilesIndexMapping, profiles);
-  // The backfill of the colors is recorded with the Wallpaper index. Only events fill the capabilities.
+  // The backfills of the colors and the capabilities are recorded with the Wallpaper index.
   yield* open(names.assetColors, assetColorsIndexMapping);
   yield* open(names.assetCapabilities, assetCapabilitiesIndexMapping);
   return yield* searchBackfillStore(request, client, [

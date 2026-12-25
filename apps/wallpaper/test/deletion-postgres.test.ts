@@ -6,10 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
+import { ManagedRuntime } from 'effect';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
+import { publishedOutboxLayer } from '../src/adapters/retention/index.js';
 import { recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
 import { WorkflowDelivery } from '../src/capabilities/creation/index.js';
+import { PublishedOutbox } from '../src/capabilities/retention/index.js';
 import { deletionRuntime, deletionStoreContract, erase } from './contracts/deletion-store.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -171,6 +174,41 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
     expect(await s.claimed(begun.id)).toMatchObject([
       { destination: 'asset-delete', event: { data: { assetId: 'pg-retained-late' } } },
     ]);
+  });
+
+  it('keeps deletion messages from pruning until they are sent, and then still accepts a refusal', async () => {
+    await using s = setup();
+    const retention = ManagedRuntime.make(publishedOutboxLayer({ databaseUrl: databaseUrl() }));
+    const prune = () =>
+      retention.runPromise(
+        PublishedOutbox.use((outbox) => outbox.prune(new Date('9999-01-01T00:00:00.000Z')))
+      );
+    try {
+      await prune();
+      const { id, assetId } = await s.publish('pg-pruned', 'key');
+      await s.deletion((d) => d.deleteWallpaper(id));
+      expect(await prune()).toBe(0);
+      const messages = await s.claimed(id);
+      expect(messages).toHaveLength(2);
+      expect(await prune()).toBe(0);
+      for (const message of messages)
+        await s.runtime.runPromise(WorkflowDelivery.use((d) => d.complete(message)));
+      expect(await prune()).toBe(2);
+      const answer = {
+        wallpaperId: id,
+        commandId: `delete:${id}`,
+        creationEventId: `asset-delete:${id}`,
+        assetId,
+      };
+      expect(await s.creation((c) => c.assetResult({ ...answer, outcome: 'rejected' }))).toBe(
+        'requires-attention'
+      );
+      expect(
+        await s.creation((c) => c.assetResult({ ...answer, outcome: 'already-deleted' }))
+      ).toBe('applied');
+    } finally {
+      await retention.dispose();
+    }
   });
 
   it('keeps a refused Asset deletion open when an operator replays it', async () => {

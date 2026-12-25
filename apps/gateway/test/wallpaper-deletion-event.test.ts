@@ -16,6 +16,8 @@ const deleted = {
   id: 'deleted-1',
   type: 'wallpaper.deleted',
   time: timestamp,
+  datacontenttype: 'application/json',
+  correlationid: 'wallpaper-1',
   data: { wallpaperId: 'wallpaper-1', assetId: 'asset-1', version: 2 },
 };
 

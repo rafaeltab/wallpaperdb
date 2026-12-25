@@ -9,6 +9,7 @@ import { serviceCompositionTests } from './helpers/tags.js';
 
 const raw = authorityFixture();
 raw.applications.user.allowedOperations.push('erase-owner');
+raw.applications.wallpaper.allowedOperations.push('delete');
 const authority = parseAuthority(raw);
 let stack: Awaited<ReturnType<typeof startCommandStack>>;
 let runtime: ReturnType<typeof stack.start>;
@@ -38,7 +39,7 @@ const resultOf = async (application: NatsConnection, id: string, commandId: stri
 };
 
 it(
-  'erases Assets created through another application, and refuses late creations for that Owner',
+  'erases Assets created through another application, whose later deletion succeeds, and refuses late creations for that Owner',
   serviceCompositionTests,
   async () => {
     const wallpaper = await stack.connectAs(
@@ -92,6 +93,16 @@ it(
         )
       )
     ).toEqual({ kind: 'unavailable' });
+    await wallpaper
+      .jetstream()
+      .publish(
+        'asset.commands.wallpaper.delete',
+        envelope('erase-delete', 'asset.command.delete', { assetId: created.data.assetId })
+      );
+    expect((await resultOf(wallpaper, 'wallpaper', 'erase-delete')).data).toMatchObject({
+      outcome: 'already-deleted',
+      assetId: created.data.assetId,
+    });
     expect((await createWallpaper('erase-late', 'erased-owner')).data).toMatchObject({
       outcome: 'rejected',
       assetId: null,

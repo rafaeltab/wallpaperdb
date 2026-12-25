@@ -10,6 +10,7 @@ import type { Config } from '../../src/config.js';
 import { createTestLogger } from '@wallpaperdb/test-logger';
 import { migrateMeasurements } from '../fixtures/database.js';
 
+const backfillToken = 'gateway-backfill-token-of-more-than-32-characters';
 const logger = createTestLogger('InProcessColorExtractorBuilder');
 
 export interface InProcessColorExtractorOptions {
@@ -58,6 +59,7 @@ export class InProcessColorExtractorTesterBuilder extends BaseTesterBuilder<
             natsUrl: nats.endpoints.fromHost,
             natsStream: nats.streams[0] ?? 'WALLPAPER',
             assetStream: 'ASSET',
+            gatewayBackfillServiceToken: backfillToken,
             otelServiceName: 'color-extractor-test',
             analysis: {
               assetServiceUrl: 'http://127.0.0.1:3003',

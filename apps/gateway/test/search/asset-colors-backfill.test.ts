@@ -7,11 +7,11 @@ import {
 import { Redacted } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { assetColorsCollection } from '../../src/adapters/backfill-sources/index.js';
 import { createApp } from '../../src/app.js';
 import { originalOnly } from '../helpers/capabilities.js';
 import { startColorExtractor } from '../helpers/color-extractor-application.js';
 import { measuredAsset } from '../helpers/colors.js';
+import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { searchSetupTimeout } from '../search-fixture.js';
@@ -120,14 +120,17 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
       await publishWallpaper(name);
 
     const network = await slowNetwork(owner.url);
+    const others = await serveEmptyOwners();
     const config = { ...tester.getGatewayConfig(), projectionVersion: 2 };
     const gateway = await createApp(
-      { ...config, backfillServiceToken: Redacted.make(token) },
       {
-        logger: false,
-        enableOtel: false,
-        backfills: [{ index: 'wallpapers', ...assetColorsCollection(network.origin) }],
-      }
+        ...config,
+        userServiceUrl: others.origin,
+        wallpaperServiceUrl: others.origin,
+        colorExtractorServiceUrl: network.origin,
+        backfillServiceToken: Redacted.make(token),
+      },
+      { logger: false, enableOtel: false }
     );
     try {
       await expect.poll(network.answers, waiting).toBe(1);
@@ -182,7 +185,7 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
     } finally {
       network.deliver();
       await gateway.close();
-      await network.close();
+      await Promise.all([network.close(), others.close()]);
     }
   });
 });

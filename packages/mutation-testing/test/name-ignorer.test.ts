@@ -94,20 +94,19 @@ test(
 	async () => {
 		const { evaluated, ignored } = await mutants(
 			[
-				"const efficiency = Metric.histogram('asset.variant_selection.efficiency_percent', {",
-				"  description: 'Share of requested pixels the selected variant delivers',",
+				"const efficiency = Metric.histogram('asset.rendition.duration_ms', {",
+				"  description: 'Time to deliver the requested rendition',",
 				"  boundaries: [0, 25, 50, 75, 90, 100],",
 				"  attributes: { result: 'hit' },",
 				"});",
-				`const total = Metric.counter(\`variant_generator.\${name}\`, { incremental: true });`,
+				`const total = Metric.counter(\`asset.\${name}\`, { incremental: true });`,
 			].join("\n"),
 		);
 
 		expect(ignored).toEqual({
-			"'asset.variant_selection.efficiency_percent'": "metric name",
-			"'Share of requested pixels the selected variant delivers'":
-				"metric description",
-			[`\`variant_generator.\${name}\``]: "metric name",
+			"'asset.rendition.duration_ms'": "metric name",
+			"'Time to deliver the requested rendition'": "metric description",
+			[`\`asset.\${name}\``]: "metric name",
 		});
 		expect(evaluated).toEqual([
 			"{…",
@@ -117,19 +116,6 @@ test(
 			"{ incremental: true }",
 			"true",
 		]);
-	},
-);
-
-test(
-	"skips the metric name passed to a count helper and keeps its attributes",
-	functionalDetailTests,
-	async () => {
-		const { evaluated, ignored } = await mutants(
-			"const skipped = count('skipped', { reason: 'not_image' });",
-		);
-
-		expect(ignored).toEqual({ "'skipped'": "metric name" });
-		expect(evaluated).toEqual(["{ reason: 'not_image' }", "'not_image'"]);
 	},
 );
 

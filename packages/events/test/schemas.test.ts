@@ -1,21 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   COLOR_ANCHORS_SHA256,
-  COLOR_REFERENCE_COMMIT,
   COLOR_CUTOFFS,
   COLOR_FEATURE_NAMES,
+  COLOR_REFERENCE_COMMIT,
   ColorMeasurementsSchema,
-  WALLPAPER_UPLOADED_SUBJECT,
-  WALLPAPER_VARIANT_AVAILABLE_SUBJECT,
-  WALLPAPER_COLORS_EXTRACTED_SUBJECT,
-  WallpaperUploadedEventSchema,
-  type WallpaperVariantAvailableEvent,
-  WallpaperVariantAvailableEventSchema,
-  WallpaperColorsExtractedEventSchema,
   PROFILE_CREATED_SUBJECT,
-  ProfileCreatedEventSchema,
   PROFILE_UPDATED_SUBJECT,
+  ProfileCreatedEventSchema,
   ProfileUpdatedEventSchema,
+  WALLPAPER_COLORS_EXTRACTED_SUBJECT,
+  WALLPAPER_UPLOADED_SUBJECT,
+  WallpaperColorsExtractedEventSchema,
+  WallpaperUploadedEventSchema,
 } from "../src/schemas/index.js";
 import { contractDetailTests } from "./helpers/tags.js";
 
@@ -435,89 +432,6 @@ describe("Event Schemas", contractDetailTests, () => {
   describe("WALLPAPER_UPLOADED_SUBJECT", () => {
     it("should have the correct subject name", () => {
       expect(WALLPAPER_UPLOADED_SUBJECT).toBe("wallpaper.uploaded");
-    });
-  });
-
-  describe("WallpaperVariantAvailableEventSchema", () => {
-    const validEvent = {
-      eventId: "evt_01HXYZ987654321",
-      eventType: "wallpaper.variant.available" as const,
-      timestamp: new Date().toISOString(),
-      variant: {
-        wallpaperId: "wlpr_01HXYZ123456789",
-        width: 1920,
-        height: 1080,
-        aspectRatio: 1920 / 1080,
-        format: "image/webp" as const,
-        fileSizeBytes: 500000,
-        createdAt: new Date().toISOString(),
-      },
-    } satisfies WallpaperVariantAvailableEvent;
-
-    it("should validate a correct event", () => {
-      const result = WallpaperVariantAvailableEventSchema.safeParse(validEvent);
-      expect(result.success).toBe(true);
-    });
-
-    it("should reject event with wrong eventType", () => {
-      const invalid = { ...validEvent, eventType: "wrong.type" };
-      const result = WallpaperVariantAvailableEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should reject event without aspectRatio", () => {
-      const invalid = {
-        ...validEvent,
-        variant: { ...validEvent.variant, aspectRatio: undefined },
-      };
-      const result = WallpaperVariantAvailableEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should reject event with invalid format", () => {
-      const invalid = {
-        ...validEvent,
-        variant: { ...validEvent.variant, format: "bmp" },
-      };
-      const result = WallpaperVariantAvailableEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should accept all valid formats", () => {
-      const formats = ["image/jpeg", "image/png", "image/webp"] as const;
-
-      for (const format of formats) {
-        const event = {
-          ...validEvent,
-          variant: { ...validEvent.variant, format },
-        };
-        const result = WallpaperVariantAvailableEventSchema.safeParse(event);
-        expect(result.success).toBe(true);
-      }
-    });
-
-    it("should reject event with negative dimensions", () => {
-      const invalid = {
-        ...validEvent,
-        variant: { ...validEvent.variant, width: -100 },
-      };
-      const result = WallpaperVariantAvailableEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-
-    it("should reject event with zero aspect ratio", () => {
-      const invalid = {
-        ...validEvent,
-        variant: { ...validEvent.variant, aspectRatio: 0 },
-      };
-      const result = WallpaperVariantAvailableEventSchema.safeParse(invalid);
-      expect(result.success).toBe(false);
-    });
-  });
-
-  describe("WALLPAPER_VARIANT_AVAILABLE_SUBJECT", () => {
-    it("should have the correct subject name", () => {
-      expect(WALLPAPER_VARIANT_AVAILABLE_SUBJECT).toBe("wallpaper.variant.available");
     });
   });
 

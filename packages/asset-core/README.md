@@ -4,7 +4,7 @@ Shared immutable object-storage address resolution and NATS quarantine planning 
 
 ## Core capabilities
 
-- Resolves deterministic, owner-checked object locations for original wallpapers, generated variants, and user profile pictures without allowing an existing identity to be reassigned.
+- Resolves deterministic, owner-checked object locations for original wallpapers and user profile pictures without allowing an existing identity to be reassigned.
 - Plans single-record and chunked-with-manifest quarantine payloads that fit a caller-supplied wire limit while preserving original event identity and metadata.
 - Verifies deduplicated quarantine receipts and validates and decodes retained single or chunked records for replay across supported wire formats.
 

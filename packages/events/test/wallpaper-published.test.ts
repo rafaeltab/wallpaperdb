@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { WallpaperPublishedSchema } from "../src/schemas/index.js";
 import { contractDetailTests } from "./helpers/tags.js";
+
 it(
   "identifies the committed Wallpaper Asset and stable analysis provenance without storage ownership",
   contractDetailTests,
@@ -16,6 +17,6 @@ it(
     expect(
       WallpaperPublishedSchema.safeParse({ ...data, storageKey: "private/path" }).success
     ).toBe(false);
-    expect(WallpaperPublishedSchema.safeParse({ ...data, variants: [] }).success).toBe(false);
+    expect(WallpaperPublishedSchema.safeParse({ ...data, renditions: [] }).success).toBe(false);
   }
 );

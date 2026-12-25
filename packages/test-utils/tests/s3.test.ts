@@ -29,12 +29,12 @@ describe('S3TesterBuilder (SeaweedFS S3 compatibility)', drivenAdapterIntegratio
     const tester = await createTester()
       .withS3()
       .withS3Bucket('uploads')
-      .withS3Bucket('variants')
+      .withS3Bucket('renditions')
       .setup();
 
     const response = await tester.s3.getS3Client().send(new ListBucketsCommand());
     expect(response.Buckets?.map((bucket) => bucket.Name)).toEqual(
-      expect.arrayContaining(['uploads', 'variants'])
+      expect.arrayContaining(['uploads', 'renditions'])
     );
     await tester.s3.uploadObject('uploads', 'ready.txt', 'ready');
     expect(await tester.s3.objectExists('uploads', 'ready.txt')).toBe(true);
@@ -188,17 +188,17 @@ describe('S3TesterBuilder (SeaweedFS S3 compatibility)', drivenAdapterIntegratio
     const tester = await createTester()
       .withS3()
       .withS3Bucket('uploads')
-      .withS3Bucket('variants')
+      .withS3Bucket('renditions')
       .withS3AutoCleanup()
       .setup();
     await tester.s3.uploadObject('uploads', 'first.txt', 'first');
     await tester.s3.uploadObject('uploads', 'second.txt', 'second');
-    await tester.s3.uploadObject('variants', 'variant.txt', 'variant');
+    await tester.s3.uploadObject('renditions', 'rendition.txt', 'rendition');
 
     await tester.cleanup();
 
     expect(await tester.s3.listObjects('uploads')).toEqual([]);
-    expect(await tester.s3.listObjects('variants')).toEqual([]);
+    expect(await tester.s3.listObjects('renditions')).toEqual([]);
     await tester.s3.uploadObject('uploads', 'next-test.txt', 'next');
     expect(await tester.s3.objectExists('uploads', 'next-test.txt')).toBe(true);
   });

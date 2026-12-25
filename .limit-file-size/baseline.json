@@ -1,7 +1,7 @@
 {
   "version": "0.0.1",
   "metrics": ["characters"],
-  "count": 116,
+  "count": 115,
   "baseline": {
     "apps/asset/src/adapters/native/encoding.ts": [25421],
     "apps/asset/src/adapters/sources/postgres.ts": [25919],
@@ -70,7 +70,6 @@
     "packages/biome-test-rules/test/algorithm-contracts.test.ts": [35388],
     "packages/biome-test-rules/test/native-policy.test.ts": [58447],
     "packages/crap-typescript-core/test/coverage.test.ts": [41977],
-    "packages/events/test/schemas.test.ts": [20023],
     "packages/factory-adapter-github/src/observations.ts": [30374],
     "packages/factory-adapter-github/test/observations-github.test.ts": [36850],
     "packages/factory-adapter-github/test/planning-github.test.ts": [31422],

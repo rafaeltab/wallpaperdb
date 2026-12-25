@@ -1,3 +1,4 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -236,7 +237,7 @@ export function reannouncementPostgresLayer(options: Options) {
       const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
           try: (signal) => connected(pool, signal, work),
-          catch: (cause) => new AnnouncementFailure({ operation, cause }),
+          catch: (cause) => new AnnouncementFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>
             Effect.logError('Capability reannouncement persistence failed', {

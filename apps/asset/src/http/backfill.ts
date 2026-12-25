@@ -5,13 +5,18 @@ import { Context, Effect, FiberSet, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { AnnouncedCapabilities } from '../capabilities/announcements/index.js';
 
-export interface BackfillExecutionPort {
+export interface BackfillOptions {
+  readonly backfillServices?: Layer.Layer<AnnouncedCapabilities, unknown>;
+  /** Gateway's credential; without it every backfill read is refused. */
+  readonly gatewayBackfillServiceToken?: string;
+}
+interface BackfillExecutionPort {
   run<A, E>(effect: Effect.Effect<A, E, AnnouncedCapabilities>, signal: AbortSignal): Promise<A>;
 }
 export const BackfillExecution = Context.Service<BackfillExecutionPort>(
   'wallpaperdb.asset.http.BackfillExecution'
 );
-export const backfillExecutionLayer = Layer.effect(
+const backfillExecutionLayer = Layer.effect(
   BackfillExecution,
   Effect.gen(function* () {
     yield* AnnouncedCapabilities;
@@ -26,15 +31,24 @@ export const backfillExecutionLayer = Layer.effect(
   })
 );
 
+export const backfillExecutionOf = ({ backfillServices }: BackfillOptions) =>
+  backfillServices
+    ? backfillExecutionLayer.pipe(Layer.provide(backfillServices))
+    : Layer.succeed(BackfillExecution, {
+        run: () => Promise.reject(new Error('Backfill is not configured')),
+      });
+
 /** The Assets of Wallpapers only: a Profile picture never belongs in the Catalogue. */
-export function registerWallpaperAssetBackfill(
+export async function registerWallpaperAssetBackfill(
   app: FastifyInstance,
-  { run }: BackfillExecutionPort,
-  token: string | undefined
+  options: BackfillOptions,
+  execution: () => Promise<BackfillExecutionPort>
 ) {
+  if (!options.backfillServices) return;
+  const { run } = await execution();
   registerBackfillRoute(app, {
     collection: 'wallpaper-assets',
-    token,
+    token: options.gatewayBackfillServiceToken,
     read: ({ after, limit, signal }) =>
       run(
         // One Asset too many shows whether another page follows.

@@ -5,7 +5,6 @@ import { connect } from 'nats';
 import { announcedCapabilitiesPostgresLayer } from '../../src/adapters/announcements/index.js';
 import { encodeCapabilities } from '../../src/adapters/capability-message/index.js';
 import { Availability } from '../../src/capabilities/availability/index.js';
-import { AssetDelivery } from '../../src/capabilities/delivery/index.js';
 import { createHttpApp } from '../../src/http/index.js';
 import { migrateAsset, openPool } from '../helpers/postgres.js';
 import { announcingAssets } from './announcements.js';
@@ -38,10 +37,7 @@ async function sendAnnouncements() {
 const unexpected = () => Effect.die('Unexpected operation');
 const app = await createHttpApp(
   { nodeEnv: 'test', port: 0 },
-  Layer.merge(
-    Layer.succeed(AssetDelivery, { wallpaper: unexpected, picture: unexpected }),
-    Layer.succeed(Availability, { health: unexpected, ready: unexpected })
-  ),
+  Layer.succeed(Availability, { health: unexpected, ready: unexpected }),
   {
     backfillServices: announcedCapabilitiesPostgresLayer({ databaseUrl }),
     gatewayBackfillServiceToken: token,

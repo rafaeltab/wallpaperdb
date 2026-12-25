@@ -15,8 +15,8 @@ import {
   DeliveryUnavailable,
   ImageTransformer,
   AssetDelivery,
+  geometryMismatch,
   PictureAuthority,
-  transformDeadline,
 } from './contract.js';
 import * as messages from './messages.js';
 
@@ -24,7 +24,7 @@ class PictureDeliveryError extends Data.TaggedError('PictureDeliveryError')<{
   readonly message: string;
 }> {}
 
-class RememberedTransformFailure extends Data.TaggedError('RememberedTransformFailure')<{
+class RememberedGeometryMismatch extends Data.TaggedError('RememberedGeometryMismatch')<{
   readonly cause: DeliveryUnavailable;
 }> {}
 
@@ -34,7 +34,7 @@ interface GeometryUse {
   usedRemembered: boolean;
 }
 
-/** Waits for the first bytes, so a transform that fails at once fails here and not mid-response. */
+/** Waits for the first bytes, so a geometry mismatch surfaces before the response starts. */
 const awaitFirstChunk = (body: AssetBody) =>
   Effect.tryPromise({
     try: async (signal): Promise<AssetBody> => {
@@ -336,11 +336,10 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
             ? resize.pipe(
                 Effect.flatMap((output) =>
                   awaitFirstChunk(output).pipe(
-                    // Running out of time says nothing about the geometry; a retry only adds load.
                     Effect.mapError((cause) =>
-                      cause.operation === transformDeadline
-                        ? cause
-                        : new RememberedTransformFailure({ cause })
+                      cause.operation === geometryMismatch
+                        ? new RememberedGeometryMismatch({ cause })
+                        : cause
                     )
                   )
                 )
@@ -397,14 +396,14 @@ export const deliveryLayer = (limits: DeliveryLimits) =>
               : undefined;
           const use: GeometryUse = { trustRemembered: true, usedRemembered: false };
           const outcome = yield* Effect.gen(() => deliver(wallpaper, resize, use)).pipe(
-            Effect.catchTag('RememberedTransformFailure', () => Effect.succeed(undefined))
+            Effect.catchTag('RememberedGeometryMismatch', () => Effect.succeed(undefined))
           );
           if (outcome && (outcome._tag === 'Found' || !use.usedRemembered)) return outcome;
           // Remembered geometry may be wrong or outlive the original's bytes. Only the bytes may
           // refuse a request, and inspecting them again replaces a wrong value.
           const fromBytes: GeometryUse = { trustRemembered: false, usedRemembered: false };
           return yield* Effect.gen(() => deliver(wallpaper, resize, fromBytes)).pipe(
-            Effect.catchTag('RememberedTransformFailure', ({ cause }) => Effect.fail(cause))
+            Effect.catchTag('RememberedGeometryMismatch', ({ cause }) => Effect.fail(cause))
           );
         }),
         picture: Effect.fn('asset.get_picture')(function* (id: string) {

@@ -12,22 +12,15 @@ import {
   DeliveryUnavailable,
   ImageTransformer,
   PictureAuthority,
-  transformDeadline,
+  geometryMismatch,
 } from '../../capabilities/delivery/index.js';
 import { NativeWork } from '../native/index.js';
+import { knownReasons } from './worker-reasons.js';
 
 class AssetDeliveryAdapterError extends Data.TaggedError('AssetDeliveryAdapterError')<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-const knownReasons = [
-  'unsupported_input',
-  'input_pixel_limit',
-  'corrupt_image',
-  'geometry_mismatch',
-  'encoding_failed',
-];
 
 export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutMs?: number }) =>
   Layer.effect(
@@ -107,7 +100,9 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
                 else {
                   recordCounter(`${metricPrefix}.pipeline.errors`, 1, { error_type: 'Error' });
                   output.destroy(
-                    new AssetDeliveryAdapterError({ message: 'Image encoding failed' })
+                    diagnostic === geometryMismatch
+                      ? new DeliveryUnavailable({ operation: diagnostic, cause: code })
+                      : new AssetDeliveryAdapterError({ message: 'Image encoding failed' })
                   );
                 }
                 resolve({
@@ -123,10 +118,7 @@ export const sharpTransformerLayer = (limits: { maxInputPixels: number; timeoutM
               () => {
                 reason = 'deadline_exceeded';
                 output.destroy(
-                  new DeliveryUnavailable({
-                    operation: transformDeadline,
-                    cause: 'Image encoding deadline exceeded',
-                  })
+                  new AssetDeliveryAdapterError({ message: 'Image encoding deadline exceeded' })
                 );
                 stop();
               },

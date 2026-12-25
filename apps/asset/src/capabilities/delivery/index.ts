@@ -15,6 +15,6 @@ export {
   ImageTransformer,
   AssetDelivery,
   PictureAuthority,
-  transformDeadline,
+  geometryMismatch,
 } from './contract.js';
 export { deliveryLayer } from './implementation.js';

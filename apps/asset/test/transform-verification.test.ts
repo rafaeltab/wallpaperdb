@@ -46,10 +46,10 @@ describe('transform with expected geometry', drivenAdapterIntegrationTests, () =
           source(() => orientationFixture('jpeg', 6)),
           { ...rotated, ...difference }
         )
-      ).rejects.toThrow('Image encoding failed');
+      ).rejects.toMatchObject({ _tag: 'DeliveryUnavailable', operation: 'geometry_mismatch' });
     }
   );
-  it('reports a transform that ran out of time apart from other failures', async () => {
+  it('does not blame the geometry when a transform runs out of time', async () => {
     let release = () => {};
     const stalled = new Promise<Uint8Array>((resolve) => {
       release = () => resolve(new Uint8Array());
@@ -60,6 +60,16 @@ describe('transform with expected geometry', drivenAdapterIntegrationTests, () =
         rotated,
         1000
       )
-    ).rejects.toMatchObject({ _tag: 'DeliveryUnavailable', operation: 'resize_deadline' });
+    ).rejects.toThrow('Image encoding deadline exceeded');
+  });
+  it('does not blame the geometry when reading the source fails', async () => {
+    const failure = resize(
+      source(async () => {
+        throw new Error('storage read interrupted');
+      }),
+      rotated
+    );
+    await expect(failure).rejects.toThrow();
+    await expect(failure).rejects.not.toMatchObject({ operation: 'geometry_mismatch' });
   });
 });

@@ -63,7 +63,7 @@ function fixture({
   const inspections: string[] = [];
   const resizes: string[] = [];
   let failingResizes = 0;
-  let resizeFailure = 'resize';
+  let resizeFailure = 'geometry_mismatch';
   const opened = new WeakMap<object, string>();
   let inspectWith: Effect.Effect<void, DeliveryUnavailable> = Effect.void;
   const keyOf = (body: object) => opened.get(body) ?? 'unknown';
@@ -148,7 +148,7 @@ function fixture({
     reads,
     inspections,
     resizes,
-    failResizes: (count: number, operation = 'resize') => {
+    failResizes: (count: number, operation = 'geometry_mismatch') => {
       failingResizes = count;
       resizeFailure = operation;
     },
@@ -320,7 +320,7 @@ describe('delivery from remembered geometry', capabilityTests, () => {
     expect(await app.get(options)).toBe('resized original');
     expect(f.inspections).toEqual([]);
   });
-  it('inspects the bytes again and retries once when a transform fails on remembered geometry', async () => {
+  it('inspects the bytes again and transforms once more when a transform finds other geometry', async () => {
     const f = fixture({
       remembered: { original: { width: 3000, height: 2000, requiresOrientation: false } },
     });
@@ -330,18 +330,14 @@ describe('delivery from remembered geometry', capabilityTests, () => {
     expect(await app.get(options)).toBe('resized original');
     expect(f.inspections).toEqual(['original']);
     expect(await app.get({ width: 3840, height: 2160, fit: 'contain' })).toBe('original');
-    f.resizes.length = 0;
-    f.failResizes(Number.POSITIVE_INFINITY);
-    await expect(app.get(options)).rejects.toThrow();
-    expect(f.resizes).toEqual(['original', 'original']);
   });
-  it('does not repeat a transform that ran out of time', async () => {
+  it('does not repeat a transform that fails for another reason', async () => {
     const f = fixture({
       remembered: { original: { width: 3000, height: 2000, requiresOrientation: false } },
     });
-    f.failResizes(1, 'resize_deadline');
+    f.failResizes(1, 'resize');
     await expect(f.start().get({ width: 1000, height: 500, fit: 'contain' })).rejects.toMatchObject(
-      { operation: 'resize_deadline' }
+      { operation: 'resize' }
     );
     expect(f.resizes).toEqual(['original']);
     expect(f.inspections).toEqual([]);

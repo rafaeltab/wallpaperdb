@@ -92,13 +92,14 @@ export const PictureAuthority = Context.Service<PictureAuthority>(
   'wallpaperdb.asset.delivery.PictureAuthority'
 );
 
-/** Operation of the `DeliveryUnavailable` a transformed body throws when it ran out of time. */
-export const transformDeadline = 'resize_deadline';
+/** Operation of the `DeliveryUnavailable` a transformed body throws when its source does not have
+ * the expected geometry. */
+export const geometryMismatch = 'geometry_mismatch';
 
 export interface ImageTransformer {
   /** Consumes and closes the byte source. Native work is bounded and reaped on interruption. */
   inspect(body: AssetBody): Effect.Effect<ImageGeometry, DeliveryUnavailable>;
-  /** With `expected`, fails before the first output byte when the source has other geometry. */
+  /** With `expected`, throws `geometryMismatch` before any output when the source differs from it. */
   resize(
     body: AssetBody,
     options: ResizeOptions & { readonly mimeType: string; readonly expected?: ImageGeometry }

@@ -29,6 +29,9 @@ export interface S3HealthConfig {
   readTimeoutMs?: number;
 }
 
+const logProbeFailure = ({ operation, cause }: HealthProbeFailure) =>
+  Effect.logError('Asset health probe failed', { operation, cause });
+
 export const s3HealthLayer = (config: S3HealthConfig) =>
   Layer.effect(
     AssetHealth,
@@ -60,7 +63,7 @@ export const s3HealthLayer = (config: S3HealthConfig) =>
                 ]),
               }),
             catch: (cause) => new HealthProbeFailure({ operation: 'storage_health', cause }),
-          }).pipe(Effect.asVoid),
+          }).pipe(Effect.tapError(logProbeFailure), Effect.asVoid),
       });
     })
   );
@@ -123,6 +126,7 @@ export function databaseHealthLayer(config: { readonly databaseUrl: string }) {
       yield* ping;
       return DatabaseHealth.of({
         check: ping.pipe(
+          Effect.tapError(logProbeFailure),
           Effect.as(true),
           Effect.catch(() => Effect.succeed(false))
         ),

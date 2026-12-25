@@ -16,11 +16,9 @@ Scoped Layers own database connections, broker consumption, workers, and telemet
 
 Explicit Effect spans trace the identity, picture-source and persistence boundaries with safe diagnostics. Automatic Undici and PostgreSQL instrumentation is disabled because it records private source URLs or raw database error text before adapter sanitization. Fresh-process exporter tests exercise both leak paths with telemetry initialized before application imports.
 
-The scoped dependency monitor probes database, broker and worker health every thirty seconds and emits a timestamp for stale-signal alerts. On-demand identity, picture-source and object-storage signals retain the outcome of the last operation. A technical failure remains visible through idle periods and retry backoff until another operation succeeds. Intentionally disabled telemetry is optional; deployments with no telemetry must also disable the missing-signal alert.
+The scoped dependency monitor probes database, broker and worker health every thirty seconds and emits a timestamp for stale-signal alerts. On-demand identity and picture-source signals retain the outcome of the last operation. A technical failure remains visible through idle periods and retry backoff until another operation succeeds. Intentionally disabled telemetry is optional; deployments with no telemetry must also disable the missing-signal alert.
 
 ## Rollout and compatibility
-
-Apply the picture-state and outbox-tracing migrations before starting the new service. Drain and stop old User replicas first: old cleanup code does not recognize `uploading` or `deleting`, so mixed workers would not honor the new recovery protocol. The additive enum values make rollback a state-reconciliation exercise; do not simply restart an older image against unresolved new-state assets. Existing recorded deadlines, Profile IDs, Profile versions, Handle claims, and event payloads are preserved.
 
 Existing Profile commands retain their validation, concurrency, cooldown, alias, and Biography contracts. Problem type URIs now use the repository's documented `docs/problems/<type>.md` namespace. Initial Handle allocation also corrects a boundary bug: trimming a trailing hyphen after truncation must not produce a Handle below the configured minimum. The normalized stem is padded to that minimum.
 

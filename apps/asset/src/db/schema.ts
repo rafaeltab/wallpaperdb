@@ -300,7 +300,6 @@ export const assetDeletions = pgTable('asset_deletions', {
   sourceSetRevision: text('source_set_revision').notNull(),
   deliveryRevision: text('delivery_revision').notNull(),
   evidenceExpiresAt: timestamp('evidence_expires_at', { withTimezone: true }).notNull(),
-  capabilitiesPending: boolean('capabilities_pending').notNull().default(true),
   cleanupPending: boolean('cleanup_pending').notNull().default(true),
 });
 
@@ -472,3 +471,4 @@ export {
   bulkGenerationRuns,
 } from './bulk-generation.js';
 export { analysisInputs } from './analysis-inputs.js';
+export { capabilityAnnouncements } from './capability-announcements.js';

@@ -489,6 +489,13 @@ export class MandatoryInspection extends Context.Service<
 export interface SourceUpload extends AsyncIterable<Uint8Array> {
   readonly cancel: () => void;
 }
+type ChangeSource = (
+  owner: Owner,
+  assetId: string,
+  sourceId: string,
+  expectedSourceSetRevision: string,
+  context?: CommandContext
+) => Effect.Effect<SourceChangeOutcome, SourceFailure>;
 export interface SourcesPort {
   /** Public delivery: current lifecycle and membership precede validators and byte reads.
    * It shares the Asset's Source transaction lock with owner commands, so concurrent public
@@ -498,19 +505,8 @@ export interface SourcesPort {
     request: RenditionRequest,
     read: RenditionRead
   ) => Effect.Effect<RenditionOutcome, SourceFailure>;
-  readonly selectDefault: (
-    owner: Owner,
-    assetId: string,
-    sourceId: string,
-    expectedSourceSetRevision: string
-  ) => Effect.Effect<SourceChangeOutcome, SourceFailure>;
-  readonly withdraw: (
-    owner: Owner,
-    assetId: string,
-    sourceId: string,
-    expectedSourceSetRevision: string,
-    context?: CommandContext
-  ) => Effect.Effect<SourceChangeOutcome, SourceFailure>;
+  readonly selectDefault: ChangeSource;
+  readonly withdraw: ChangeSource;
   readonly policy: (
     owner: Owner,
     type: string

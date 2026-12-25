@@ -1,6 +1,6 @@
 import { inArray } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
-import type { SourceInspection } from '../../capabilities/inspection/index.js';
+import type { InspectedAsset, SourceInspection } from '../../capabilities/inspection/index.js';
 import type { SourceState } from '../../capabilities/sources/index.js';
 import { sourceInspections } from '../../db/schema.js';
 
@@ -21,20 +21,42 @@ export function sourceInspectionOfRow(row: Row | undefined): SourceInspection {
   }
 }
 
+const inspectionRows = async (tx: Transaction, sources: SourceState['sources']) =>
+  sources.length === 0
+    ? []
+    : await tx
+        .select()
+        .from(sourceInspections)
+        .where(
+          inArray(
+            sourceInspections.sourceId,
+            sources.map((source) => source.sourceId)
+          )
+        );
+
+/** The Asset as its capabilities are described from. No state means no Source yet. */
+export async function inspectedAsset(
+  tx: Transaction,
+  assetId: string,
+  state: SourceState | undefined
+): Promise<InspectedAsset> {
+  const sources = state?.sources ?? [];
+  const rows = await inspectionRows(tx, sources);
+  return {
+    assetId,
+    deliveryRevision: state?.deliveryRevision ?? '0',
+    defaultSourceId: state?.defaultSourceId ?? null,
+    sources: sources.map((source) => ({
+      sourceId: source.sourceId,
+      facts: source.facts,
+      inspection: sourceInspectionOfRow(rows.find((row) => row.sourceId === source.sourceId)),
+    })),
+  };
+}
+
 /** Hydrates the inspection state of each of the Asset's Sources. */
 export async function loadInspections(tx: Transaction, initial: SourceState) {
-  const rows =
-    initial.sources.length === 0
-      ? []
-      : await tx
-          .select()
-          .from(sourceInspections)
-          .where(
-            inArray(
-              sourceInspections.sourceId,
-              initial.sources.map((source) => source.sourceId)
-            )
-          );
+  const rows = await inspectionRows(tx, initial.sources);
   initial.inspections = Object.fromEntries(
     initial.sources.map((source) => [
       source.sourceId,

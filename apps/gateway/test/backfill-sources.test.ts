@@ -28,7 +28,7 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
         collection: 'profiles',
         origin,
         toChange: ({ id, revision, snapshot }) =>
-          snapshot === 'broken' ? undefined : published(profile(id, revision)),
+          snapshot === 'broken' ? undefined : published(profile(id, Number(revision))),
       },
       presented
     );

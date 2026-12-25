@@ -14,7 +14,7 @@ export function wallpaperCollection(origin: string): OwnerCollection {
       return {
         _tag: 'WallpaperPublished',
         wallpaperId: id,
-        version: revision,
+        version: wallpaper.version,
         profileId: wallpaper.contributorId,
         assetId: wallpaper.assetId,
         sourceId: wallpaper.initialAnalysisSourceId,

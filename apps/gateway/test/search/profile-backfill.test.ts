@@ -68,6 +68,7 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
         userServiceUrl: network.origin,
         wallpaperServiceUrl: others.origin,
         colorExtractorServiceUrl: others.origin,
+        assetPrivateUrl: others.origin,
         backfillServiceToken: Redacted.make(token),
       },
       { logger: false, enableOtel: false }

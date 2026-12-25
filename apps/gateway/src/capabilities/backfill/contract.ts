@@ -13,8 +13,8 @@ export interface BackfillPage {
   readonly next?: string;
 }
 
-/** The current facts of one owning service. Deleted subjects are left out: the live projection
- * learns about them from events. */
+/** The current facts of one owning service. Deleted subjects are left out or returned as
+ * ended: the live projection learns about deletions from events. */
 export interface BackfillSource {
   readonly name: string;
   read(cursor: string | undefined): Effect.Effect<BackfillPage, BackfillSourceUnavailable>;

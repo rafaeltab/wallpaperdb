@@ -41,19 +41,25 @@ const maxDelayMs = 60 * 60 * 1000;
 const durable = 'color-extractor-operator-notifications';
 const notFound = Schema.is(Schema.Struct({ code: Schema.Literal('404') }));
 
+function header(message: JsMsg, name: string) {
+  return message.headers?.get(name) ?? '';
+}
+
 /** Quarantined uploads have no recovery command. Chunks belong to the manifest that follows them,
  * which is the record an operator recovers. */
 function noticeOf(message: JsMsg) {
-  const type = message.headers?.get('ce-type') ?? '';
-  const subject = message.headers?.get('ce-originalsubject');
-  if (subject !== ASSET_ANALYSIS_INPUT_ACCEPTED_SUBJECT || type.endsWith('.quarantine-chunk'))
+  const subject = header(message, 'ce-originalsubject');
+  if (
+    subject !== ASSET_ANALYSIS_INPUT_ACCEPTED_SUBJECT ||
+    header(message, 'ce-type').endsWith('.quarantine-chunk')
+  )
     return undefined;
   return {
-    id: (message.headers?.get('ce-id') ?? '').slice(0, 64),
+    id: header(message, 'ce-id').slice(0, 64),
     applicationId: 'color-extractor',
     kind: 'color-analysis-quarantine',
     subject,
-    reason: (message.headers?.get('ce-reason') ?? '').toLowerCase(),
+    reason: header(message, 'ce-reason').toLowerCase(),
     sequence: message.seq,
   };
 }

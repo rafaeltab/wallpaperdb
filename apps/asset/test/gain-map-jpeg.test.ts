@@ -1,0 +1,160 @@
+import { readFileSync } from 'node:fs';
+import sharp from 'sharp';
+import { describe, expect, it } from 'vitest';
+import { type GainMapRejection, readGainMapJpeg } from '../src/adapters/native/index.js';
+import { functionalDetailTests } from './helpers/tags.js';
+
+const fixture = (name: string) => readFileSync(`./test/fixtures/gain-map/gainmap-${name}.jpg`);
+
+function rejection(bytes: Buffer): GainMapRejection | 'accepted' {
+  try {
+    readGainMapJpeg(bytes);
+    return 'accepted';
+  } catch (cause) {
+    if (cause instanceof Error && 'reason' in cause) return cause.reason as GainMapRejection;
+    throw cause;
+  }
+}
+
+/** A copy with the last occurrence of one ASCII run replaced by another of the same length. */
+function replaced(bytes: Buffer, from: string, to: string): Buffer {
+  expect(to).toHaveLength(from.length);
+  const at = bytes.lastIndexOf(from, undefined, 'latin1');
+  expect(at).toBeGreaterThan(0);
+  const copy = Buffer.from(bytes);
+  copy.write(to, at, 'latin1');
+  return copy;
+}
+
+/** A copy with one more segment at the start of the gain-map image, and the Multi-Picture
+ * index updated to the map's new size. In these files the second entry's size is 70 bytes
+ * into the index. */
+function withMapSegment(bytes: Buffer, marker: number, payload: Buffer): Buffer {
+  const read = readGainMapJpeg(bytes);
+  if (!read) throw new TypeError('not a gain-map JPEG');
+  const header = Buffer.from([0xff, marker, 0, 0]);
+  header.writeUInt16BE(payload.length + 2, 2);
+  const map = Buffer.concat([read.map.subarray(0, 2), header, payload, read.map.subarray(2)]);
+  const copy = Buffer.concat([read.base, map]);
+  const size = copy.indexOf('MPF\0', 0, 'latin1') + 4 + 70;
+  expect(copy.readUInt32BE(size)).toBe(read.map.length);
+  copy.writeUInt32BE(map.length, size);
+  return copy;
+}
+
+const ultraHdrXmp = (max: string) =>
+  Buffer.from(
+    `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMax="${max}" hdrgm:HDRCapacityMax="${max}"/></rdf:RDF></x:xmpmeta>`,
+    'latin1'
+  );
+
+describe('gain-map JPEG container', functionalDetailTests, () => {
+  it.each([
+    // The ISO file declares an alternate headroom of 5895489/1048576 stops.
+    ['android-iso', 'iso', 5895489 / 1048576, 46930, 8407],
+    ['android-xmp', 'ultra-hdr', 3.5, 33487, 14092],
+    // The newer Apple file declares a linear headroom of 4.532783.
+    ['apple-new', 'apple', Math.log2(4.532783), 44821, 6003],
+    // The older Apple file's MakerNote gives eight times SDR white.
+    ['apple-old', 'apple-maker-note', 3, 44821, 5921],
+  ] as const)('reads the %s file as the %s model', (name, family, headroomStops, base, map) => {
+    const read = readGainMapJpeg(fixture(name));
+
+    expect(read?.family).toBe(family);
+    expect(read?.headroomStops).toBeCloseTo(headroomStops, 6);
+    expect(read?.mapChannels).toBe(1);
+    expect([read?.base.length, read?.map.length]).toEqual([base, map]);
+    // Both parts are complete JPEG images.
+    for (const part of [read?.base, read?.map]) {
+      expect(part?.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+      expect(part?.subarray(-2)).toEqual(Buffer.from([0xff, 0xd9]));
+    }
+  });
+
+  it('reads an ordinary JPEG as having no gain map', async () => {
+    const plain = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#369' } })
+      .jpeg()
+      .toBuffer();
+
+    expect(readGainMapJpeg(plain)).toBeUndefined();
+    // Bytes after the image that no index accounts for are damage, not a second image.
+    expect(rejection(Buffer.concat([plain, plain]))).toBe('invalid-image');
+  });
+
+  it.each(['android-iso', 'android-xmp', 'apple-new', 'apple-old'])(
+    'rejects the %s file when its gain map is missing or its end is damaged',
+    (name) => {
+      const bytes = fixture(name);
+      const read = readGainMapJpeg(bytes);
+
+      expect(rejection(Buffer.from(read?.base ?? []))).toBe('unsupported-source-model');
+      expect(rejection(bytes.subarray(0, bytes.length - 10))).toBe('invalid-image');
+      expect(rejection(Buffer.concat([bytes, Buffer.from([0])]))).toBe('invalid-image');
+    }
+  );
+
+  it('rejects ISO gain-map data it cannot interpret', () => {
+    const bytes = fixture('android-iso');
+    const metadata = bytes.indexOf('urn:iso:std:iso:ts:21496:-1\0', 46930, 'latin1') + 28;
+    const edited = (offset: number, value: number) => {
+      const copy = Buffer.from(bytes);
+      copy.writeUInt8(value, metadata + offset);
+      return copy;
+    };
+
+    // A newer minimum version, a reserved flag, a base above SDR and a zero denominator.
+    expect(rejection(edited(1, 1))).toBe('unsupported-source-model');
+    expect(rejection(edited(4, 0x41))).toBe('unsupported-source-model');
+    expect(rejection(edited(8, 1))).toBe('unsupported-source-model');
+    expect(
+      rejection(replaced(bytes, '\x00\x59\xf5\x41\x00\x10\x00\x00', '\x00\x59\xf5\x41\0\0\0\0'))
+    ).toBe('unsupported-source-model');
+  });
+
+  it('rejects Ultra HDR properties it cannot interpret', () => {
+    const bytes = fixture('android-xmp');
+
+    for (const [from, to] of [
+      ['hdrgm:Version="1.0"', 'hdrgm:Version="2.0"'],
+      ['hdrgm:HDRCapacityMax="3.5"', 'hdrgm:HDRCapacityMax="abc"'],
+      ['hdrgm:HDRCapacityMax="3.5"', 'hdrgm:HDRCapacityMax="0.0"'],
+      ['hdrgm:HDRCapacityMax="3.5"', 'hdrgm:HDRCapacityXxx="3.5"'],
+      ['<rdf:li>3.6</rdf:li>', '<rdf:li>-.6</rdf:li>'],
+    ] as const)
+      expect([from, to, rejection(replaced(bytes, from, to))]).toEqual([
+        from,
+        to,
+        'unsupported-source-model',
+      ]);
+  });
+
+  it('rejects Apple gain maps whose version or headroom it cannot interpret', () => {
+    const newer = fixture('apple-new');
+    const older = fixture('apple-old');
+
+    expect(rejection(replaced(newer, '>131072<', '>196608<'))).toBe('unsupported-source-model');
+    expect(rejection(replaced(newer, '>4.532783<', '>0.532783<'))).toBe('unsupported-source-model');
+    expect(rejection(replaced(newer, 'aux:hdrgainmap<', 'aux:xxxgainmap<'))).toBe(
+      'unsupported-source-model'
+    );
+    // Without the MakerNote the older model has no headroom.
+    expect(rejection(replaced(older, 'Apple iOS\0', 'Xpple iOS\0'))).toBe(
+      'unsupported-source-model'
+    );
+  });
+
+  it('accepts two declarations of the same gain and rejects contradictory ones', () => {
+    const iso = fixture('android-iso');
+
+    expect(readGainMapJpeg(withMapSegment(iso, 0xe1, ultraHdrXmp('5.622376')))?.family).toBe('iso');
+    expect(rejection(withMapSegment(iso, 0xe1, ultraHdrXmp('2.000000')))).toBe(
+      'unsupported-source-model'
+    );
+    // An Apple gain map that also claims the ISO model names no single model.
+    const isoMetadata = readGainMapJpeg(iso)?.map.subarray(6, 6 + 28 + 61) ?? Buffer.alloc(0);
+    expect(isoMetadata.toString('latin1', 0, 27)).toBe('urn:iso:std:iso:ts:21496:-1');
+    expect(rejection(withMapSegment(fixture('apple-new'), 0xe2, isoMetadata))).toBe(
+      'unsupported-source-model'
+    );
+  });
+});

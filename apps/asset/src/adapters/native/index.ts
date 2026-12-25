@@ -51,3 +51,10 @@ export { gamma22SrgbProfile } from './gamma22-profile.js';
 export { encodeStored } from './materialization-profile.js';
 export { inspectSharpFacts } from './sharp-facts.js';
 export { encodeRendition } from './output-encoding.js';
+export {
+  type GainMapFamily,
+  type GainMapJpeg,
+  GainMapJpegError,
+  type GainMapRejection,
+  readGainMapJpeg,
+} from './gain-map-jpeg.js';

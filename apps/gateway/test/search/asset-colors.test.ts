@@ -200,24 +200,30 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     }
   });
 
-  it('removes colors that a failed attempt left behind once their event is redelivered', async () => {
-    const id = 'left-behind';
-    await record(colors(id));
-    const { body } = await client.search({
-      index: search.options.assetColorsIndex,
-      body: { query: { term: { assetId: `asset-${id}` } } },
-    });
-    const [left] = body.hits.hits;
-    await record(deleted(id));
-    await client.index({
-      index: search.options.assetColorsIndex,
-      id: left._id,
-      body: left._source ?? {},
-      refresh: true,
-    });
-    await record(colors(id));
-    expect(await colorRecords(id)).toBe(0);
-  });
+  it.each([
+    ['its color event', 'event', colors],
+    ['its publication', 'reference', reference],
+  ])(
+    'removes what a failed attempt left behind once %s is redelivered',
+    async (_, name, change) => {
+      const id = `left-behind-${name}`;
+      await record(change(id));
+      const { body } = await client.search({
+        index: search.options.assetColorsIndex,
+        body: { query: { term: { assetId: `asset-${id}` } } },
+      });
+      const [left] = body.hits.hits;
+      await record(deleted(id));
+      await client.index({
+        index: search.options.assetColorsIndex,
+        id: left._id,
+        body: left._source ?? {},
+        refresh: true,
+      });
+      await record(change(id));
+      expect(await colorRecords(id)).toBe(0);
+    }
+  );
 
   it('deletes a Wallpaper whose Asset record this version cannot read', async () => {
     const id = 'unreadable-asset';

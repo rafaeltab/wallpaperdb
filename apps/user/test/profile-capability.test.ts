@@ -28,7 +28,7 @@ describe('Profiles capability', capabilityTests, () => {
     const test = controlledProfiles();
     const before = await test.ensure();
 
-    expect(await test.run((p) => p.adoptPicture(principal, null, 1))).toEqual({
+    expect(await test.run((p) => p.removePicture(principal, 1))).toEqual({
       _tag: 'Success',
       profile: before,
     });
@@ -39,18 +39,17 @@ describe('Profiles capability', capabilityTests, () => {
     await test.ensure();
     test.beginAttachment('owner');
 
-    expect(await test.run((p) => p.adoptPicture({ profileId: '' }, null, 1))).toMatchObject({
+    expect(await test.run((p) => p.removePicture({ profileId: '' }, 1))).toMatchObject({
       _tag: 'Rejected',
       reason: 'unauthorized',
     });
     expect(test.transitions.map((entry) => entry.mutation.type)).toEqual(['created']);
-    expect(await test.run((p) => p.adoptPicture(principal, null, 1))).toMatchObject({
+    expect(await test.run((p) => p.removePicture(principal, 1))).toMatchObject({
       _tag: 'Success',
       profile: { version: 2, pictureAssetId: null },
     });
     expect(test.transitions.at(-1)?.mutation).toEqual({
       type: 'picture',
-      asset: null,
       source: 'remove',
     });
   });
@@ -61,7 +60,7 @@ describe('Profiles capability', capabilityTests, () => {
     expect(
       await test.run((p) => p.updateDetails(principal, { displayName: 'Ada Lovelace' }, 1))
     ).toMatchObject({ _tag: 'Success', profile: { version: 2 } });
-    expect(await test.run((p) => p.adoptPicture(principal, null, 2))).toMatchObject({
+    expect(await test.run((p) => p.removePicture(principal, 2))).toMatchObject({
       _tag: 'Success',
       profile: { version: 2, pictureAssetId: null },
     });
@@ -71,20 +70,19 @@ describe('Profiles capability', capabilityTests, () => {
     const test = controlledProfiles();
     await test.ensure();
     test.beginAttachment('owner');
-    expect(await test.run((p) => p.adoptPicture(principal, null, 2))).toMatchObject({
+    expect(await test.run((p) => p.removePicture(principal, 2))).toMatchObject({
       _tag: 'Rejected',
       reason: 'version-conflict',
     });
-    expect(await test.run((p) => p.adoptPicture(principal, null, 1))).toMatchObject({
+    expect(await test.run((p) => p.removePicture(principal, 1))).toMatchObject({
       _tag: 'Success',
       profile: { version: 2, pictureAssetId: null },
     });
     expect(test.transitions.at(-1)?.mutation).toEqual({
       type: 'picture',
-      asset: null,
       source: 'remove',
     });
-    expect(await test.run((p) => p.adoptPicture(principal, null, 2))).toMatchObject({
+    expect(await test.run((p) => p.removePicture(principal, 2))).toMatchObject({
       _tag: 'Success',
       profile: { version: 2, pictureAssetId: null },
     });
@@ -628,26 +626,6 @@ describe('Profiles capability', capabilityTests, () => {
     );
   });
 
-  it('adopts a staged picture just before expiry and rejects exactly expired pictures without a transition', async () => {
-    at('2030-01-01T12:00:00.000Z');
-    const test = controlledProfiles();
-    await test.ensure();
-    const expiresAt = new Date('2030-01-01T13:00:00.000Z');
-    test.stagePicture({ id: 'before-deadline', profileId: 'owner', expiresAt });
-    test.stagePicture({ id: 'at-deadline', profileId: 'owner', expiresAt });
-    at('2030-01-01T12:59:59.999Z');
-    const adopted = accepted(
-      await test.run((p) => p.adoptPicture(principal, 'before-deadline', 1))
-    );
-    expect(adopted).toMatchObject({ pictureAssetId: 'before-deadline', version: 2 });
-    at(expiresAt.toISOString());
-    expect(await test.run((p) => p.adoptPicture(principal, 'at-deadline', 2))).toMatchObject({
-      _tag: 'Rejected',
-      reason: 'picture-unavailable',
-    });
-    expect(await test.ensure()).toEqual(adopted);
-    expect(test.transitions.filter((t) => t.mutation.type === 'picture')).toHaveLength(1);
-  });
   it.each([
     'admin',
     'api',
@@ -914,95 +892,29 @@ describe('Profiles capability', capabilityTests, () => {
     const test = controlledProfiles();
     await test.ensure('owner', pictured);
 
-    const removed = accepted(await test.run((p) => p.adoptPicture(principal, null, 1)));
+    const removed = accepted(await test.run((p) => p.removePicture(principal, 1)));
 
     expect(removed).toMatchObject({
       pictureAssetId: null,
       pictureImportStatus: 'complete',
       version: 2,
     });
-    expect(accepted(await test.run((p) => p.adoptPicture(principal, null, 2)))).toEqual(removed);
+    expect(accepted(await test.run((p) => p.removePicture(principal, 2)))).toEqual(removed);
     expect(test.transitions.map((entry) => entry.mutation)).toEqual([
       expect.objectContaining({ type: 'created' }),
-      { type: 'picture', asset: null, source: 'remove' },
+      { type: 'picture', source: 'remove' },
     ]);
   });
-  it('records an adopted staged picture as an owner upload', async () => {
+  it('clears a current picture on removal and stays idempotent afterwards', async () => {
     at('2030-01-01T12:00:00.000Z');
     const test = controlledProfiles();
     await test.ensure();
-    const expiresAt = new Date('2030-01-31T12:00:00.000Z');
-    test.stagePicture({ id: 'portrait', profileId: 'owner', expiresAt });
+    test.setPicture('owner', 'asset_current');
 
-    await test.run((p) => p.adoptPicture(principal, 'portrait', 1));
+    const removed = accepted(await test.run((p) => p.removePicture(principal, 1)));
 
-    expect(test.transitions.at(-1)?.mutation).toEqual({
-      type: 'picture',
-      asset: { id: 'portrait', profileId: 'owner', state: 'staged', expiresAt },
-      source: 'upload',
-    });
-  });
-  it('keeps a repeated adoption of the current picture unchanged while a new attachment is pending', async () => {
-    at('2030-01-01T12:00:00.000Z');
-    const test = controlledProfiles();
-    await test.ensure();
-    test.stagePicture({
-      id: 'portrait',
-      profileId: 'owner',
-      expiresAt: new Date('2030-01-31T12:00:00.000Z'),
-    });
-    const adopted = accepted(await test.run((p) => p.adoptPicture(principal, 'portrait', 1)));
-    test.beginAttachment('owner');
-
-    expect(await test.run((p) => p.adoptPicture(principal, 'portrait', 2))).toEqual({
-      _tag: 'Success',
-      profile: adopted,
-    });
+    expect(removed).toMatchObject({ pictureAssetId: null, version: 2 });
+    expect(accepted(await test.run((p) => p.removePicture(principal, 2)))).toEqual(removed);
     expect(test.transitions.filter((t) => t.mutation.type === 'picture')).toHaveLength(1);
-  });
-  it('rejects a picture that was never staged', async () => {
-    const test = controlledProfiles();
-    const original = await test.ensure();
-
-    expect(await test.run((p) => p.adoptPicture(principal, 'never-staged', 1))).toMatchObject({
-      _tag: 'Rejected',
-      reason: 'picture-unavailable',
-    });
-    expect(await test.ensure()).toEqual(original);
-  });
-  it('rejects a picture staged for another Profile and leaves it for its owner', async () => {
-    at('2030-01-01T12:00:00.000Z');
-    const test = controlledProfiles();
-    await test.ensure();
-    await test.ensure('other');
-    test.stagePicture({
-      id: 'theirs',
-      profileId: 'other',
-      expiresAt: new Date('2030-01-31T12:00:00.000Z'),
-    });
-
-    expect(await test.run((p) => p.adoptPicture(principal, 'theirs', 1))).toMatchObject({
-      _tag: 'Rejected',
-      reason: 'picture-unavailable',
-    });
-    expect(
-      accepted(await test.run((p) => p.adoptPicture({ profileId: 'other' }, 'theirs', 1)))
-    ).toMatchObject({ id: 'other', pictureAssetId: 'theirs', version: 2 });
-  });
-  it('rejects a picture the owner has already replaced', async () => {
-    at('2030-01-01T12:00:00.000Z');
-    const test = controlledProfiles();
-    await test.ensure();
-    const expiresAt = new Date('2030-01-31T12:00:00.000Z');
-    test.stagePicture({ id: 'replaced', profileId: 'owner', expiresAt });
-    test.stagePicture({ id: 'replacement', profileId: 'owner', expiresAt });
-    await test.run((p) => p.adoptPicture(principal, 'replaced', 1));
-    const current = accepted(await test.run((p) => p.adoptPicture(principal, 'replacement', 2)));
-
-    expect(await test.run((p) => p.adoptPicture(principal, 'replaced', 3))).toMatchObject({
-      _tag: 'Rejected',
-      reason: 'picture-unavailable',
-    });
-    expect(await test.ensure()).toEqual(current);
   });
 });

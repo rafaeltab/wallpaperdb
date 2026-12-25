@@ -327,9 +327,7 @@ it(
           Layer.mergeAll(
             profiles,
             eventStoreLayer().pipe(Layer.provide(databaseAdapter)),
-            eventPublisherLayer({ pictureBucket: 'unused' }).pipe(
-              Layer.provide(Layer.merge(databaseAdapter, brokerAdapter))
-            )
+            eventPublisherLayer().pipe(Layer.provide(Layer.merge(databaseAdapter, brokerAdapter)))
           )
         )
       );

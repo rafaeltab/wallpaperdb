@@ -170,12 +170,6 @@ const liveAssets = async (owner: string) =>
       [owner]
     )
   ).rows.map((row) => row.id);
-const oldStorage = async (owner: string) =>
-  (
-    await stack.userPool.query('select id from profile_picture_assets where profile_id = $1', [
-      owner,
-    ])
-  ).rows;
 /** Attachments with a command that Asset has not answered. */
 const unsettled = async (owner: string) =>
   (
@@ -336,7 +330,6 @@ describe('Importing a Clerk picture into Asset', {
     await call(owner, 'DELETE', '/profile/me/picture', { expectedVersion: version });
     expect(await profileOf(owner)).toMatchObject({ pictureAssetId: null });
     await onlyAssets(owner, []);
-    expect(await oldStorage(owner)).toEqual([]);
   });
 
   it('completes after Clerk and Asset recover, without delaying the Profile', async () => {
@@ -382,7 +375,6 @@ describe('Importing a Clerk picture into Asset', {
     await retryNow();
     const { pictureAssetId } = await imported(owner);
     await onlyAssets(owner, [pictureAssetId]);
-    expect(await oldStorage(owner)).toEqual([]);
   });
 
   it.each([...points, { step: 'accept', when: 'after' } as const])(
@@ -408,7 +400,6 @@ describe('Importing a Clerk picture into Asset', {
         [pictureAssetId]
       );
       expect(sources.rows).toHaveLength(1);
-      expect(await oldStorage(owner)).toEqual([]);
     }
   );
 

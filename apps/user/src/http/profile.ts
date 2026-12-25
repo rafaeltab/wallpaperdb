@@ -23,7 +23,6 @@ const titles: Record<RejectionReason, string> = {
   'handle-unavailable': 'Handle unavailable',
   'handle-cooldown': 'Handle change cooldown',
   'version-conflict': 'Profile version conflict',
-  'picture-unavailable': 'Picture unavailable',
 };
 const rejectionStatus: Record<RejectionReason, number> = {
   unauthorized: 401,
@@ -39,7 +38,6 @@ const rejectionStatus: Record<RejectionReason, number> = {
   'handle-unavailable': 409,
   'handle-cooldown': 429,
   'version-conflict': 409,
-  'picture-unavailable': 400,
 };
 export function sendProfile(reply: FastifyReply, outcome: ProfileOutcome) {
   if (outcome._tag === 'Success') return reply.send(outcome.profile);

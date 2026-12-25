@@ -10,18 +10,14 @@ import {
   ConsumerHealth,
 } from './adapters/events/index.js';
 import { profileStoreLayer, clerkIdentitiesLayer } from './adapters/profiles/index.js';
-import {
-  pictureCodecLayer,
-  pictureStorageLayer,
-  pictureStoreLayer,
-} from './adapters/pictures/index.js';
+import { pictureCodecLayer } from './adapters/pictures/index.js';
 import {
   assetPicturesLayer,
   pictureImportStoreLayer,
   pictureSourceLayer,
 } from './adapters/picture-imports/index.js';
 import { Identities, profilesLayer } from './capabilities/profile/index.js';
-import { Pictures, picturesLayer } from './capabilities/pictures/index.js';
+import { picturesLayer } from './capabilities/pictures/index.js';
 import { PictureImports, pictureImportsLayer } from './capabilities/picture-imports/index.js';
 import { Maintenance, maintenanceLayer } from './capabilities/maintenance/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
@@ -43,14 +39,10 @@ export interface AppOptions {
   readonly workers?: boolean;
 }
 /** The attachment workflow's durable state; each caller names the database it runs on. */
-const attachmentPersistence = (
-  config: Config,
-  workflow: NonNullable<Config['attachmentWorkflow']>
-) =>
+const attachmentPersistence = (workflow: NonNullable<Config['attachmentWorkflow']>) =>
   attachmentPostgresLayer({
     ...workflow,
     leaseMs: 30000,
-    profileEvidenceRetentionDays: config.profileEvidenceRetentionDays,
   });
 export function userLayer(config: Config, options: AppOptions = {}) {
   const database = databaseLayer({ databaseUrl: config.databaseUrl });
@@ -72,9 +64,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
     shutdownTimeoutMs: options.shutdownTimeoutMs,
   };
   const broker = brokerLayer(eventOptions);
-  const publisher = eventPublisherLayer({
-    pictureBucket: config.profilePictureBucket,
-  }).pipe(Layer.provide(Layer.merge(database, broker)));
+  const publisher = eventPublisherLayer().pipe(Layer.provide(Layer.merge(database, broker)));
   const profiles = profilesLayer(profilePolicy).pipe(
     Layer.provide(
       Layer.merge(
@@ -87,24 +77,13 @@ export function userLayer(config: Config, options: AppOptions = {}) {
   );
   const pictures = picturesLayer({
     profilePictureMaxBytes: config.profilePictureMaxBytes,
-    profileEvidenceRetentionDays: config.profileEvidenceRetentionDays,
   }).pipe(
     Layer.provide(
-      Layer.mergeAll(
-        profiles,
-        pictureStoreLayer({ bucket: config.profilePictureBucket }).pipe(Layer.provide(database)),
-        pictureCodecLayer({
-          maxBytes: config.profilePictureMaxBytes,
-          maxPixels: config.profilePictureMaxPixels,
-          maxDecodedBytes: config.profilePictureMaxDecodedBytes,
-        }),
-        pictureStorageLayer({
-          endpoint: config.s3Endpoint,
-          region: config.s3Region,
-          accessKeyId: config.s3AccessKeyId,
-          secretAccessKey: config.s3SecretAccessKey,
-        }).pipe(Layer.provide(database))
-      )
+      pictureCodecLayer({
+        maxBytes: config.profilePictureMaxBytes,
+        maxPixels: config.profilePictureMaxPixels,
+        maxDecodedBytes: config.profilePictureMaxDecodedBytes,
+      })
     )
   );
   // Without the attachment workflow there is no Asset to import into, so imports stay pending.
@@ -120,7 +99,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
             Layer.mergeAll(
               pictures,
               pictureAttachmentsLayer.pipe(
-                Layer.provide(attachmentPersistence(config, config.attachmentWorkflow))
+                Layer.provide(attachmentPersistence(config.attachmentWorkflow))
               ),
               pictureImportStoreLayer,
               pictureSourceLayer({
@@ -148,7 +127,6 @@ export function userLayer(config: Config, options: AppOptions = {}) {
       : Layer.unwrap(
           Effect.gen(function* () {
             const jobs = yield* Maintenance;
-            const assets = yield* Pictures;
             const pictureImports = yield* PictureImports;
             return workerLayer(
               [
@@ -180,19 +158,11 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                       .cleanupEvents(new Date(), stopping)
                       .pipe(Effect.map((result) => result.failed === 0)),
                 },
-                {
-                  name: 'picture-retention',
-                  intervalMs: 1000,
-                  run: (stopping) =>
-                    assets
-                      .cleanupExpired(new Date(), stopping)
-                      .pipe(Effect.map((result) => result.failed === 0)),
-                },
               ],
               options.shutdownTimeoutMs
             );
           })
-        ).pipe(Layer.provide(Layer.mergeAll(maintenance, pictures, imports)));
+        ).pipe(Layer.provide(Layer.mergeAll(maintenance, imports)));
   const probe = Layer.effect(
     AvailabilityProbe,
     Effect.gen(function* () {
@@ -233,8 +203,6 @@ export function createApp(config: Config, options: AppOptions = {}) {
       nodeEnv: config.nodeEnv,
       port: config.port,
       clerkSecretKey: config.clerkSecretKey,
-      profilePictureMaxBytes: config.profilePictureMaxBytes,
-      userAssetServiceToken: config.userAssetServiceToken,
     },
     userLayer(config, options),
     {
@@ -243,7 +211,7 @@ export function createApp(config: Config, options: AppOptions = {}) {
         ? async (app) => {
             const workflow = config.attachmentWorkflow;
             if (!workflow) return;
-            const persistence = attachmentPersistence(config, workflow).pipe(
+            const persistence = attachmentPersistence(workflow).pipe(
               Layer.provide(databaseLayer({ databaseUrl: config.databaseUrl }))
             );
             const attachments = pictureAttachmentsLayer.pipe(Layer.provide(persistence));

@@ -1,15 +1,3 @@
-export type {
-  EffectivePicturePolicy,
-  PictureLimits,
-  PictureRejection,
-  StageOutcome,
-  StoredPicture,
-} from './contract.js';
-export {
-  PictureCodec,
-  PictureObjects,
-  PictureStore,
-  Pictures,
-  PictureUnavailable,
-} from './contract.js';
+export type { EffectivePicturePolicy, PictureLimits } from './contract.js';
+export { PictureCodec, Pictures, PictureUnavailable } from './contract.js';
 export { picturesLayer } from './implementation.js';

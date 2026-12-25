@@ -2,7 +2,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { inspect } from 'node:util';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { createNatsContainer } from '@wallpaperdb/testcontainers';
-import { resolveProfilePictureAsset } from '@wallpaperdb/asset-core/assets';
 import { Deferred, Effect, Layer, Logger, ManagedRuntime } from 'effect';
 import { connect, DiscardPolicy, headers, type NatsConnection } from 'nats';
 import postgres from 'postgres';
@@ -125,29 +124,22 @@ const maintenanceStub = (
   recordWallpaperOwnership,
 });
 
-function adapters(pictureBucket = 'profile-pictures') {
+function adapters() {
   const options = {
     url: nats.getConnectionUrl(),
     stream: 'WALLPAPER',
     serviceName: 'user-contract',
   };
-  return Layer.mergeAll(
-    eventStoreLayer(),
-    eventPublisherLayer({
-      ...options,
-      pictureBucket,
-    })
-  ).pipe(
+  return Layer.mergeAll(eventStoreLayer(), eventPublisherLayer()).pipe(
     Layer.provide(brokerLayer(options)),
     Layer.provide(databaseLayer({ databaseUrl: database.getConnectionUri() }))
   );
 }
 it(
-  'publishes retained picture outboxes with a stable logical reference and no storage coordinates',
+  'strips retired storage coordinates when publishing pre-upgrade picture outbox rows',
   drivenAdapterIntegrationTests,
   async () => {
     const payload = pictureEvent('picture-publication');
-    const asset = payload.change.asset;
     await sql`insert into outbox_events (id, subject, aggregate_id, payload, created_at)
     values (${payload.eventId}, 'profile.updated', 'user_1', ${sql.json(payload)}, ${occurred})`;
     const runtime = ManagedRuntime.make(adapters());
@@ -161,87 +153,12 @@ it(
         last_by_subj: 'profile.updated',
       });
       const published = JSON.parse(new TextDecoder().decode(stored.data));
-      expect(published.change.asset).toEqual({
-        id: asset.id,
-        reference: { owner: 'user', id: asset.id },
-        mimeType: asset.mimeType,
-        width: asset.width,
-        height: asset.height,
-        fileSizeBytes: asset.fileSizeBytes,
-      });
+      expect(published.change.asset).toBeNull();
       expect(published.eventId).toBe(payload.eventId);
       expect(stored.header.get('ce-id')).toBe(payload.eventId);
-      expect(
-        resolveProfilePictureAsset(
-          { owner: 'user', id: asset.id },
-          payload.profile.id,
-          'profile-pictures'
-        )
-      ).toEqual({ bucket: asset.storageBucket, key: asset.storageKey });
       expect(await sql`select payload, published_at from outbox_events`).toEqual([
         { payload, published_at: null },
       ]);
-    } finally {
-      await runtime.dispose();
-    }
-  }
-);
-it.each(['bucket', 'key'])(
-  'leaves picture events unpublished when the recorded %s would be remapped',
-  drivenAdapterIntegrationTests,
-  async (field) => {
-    const payload = pictureEvent(`picture-path-failure-${field}`);
-    if (field === 'key') payload.change.asset.storageKey = 'historical/private-path.webp';
-    await sql`insert into outbox_events (id, subject, aggregate_id, payload, created_at)
-    values (${payload.eventId}, 'profile.updated', 'user_1', ${sql.json(payload)}, ${occurred})`;
-    const runtime = ManagedRuntime.make(
-      adapters(field === 'bucket' ? 'different-picture-bucket' : 'profile-pictures')
-    );
-    try {
-      expect(
-        await runtime.runPromise(
-          ProfileEvents.use((events) => events.publish(payload.eventId)).pipe(Effect.flip)
-        )
-      ).toMatchObject({ _tag: 'MaintenanceFailure', operation: 'validate-picture-asset' });
-      expect(
-        (await (await connection.jetstreamManager()).streams.info('PROFILE')).state.messages
-      ).toBe(0);
-      expect(await sql`select published_at from outbox_events`).toEqual([{ published_at: null }]);
-    } finally {
-      await runtime.dispose();
-    }
-  }
-);
-it(
-  'publishes an already logical picture outbox without resolving storage externally',
-  drivenAdapterIntegrationTests,
-  async () => {
-    const privateEvent = pictureEvent('logical-picture-publication');
-    const storedAsset = privateEvent.change.asset;
-    const asset = {
-      id: storedAsset.id,
-      mimeType: storedAsset.mimeType,
-      width: storedAsset.width,
-      height: storedAsset.height,
-      fileSizeBytes: storedAsset.fileSizeBytes,
-    };
-    const payload = {
-      ...privateEvent,
-      change: {
-        ...privateEvent.change,
-        asset: { ...asset, reference: { owner: 'user', id: asset.id } },
-      },
-    };
-    await sql`insert into outbox_events (id, subject, aggregate_id, payload, created_at)
-    values (${payload.eventId}, 'profile.updated', 'user_1', ${sql.json(payload)}, ${occurred})`;
-    const runtime = ManagedRuntime.make(adapters());
-    try {
-      await runtime.runPromise(ProfileEvents.use((events) => events.publish(payload.eventId)));
-      const published = await (await connection.jetstreamManager()).streams.getMessage('PROFILE', {
-        last_by_subj: 'profile.updated',
-      });
-      expect(JSON.parse(new TextDecoder().decode(published.data))).toEqual(payload);
-      expect(published.header.get('ce-id')).toBe(payload.eventId);
     } finally {
       await runtime.dispose();
     }

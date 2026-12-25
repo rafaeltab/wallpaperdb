@@ -26,10 +26,8 @@ import {
   currentTrace,
   databaseDiagnostic,
   endPictureImport,
-  hasStoredPicture,
   persistAttachment,
   type ProfileEventTraceMetadata,
-  retireStoredPicture,
 } from '../database/index.js';
 import { makeDelivery } from './delivery.js';
 import type { AttachmentDatabase, AttachmentQuery } from './types.js';
@@ -129,11 +127,9 @@ async function attachToLockedProfile(
   profileId: string,
   profile: typeof profiles.$inferSelect,
   attachment: NonNullable<AttachmentTransition<unknown>['attach']>,
-  origin: PictureAttachment['origin'],
-  evidenceRetentionDays: number
+  origin: PictureAttachment['origin']
 ) {
   const now = new Date();
-  await retireStoredPicture(tx, profile, now, evidenceRetentionDays);
   const [updated] = await tx
     .update(profiles)
     .set({
@@ -291,7 +287,7 @@ async function loadLockedSnapshot(
     profile: {
       id: profile.id,
       version: profile.version,
-      pictureAssetId: (await hasStoredPicture(tx, profile)) ? null : profile.pictureAssetId,
+      pictureAssetId: profile.pictureAssetId,
       pictureIntentId: slotIntentId ?? null,
     },
     existing: !!before,
@@ -305,7 +301,6 @@ export function attachmentPostgresLayer(options: {
   readonly maxAttempts: number;
   readonly retryDelayMs: number;
   readonly leaseMs: number;
-  readonly profileEvidenceRetentionDays: number;
 }) {
   return Layer.effectContext(
     Effect.gen(function* () {
@@ -378,8 +373,7 @@ export function attachmentPostgresLayer(options: {
                     profileId,
                     profile,
                     changed.attach,
-                    changed.intent?.origin,
-                    options.profileEvidenceRetentionDays
+                    changed.intent?.origin
                   );
                 }
                 return changed.result;

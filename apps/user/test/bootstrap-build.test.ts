@@ -53,7 +53,7 @@ it(
   serviceCompositionTests,
   async () => {
     const bootstrap = await importsFrom(resolve('dist/index.mjs'));
-    const instrumentedClients = ['fastify', '@aws-sdk/client-s3', 'nats', 'pg'];
+    const instrumentedClients = ['fastify', 'nats', 'pg'];
     for (const client of instrumentedClients) expect(bootstrap.external.has(client)).toBe(false);
     const deferredClients = new Set<string>();
     for (const deferred of bootstrap.deferred) {

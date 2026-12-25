@@ -132,11 +132,6 @@ function setup(ids = ['owner']) {
               }),
           }),
           Layer.succeed(Pictures, {
-            policy: unused,
-            stage: unused,
-            upload: unused,
-            pictureAvailable: unused,
-            cleanupExpired: unused,
             canonicalize: (principal, bytes) =>
               Effect.suspend(() => {
                 calls.push(['canonicalize', principal, bytes.toString()]);

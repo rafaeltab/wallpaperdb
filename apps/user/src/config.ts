@@ -36,17 +36,11 @@ const configSchema = z
     profileBiographyMaxLength: z.number().int().positive(),
     profileRetainedAliasLimit: z.number().int().nonnegative(),
     profileEvidenceRetentionDays: z.number().int().positive(),
-    s3Endpoint: z.string().url().optional(),
-    s3AccessKeyId: z.string().min(1).optional(),
-    s3SecretAccessKey: z.string().min(1).optional(),
-    s3Region: z.string().default('us-east-1'),
-    profilePictureBucket: z.string().min(1),
     profilePictureMaxBytes: z.number().int().positive(),
     profilePictureMaxPixels: z.number().int().positive(),
     profilePictureMaxDecodedBytes: z.number().int().positive(),
     profilePictureImportTimeoutMs: z.number().int().positive(),
     profilePictureImportHosts: z.array(z.string().min(1)).min(1),
-    userAssetServiceToken: z.string().min(1).optional(),
     attachmentWorkflow: z.unknown().transform(parseAttachmentConfig).optional(),
     assetServiceUrl: z.string().url().optional(),
     assetFirstSourceServiceToken: z.string().min(1).optional(),
@@ -95,11 +89,6 @@ export function loadConfig(): Config {
     profileBiographyMaxLength: parseIntEnv(process.env.PROFILE_BIOGRAPHY_MAX_LENGTH, 5000),
     profileRetainedAliasLimit: parseIntEnv(process.env.PROFILE_RETAINED_ALIAS_LIMIT, 3),
     profileEvidenceRetentionDays: parseIntEnv(process.env.PROFILE_EVIDENCE_RETENTION_DAYS, 30),
-    s3Endpoint: process.env.S3_ENDPOINT,
-    s3AccessKeyId: process.env.S3_ACCESS_KEY_ID,
-    s3SecretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-    s3Region: getEnv('S3_REGION', 'us-east-1'),
-    profilePictureBucket: getEnv('PROFILE_PICTURE_BUCKET', 'profile-pictures'),
     profilePictureMaxBytes: parseIntEnv(process.env.PROFILE_PICTURE_MAX_BYTES, 5 * 1024 * 1024),
     profilePictureMaxPixels: parseIntEnv(process.env.PROFILE_PICTURE_MAX_PIXELS, 16_000_000),
     profilePictureMaxDecodedBytes: parseIntEnv(
@@ -116,7 +105,6 @@ export function loadConfig(): Config {
       .split(',')
       .map((host) => host.trim().toLowerCase())
       .filter(Boolean),
-    userAssetServiceToken: process.env.USER_MEDIA_SERVICE_TOKEN,
     attachmentWorkflow: process.env.USER_ASSET_WORKFLOW_FILE
       ? readAttachmentConfig(process.env.USER_ASSET_WORKFLOW_FILE)
       : undefined,

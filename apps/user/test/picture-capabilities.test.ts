@@ -147,9 +147,7 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
             Layer.provide(Layer.merge(profiles, clerkIdentitiesLayer({})))
           ),
           store,
-          eventPublisherLayer({ pictureBucket: 'profile-pictures' }).pipe(
-            Layer.provide(Layer.merge(db, broker))
-          )
+          eventPublisherLayer().pipe(Layer.provide(Layer.merge(db, broker)))
         )
       )
     );

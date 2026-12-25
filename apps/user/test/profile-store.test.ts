@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Effect, Layer, Logger, ManagedRuntime, Tracer } from 'effect';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { databaseLayer } from '../src/adapters/database/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { eventStoreLayer } from '../src/adapters/events/index.js';
@@ -15,7 +15,6 @@ import {
   ProfileStore,
   profilesLayer,
   type ProfilePolicy,
-  type ProfileOutcome,
 } from '../src/capabilities/profile/index.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -95,53 +94,6 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
     }));
   });
 
-  it('retains a removed picture for the configured seven days measured from retirement', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2030-01-01T12:00:00.000Z'));
-    const custom = ManagedRuntime.make(
-      testLayer(database.getConnectionUri().replace('localhost', '127.0.0.1'), {
-        ...policy,
-        profileEvidenceRetentionDays: 7,
-      })
-    );
-    try {
-      await custom.runPromise(Profiles.use((p) => p.ensure({ profileId: 'owner' })));
-      await sql`insert into profile_picture_assets (id, profile_id, storage_bucket, storage_key, mime_type, width, height, file_size_bytes, state, expires_at) values ('retained-picture', 'owner', 'pictures', 'retained.webp', 'image/webp', 1, 1, 24, 'staged', '2030-01-03T12:00:00Z')`;
-      expect(
-        await custom.runPromise(
-          Profiles.use((p) => p.adoptPicture({ profileId: 'owner' }, 'retained-picture', 1))
-        )
-      ).toMatchObject({
-        _tag: 'Success',
-        profile: { version: 2, pictureAssetId: 'retained-picture' },
-      });
-      vi.setSystemTime(new Date('2030-01-02T12:00:00.000Z'));
-      expect(
-        await custom.runPromise(
-          Profiles.use((p) => p.adoptPicture({ profileId: 'owner' }, null, 2))
-        )
-      ).toMatchObject({ _tag: 'Success', profile: { version: 3, pictureAssetId: null } });
-      expect(
-        await sql`select state, expires_at from profile_picture_assets where id = 'retained-picture'`
-      ).toEqual([{ state: 'retired', expires_at: new Date('2030-01-09T12:00:00.000Z') }]);
-      const events =
-        await sql`select payload from outbox_events where subject = 'profile.updated' order by created_at`;
-      expect(events).toHaveLength(2);
-      expect(events[1].payload).toMatchObject({
-        profile: { version: 3, pictureAssetId: null },
-        change: {
-          type: 'picture-changed',
-          before: 'retained-picture',
-          after: null,
-          asset: null,
-          source: 'remove',
-        },
-      });
-    } finally {
-      await custom.dispose();
-      vi.useRealTimers();
-    }
-  });
   it('does not disguise an unrelated unique constraint failure as a Handle collision', async () => {
     await sql.unsafe(
       `create function reject_outbox_identity() returns trigger language plpgsql as $$ begin raise exception using errcode = '23505', constraint = 'outbox_events_pkey', message = 'outbox identity collision'; end $$`
@@ -217,32 +169,6 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
       );
     }
   });
-  it('rejects a picture that expires while its adoption waits for the owner lock', async () => {
-    await run((profiles) => profiles.ensure({ profileId: 'owner' }));
-    await sql`insert into profile_picture_assets (id, profile_id, storage_bucket, storage_key, mime_type, width, height, file_size_bytes, state, expires_at) values ('queued-picture', 'owner', 'pictures', 'queued.webp', 'image/webp', 1, 1, 24, 'staged', now() + interval '1 hour')`;
-    let adoption: Promise<ProfileOutcome> | undefined;
-    await sql.begin(async (tx) => {
-      await tx`select id from profiles where id = 'owner' for update`;
-      adoption = run((profiles) =>
-        profiles.adoptPicture({ profileId: 'owner' }, 'queued-picture', 1)
-      );
-      await expect
-        .poll(async () =>
-          Number(
-            (
-              await sql`select count(*) from pg_stat_activity where application_name = 'wallpaperdb-user' and wait_event_type = 'Lock'`
-            )[0].count
-          )
-        )
-        .toBe(1);
-      await tx`update profile_picture_assets set expires_at = clock_timestamp() where id = 'queued-picture'`;
-    });
-    if (!adoption) throw new Error('Adoption was not started');
-    expect(await adoption).toMatchObject({ _tag: 'Rejected', reason: 'picture-unavailable' });
-    expect(await sql`select picture_asset_id, version from profiles where id = 'owner'`).toEqual([
-      { picture_asset_id: null, version: 1 },
-    ]);
-  });
   it('rolls back a defective domain decision without turning it into an expected technical failure', async () => {
     await run((profiles) => profiles.ensure({ profileId: 'owner' }));
     const defect = new Error('invalid decision implementation');
@@ -274,7 +200,7 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
     await run((profiles) => profiles.ensure({ profileId: 'owner' }));
     await sql`update profile_picture_imports set lease_token = 'lease-1' where profile_id = 'owner'`;
     expect(
-      await run((profiles) => profiles.adoptPicture({ profileId: 'owner' }, null, 1))
+      await run((profiles) => profiles.removePicture({ profileId: 'owner' }, 1))
     ).toMatchObject({
       _tag: 'Success',
       profile: { version: 2, pictureImportStatus: 'complete', pictureAssetId: null },

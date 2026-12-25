@@ -1,6 +1,6 @@
 import { Effect, Metric } from 'effect';
 
-type ObservedDependency = 'identity' | 'picture-storage' | 'picture-source' | 'asset';
+type ObservedDependency = 'identity' | 'picture-source' | 'asset';
 
 /** Record only observed dependency work: local rejection or a missing-row no-op
  * cannot establish that a previously failed external dependency has recovered. */

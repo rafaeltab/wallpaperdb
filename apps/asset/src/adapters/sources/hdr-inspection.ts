@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Data, Effect } from 'effect';
 import {
+  animationWithinLimits,
   initialRenditionLimits,
   maxHdrSourcePixels,
   type RenditionLimits,
@@ -68,8 +69,10 @@ const withinGeometry = (info: AvifInfo, admission: Admission, limits: AnimationL
   info.orientedHeight <= admission.maxAxis &&
   info.width * info.height <= Math.min(admission.maxPixels, maxHdrSourcePixels) &&
   (info.frames === 1 ||
-    (info.frames <= limits.maxAnimationFrames &&
-      info.frames * info.width * info.height <= limits.maxAnimationPixels));
+    animationWithinLimits(
+      { width: info.width, height: info.height, animation: { frames: info.frames } },
+      limits
+    ));
 
 /** A canonical picture is exactly the square, upright and free of embedded metadata. */
 const canonical = (info: AvifInfo, squareSize: number) =>

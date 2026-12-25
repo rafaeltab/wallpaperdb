@@ -34,7 +34,14 @@ export const motionOf = (facts: SourceFacts): RenditionMotion =>
 export type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
 
 /** Whether animated output of the Source stays within the measured frame work. */
-export function animationWithinLimits(facts: SourceFacts, limits: AnimationLimits) {
+export function animationWithinLimits(
+  facts: {
+    readonly width: number;
+    readonly height: number;
+    readonly animation?: { readonly frames: number };
+  },
+  limits: AnimationLimits
+) {
   const frames = facts.animation?.frames ?? 1;
   return (
     frames <= limits.maxAnimationFrames &&

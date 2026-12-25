@@ -1,4 +1,4 @@
-import { downloadVariant } from '@/features/wallpaper-details/adapters/download';
+import { downloadAsset, downloadVariant } from '@/features/wallpaper-details/adapters/download';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import {
   formatFileSize,
@@ -308,6 +308,32 @@ describe('wallpaper utilities', () => {
 
     afterEach(() => {
       vi.restoreAllMocks();
+    });
+
+    describe('Asset originals', () => {
+      const asset = { url: 'https://asset.example/assets/asset_1' };
+
+      it('saves what the Asset delivers now, never a stored copy', async () => {
+        mockFetch.mockResolvedValueOnce(
+          new Response(new Blob(['original']), {
+            headers: { 'Content-Disposition': 'inline; filename="asset_1.png"' },
+          })
+        );
+
+        await downloadAsset(asset);
+
+        expect(mockFetch).toHaveBeenCalledExactlyOnceWith(asset.url);
+        expect(caches.open).not.toHaveBeenCalled();
+        expect(mockLink.download).toBe('asset_1.png');
+        expect(mockLink.click).toHaveBeenCalledOnce();
+      });
+
+      it('saves nothing when the Asset is unavailable', async () => {
+        mockFetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+
+        await expect(downloadAsset(asset)).rejects.toThrow('503');
+        expect(mockLink.click).not.toHaveBeenCalled();
+      });
     });
 
     describe('Cache Hit', () => {

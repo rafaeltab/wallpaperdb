@@ -12,6 +12,8 @@ export interface GridItemRendererProps {
   isExpanded: boolean;
   /** Current span of the item */
   span: ItemSpan;
+  /** Width of the image in CSS pixels */
+  displayWidth: number;
   /** Handler for click events */
   onClick: () => void;
   /** Handler for mouse enter events */

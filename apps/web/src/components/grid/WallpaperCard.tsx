@@ -24,11 +24,17 @@ import type { GridItemRendererProps } from './types';
 export function WallpaperCard({
   item,
   isExpanded,
+  displayWidth,
   onClick,
   onMouseEnter,
   onMouseLeave,
 }: GridItemRendererProps) {
   const [isLoaded, setIsLoaded] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const image =
+    item.fallbackSrc && failedSrc === item.src
+      ? { src: item.fallbackSrc }
+      : { src: item.src, srcSet: item.srcSet };
 
   // Extract wallpaper from metadata
   const wallpaper = item.metadata?.wallpaper;
@@ -42,12 +48,13 @@ export function WallpaperCard({
   const handleDownload = async (e: React.MouseEvent) => {
     e.stopPropagation();
 
-    if (!wallpaper?.variants[0]) {
+    const original = wallpaper?.asset ?? wallpaper?.variants[0];
+    if (!original) {
       toast.error('No wallpaper available to download');
       return;
     }
 
-    await download(wallpaper.variants[0]);
+    await download(original);
   };
 
   const handleShare = async (e: React.MouseEvent) => {
@@ -82,7 +89,8 @@ export function WallpaperCard({
         {/* Skeleton shown while image is loading */}
         {!isLoaded && <Skeleton className="absolute inset-0 rounded-lg" />}
         <img
-          src={item.src}
+          {...image}
+          sizes={image.srcSet && `${Math.ceil(displayWidth)}px`}
           alt={`Wallpaper ${item.id}`}
           className={`
             w-full h-full object-cover
@@ -92,6 +100,7 @@ export function WallpaperCard({
           loading="lazy"
           draggable={false}
           onLoad={() => setIsLoaded(true)}
+          onError={() => setFailedSrc(item.src)}
         />
       </button>
 

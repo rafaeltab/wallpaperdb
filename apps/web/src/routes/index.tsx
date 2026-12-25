@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { WallpaperGrid } from '@/components/WallpaperGrid';
 import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { ListedWallpaper } from '@/lib/graphql/types';
 import {
   BROWSE_ASPECT_RATIO_OPTIONS,
   BROWSE_FORMAT_OPTIONS,
@@ -179,7 +179,7 @@ function WallpaperFeed({
   'isLoading' | 'isFetchingNextPage' | 'isFetching' | 'hasNextPage' | 'refetch' | 'fetchNextPage'
 > & {
   feed: ReturnType<typeof feedPresentation<Error>>;
-  wallpapers: Wallpaper[];
+  wallpapers: ListedWallpaper[];
   hasCursor: boolean;
   hasFilters: boolean;
   handleLoadMore: () => void;

@@ -1,4 +1,4 @@
-import { downloadVariant } from '@/features/wallpaper-details/adapters/download';
+import { downloadAsset, downloadVariant } from '@/features/wallpaper-details/adapters/download';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
@@ -13,6 +13,7 @@ import { componentTests } from '../../helpers/tags';
 
 // Mock dependencies
 vi.mock('@/features/wallpaper-details/adapters/download', () => ({
+  downloadAsset: vi.fn(),
   downloadVariant: vi.fn(),
 }));
 
@@ -91,6 +92,7 @@ describe('WallpaperCard', componentTests, () => {
     item: mockGridItem,
     isExpanded: false,
     span: { cols: 1 as const, rows: 1 as const },
+    displayWidth: 375,
     onClick: vi.fn(),
     onMouseEnter: vi.fn(),
     onMouseLeave: vi.fn(),
@@ -147,6 +149,47 @@ describe('WallpaperCard', componentTests, () => {
         'aria-expanded',
         'true'
       );
+    });
+  });
+
+  describe('Asset delivery', () => {
+    const asset = { url: 'https://asset.example/assets/a', capabilities: [] };
+    const item: GridItem = {
+      ...mockGridItem,
+      src: `${asset.url}?w=480`,
+      srcSet: `${asset.url}?w=480 480w, ${asset.url}?w=960 960w`,
+      fallbackSrc: asset.url,
+      metadata: { wallpaper: { ...mockWallpaper, variants: [], asset } },
+    };
+
+    it('lets the browser choose an image for the displayed width', () => {
+      render(<WallpaperCard {...defaultProps} item={item} displayWidth={374.2} />);
+
+      const image = screen.getByRole('img');
+      expect(image).toHaveAttribute('src', item.src);
+      expect(image).toHaveAttribute('srcset', item.srcSet);
+      expect(image).toHaveAttribute('sizes', '375px');
+    });
+
+    it('shows the original when no other image can be delivered', () => {
+      render(<WallpaperCard {...defaultProps} item={item} />);
+
+      fireEvent.error(screen.getByRole('img'));
+      const image = screen.getByRole('img');
+      expect(image).toHaveAttribute('src', asset.url);
+      expect(image).not.toHaveAttribute('srcset');
+      fireEvent.error(image);
+      expect(screen.getByRole('img')).toHaveAttribute('src', asset.url);
+      fireEvent.load(image);
+      expect(image).toHaveClass('opacity-100');
+    });
+
+    it('downloads the original from the Asset', () => {
+      render(<WallpaperCard {...defaultProps} item={item} isExpanded />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Download original' }));
+      expect(downloadAsset).toHaveBeenCalledExactlyOnceWith(asset);
+      expect(downloadVariant).not.toHaveBeenCalled();
     });
   });
 

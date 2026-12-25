@@ -1,7 +1,7 @@
 import { MuuriGrid as MuuriGridComponent, MuuriItem, useRefresh } from '@wallpaperdb/react-muuri';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createMuuriLayout, type GridLayoutState } from '@/features/grid-layout/adapters/muuri';
-import type { GridItem, GridProps, ItemSpan } from '../types';
+import type { GridItem, GridItemRendererProps, GridProps, ItemSpan } from '../types';
 import {
   gridCellSize,
   gridItemDimensions,
@@ -17,14 +17,7 @@ interface GridItemWrapperProps {
   width: number;
   height: number;
   margin: number;
-  ItemRenderer: React.ComponentType<{
-    item: GridItem;
-    isExpanded: boolean;
-    span: ItemSpan;
-    onClick: () => void;
-    onMouseEnter: () => void;
-    onMouseLeave: () => void;
-  }>;
+  ItemRenderer: React.ComponentType<GridItemRendererProps>;
   onClick: () => void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -102,6 +95,7 @@ function GridItemWrapper({
           item={item}
           isExpanded={isExpanded}
           span={span}
+          displayWidth={contentWidth}
           onClick={onClick}
           onMouseEnter={onMouseEnter}
           onMouseLeave={onMouseLeave}

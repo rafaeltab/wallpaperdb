@@ -1,4 +1,4 @@
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { ListedWallpaper } from '@/lib/graphql/types';
 
 /**
  * Represents an item that can be displayed in the grid.
@@ -9,6 +9,10 @@ export interface GridItem {
   id: string;
   /** URL to the image source */
   src: string;
+  /** The same image in other widths */
+  srcSet?: string;
+  /** Shown when none of the images above can be delivered */
+  fallbackSrc?: string;
   /** Original image width in pixels */
   width: number;
   /** Original image height in pixels */
@@ -17,11 +21,8 @@ export interface GridItem {
   aspectRatio: number;
   /** Optional metadata for custom rendering or logic */
   metadata?: {
-    profileId?: string;
-    uploadedAt?: string;
-    variantCount?: number;
     /** Full wallpaper object for actions (download, share, view) */
-    wallpaper?: Wallpaper;
+    wallpaper?: ListedWallpaper;
   };
   /** Whether this is a skeleton placeholder item */
   isSkeleton?: boolean;

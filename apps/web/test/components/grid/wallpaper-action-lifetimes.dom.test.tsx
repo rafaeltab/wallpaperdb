@@ -53,6 +53,7 @@ function card(id = 'a') {
         }}
         isExpanded
         span={{ cols: 1, rows: 1 }}
+        displayWidth={375}
         onClick={() => {}}
         onMouseEnter={() => {}}
         onMouseLeave={() => {}}

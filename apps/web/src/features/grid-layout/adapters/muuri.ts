@@ -1,5 +1,6 @@
 import type { LayoutFunction, MuuriItemInstance } from '@wallpaperdb/react-muuri';
 import { layoutGrid } from '../index';
+import { createBoxSizes } from './box-sizes';
 
 export interface GridLayoutState {
   expandedItemKey: string | null;
@@ -11,17 +12,8 @@ export interface GridLayoutState {
 
 type MeasuredItem = Pick<MuuriItemInstance, 'getElement' | 'getWidth' | 'getHeight'>;
 
-/**
- * The size a browser gives a box styled with this size, in whole steps of 1/64 device pixel.
- * Measuring it instead adds an error while the card moves, which grows further down the page.
- */
-function boxSize(styledSize: number) {
-  const stepsPerPixel = 64 * window.devicePixelRatio;
-  const floatError = 1e-6;
-  return Math.floor(styledSize * stepsPerPixel + floatError) / stepsPerPixel;
-}
-
 export function createMuuriLayout(readState: () => GridLayoutState) {
+  const boxSizes = createBoxSizes();
   return (<TItem extends MeasuredItem>(
     _grid: unknown,
     layoutId: number,
@@ -36,6 +28,8 @@ export function createMuuriLayout(readState: () => GridLayoutState) {
     }) => void
   ) => {
     const { expandedItemKey, viewportCenter, marginOffset, itemSizes } = readState();
+    const styledSizes = [...itemSizes.values()].flatMap(({ width, height }) => [width, height]);
+    const boxes = boxSizes(new Set(styledSizes));
     const measured = items.map((item, index) => {
       const id =
         item.getElement()?.querySelector('[data-item-id]')?.getAttribute('data-item-id') ??
@@ -43,8 +37,8 @@ export function createMuuriLayout(readState: () => GridLayoutState) {
       const styled = itemSizes.get(id);
       return {
         id,
-        width: styled ? boxSize(styled.width) : item.getWidth(),
-        height: styled ? boxSize(styled.height) : item.getHeight(),
+        width: (styled && boxes.get(styled.width)) ?? item.getWidth(),
+        height: (styled && boxes.get(styled.height)) ?? item.getHeight(),
       };
     });
     const { slots, height } = layoutGrid({

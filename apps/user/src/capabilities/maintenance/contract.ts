@@ -78,6 +78,15 @@ export const ProfileEvents = Context.Service<ProfileEvents>(
   'wallpaperdb.user.maintenance.ProfileEvents'
 );
 
+export interface WallpaperHistory {
+  /** When the oldest Wallpaper event that can still be replayed arrived. Null when none is left. */
+  oldest(): Effect.Effect<Date | null, MaintenanceFailure>;
+}
+
+export const WallpaperHistory = Context.Service<WallpaperHistory>(
+  'wallpaperdb.user.maintenance.WallpaperHistory'
+);
+
 export interface Maintenance {
   expireAliases(
     now: Date,

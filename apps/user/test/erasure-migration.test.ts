@@ -27,7 +27,7 @@ it(
       await migrate((name) => name.startsWith(saga));
 
       expect(
-        await sql`select profile_id, identity_deleted, completed_at, deleted_wallpapers, withdrawn_assets
+        await sql`select profile_id, identity_deleted, completed_at, deleted_wallpapers, assets_withdrawn
           from profile_erasures join erasure_receipts on erasure_receipts.id = receipt_id
           order by profile_id`
       ).toEqual(
@@ -38,7 +38,7 @@ it(
           ...row,
           completed_at: null,
           deleted_wallpapers: null,
-          withdrawn_assets: null,
+          assets_withdrawn: false,
         }))
       );
       const commands = await sql<

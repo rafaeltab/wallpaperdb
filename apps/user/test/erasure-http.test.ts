@@ -101,7 +101,7 @@ describe('erasure receipts', drivingAdapterUnitTests, () => {
   const url = '/erasure-status/receipt-token';
   const started = {
     deletedWallpapers: null,
-    withdrawnAssets: null,
+    assetsWithdrawn: false,
     identityDeleted: false,
     completedAt: null,
   };
@@ -124,7 +124,7 @@ describe('erasure receipts', drivingAdapterUnitTests, () => {
       stages: {
         profile: { state: 'deleted' },
         wallpapers: { state: 'in-progress', deletedCount: null },
-        assets: { state: 'in-progress', withdrawnCount: null },
+        assets: { state: 'in-progress' },
         searchIndex: { state: 'requested' },
         clerk: { state: 'in-progress' },
       },
@@ -138,7 +138,7 @@ describe('erasure receipts', drivingAdapterUnitTests, () => {
       receipt: () =>
         Effect.sync(() => ({
           deletedWallpapers: 0,
-          withdrawnAssets: 4,
+          assetsWithdrawn: true,
           identityDeleted: true,
           completedAt,
         })),
@@ -146,7 +146,7 @@ describe('erasure receipts', drivingAdapterUnitTests, () => {
     const stages = {
       profile: { state: 'deleted' },
       wallpapers: { state: 'deleted', deletedCount: 0 },
-      assets: { state: 'withdrawn', withdrawnCount: 4 },
+      assets: { state: 'withdrawn' },
       searchIndex: { state: 'requested' },
       clerk: { state: 'deleted' },
     };

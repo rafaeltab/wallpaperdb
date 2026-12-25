@@ -13,22 +13,30 @@ export interface ErasureCommand {
   readonly id: string;
   readonly target: ErasureTarget;
   readonly profileId: string;
+  /** The same for every command of one erasure. Random, like the command's own identity. */
+  readonly correlationId: string;
   /** Counts the claims before this one. */
   readonly attempts: number;
+  /** The trace that made the command. */
+  readonly trace: { readonly traceParent: string | null; readonly traceState: string | null };
 }
 
-export interface ErasureConfirmation {
-  readonly commandId: string;
-  readonly target: ErasureTarget;
-  /** What this command removed. */
-  readonly count: number;
-}
+/** Asset's own count misses the Assets that other commands deleted first, so it isn't used. */
+export type ErasureConfirmation =
+  | {
+      readonly commandId: string;
+      readonly target: 'wallpapers';
+      /** What this command deleted. */
+      readonly deletedWallpapers: number;
+    }
+  | { readonly commandId: string; readonly target: 'assets' };
 
-/** Progress that names nobody. A count is null until its service confirmed. */
+/** Progress that names nobody. */
 export interface ErasureReceipt {
+  /** The total of every confirmed command. Null until the first confirmation. */
   readonly deletedWallpapers: number | null;
-  /** Assets that are no longer available. Their bytes may still have to be reclaimed. */
-  readonly withdrawnAssets: number | null;
+  /** No Asset is available any more. Their bytes may still have to be reclaimed. */
+  readonly assetsWithdrawn: boolean;
   readonly identityDeleted: boolean;
   /** Set once the identity is gone and Wallpaper and Asset confirmed every command. */
   readonly completedAt: Date | null;
@@ -68,7 +76,7 @@ export interface ErasureStore {
   claimCommand(now: Date, leaseUntil: Date): Effect.Effect<ErasureCommand | null, ErasureFailure>;
   /** Does nothing when the command was confirmed or replaced meanwhile. */
   postponeCommand(commandId: string, until: Date): Effect.Effect<void, ErasureFailure>;
-  /** Forgets the command, adds its count to the receipt, and completes the receipt when it was the
+  /** Forgets the command, records its result on the receipt, and completes the receipt when it was the
    * last one of an erasure whose identity is gone. false means that the command is unknown, for
    * example because it was already confirmed. */
   confirmCommand(

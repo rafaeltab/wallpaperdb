@@ -31,7 +31,7 @@ describe('erasing Asset-managed pictures', drivenAdapterIntegrationTests, () => 
   const result = (
     attachment: PictureAttachment,
     operation: 'create' | 'delete',
-    outcome: 'created' | 'deleted' | 'rejected',
+    outcome: 'created' | 'deleted' | 'already-deleted' | 'rejected',
     assetId: string | null = 'asset-1'
   ) =>
     attachments((service) =>
@@ -94,6 +94,16 @@ describe('erasing Asset-managed pictures', drivenAdapterIntegrationTests, () => 
     expect(await result(attachment, 'delete', 'deleted')).toBe('applied');
     expect(await rowsMentioning(attachment.id)).toEqual({});
     expect(await result(attachment, 'delete', 'deleted')).toBe('ignored');
+  });
+
+  it('forgets a picture whose Asset EraseOwner deleted first', async () => {
+    const attachment = await begin();
+    await publishAll();
+    await result(attachment, 'create', 'created');
+    await erase();
+    await publishAll();
+    expect(await result(attachment, 'delete', 'already-deleted')).toBe('applied');
+    expect(await rowsMentioning(attachment.id)).toEqual({});
   });
 
   it('deletes an Asset whose creation Asset confirms after the erasure', async () => {

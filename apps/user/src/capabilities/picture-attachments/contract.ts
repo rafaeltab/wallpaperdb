@@ -206,14 +206,14 @@ export interface AttachmentDelivery {
     readonly {
       readonly id: string;
       readonly quarantineId: string;
-      readonly scope: 'outbox' | 'confirmation';
+      readonly scope: 'outbox' | 'confirmation' | 'erasure';
       readonly reason: 'invalid' | 'exhausted';
     }[],
     AttachmentFailure
   >;
   readonly alerted: (
     id: string,
-    scope: 'outbox' | 'confirmation',
+    scope: 'outbox' | 'confirmation' | 'erasure',
     quarantineId: string
   ) => Effect.Effect<void, AttachmentFailure>;
   readonly retainedConfirmation: (id: string) => Effect.Effect<string | null, AttachmentFailure>;

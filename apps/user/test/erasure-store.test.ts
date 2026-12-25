@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ErasureStore } from '../src/capabilities/erasure/index.js';
 import { MaintenanceStore } from '../src/capabilities/maintenance/index.js';
+import { AttachmentDelivery } from '../src/capabilities/picture-attachments/index.js';
 import { ProfileStore } from '../src/capabilities/profile/index.js';
 import { erasureStoreContract } from './contracts/erasure-store.js';
 import { erasureDatabase } from './helpers/erasure-database.js';
@@ -75,7 +76,14 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
         if (!command) return;
         const { id: commandId, target } = command;
         await run(
-          ErasureStore.use((store) => store.confirmCommand({ commandId, target, count: 1 }, now))
+          ErasureStore.use((store) =>
+            store.confirmCommand(
+              target === 'wallpapers'
+                ? { commandId, target, deletedWallpapers: 1 }
+                : { commandId, target },
+              now
+            )
+          )
         );
       }
     };
@@ -87,10 +95,46 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     expect(await rowsMentioning('owner')).toEqual({});
     expect(await run(ErasureStore.use((store) => store.receipt('token-hash')))).toEqual({
       deletedWallpapers: 2,
-      withdrawnAssets: 2,
+      assetsWithdrawn: true,
       identityDeleted: true,
       completedAt: now,
     });
+  });
+
+  it('goes on with the saga after a replica from before it confirmed the identity deletion', async () => {
+    const expiresAt = new Date(now.getTime() + 1);
+    await run(ErasureStore.use((store) => store.begin('owner', now, 'token-hash')));
+    await database.sql()`update profile_erasures set expires_at = ${expiresAt.toISOString()}`;
+    const confirmDue = async () => {
+      for (;;) {
+        const command = await run(ErasureStore.use((store) => store.claimCommand(now, expiresAt)));
+        if (!command) return;
+        await run(
+          ErasureStore.use((store) =>
+            store.confirmCommand(
+              { commandId: command.id, target: 'wallpapers', deletedWallpapers: 0 },
+              now
+            )
+          )
+        );
+        await run(
+          ErasureStore.use((store) =>
+            store.confirmCommand({ commandId: command.id, target: 'assets' }, now)
+          )
+        );
+      }
+    };
+    const completedAt = async () =>
+      (await run(ErasureStore.use((store) => store.receipt('token-hash'))))?.completedAt;
+    await confirmDue();
+    expect(await completedAt()).toBeNull();
+    await run(ErasureStore.use((store) => store.removeExpired(expiresAt, now)));
+    expect(
+      await run(ErasureStore.use((store) => store.claimIdentityDeletion(now, expiresAt)))
+    ).toMatchObject({ profileId: 'owner' });
+    await run(ErasureStore.use((store) => store.confirmIdentityDeletion('owner', now, expiresAt)));
+    await confirmDue();
+    expect(await completedAt()).toEqual(now);
   });
 
   it('announces a repeated erasure once and forgets the announcement after publication', async () => {
@@ -123,47 +167,13 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     expect(await database.sql()`select wallpaper_id from wallpaper_ownership`).toEqual([]);
   });
 
-  describe('deleted Wallpapers', () => {
-    const own = (wallpaperId: string, profileId = 'owner') =>
-      run(
-        MaintenanceStore.use((store) => store.recordWallpaperOwnership({ wallpaperId, profileId }))
-      );
-    const remove = (wallpaperId: string, at = now) =>
-      run(MaintenanceStore.use((store) => store.removeWallpaperOwnership(wallpaperId, at)));
-    const forget = (cutoff: Date) =>
-      run(MaintenanceStore.use((store) => store.forgetDeletedWallpapers(cutoff)));
-    const owned = async () =>
-      (
-        await database.sql()`select wallpaper_id from wallpaper_ownership order by wallpaper_id`
-      ).map((row) => row.wallpaper_id);
-
-    it('removes the ownership for good, whichever arrives first, and keeps no contributor', async () => {
-      await own('wp_kept');
-      await own('wp_deleted');
-      await remove('wp_deleted');
-      await remove('wp_early');
-      for (const wallpaperId of ['wp_deleted', 'wp_early']) await own(wallpaperId);
-      expect(await owned()).toEqual(['wp_kept']);
-      expect(await rowsMentioning('wp_deleted')).toEqual({ deleted_wallpapers: 1 });
-      expect(await rowsMentioning('owner')).toEqual({ wallpaper_ownership: 1 });
-    });
-
-    it('never restores the ownership when publication and deletion compete', async () => {
-      for (let round = 0; round < 20; round++)
-        await Promise.all([own(`wp_${round}`), remove(`wp_${round}`)]);
-      expect(await owned()).toEqual([]);
-    });
-
-    it('forgets a deletion only after its latest notice expired', async () => {
-      const later = new Date(now.getTime() + 1);
-      await remove('wp_deleted');
-      await remove('wp_deleted', later);
-      await forget(now);
-      await own('wp_deleted');
-      expect(await owned()).toEqual([]);
-      await forget(later);
-      expect(await rowsMentioning('wp_deleted')).toEqual({});
-    });
+  it('alerts about an unreadable erasure result apart from picture confirmations', async () => {
+    await run(
+      AttachmentDelivery.use((delivery) => delivery.quarantine('result', '{}', 'invalid-erasure'))
+    );
+    expect(await run(AttachmentDelivery.use((delivery) => delivery.alerts()))).toMatchObject([
+      { scope: 'erasure', reason: 'invalid' },
+    ]);
   });
 
   it('never leaves a Profile behind when creation and erasure compete', async () => {

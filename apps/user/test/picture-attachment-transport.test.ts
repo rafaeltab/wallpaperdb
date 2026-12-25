@@ -106,7 +106,7 @@ describe('Protected User Asset confirmation translation', drivingAdapterUnitTest
   it('reads an erased Owner as the confirmation of an erasure command', () => {
     expect(decode(ownerErased)).toMatchObject({
       kind: 'owner-erased',
-      erasure: { commandId: 'erase-A', target: 'assets', count: 3 },
+      erasure: { commandId: 'erase-A', target: 'assets' },
       context: { id: 'result-event' },
     });
   });

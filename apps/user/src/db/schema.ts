@@ -253,13 +253,13 @@ export const attachmentSourceIntents = pgTable(
   ]
 );
 
-/** Names nobody. Counts are null until the owning service confirmed. */
+/** Names nobody. */
 export const erasureReceipts = pgTable(
   'erasure_receipts',
   {
     id: uuid('id').primaryKey().defaultRandom(),
     deletedWallpapers: integer('deleted_wallpapers'),
-    withdrawnAssets: integer('withdrawn_assets'),
+    assetsWithdrawn: boolean('assets_withdrawn').notNull().default(false),
     identityDeleted: boolean('identity_deleted').notNull().default(false),
     completedAt: timestamp('completed_at', { withTimezone: true }),
   },
@@ -286,7 +286,8 @@ export const profileErasures = pgTable(
     profileId: text('profile_id').primaryKey(),
     attempts: integer('attempts').notNull().default(0),
     nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull(),
-    /** Set once the identity is deleted. */
+    /** Set once the identity is deleted. A replica from before the saga can also set this, so only
+     * the receipt says whether the saga went on. */
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     // Without a default, a replica from before the saga cannot start an erasure that never finishes.
     receiptId: uuid('receipt_id')
@@ -294,7 +295,7 @@ export const profileErasures = pgTable(
       .references(() => erasureReceipts.id),
   },
   (t) => [
-    index('profile_erasures_due_idx').on(t.nextAttemptAt).where(sql`${t.expiresAt} is null`),
+    index('profile_erasures_due_idx').on(t.nextAttemptAt),
     index('profile_erasures_expiry_idx').on(t.expiresAt),
     index('profile_erasures_receipt_idx').on(t.receiptId),
   ]
@@ -311,6 +312,8 @@ export const erasureCommands = pgTable(
     target: text('target').$type<ErasureTarget>().notNull(),
     attempts: integer('attempts').notNull().default(0),
     nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull(),
+    traceParent: text('trace_parent'),
+    traceState: text('trace_state'),
   },
   (t) => [
     index('erasure_commands_due_idx').on(t.nextAttemptAt),

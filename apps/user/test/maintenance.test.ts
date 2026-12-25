@@ -5,9 +5,11 @@ import {
   MaintenanceFailure,
   MaintenanceStore,
   ProfileEvents,
+  WallpaperHistory,
   maintenanceLayer,
 } from '../src/capabilities/maintenance/index.js';
 import { Profiles, ProfileUnavailable } from '../src/capabilities/profile/index.js';
+import { unusedWallpaperHistory } from './helpers/maintenance.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const unused = () => Effect.die('Unexpected Profile command');
@@ -50,6 +52,7 @@ it(
                   pending.delete(id);
                 }),
             }),
+            unusedWallpaperHistory,
             Layer.succeed(ProfileEvents, {
               publish: (id) =>
                 Effect.suspend(() => {
@@ -122,6 +125,7 @@ it(
                     : Effect.sync(() => pending.delete(id))
                 ),
             }),
+            unusedWallpaperHistory,
             Layer.succeed(ProfileEvents, { publish: () => Effect.void }),
             Layer.succeed(Profiles, profiles)
           )
@@ -178,6 +182,7 @@ it(
                   }))
                 ),
             }),
+            unusedWallpaperHistory,
             Layer.succeed(ProfileEvents, { publish: () => Effect.void }),
             Layer.succeed(Profiles, {
               ...profiles,
@@ -255,6 +260,7 @@ it(
                   return Effect.void;
                 }),
             }),
+            unusedWallpaperHistory,
             Layer.succeed(ProfileEvents, {
               publish: (id) =>
                 id < 'event-100'
@@ -286,11 +292,12 @@ it(
 );
 
 it(
-  'remembers a deleted Wallpaper for 28 days after its deletion notice',
+  'remembers a deleted Wallpaper until 21 days after its publication left the history',
   capabilityTests,
   async () => {
     const removed: [string, Date][] = [];
     const cutoffs: Date[] = [];
+    let oldest: Date | null = new Date('2030-01-22T00:00:00.000Z');
     const unexpected = () => Effect.die('Unexpected maintenance operation');
     const runtime = ManagedRuntime.make(
       maintenanceLayer({ retentionDays: 30 }).pipe(
@@ -309,6 +316,7 @@ it(
                 Effect.sync(() => void removed.push([wallpaperId, at])),
               forgetDeletedWallpapers: (cutoff) => Effect.sync(() => void cutoffs.push(cutoff)),
             }),
+            Layer.succeed(WallpaperHistory, { oldest: () => Effect.sync(() => oldest) }),
             Layer.succeed(ProfileEvents, { publish: unexpected }),
             Layer.succeed(Profiles, profiles)
           )
@@ -321,12 +329,19 @@ it(
       const [[wallpaperId, at] = []] = removed;
       expect(wallpaperId).toBe('wp_1');
       expect(at?.getTime()).toBeGreaterThanOrEqual(before);
-      await runtime.runPromise(
-        Maintenance.use((service) =>
-          service.forgetDeletedWallpapers(new Date('2030-01-29T00:00:00.000Z'))
-        )
-      );
-      expect(cutoffs).toEqual([new Date('2030-01-01T00:00:00.000Z')]);
+      const forget = () =>
+        runtime.runPromise(
+          Maintenance.use((service) =>
+            service.forgetDeletedWallpapers(new Date('2035-01-22T00:00:00.000Z'))
+          )
+        );
+      await forget();
+      oldest = null;
+      await forget();
+      expect(cutoffs).toEqual([
+        new Date('2030-01-01T00:00:00.000Z'),
+        new Date('2035-01-01T00:00:00.000Z'),
+      ]);
     } finally {
       await runtime.dispose();
     }

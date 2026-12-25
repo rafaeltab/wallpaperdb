@@ -19,6 +19,7 @@ import {
 } from '../../src/capabilities/picture-attachments/index.js';
 import type { PictureImportStore } from '../../src/capabilities/picture-imports/index.js';
 import { ProfileStore } from '../../src/capabilities/profile/index.js';
+import { rowsContaining } from './database.js';
 import { profilePolicy } from './profiles.js';
 
 type Services =
@@ -58,7 +59,7 @@ export function erasureDatabase() {
     );
   });
   beforeEach(async () => {
-    await sql`truncate profiles, handle_claims, outbox_events, wallpaper_ownership, profile_erasures, erasure_receipts, deleted_wallpapers, picture_attachment_quarantine cascade`;
+    await sql`truncate profiles, handle_claims, outbox_events, wallpaper_ownership, profile_erasures, erasure_receipts, picture_attachment_quarantine cascade`;
   });
   afterAll(async () => {
     await runtime?.dispose();
@@ -77,18 +78,7 @@ export function erasureDatabase() {
   const attachments = <A>(use: (service: PictureAttachments) => Effect.Effect<A, unknown>) =>
     run(PictureAttachments.use(use));
 
-  /** Every row of every table, so that a table added later is searched too. */
-  async function rowsMentioning(value: string) {
-    const tables = await sql<{ name: string }[]>`
-      select table_name as name from information_schema.tables where table_schema = 'public'`;
-    const found: Record<string, number> = {};
-    for (const { name } of tables) {
-      const [row] = await sql<{ count: number }[]>`
-        select count(*)::int as count from ${sql(name)} t where t::text like ${`%${value}%`}`;
-      if (row?.count) found[name] = row.count;
-    }
-    return found;
-  }
+  const rowsMentioning = (value: string) => rowsContaining(sql, value);
 
   return {
     now,

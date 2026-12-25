@@ -12,7 +12,10 @@ import {
   ErasureFailure,
   ErasureResults,
 } from '../../capabilities/erasure/index.js';
-import { currentTrace } from '../database/index.js';
+import {
+  AttachmentDelivery,
+  type AttachmentFailure,
+} from '../../capabilities/picture-attachments/index.js';
 import { observeWorkflow } from '../observations/index.js';
 import { decodeContributorErased, erasureCommandEvent } from './translation.js';
 
@@ -51,6 +54,7 @@ export const erasureBrokerLayer = (options: ErasureBrokerOptions) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const results = yield* ErasureResults;
+      const delivery = yield* AttachmentDelivery;
       const open = (
         name: string,
         inboxPrefix: string,
@@ -92,11 +96,7 @@ export const erasureBrokerLayer = (options: ErasureBrokerOptions) =>
             command.target === 'wallpapers'
               ? [wallpaper, ERASE_CONTRIBUTOR_SUBJECT]
               : [asset, eraseOwnerSubject];
-          const { traceParent, traceState } = yield* currentTrace;
-          const event = erasureCommandEvent(command, new Date(yield* Clock.currentTimeMillis), {
-            ...(traceParent ? { traceparent: traceParent } : {}),
-            ...(traceState ? { tracestate: traceState } : {}),
-          });
+          const event = erasureCommandEvent(command, new Date(yield* Clock.currentTimeMillis));
           yield* observeWorkflow(
             'erasure.send-command',
             event,
@@ -115,21 +115,26 @@ export const erasureBrokerLayer = (options: ErasureBrokerOptions) =>
         }),
       });
 
-      /** Dropping an answer loses nothing: its command stays unconfirmed and is sent again, so the
-       * erasure itself is the durable record that a quarantine would otherwise keep. */
-      const drop = (message: JsMsg, reason: 'invalid' | 'exhausted') =>
-        Effect.logError('Contributor erasure result dropped', {
-          cause: { reason, stream: CONTRIBUTOR_ERASURE_STREAM, sequence: message.seq },
-        }).pipe(Effect.as(`dropped-${reason}`));
-      const handle = (message: JsMsg) => {
+      /** The unconfirmed command is sent again, so a reference is enough to investigate. */
+      const quarantine = (message: JsMsg, reason: 'invalid-erasure' | 'exhausted-erasure') => {
+        const reference = { stream: CONTRIBUTOR_ERASURE_STREAM, sequence: message.seq };
+        return delivery
+          .quarantine(
+            `${reference.stream}:${reference.sequence}`,
+            JSON.stringify(reference),
+            reason
+          )
+          .pipe(Effect.as(`quarantined-${reason}`));
+      };
+      const handle = (message: JsMsg): Effect.Effect<void, ErasureFailure | AttachmentFailure> => {
         const decoded =
           message.subject === CONTRIBUTOR_ERASED_SUBJECT
             ? decodeContributorErased(message.data)
             : null;
-        const work = !decoded
-          ? drop(message, 'invalid')
+        const work: Effect.Effect<string, ErasureFailure | AttachmentFailure> = !decoded
+          ? quarantine(message, 'invalid-erasure')
           : message.info.deliveryCount > options.maxAttempts
-            ? drop(message, 'exhausted')
+            ? quarantine(message, 'exhausted-erasure')
             : results.confirmed(decoded.confirmation);
         return observeWorkflow(
           'erasure.consume-result',

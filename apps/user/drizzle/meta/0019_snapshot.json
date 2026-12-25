@@ -1,5 +1,5 @@
 {
-  "id": "146686c7-22b6-4bff-98d1-3f62342d63bc",
+  "id": "40df7c46-73f5-4805-a418-1752869d60c4",
   "prevId": "3a976aa6-b65a-455a-aa0e-d3a28ee80994",
   "version": "7",
   "dialect": "postgresql",
@@ -343,6 +343,18 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "trace_parent": {
+          "name": "trace_parent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trace_state": {
+          "name": "trace_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -479,11 +491,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "withdrawn_assets": {
-          "name": "withdrawn_assets",
-          "type": "integer",
+        "assets_withdrawn": {
+          "name": "assets_withdrawn",
+          "type": "boolean",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true,
+          "default": false
         },
         "identity_deleted": {
           "name": "identity_deleted",
@@ -1020,7 +1033,6 @@
             }
           ],
           "isUnique": false,
-          "where": "\"profile_erasures\".\"expires_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}

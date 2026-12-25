@@ -76,10 +76,12 @@ export function makeDelivery(
           ...inbox.map((row) => ({
             id: row.id,
             quarantineId: row.id,
-            scope: 'confirmation' as const,
-            reason: ['invalid-confirmation', 'rejected-confirmation'].includes(row.reason)
-              ? ('invalid' as const)
-              : ('exhausted' as const),
+            scope: row.reason.endsWith('-erasure')
+              ? ('erasure' as const)
+              : ('confirmation' as const),
+            reason: row.reason.includes('exhausted')
+              ? ('exhausted' as const)
+              : ('invalid' as const),
           })),
         ];
       }),

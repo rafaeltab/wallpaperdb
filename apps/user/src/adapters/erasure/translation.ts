@@ -31,9 +31,8 @@ const contributorErased = z
 /** Asset answers each occurrence of a command only once, so every attempt is a new occurrence of the
  * same command. The Profile ID is only in the data. */
 export function erasureCommandEvent(
-  { id: commandId, target, profileId, attempts }: ErasureCommand,
-  at: Date,
-  trace: { readonly traceparent?: string; readonly tracestate?: string }
+  { id: commandId, target, profileId, correlationId, attempts, trace }: ErasureCommand,
+  at: Date
 ) {
   const envelope = {
     specversion: '1.0',
@@ -41,8 +40,9 @@ export function erasureCommandEvent(
     source,
     time: at.toISOString(),
     datacontenttype: 'application/json',
-    correlationid: commandId,
-    ...trace,
+    correlationid: correlationId,
+    ...(trace.traceParent ? { traceparent: trace.traceParent } : {}),
+    ...(trace.traceState ? { tracestate: trace.traceState } : {}),
   };
   return target === 'wallpapers'
     ? {
@@ -74,7 +74,7 @@ export function decodeContributorErased(bytes: Uint8Array) {
   const confirmation: ErasureConfirmation = {
     commandId: data.commandId,
     target: 'wallpapers',
-    count: data.deletedWallpapers,
+    deletedWallpapers: data.deletedWallpapers,
   };
   return { confirmation, context };
 }

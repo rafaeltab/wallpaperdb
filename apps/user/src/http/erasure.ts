@@ -25,7 +25,7 @@ const copiesExpireAt: string | null = null;
 /** Says only what each service confirmed. Nothing confirms the search index, and Asset doesn't
  * confirm when the files are gone. */
 function representation(receipt: ErasureReceipt) {
-  const { deletedWallpapers, withdrawnAssets, identityDeleted, completedAt } = receipt;
+  const { deletedWallpapers, assetsWithdrawn, identityDeleted, completedAt } = receipt;
   return {
     status: completedAt ? 'completed' : 'in-progress',
     stages: {
@@ -34,10 +34,7 @@ function representation(receipt: ErasureReceipt) {
         state: deletedWallpapers === null ? 'in-progress' : 'deleted',
         deletedCount: deletedWallpapers,
       },
-      assets: {
-        state: withdrawnAssets === null ? 'in-progress' : 'withdrawn',
-        withdrawnCount: withdrawnAssets,
-      },
+      assets: { state: assetsWithdrawn ? 'withdrawn' : 'in-progress' },
       searchIndex: { state: 'requested' },
       clerk: { state: identityDeleted ? 'deleted' : 'in-progress' },
     },

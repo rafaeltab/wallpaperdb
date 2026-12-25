@@ -5,15 +5,16 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect, headers } from 'nats';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import {
   brokerLayer,
   ConsumerHealth,
   ownershipConsumerLayer,
+  wallpaperHistoryLayer,
 } from '../src/adapters/events/index.js';
-import { Maintenance } from '../src/capabilities/maintenance/index.js';
+import { Maintenance, WallpaperHistory } from '../src/capabilities/maintenance/index.js';
 import { unusedMaintenance } from './helpers/maintenance.js';
-import { drivingAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests, drivingAdapterIntegrationTests } from './helpers/tags.js';
 
 const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
@@ -25,6 +26,10 @@ const tester = new Tester()
   .withStream('ASSET');
 beforeAll(() => tester.setup());
 afterAll(() => tester.destroy());
+beforeEach(async () => {
+  const manager = await (await tester.nats.getConnection()).jetstreamManager();
+  await manager.streams.purge('WALLPAPER');
+});
 
 it(
   'reads deletions of published Wallpapers through their own durable consumer',
@@ -88,6 +93,33 @@ it(
     } finally {
       await runtime.dispose();
       await connection.close();
+    }
+  }
+);
+
+it(
+  'dates the oldest Wallpaper event that can still be replayed',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const options = {
+      url: tester.nats.config.endpoints.fromHost,
+      stream: 'WALLPAPER',
+      serviceName: 'user-wallpaper-history',
+    };
+    const runtime = ManagedRuntime.make(
+      wallpaperHistoryLayer(options).pipe(Layer.provide(brokerLayer(options)))
+    );
+    const oldest = () => runtime.runPromise(WallpaperHistory.use((history) => history.oldest()));
+    try {
+      expect(await oldest()).toBeNull();
+      const connection = await tester.nats.getConnection();
+      const manager = await connection.jetstreamManager();
+      const { seq } = await connection.jetstream().publish('wallpaper.published', 'first');
+      await connection.jetstream().publish('wallpaper.published', 'second');
+      const first = await manager.streams.getMessage('WALLPAPER', { seq });
+      expect(await oldest()).toEqual(new Date(first.time));
+    } finally {
+      await runtime.dispose();
     }
   }
 );

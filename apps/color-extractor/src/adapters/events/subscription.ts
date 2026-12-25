@@ -5,6 +5,7 @@ import { ExtractionUnavailable } from '../../capabilities/extraction/index.js';
 import { broker } from './broker-operation.js';
 import { NatsBroker, type NatsEventsOptions } from './broker.js';
 import { ensureQuarantine, quarantine } from './quarantine.js';
+import { checkEventRetention } from './retention.js';
 import { continueTrace } from './trace.js';
 
 export interface SubscriptionHealth {
@@ -138,6 +139,7 @@ export const subscribe = Effect.fnUntraced(function* <Input>(
   const brokerService = yield* NatsBroker;
   const { client, manager, connection } = brokerService;
   const { durable } = subscription;
+  yield* checkEventRetention(brokerService, subscription.stream);
   yield* ensureQuarantine(brokerService);
   const config = {
     durable_name: durable,

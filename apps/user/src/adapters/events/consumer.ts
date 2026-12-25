@@ -20,6 +20,7 @@ import { Maintenance, MaintenanceFailure } from '../../capabilities/maintenance/
 import { broker, EventsBroker, type EventsOptions } from './broker.js';
 import { translateOwnership } from './translation.js';
 import { ensureQuarantine, quarantine } from './quarantine.js';
+import { checkEventRetention } from './retention.js';
 
 class LegacyConsumerRecoveryError extends Data.TaggedError('LegacyConsumerRecoveryError')<{
   readonly message: string;
@@ -271,6 +272,7 @@ export const ownershipConsumerLayer = (options: EventsOptions) =>
     Effect.gen(function* () {
       const service = yield* EventsBroker;
       const maintenance = yield* Maintenance;
+      for (const stream of [options.stream, 'ASSET']) yield* checkEventRetention(service, stream);
       yield* ensureQuarantine(service);
       const published = yield* ownershipSubscription(
         service,

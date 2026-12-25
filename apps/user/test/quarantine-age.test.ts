@@ -10,21 +10,26 @@ import {
 import { Maintenance } from '../src/capabilities/maintenance/index.js';
 import { drivingAdapterIntegrationTests } from './helpers/tags.js';
 
+const day = 24 * 60 * 60 * 1_000_000_000;
 let nats: Awaited<ReturnType<typeof createNatsContainer>>;
 let connection: NatsConnection;
 beforeAll(async () => {
   nats = await createNatsContainer();
   connection = await connect({ servers: nats.getConnectionUrl() });
   const manager = await connection.jetstreamManager();
-  await manager.streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
-  await manager.streams.add({ name: 'ASSET', subjects: ['asset.capabilities'] });
+  for (const [name, subject] of [
+    ['WALLPAPER', 'wallpaper.>'],
+    ['ASSET', 'asset.capabilities'],
+  ])
+    await manager.streams.add({ name, subjects: [subject], max_age: 7 * day });
 });
 afterAll(async () => {
   await connection?.close();
   await nats?.stop();
 });
 
-async function restartWithQuarantineAge(maxAge: number) {
+/** A service process whose warnings are kept. */
+function service() {
   const options = {
     url: nats.getConnectionUrl(),
     stream: 'WALLPAPER',
@@ -55,6 +60,16 @@ async function restartWithQuarantineAge(maxAge: number) {
         Layer.provide(captureWarnings)
       )
     );
+  return { warnings, makeRuntime };
+}
+const outcome = (runtime: ReturnType<ReturnType<typeof service>['makeRuntime']>) =>
+  runtime.runPromise(ConsumerHealth).then(
+    () => undefined,
+    (error: unknown) => error
+  );
+
+async function restartWithQuarantineAge(maxAge: number) {
+  const { warnings, makeRuntime } = service();
   const manager = await connection.jetstreamManager();
   const initial = makeRuntime();
   await initial.runPromise(ConsumerHealth);
@@ -65,10 +80,7 @@ async function restartWithQuarantineAge(maxAge: number) {
   const { seq } = await connection.jetstream().publish(subjects[0] ?? '', 'retained record');
   const restarted = makeRuntime();
   try {
-    const failure = await restarted.runPromise(ConsumerHealth).then(
-      () => undefined,
-      (error: unknown) => error
-    );
+    const failure = await outcome(restarted);
     const { config } = await manager.streams.info('USER_QUARANTINE');
     const record = await manager.streams.getMessage('USER_QUARANTINE', { seq });
     return { failure, warnings, maxAge: config.max_age, record: record.string() };
@@ -77,7 +89,6 @@ async function restartWithQuarantineAge(maxAge: number) {
     await manager.streams.update('USER_QUARANTINE', { max_age: original });
   }
 }
-const day = 24 * 60 * 60 * 1_000_000_000;
 
 it.each([
   { maxAge: 60 * day, actual: '60d' },
@@ -127,5 +138,41 @@ it(
     });
     expect(restart.maxAge).toBe(13 * day);
     expect(restart.warnings).toEqual([]);
+  }
+);
+
+it.each(['WALLPAPER', 'ASSET'])(
+  'warns when %s keeps events longer than seven days and refuses a shorter limit',
+  drivingAdapterIntegrationTests,
+  async (name) => {
+    const manager = await connection.jetstreamManager();
+    const startWithAge = async (max_age: number) => {
+      await manager.streams.update(name, { max_age });
+      const { warnings, makeRuntime } = service();
+      const runtime = makeRuntime();
+      try {
+        return { failure: await outcome(runtime), warnings };
+      } finally {
+        await runtime.dispose();
+        await manager.streams.update(name, { max_age: 7 * day });
+      }
+    };
+    expect(await startWithAge(0)).toEqual({
+      failure: undefined,
+      warnings: [
+        [
+          expect.stringContaining('longer than expected'),
+          expect.objectContaining({ 'stream.name': name, 'stream.age_limit': 'unlimited' }),
+        ],
+      ],
+    });
+    expect(await startWithAge(6 * day)).toMatchObject({
+      failure: {
+        _tag: 'MaintenanceFailure',
+        operation: 'check-event-retention',
+        cause: expect.stringMatching(/at least 7d.*found 6d/),
+      },
+      warnings: [],
+    });
   }
 );

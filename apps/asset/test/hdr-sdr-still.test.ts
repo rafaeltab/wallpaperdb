@@ -6,7 +6,7 @@ import {
   RenditionProcessor,
   type RenditionProcessingJob,
 } from '../src/capabilities/sources/index.js';
-import { compareAppearance, hdrChart, type Raster, resample } from './fixtures/hdr-color.js';
+import { compareAppearance, type Raster } from './fixtures/hdr-color.js';
 import {
   type Chart,
   chartSource,
@@ -214,28 +214,18 @@ describe('native HDR to SDR JPEG processing', drivenAdapterIntegrationTests, () 
     }
   });
 
-  it('writes a Source whose alpha plane covers every pixel', async () => {
+  it('refuses a picture that turns out not to cover every pixel instead of flattening it', async () => {
     const chart: Chart = { transfer: 'pq', gamut: 'rec2020', bits: 10, alpha: true };
-    const { runtime } = await createRuntime();
+    const { runtime, stagingDir } = await createRuntime();
     try {
-      const body = await chartSource(chart, 0, true, {}, hdrChart(false));
-      const source = chartLight((await decodeAvif(body)).signal, chart);
-      for (const geometry of [whole, sdrGeometries[0]]) {
-        const id = `covered-${geometry.width}`;
-        const request = { ...sdrJob('jpg', id, body, chart, geometry), alpha: 'opaque' as const };
-        const { facts, bytes } = await processed(runtime, request);
-        expect(facts).toMatchObject({ format: 'jpg', alpha: 'opaque', width: geometry.width });
-        expect((await sharp(bytes).metadata()).channels).toBe(3);
-        const appearance = compareAppearance(
-          srgbToRec2020Light(
-            referenceSrgb(resample(source, geometry.width, geometry.height), chart.gamut)
-          ),
-          srgbToRec2020Light(await gammaDecoded(bytes)),
-          'rec2020',
-          sdrThresholds
-        );
-        expect(appearance.failures, id).toEqual([]);
-      }
+      const body = await chartSource(chart);
+      // The job claims an opaque picture, as stale or wrong facts would.
+      const request = { ...sdrJob('jpg', 'claimed', body, chart, whole), alpha: 'opaque' as const };
+      const failed = await runtime
+        .runPromise(RenditionProcessor.use((p) => p.process(request)))
+        .catch((error: unknown) => error);
+      expect(failed).toMatchObject({ operation: 'resize-rendition' });
+      expect(await readdir(stagingDir)).toEqual([]);
     } finally {
       await runtime.dispose();
     }

@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1.20
 
-# hdr-toolchain:begin (identical in Dockerfile and Dockerfile.dev)
 # Pinned native HDR tools, statically linked so the same bytes run in the service image and in
 # native adapter tests on the host. Changing a source, flag or patch needs a new revision.
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS hdr_toolchain_build
@@ -30,7 +29,6 @@ RUN sh /src/build.sh
 # Export target: `docker buildx build --target hdr_toolchain --output <directory>`.
 FROM scratch AS hdr_toolchain
 COPY --from=hdr_toolchain_build /bundle/ /
-# hdr-toolchain:end
 
 FROM node:22.22.3-alpine AS base
 

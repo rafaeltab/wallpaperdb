@@ -45,6 +45,9 @@ services:
     build:
       context: ..
       dockerfile: apps/asset/Dockerfile.dev
+      # Built or restored by `make hdr-toolchain`, which the Make image targets run first.
+      additional_contexts:
+        hdr_toolchain: ../apps/asset/.hdr-toolchain
       target: ${NODE_APP_BUILD_TARGET:-development}
     environment:
       RUN_DB_MIGRATE: "true"

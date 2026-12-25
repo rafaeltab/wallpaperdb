@@ -34,22 +34,54 @@ export function newestRevision(db: Reader, namespace: string, kind: Kind): numbe
 }
 
 /** Reads the name and content in one statement, so a concurrent save can't mix two revisions. */
+const newestText = (db: Reader, namespace: string, kind: Kind) =>
+  db
+    .select({ revision: revisionOf(kind), text: sql<string>`${records.value}` })
+    .from(records)
+    .where(and(eq(records.namespace, namespace), eq(records.name, newestName(db, namespace, kind))))
+    .get();
+
+function parseRecord<A extends { revision: number }>(
+  kind: Kind,
+  schema: z.ZodType<A, z.ZodTypeDef, unknown>,
+  row: { revision: number; text: string }
+): A {
+  const record = schema.parse(JSON.parse(row.text));
+  if (record.revision !== row.revision)
+    throw new StoreAdapterError({
+      message: `Record ${kind}-${row.revision}.json contains revision ${record.revision}`,
+    });
+  return record;
+}
+
 export function newestRecord<A extends { revision: number }>(
   db: Reader,
   namespace: string,
   kind: Kind,
   schema: z.ZodType<A, z.ZodTypeDef, unknown>
 ): A | undefined {
-  const row = db
-    .select({ revision: revisionOf(kind), value: records.value })
-    .from(records)
-    .where(and(eq(records.namespace, namespace), eq(records.name, newestName(db, namespace, kind))))
-    .get();
-  if (!row) return undefined;
-  const record = schema.parse(row.value);
-  if (record.revision !== row.revision)
-    throw new StoreAdapterError({
-      message: `Record ${kind}-${row.revision}.json contains revision ${record.revision}`,
-    });
-  return record;
+  const row = newestText(db, namespace, kind);
+  return row && parseRecord(kind, schema, row);
+}
+
+/** Every read loads the newest stored text and parses it only when it differs from the last read.
+ * Callers share the parsed record, so it is frozen. */
+export function sharedNewestRecord<A extends { revision: number }>(
+  kind: Kind,
+  schema: z.ZodType<A, z.ZodTypeDef, unknown>
+) {
+  let last: { revision: number; text: string; record: A } | undefined;
+  return (db: Reader, namespace: string): A | undefined => {
+    const row = newestText(db, namespace, kind);
+    if (!row) return undefined;
+    if (last?.revision !== row.revision || last.text !== row.text)
+      last = { ...row, record: deepFreeze(parseRecord(kind, schema, row)) };
+    return last.record;
+  };
+}
+
+function deepFreeze<A>(value: A): A {
+  if (value === null || typeof value !== 'object') return value;
+  for (const item of Object.values(value)) deepFreeze(item);
+  return Object.freeze(value);
 }

@@ -15,7 +15,7 @@ export type CommandInput = FactoryV2Command extends infer C
   : never;
 
 export class FactoryClient {
-  private etag: string | null = null;
+  private readonly etags = new WeakMap<FactoryV2Snapshot, string>();
   private observed: string | null = null;
   private pending = false;
   private uncertain: FactoryV2Command | null = null;
@@ -29,11 +29,15 @@ export class FactoryClient {
       throw new Error(body.detail ?? body.title ?? `Request failed (${response.status})`);
     return body;
   }
-  async board(signal?: AbortSignal): Promise<FactoryV2Snapshot | null> {
+  /** Returns null when `shown`, the board the caller displays, is still current. Asking by the
+   * displayed board means a response the caller dropped is fetched again. */
+  async board(signal?: AbortSignal, shown?: FactoryV2Snapshot): Promise<FactoryV2Snapshot | null> {
+    const known = shown && this.etags.get(shown);
     const response = await this.request('/api/v2/board', {
       signal,
-      headers: this.etag ? { 'if-none-match': this.etag } : {},
+      headers: known ? { 'if-none-match': known } : {},
     });
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (response.status === 304) {
       this.observed = response.headers.get('x-factory-observed-at');
       return null;
@@ -42,7 +46,8 @@ export class FactoryClient {
     const board: FactoryV2Snapshot = await response.json();
     if (board.apiVersion !== 2) throw new Error('Unsupported factory API version');
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    this.etag = response.headers.get('etag');
+    const etag = response.headers.get('etag');
+    if (etag) this.etags.set(board, etag);
     this.observed = response.headers.get('x-factory-observed-at');
     return board;
   }

@@ -19,6 +19,8 @@ import { SourceAcceptanceOutbox } from '../src/capabilities/sources/index.js';
 import { ResultOutbox } from '../src/capabilities/lifecycle/index.js';
 import { CleanupStore } from '../src/capabilities/cleanup/index.js';
 import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
+import { AnnouncementOutbox } from '../src/capabilities/announcements/index.js';
+import { announcementPostgresLayer } from '../src/adapters/announcements/index.js';
 import { InspectionStore } from '../src/capabilities/inspection/index.js';
 import { inspectionPostgresLayer } from '../src/adapters/inspection/index.js';
 
@@ -74,10 +76,11 @@ export async function runOperator(args: readonly string[]) {
       'recover-source-confirmation',
       'recover-cleanup',
       'recover-inspection',
+      'recover-capabilities',
     ].includes(mode ?? '')
   )
     throw new Error(
-      'Select bootstrap, provision, activate, create, quarantine, recover, recover-result, recover-source-confirmation, recover-cleanup or recover-inspection'
+      'Select bootstrap, provision, activate, create, quarantine, recover, recover-result, recover-source-confirmation, recover-cleanup, recover-inspection or recover-capabilities'
     );
   const authority = readAuthority(
     values['authority-file'] ?? process.env.ASSET_AUTHORITY_FILE ?? './.authority.json'
@@ -105,13 +108,32 @@ export async function runOperator(args: readonly string[]) {
     const id = values.id;
     const invalidate = values.invalidate === true;
     const runtime = ManagedRuntime.make(
-      inspectionPostgresLayer({ databaseUrl, ...authority.delivery, leaseMs: 30000 })
+      inspectionPostgresLayer({
+        databaseUrl,
+        ...authority.delivery,
+        leaseMs: 30000,
+        renditionLimits: authority.renditionProcessing,
+        hdrToolchainDir: process.env.ASSET_HDR_TOOLCHAIN_DIR,
+      })
     );
     try {
       return {
         recovered: await runtime.runPromise(
           InspectionStore.use((store) => store.recover(id, { invalidate }))
         ),
+      };
+    } finally {
+      await runtime.dispose();
+    }
+  }
+  if (mode === 'recover-capabilities') {
+    if (!databaseUrl || !values.id || !/^capabilities_[a-f0-9-]{36}$/.test(values.id))
+      throw new Error('DATABASE_URL and exact capability announcement ID required');
+    const id = values.id;
+    const runtime = ManagedRuntime.make(announcementPostgresLayer({ databaseUrl }));
+    try {
+      return {
+        recovered: await runtime.runPromise(AnnouncementOutbox.use((outbox) => outbox.recover(id))),
       };
     } finally {
       await runtime.dispose();

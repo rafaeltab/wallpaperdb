@@ -11,6 +11,12 @@ import {
   type SourceChange,
   type SourceTransaction,
 } from './acceptance-rows.js';
+import {
+  type AnnouncedSupport,
+  announceCapabilities,
+  describeSupport,
+} from '../announcement-rows/index.js';
+import { type CleanupIdentity, persistRetirements } from './retirement-rows.js';
 import { observeWorkflow } from '../telemetry/index.js';
 import { loadInspections } from '../inspection-rows/index.js';
 import { activeSource, loadMaterialized, materializedOfRow } from './materialized-rows.js';
@@ -41,7 +47,7 @@ import {
   materializedRenditions,
 } from '../../db/schema.js';
 
-interface Options {
+interface Options extends AnnouncedSupport {
   readonly databaseUrl: string;
   readonly maxAttempts: number;
   readonly retryDelayMs: number;
@@ -58,11 +64,6 @@ function decide<A>(change: () => A): A {
   }
 }
 type SourceSelection = Parameters<SourceStorePort['transact']>[3];
-
-interface CleanupIdentity {
-  assetId: string;
-  applicationId: string;
-}
 
 async function resolveCandidateCursor(
   tx: SourceTransaction,
@@ -358,55 +359,10 @@ async function ensureImmutableSources(
   }
 }
 
-async function persistRetirements(
-  tx: SourceTransaction,
-  state: SourceState,
-  { assetId, applicationId }: CleanupIdentity,
-  priorSources: readonly string[],
-  changed: Pick<SourceChange, 'retirement' | 'retirements' | 'cleanupContext'>
-) {
-  for (const { sourceId, evidenceExpiresAt } of [
-    ...(changed.retirement ? [changed.retirement] : []),
-    ...(changed.retirements ?? []),
-  ]) {
-    if (
-      !priorSources.includes(sourceId) ||
-      state.sources.some((source) => source.sourceId === sourceId)
-    )
-      throw new SourcePersistenceError({ message: 'Invalid Source retirement' });
-    const retired = await tx
-      .update(immutableSources)
-      .set({ evidenceExpiresAt: new Date(evidenceExpiresAt) })
-      .where(
-        and(
-          eq(immutableSources.id, sourceId),
-          eq(immutableSources.assetId, assetId),
-          isNull(immutableSources.evidenceExpiresAt)
-        )
-      )
-      .returning({ id: immutableSources.id });
-    if (retired.length !== 1)
-      throw new SourcePersistenceError({ message: 'Source already retired' });
-    await tx
-      .insert(sourceCleanup)
-      .values({
-        id: `source:${sourceId}`,
-        context: changed.cleanupContext,
-        assetId,
-        applicationId,
-        target: { kind: 'source', assetId, sourceId },
-        dueAt: new Date(evidenceExpiresAt),
-      })
-      .onConflictDoUpdate({
-        target: sourceCleanup.id,
-        set: { dueAt: new Date(evidenceExpiresAt), context: changed.cleanupContext },
-      });
-  }
-}
-
 export function sourcePostgresLayer(options: Options) {
   return Layer.effectContext(
     Effect.gen(function* () {
+      const describe = yield* describeSupport(options);
       const pool = yield* Effect.acquireRelease(
         Effect.sync(() => {
           const pool = new Pool({
@@ -486,6 +442,7 @@ export function sourcePostgresLayer(options: Options) {
                 selection
               );
               const priorSources = initial?.sources.map((source) => source.sourceId) ?? [];
+              const priorRevision = initial?.deliveryRevision ?? '0';
               const priorDefault = initial?.defaultSourceId ?? null;
               const priorCandidates = new Map(
                 initial?.candidates.map((candidate) => [
@@ -553,6 +510,8 @@ export function sourcePostgresLayer(options: Options) {
                 });
               }
               await persistAcceptance(tx, assetId, changed);
+              if (changed.state && changed.state.deliveryRevision !== priorRevision)
+                await announceCapabilities(tx, changed.state, describe, changed.cleanupContext);
               return changed.result;
             })
           ),

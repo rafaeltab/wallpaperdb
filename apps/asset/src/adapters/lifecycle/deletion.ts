@@ -1,0 +1,131 @@
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import type { drizzle } from 'drizzle-orm/node-postgres';
+import { Data } from 'effect';
+import type { Acceptance, CommandResult } from '../../capabilities/lifecycle/index.js';
+import {
+  assetDeletions,
+  assetSourceState,
+  immutableSources,
+  ownedAssets,
+  sourceCandidates,
+  sourceCleanup,
+} from '../../db/schema.js';
+import { announceDeletions } from '../announcement-rows/index.js';
+
+export class LifecyclePersistenceError extends Data.TaggedError('LifecyclePersistenceError')<{
+  readonly message: string;
+}> {}
+type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
+
+export async function deleteAsset(
+  tx: Transaction,
+  input: Acceptance,
+  decision: Extract<Acceptance['decision'], { kind: 'delete' }>
+): Promise<CommandResult> {
+  const [asset] = await tx
+    .select()
+    .from(ownedAssets)
+    .where(eq(ownedAssets.id, decision.assetId))
+    .for('update');
+  if (!asset || asset.applicationId !== input.applicationId)
+    return {
+      ...input.correlation,
+      outcome: 'rejected',
+      assetId: null,
+      reason: 'unavailable-asset',
+    };
+  if (asset.deletedAt !== null)
+    return { ...input.correlation, outcome: 'already-deleted', assetId: asset.id };
+
+  const retentionMs = decision.evidenceRetentionMsByType[asset.assetType];
+  if (!Number.isSafeInteger(retentionMs) || retentionMs === undefined || retentionMs < 0)
+    throw new LifecyclePersistenceError({ message: 'Missing Asset deletion retention policy' });
+  const deletedAt = new Date();
+  const evidenceExpiresAt = new Date(deletedAt.getTime() + retentionMs);
+  await persistDeletions(tx, {
+    assetIds: [asset.id],
+    deletedAt,
+    evidenceExpiresAt,
+    context: input.context,
+  });
+  return { ...input.correlation, outcome: 'deleted', assetId: asset.id };
+}
+
+/** Ends live Assets, whose rows the caller has locked. Every deletion goes through here, so every
+ * one also announces its terminal snapshot. One statement per table covers the whole set. */
+async function persistDeletions(
+  tx: Transaction,
+  {
+    assetIds,
+    deletedAt,
+    evidenceExpiresAt,
+    context,
+  }: {
+    readonly assetIds: readonly string[];
+    readonly deletedAt: Date;
+    readonly evidenceExpiresAt: Date;
+    readonly context: Acceptance['context'];
+  }
+) {
+  // One array parameter, because PostgreSQL limits how many parameters a statement can have.
+  const ids = sql`(${sql.param(assetIds)}::text[])`;
+  await tx.update(ownedAssets).set({ deletedAt }).where(sql`${ownedAssets.id} = ANY${ids}`);
+  await tx
+    .update(sourceCandidates)
+    .set({
+      terminal: true,
+      candidate: sql`jsonb_set(jsonb_set(${sourceCandidates.candidate}, '{status}', '"cancelled"'), '{reason}', '"asset-deleted"')`,
+    })
+    .where(and(sql`${sourceCandidates.assetId} = ANY${ids}`, eq(sourceCandidates.terminal, false)));
+  await tx
+    .update(sourceCleanup)
+    .set({ dueAt: deletedAt, context })
+    .where(
+      and(
+        sql`${sourceCleanup.assetId} = ANY${ids}`,
+        eq(sourceCleanup.status, 'pending'),
+        sql`(${sourceCleanup.id} LIKE 'candidate:%' OR EXISTS (
+          SELECT 1 FROM ${sourceCandidates} c WHERE c.asset_id = ${sourceCleanup.assetId}
+          AND 'source:' || c.source_id = ${sourceCleanup.id}
+          AND c.candidate->>'reason' = 'asset-deleted'
+        ))`
+      )
+    );
+  const next = (revision: 'sourceSetRevision' | 'deliveryRevision') =>
+    sql`((${assetSourceState.state}->>${sql.raw(`'${revision}'`)})::numeric + 1)::text`;
+  await tx
+    .update(assetSourceState)
+    .set({
+      state: sql`${assetSourceState.state} || jsonb_build_object(
+        'sources', '[]'::jsonb,
+        'defaultSourceId', NULL,
+        'nonterminalCandidateCount', 0,
+        'sourceSetRevision', ${next('sourceSetRevision')},
+        'deliveryRevision', ${next('deliveryRevision')}
+      )`,
+    })
+    .where(sql`${assetSourceState.assetId} = ANY${ids}`);
+  const retired = await tx
+    .update(immutableSources)
+    .set({ evidenceExpiresAt })
+    .where(
+      and(sql`${immutableSources.assetId} = ANY${ids}`, isNull(immutableSources.evidenceExpiresAt))
+    )
+    .returning({ id: immutableSources.id });
+  await tx.execute(sql`
+    INSERT INTO ${sourceCleanup} (id, context, asset_id, application_id, target, due_at)
+    SELECT 'source:' || source.id, ${JSON.stringify(context)}::jsonb, asset.id, asset.application_id,
+      jsonb_build_object('kind', 'source', 'assetId', asset.id, 'sourceId', source.id),
+      ${evidenceExpiresAt}::timestamptz
+    FROM ${immutableSources} source JOIN ${ownedAssets} asset ON asset.id = source.asset_id
+    WHERE source.id = ANY(${sql.param(retired.map(({ id }) => id))}::text[])
+    ON CONFLICT (id) DO UPDATE SET due_at = excluded.due_at, context = excluded.context`);
+  await tx.execute(sql`
+    INSERT INTO ${assetDeletions}
+      (asset_id, deleted_at, source_set_revision, delivery_revision, evidence_expires_at)
+    SELECT asset.id, ${deletedAt}::timestamptz, coalesce(source.state->>'sourceSetRevision', '1'),
+      coalesce(source.state->>'deliveryRevision', '1'), ${evidenceExpiresAt}::timestamptz
+    FROM ${ownedAssets} asset LEFT JOIN ${assetSourceState} source ON source.asset_id = asset.id
+    WHERE asset.id = ANY${ids}`);
+  await announceDeletions(tx, assetIds, context);
+}

@@ -187,14 +187,9 @@ function changeActiveSourceSet(
       deliveryRevision: state.deliveryRevision,
       defaultSourceId: state.defaultSourceId,
     },
+    cleanupContext: context,
     ...(operation === 'withdraw'
-      ? {
-          cleanupContext: context,
-          retirement: {
-            sourceId,
-            evidenceExpiresAt: new Date(now + evidenceMs).toISOString(),
-          },
-        }
+      ? { retirement: { sourceId, evidenceExpiresAt: new Date(now + evidenceMs).toISOString() } }
       : {}),
   };
 }
@@ -587,8 +582,8 @@ export function sourcesLayer(configuration: {
           : processed;
       });
       return Sources.of({
-        selectDefault: (owner, assetId, sourceId, revision) =>
-          changeSource(owner, assetId, sourceId, revision, 'select-default'),
+        selectDefault: (owner, assetId, sourceId, revision, context) =>
+          changeSource(owner, assetId, sourceId, revision, 'select-default', context),
         withdraw: (owner, assetId, sourceId, revision, context) =>
           changeSource(owner, assetId, sourceId, revision, 'withdraw', context),
         policy: (owner, type) => {

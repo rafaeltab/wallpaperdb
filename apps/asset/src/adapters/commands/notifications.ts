@@ -45,6 +45,7 @@ export const noticeSchema = z
       'inspection-quarantine',
       'materialization-quarantine',
       'bulk-generation-quarantine',
+      'capability-announcement-quarantine',
     ]),
     subject: z.string().min(1).max(256),
     reason: z.enum(['invalid', 'exhausted']),

@@ -13,6 +13,7 @@ import type {
 } from './contract.js';
 import { animated, effectiveAlpha, requestedFormat } from './proportional-geometry.js';
 import { motionOf, requestedMotion } from './rendition-motion.js';
+import { defaultRenditionQualification } from './rendition-qualification.js';
 
 type HdrBits = 8 | 10 | 12;
 const hdrBits: readonly HdrBits[] = [8, 10, 12];
@@ -171,6 +172,13 @@ export function combinedQualification(
       paths.flatMap((path) => path.outputs(facts, supplementary, limits)),
   };
 }
+
+/** What a processor can run with or without the native HDR tools. Announced and read capabilities
+ * must both come from here. */
+export const processorQualification = (hdrTools: boolean): RenditionQualification =>
+  hdrTools
+    ? combinedQualification(defaultRenditionQualification, hdrAvifQualification)
+    : defaultRenditionQualification;
 
 const keepsJobEncoding = (job: RenditionProcessingJob) =>
   job.format === 'avif' &&

@@ -16,3 +16,4 @@ export {
   type SupplementaryFacts,
 } from './contract.js';
 export { inspectionLayer, makeInspectionLayer } from './implementation.js';
+export { describeCapabilities } from './snapshot.js';

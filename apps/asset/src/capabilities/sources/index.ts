@@ -60,6 +60,7 @@ export { processingFactsMatch } from './processing-facts.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {
   combinedQualification,
+  processorQualification,
   hdrAvifQualification,
   qualifiedHdrJobDepthBits,
 } from './hdr-qualification.js';

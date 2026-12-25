@@ -12,7 +12,7 @@ echo "Server: $NATS_SERVER"
 echo "================================================"
 echo ""
 
-# Preserve retained events while applying the configured age limit on every setup.
+# Preserve retained events while applying the configured subjects and age limit on every setup.
 ensure_stream() {
   local stream_name=$1
   local subjects=$2
@@ -22,10 +22,11 @@ ensure_stream() {
 
   if nats stream info "$stream_name" --server "$NATS_SERVER" >/dev/null 2>&1; then
     nats stream edit "$stream_name" \
+      --subjects "$subjects" \
       --max-age="$max_age" \
       --server "$NATS_SERVER" \
       --force
-    echo "  ✓ Stream $stream_name retention updated; gateway startup reconciles its message budget and retained history"
+    echo "  ✓ Stream $stream_name subjects and retention updated; gateway startup reconciles its message budget and retained history"
   else
     echo "  → Creating stream $stream_name with subjects: $subjects"
     nats stream add "$stream_name" \
@@ -51,8 +52,9 @@ ensure_stream "WALLPAPER" "wallpaper.>" "0"
 # Profile state changes are retained independently for read-model rebuilds.
 ensure_stream "PROFILE" "profile.>" "0"
 
-# Accepted analysis inputs are retained for late and replayed analyses.
-ensure_stream "ASSET" "asset.analysis-input.>" "0"
+# Accepted analysis inputs are retained for late and replayed analyses, and capability snapshots
+# for projection rebuilds.
+ensure_stream "ASSET" "asset.analysis-input.>,asset.capabilities" "0"
 
 # Add more streams here as needed
 # Example:

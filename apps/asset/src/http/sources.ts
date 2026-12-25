@@ -211,7 +211,8 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
             owner,
             request.params.assetId,
             body.data.sourceId,
-            body.data.expectedSourceSetRevision
+            body.data.expectedSourceSetRevision,
+            requestContext(request)
           ),
         (result) => outcome(reply, result)
       );

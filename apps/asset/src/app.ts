@@ -10,6 +10,8 @@ import { CatalogPostgresLayer } from './adapters/catalog/index.js';
 import {
   AnalysisInputPublisherHealth,
   analysisInputPublisherLayer,
+  CapabilityPublisherHealth,
+  capabilityPublisherLayer,
   ConsumerHealth,
   EventsHealth,
   OutboxHealth,
@@ -41,6 +43,11 @@ import {
   cleanupWorkerLayer,
   CleanupHealth,
 } from './adapters/cleanup/index.js';
+import {
+  AnnouncementAlertHealth,
+  announcementAlertsLayer,
+  announcementPostgresLayer,
+} from './adapters/announcements/index.js';
 import { analysisInputPostgresLayer } from './adapters/analysis-inputs/index.js';
 import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
 import { sourcesLayer } from './capabilities/sources/index.js';
@@ -90,6 +97,7 @@ function authorityComposition(config: Config) {
       inspection: undefined,
       bulkGeneration: undefined,
       analysisInputs: undefined,
+      announcements: undefined,
       native: processNativeWorkLayer(),
     };
   const persistence = lifecyclePostgresLayer({
@@ -120,8 +128,11 @@ function authorityComposition(config: Config) {
   const commands = protectedCommandsLayer(commandOptions).pipe(
     Layer.provide(Layer.merge(lifecycle, persistence))
   );
+  const hdrTools = config.hdrToolchainDir ? { hdrToolchainDir: config.hdrToolchainDir } : {};
+  const support = { renditionLimits: authority.renditionProcessing, ...hdrTools };
   const sourcePersistence = sourcePostgresLayer({
     databaseUrl: config.databaseUrl,
+    ...support,
     ...authority.delivery,
     leaseMs: 30000,
   });
@@ -144,7 +155,7 @@ function authorityComposition(config: Config) {
   const renditionProcessor = renditionProcessorLayer({
     timeoutMs: authority.renditionProcessing.timeoutMs,
     stagedBudget,
-    ...(config.hdrToolchainDir ? { hdrToolchainDir: config.hdrToolchainDir } : {}),
+    ...hdrTools,
   }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));
   const sources = sourcesLayer({
     revision: authority.identity,
@@ -165,6 +176,10 @@ function authorityComposition(config: Config) {
       Layer.provide(Layer.mergeAll(analysisInputPersistence, sourcePersistence, sourceStorage))
     ),
   };
+  const announcements = announcementPostgresLayer({ databaseUrl: config.databaseUrl });
+  const announcementAlerts = announcementAlertsLayer(commandOptions).pipe(
+    Layer.provide(announcements)
+  );
   const cleanupPersistence = cleanupPostgresLayer({
     databaseUrl: config.databaseUrl,
     ...authority.delivery,
@@ -176,6 +191,7 @@ function authorityComposition(config: Config) {
   );
   const inspectionPersistence = inspectionPostgresLayer({
     databaseUrl: config.databaseUrl,
+    ...support,
     ...authority.delivery,
     // A claim outlives one complete per-file inspection deadline.
     leaseMs: authority.inspection.timeoutMs + 30000,
@@ -242,6 +258,7 @@ function authorityComposition(config: Config) {
       const inspectionHealth = yield* InspectionHealth;
       const materializationHealth = yield* MaterializationHealth;
       const planning = yield* BulkGenerationHealth;
+      const alerts = yield* AnnouncementAlertHealth;
       return {
         identity: identity.check,
         check: () =>
@@ -253,6 +270,7 @@ function authorityComposition(config: Config) {
             inspectionHealth.check(),
             materializationHealth.check(),
             planning.check(),
+            alerts.check(),
           ]).pipe(Effect.map((values) => values.every(Boolean))),
       };
     })
@@ -266,7 +284,8 @@ function authorityComposition(config: Config) {
         reclamation,
         inspectionWorker,
         materializationWorker,
-        planner
+        planner,
+        announcementAlerts
       )
     )
   );
@@ -282,6 +301,7 @@ function authorityComposition(config: Config) {
     inspection,
     bulkGeneration,
     analysisInputs,
+    announcements,
     native,
   };
 }
@@ -341,6 +361,11 @@ export function assetLayer(
         Layer.provide(Layer.merge(authority.analysisInputs.persistence, events))
       )
     : Layer.succeed(AnalysisInputPublisherHealth, { check: () => Effect.succeed(true) });
+  const capabilityPublisher = authority.announcements
+    ? capabilityPublisherLayer({ ...eventOptions, stream: config.assetStream }).pipe(
+        Layer.provide(Layer.merge(authority.announcements, events))
+      )
+    : Layer.succeed(CapabilityPublisherHealth, { check: () => Effect.succeed(true) });
   const probe = Layer.effect(
     AvailabilityProbe,
     Effect.gen(function* () {
@@ -350,6 +375,7 @@ export function assetLayer(
       const consumer = yield* ConsumerHealth;
       const publisher = yield* OutboxHealth;
       const analysisInputs = yield* AnalysisInputPublisherHealth;
+      const capabilities = yield* CapabilityPublisherHealth;
       const protectedAuthority = yield* AuthorityHealth;
       return AvailabilityProbe.of({
         inspect: () =>
@@ -368,6 +394,7 @@ export function assetLayer(
                 consumer.check(),
                 publisher.check(),
                 analysisInputs.check(),
+                capabilities.check(),
                 protectedAuthority.check(),
               ]).pipe(Effect.map((checks) => checks.every(Boolean))),
               otel: Effect.succeed(!config.otelEndpoint || options.otelHealthy === true),
@@ -385,6 +412,7 @@ export function assetLayer(
         consumers,
         outbox,
         analysisInputPublisher,
+        capabilityPublisher,
         authority.operations
       )
     )

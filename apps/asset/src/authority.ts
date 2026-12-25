@@ -12,6 +12,7 @@ import {
   resolveMaterialization,
   resolveSourceOperations,
 } from './capabilities/sources/index.js';
+import { largestCapabilitiesMessage } from './adapters/events/index.js';
 import { initialNativeLimits, nativeLimitsSchema } from './adapters/native/index.js';
 
 const credential = z
@@ -222,6 +223,15 @@ export function parseAuthority(input: unknown) {
   });
   if (materialization.kind === 'invalid')
     throw new Error(`Materialization cannot be activated: ${materialization.reason}`);
+  const policies = Object.values(parsed.assetTypes);
+  const largest = largestCapabilitiesMessage({
+    // Far more Sources than any message holds, so the bound only keeps this check cheap.
+    maxActiveSources: Math.min(1024, Math.max(1, ...policies.map((type) => type.maxActiveSources))),
+    maxAxis: Math.max(1, ...policies.map((type) => type.admission.maxAxis)),
+    limits: parsed.renditionProcessing,
+  });
+  if (largest.kind === 'unpublishable')
+    throw new Error(`Asset capabilities could not be announced: ${largest.cause}`);
   const applications = Object.fromEntries(
     Object.entries(parsed.applications).map(([id, entry]) => [
       id,

@@ -13,16 +13,22 @@ import {
   type InspectionStorePort,
   type InspectionWork,
 } from '../../capabilities/inspection/index.js';
+import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import {
   assetSourceState,
   immutableSources,
   ownedAssets,
   sourceInspections,
 } from '../../db/schema.js';
-import { sourceInspectionOfRow } from '../inspection-rows/index.js';
+import {
+  type AnnouncedSupport,
+  announceCapabilities,
+  describeSupport,
+} from '../announcement-rows/index.js';
+import { inspectedAsset } from '../inspection-rows/index.js';
 import { scheduleMaterialization } from '../materialization-rows/index.js';
 
-interface Options {
+interface Options extends AnnouncedSupport {
   readonly databaseUrl: string;
   readonly maxAttempts: number;
   readonly retryDelayMs: number;
@@ -67,9 +73,12 @@ class InspectionPersistenceError extends Data.TaggedError('InspectionPersistence
 async function retire(tx: Transaction, where: SQL) {
   await tx.update(sourceInspections).set({ status: 'obsolete', leaseId: null }).where(where);
 }
+/** Changed facts change what the Asset delivers, so the new revision is announced with them. */
 async function advanceDeliveryRevision(
   tx: Transaction,
-  record: typeof assetSourceState.$inferSelect | undefined
+  record: typeof assetSourceState.$inferSelect | undefined,
+  describe: Parameters<typeof announceCapabilities>[2],
+  context: CommandContext | null
 ) {
   if (!record)
     throw new InspectionPersistenceError({ message: 'Active Source requires Asset state' });
@@ -81,12 +90,14 @@ async function advanceDeliveryRevision(
     .update(assetSourceState)
     .set({ state })
     .where(eq(assetSourceState.assetId, record.assetId));
+  await announceCapabilities(tx, state, describe, context ?? undefined);
 }
 
 export function inspectionPostgresLayer(options: Options) {
   return Layer.effect(
     InspectionStore,
     Effect.gen(function* () {
+      const describe = yield* describeSupport(options);
       const pool = yield* Effect.acquireRelease(
         Effect.sync(() => {
           const pool = new Pool({
@@ -164,31 +175,7 @@ export function inspectionPostgresLayer(options: Options) {
                   .select()
                   .from(assetSourceState)
                   .where(eq(assetSourceState.assetId, assetId));
-                const sources = record?.state.sources ?? [];
-                const rows =
-                  sources.length === 0
-                    ? []
-                    : await tx
-                        .select()
-                        .from(sourceInspections)
-                        .where(
-                          inArray(
-                            sourceInspections.sourceId,
-                            sources.map((source) => source.sourceId)
-                          )
-                        );
-                return {
-                  assetId,
-                  deliveryRevision: record?.state.deliveryRevision ?? '0',
-                  defaultSourceId: record?.state.defaultSourceId ?? null,
-                  sources: sources.map((source) => ({
-                    sourceId: source.sourceId,
-                    facts: source.facts,
-                    inspection: sourceInspectionOfRow(
-                      rows.find((row) => row.sourceId === source.sourceId)
-                    ),
-                  })),
-                };
+                return inspectedAsset(tx, assetId, record?.state);
               },
               { isolationLevel: 'repeatable read', accessMode: 'read only' }
             )
@@ -274,7 +261,7 @@ export function inspectionPostgresLayer(options: Options) {
                 .set({ status: outcome.kind, facts, leaseId: null })
                 .where(leased(work));
               const changed = !isDeepStrictEqual(facts, row.facts);
-              if (changed) await advanceDeliveryRevision(tx, record);
+              if (changed) await advanceDeliveryRevision(tx, record, describe, row.context);
               // New facts or a conclusive refusal change what each target can select.
               if (changed || outcome.kind === 'uninspectable')
                 await scheduleMaterialization(
@@ -388,7 +375,7 @@ export function inspectionPostgresLayer(options: Options) {
                   ...(invalidate ? { facts: null } : {}),
                 })
                 .where(eq(sourceInspections.sourceId, sourceId));
-              if (invalidate) await advanceDeliveryRevision(tx, record);
+              if (invalidate) await advanceDeliveryRevision(tx, record, describe, row.context);
               return true;
             })
           ),

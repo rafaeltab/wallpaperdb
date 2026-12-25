@@ -434,7 +434,6 @@ it(
       asset_id: created.assetId,
       source_set_revision: '1',
       delivery_revision: '1',
-      capabilities_pending: true,
       cleanup_pending: true,
     });
     await runtime.runPromise(

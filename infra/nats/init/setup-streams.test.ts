@@ -66,6 +66,7 @@ describe("Event stream setup", functionalDetailTests, () => {
 			const edit = calls.find((args) => args[1] === "edit" && args[2] === name);
 			expect(edit).toContain("--max-age=0");
 			expect(edit).toContain("--force");
+			expect(edit).toContain("--subjects");
 		}
 		expect(calls.every((args) => ["info", "edit"].includes(args[1]))).toBe(
 			true,
@@ -85,6 +86,6 @@ describe("Event stream setup", functionalDetailTests, () => {
 		// Asset's protected command subjects belong to its own broker account.
 		expect(
 			calls.find((args) => args[1] === "add" && args[2] === "ASSET"),
-		).toContain("asset.analysis-input.>");
+		).toContain("asset.analysis-input.>,asset.capabilities");
 	});
 });

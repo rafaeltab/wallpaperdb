@@ -3,7 +3,7 @@ import { AssetCommandResultSchema } from '@wallpaperdb/events/schemas';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, lte, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Context, Data, Effect, Layer } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import {
   LifecycleFailure,
@@ -20,17 +20,9 @@ import {
   assetConfiguration,
   assetResultOutbox,
   ownedAssets,
-  assetSourceState,
-  sourceCandidates,
-  immutableSources,
-  assetDeletions,
-  sourceCleanup,
 } from '../../db/schema.js';
 import { announceSupport, replanRuns } from '../materialization-rows/index.js';
-
-class LifecyclePersistenceError extends Data.TaggedError('LifecyclePersistenceError')<{
-  readonly message: string;
-}> {}
+import { deleteAsset, LifecyclePersistenceError } from './deletion.js';
 
 interface PostgresOptions {
   readonly databaseUrl: string;
@@ -108,110 +100,6 @@ function result(input: unknown): CommandResult {
   const parsed = AssetCommandResultSchema.parse(input);
   return parsed;
 }
-type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
-
-async function deleteAsset(
-  tx: Transaction,
-  input: Acceptance,
-  decision: Extract<Acceptance['decision'], { kind: 'delete' }>
-): Promise<CommandResult> {
-  const [asset] = await tx
-    .select()
-    .from(ownedAssets)
-    .where(eq(ownedAssets.id, decision.assetId))
-    .for('update');
-  if (!asset || asset.applicationId !== input.applicationId)
-    return {
-      ...input.correlation,
-      outcome: 'rejected',
-      assetId: null,
-      reason: 'unavailable-asset',
-    };
-  if (asset.deletedAt !== null)
-    return { ...input.correlation, outcome: 'already-deleted', assetId: asset.id };
-
-  const retentionMs = decision.evidenceRetentionMsByType[asset.assetType];
-  if (!Number.isSafeInteger(retentionMs) || retentionMs === undefined || retentionMs < 0)
-    throw new LifecyclePersistenceError({ message: 'Missing Asset deletion retention policy' });
-  const deletedAt = new Date();
-  const evidenceExpiresAt = new Date(deletedAt.getTime() + retentionMs);
-  await persistAssetDeletion(tx, asset, deletedAt, evidenceExpiresAt, input.context);
-  return { ...input.correlation, outcome: 'deleted', assetId: asset.id };
-}
-
-async function persistAssetDeletion(
-  tx: Transaction,
-  asset: Pick<typeof ownedAssets.$inferSelect, 'id' | 'applicationId'>,
-  deletedAt: Date,
-  evidenceExpiresAt: Date,
-  context: Acceptance['context']
-) {
-  const [record] = await tx
-    .select()
-    .from(assetSourceState)
-    .where(eq(assetSourceState.assetId, asset.id));
-  const sourceSetRevision = (BigInt(record?.state.sourceSetRevision ?? '0') + 1n).toString();
-  const deliveryRevision = (BigInt(record?.state.deliveryRevision ?? '0') + 1n).toString();
-  await tx.update(ownedAssets).set({ deletedAt }).where(eq(ownedAssets.id, asset.id));
-  if (record) {
-    const state = record.state;
-    state.sources = [];
-    state.defaultSourceId = null;
-    state.sourceSetRevision = sourceSetRevision;
-    state.deliveryRevision = deliveryRevision;
-    await tx
-      .update(sourceCandidates)
-      .set({
-        terminal: true,
-        candidate: sql`jsonb_set(jsonb_set(${sourceCandidates.candidate}, '{status}', '"cancelled"'), '{reason}', '"asset-deleted"')`,
-      })
-      .where(and(eq(sourceCandidates.assetId, asset.id), eq(sourceCandidates.terminal, false)));
-    await tx
-      .update(sourceCleanup)
-      .set({ dueAt: deletedAt, context })
-      .where(
-        and(
-          eq(sourceCleanup.assetId, asset.id),
-          eq(sourceCleanup.status, 'pending'),
-          sql`(${sourceCleanup.id} LIKE 'candidate:%' OR EXISTS (
-          SELECT 1 FROM ${sourceCandidates} c WHERE c.asset_id = ${sourceCleanup.assetId}
-          AND 'source:' || c.source_id = ${sourceCleanup.id}
-          AND c.candidate->>'reason' = 'asset-deleted'
-        ))`
-        )
-      );
-    state.nonterminalCandidateCount = 0;
-    await tx.update(assetSourceState).set({ state }).where(eq(assetSourceState.assetId, asset.id));
-  }
-  const retiredSources = await tx
-    .update(immutableSources)
-    .set({ evidenceExpiresAt })
-    .where(and(eq(immutableSources.assetId, asset.id), isNull(immutableSources.evidenceExpiresAt)))
-    .returning({ id: immutableSources.id });
-  for (const source of retiredSources)
-    await tx
-      .insert(sourceCleanup)
-      .values({
-        id: `source:${source.id}`,
-        context,
-        assetId: asset.id,
-        applicationId: asset.applicationId,
-        target: { kind: 'source', assetId: asset.id, sourceId: source.id },
-        dueAt: evidenceExpiresAt,
-      })
-      .onConflictDoUpdate({
-        target: sourceCleanup.id,
-        set: { dueAt: evidenceExpiresAt, context },
-      });
-  await tx.insert(assetDeletions).values({
-    assetId: asset.id,
-    deletedAt,
-    sourceSetRevision,
-    deliveryRevision,
-    evidenceExpiresAt,
-  });
-}
-
 async function accept(db: ReturnType<typeof drizzle>, input: Acceptance) {
   return db.transaction(async (tx) => {
     const [active] = await tx

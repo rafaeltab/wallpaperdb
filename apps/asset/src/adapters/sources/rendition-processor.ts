@@ -4,9 +4,7 @@ import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer } from 'effect';
 import { z } from 'zod';
 import {
-  combinedQualification,
-  defaultRenditionQualification,
-  hdrAvifQualification,
+  processorQualification,
   MaterializedBytes,
   qualifiedHdrJobDepthBits,
   qualifiedJobDepthBits,
@@ -346,9 +344,7 @@ export function renditionProcessorLayer(options: Options) {
           );
 
       return RenditionProcessor.of({
-        qualification: hdrToolchain
-          ? combinedQualification(defaultRenditionQualification, hdrAvifQualification)
-          : defaultRenditionQualification,
+        qualification: processorQualification(hdrToolchain !== undefined),
         process: (job) =>
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {

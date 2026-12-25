@@ -1,7 +1,9 @@
 import { Data } from 'effect';
 import {
   initialRenditionLimits,
+  processorQualification,
   renditionSelectors,
+  resolveRenditionLimits,
   type RenditionLimits,
   type RenditionQualification,
   type SourceFacts,
@@ -169,4 +171,14 @@ export function capabilitySnapshot(
       })),
     })),
   };
+}
+
+/** Snapshots under a process's own processing support, for whoever records them with a change. */
+export function describeCapabilities(support: {
+  readonly limits?: Partial<RenditionLimits>;
+  readonly hdrTools: boolean;
+}) {
+  const limits = resolveRenditionLimits(support.limits);
+  const qualification = processorQualification(support.hdrTools);
+  return (asset: InspectedAsset) => capabilitySnapshot(asset, qualification, limits);
 }

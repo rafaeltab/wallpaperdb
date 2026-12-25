@@ -51,6 +51,7 @@ function isNotice(value: Notice | null): value is Notice {
 			"wallpaper-workflow-quarantine",
 			"user-workflow-quarantine",
 			"cleanup-quarantine",
+			"capability-announcement-quarantine",
 			"color-analysis-quarantine",
 		].some((kind) => kind === value.kind) &&
 		typeof value.subject === "string" &&

@@ -31,24 +31,17 @@ const opened = () => sharp(job.inputPath, { limitInputPixels: false, failOn: 'wa
 
 /** The RGB samples of a picture that covers every pixel. JPEG has no alpha and nothing is
  * composited here, so any other picture is refused. */
-function opaqueRgb(data: Buffer, channels: number) {
-  if (channels === 3) return data;
-  if (channels !== 4) throw new HdrSdrStillWorkerError('Expected RGB or RGBA');
-  const rgb = Buffer.alloc((data.length / 4) * 3);
-  for (let from = 0, to = 0; from < data.length; from += 4, to += 3) {
-    if (data[from + 3] !== 255) throw new HdrSdrStillWorkerError('Picture is not opaque');
-    rgb[to] = data[from] ?? 0;
-    rgb[to + 1] = data[from + 1] ?? 0;
-    rgb[to + 2] = data[from + 2] ?? 0;
-  }
-  return rgb;
+async function opaqueRgb() {
+  const alpha = (await opened().stats()).channels[3];
+  if (alpha && alpha.min !== 255) throw new HdrSdrStillWorkerError('Picture is not opaque');
+  // Raw samples cross to the encoder, so no color management can touch the codes.
+  return opened().removeAlpha().raw().toBuffer({ resolveWithObject: true });
 }
 
 async function encodeJpeg() {
-  // Raw samples cross to the encoder, so no color management can touch the codes.
-  const { data, info } = await opened().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await opaqueRgb();
   const { width, height } = info;
-  const encoded = await sharp(opaqueRgb(data, info.channels), {
+  const encoded = await sharp(data, {
     raw: { width, height, channels: 3 },
     limitInputPixels: false,
   })

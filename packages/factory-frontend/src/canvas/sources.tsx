@@ -92,7 +92,8 @@ export function SourceCoverage({
   refresh,
 }: {
   board: Board;
-  /** The factory's last confirmation, which can be newer than the board revision. */
+  /** The factory's last confirmation, or null before its first. The board's own factory date is
+   * only as recent as its revision, and is the projection time when nothing was confirmed. */
   observedAt: string | null;
   refresh: () => void;
 }) {
@@ -104,7 +105,7 @@ export function SourceCoverage({
         <p key={source.id}>
           {source.kind}: {source.refresh}
           {source.staleAt && Date.parse(source.staleAt) <= now ? ' · stale' : ''} ·{' '}
-          {(source.kind === 'factory' && observedAt) || (source.observedAt ?? 'unobserved')}{' '}
+          {(source.kind === 'factory' ? observedAt : source.observedAt) ?? 'unobserved'}{' '}
           {source.failure?.message}
         </p>
       ))}

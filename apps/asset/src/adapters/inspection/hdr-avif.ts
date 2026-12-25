@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Data, Effect } from 'effect';
 import { InspectionFailure, type InspectionOutcome } from '../../capabilities/inspection/index.js';
 import {
+  animationWithinLimits,
   initialRenditionLimits,
   maxHdrSourcePixels,
   type RenditionLimits,
@@ -37,14 +38,9 @@ interface HdrSupplementaryInspection {
 const failed = (cause: unknown) =>
   new InspectionFailure({ operation: 'inspect-supplementary', cause });
 
-const withinSequenceBounds = (facts: SourceFacts, limits: AnimationLimits) => {
-  const frames = facts.animation?.frames ?? 1;
-  return (
-    facts.width * facts.height <= maxHdrSourcePixels &&
-    frames <= limits.maxAnimationFrames &&
-    frames * facts.width * facts.height <= limits.maxAnimationPixels
-  );
-};
+const withinSourceBounds = (facts: SourceFacts, limits: AnimationLimits) =>
+  facts.width * facts.height <= maxHdrSourcePixels &&
+  (!facts.animation || animationWithinLimits(facts, limits));
 
 function scanAlphaAcrossFrames(
   tools: ReturnType<typeof avifTools<Uninspectable | InspectionFailure>>,
@@ -83,7 +79,7 @@ export function inspectHdrAvifSource(
   });
   return Effect.scoped(
     Effect.gen(function* () {
-      if (!withinSequenceBounds(facts, limits)) return yield* new Uninspectable();
+      if (!withinSourceBounds(facts, limits)) return yield* new Uninspectable();
       const scratch = facts.byteLength + decodedPngBytes(facts.width, facts.height);
       const release = run.reserve(scratch);
       if (!release) return yield* failed('staged-bytes-limit');
@@ -108,9 +104,10 @@ export function inspectHdrAvifSource(
         info && info.frames > 1 ? animatedHdrPqAvifEncoding(info) : hdrAvifEncoding(info);
       if (!encoding) return yield* new Uninspectable();
       if (
-        encoding.info.frames > limits.maxAnimationFrames ||
-        encoding.info.frames * encoding.info.width * encoding.info.height >
-          limits.maxAnimationPixels
+        encoding.info.frames > 1 &&
+        (encoding.info.frames > limits.maxAnimationFrames ||
+          encoding.info.frames * encoding.info.width * encoding.info.height >
+            limits.maxAnimationPixels)
       )
         return yield* new Uninspectable();
       const alpha = yield* scanAlphaAcrossFrames(tools, source, join(dir, 'decoded.png'), encoding);

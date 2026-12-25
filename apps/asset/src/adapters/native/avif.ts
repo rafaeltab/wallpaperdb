@@ -177,8 +177,7 @@ export interface HdrAvifEncoding {
 
 const hdrBits = (bits: number) => ([8, 10, 12] as const).find((supported) => supported === bits);
 
-/** One still layer whose pixels mean what its CICP says: no sequence, gain map, ICC profile
- * or aperture. */
+/** A layer whose pixels mean what its CICP says: no gain map, ICC profile or aperture. */
 const plainLayer = (info: AvifInfo) =>
   !info.gainMap && !info.icc && !info.aperture && decodableMatrix(info);
 
@@ -201,8 +200,7 @@ export function hdrAvifEncoding(info: AvifInfo | undefined): HdrAvifEncoding | u
   return info?.frames === 1 ? baseHdrAvifEncoding(info) : undefined;
 }
 
-/** The encoding of an animated PQ AVIF sequence with valid loop/timescale metadata; animated
- * HLG stays unsupported. */
+/** Animated HLG stays unsupported. */
 export function animatedHdrPqAvifEncoding(info: AvifInfo | undefined): HdrAvifEncoding | undefined {
   if (!info || info.frames < 2 || !info.animationHeader) return undefined;
   const base = baseHdrAvifEncoding(info);
@@ -311,7 +309,7 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
       }).pipe(Effect.map((stdout) => parseAvifInfo(stdout.toString('utf8')))),
     /** Decodes every frame of a sequence with dav1d and parses complete frame timing. Call
      * only after checking frame/pixel limits with `info`. */
-    sequenceInfo: (path: string, source: boolean) =>
+    sequenceInfo: (path: string, source: boolean, expectedFrames = 1) =>
       runNativeTool({
         path: toolchain.avifdec,
         args: [
@@ -324,7 +322,7 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
           '--info',
           path,
         ],
-        maxStdoutBytes: 1024 * 1024,
+        maxStdoutBytes: Math.max(1024 * 1024, 16384 + 160 * expectedFrames),
         onError: (cause) => options.onError(cause, source && blamesBytes(cause)),
         ...active,
       }).pipe(Effect.map((stdout) => parseAvifInfo(stdout.toString('utf8')))),

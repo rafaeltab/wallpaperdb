@@ -1,4 +1,3 @@
-/** Sequence timing of an animated AVIF, read from `avifdec --info`. */
 export interface AvifAnimationHeader {
   /** Loop count in Asset's convention: `0` is infinite, `N >= 1` plays `N` times. */
   readonly loop: number;
@@ -6,9 +5,7 @@ export interface AvifAnimationHeader {
 }
 
 export interface AvifAnimation extends AvifAnimationHeader {
-  /** Exact per-frame durations in `timescale` ticks. */
   readonly durations: readonly number[];
-  /** Per-frame integer delays in milliseconds matching `durations / timescale`. */
   readonly delaysMs: readonly number[];
 }
 

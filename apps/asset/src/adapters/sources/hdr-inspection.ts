@@ -166,7 +166,7 @@ function inspectHdrAvifCandidate(run: HdrInspection) {
       const admitted = admit(yield* tools.info(source, true), admission, limits);
       if (admitted instanceof Rejected) return yield* admitted;
       if (admitted.info.frames > 1) {
-        const full = yield* tools.sequenceInfo(source, true);
+        const full = yield* tools.sequenceInfo(source, true, admitted.info.frames);
         if (!full?.animation || full.frames !== admitted.info.frames)
           return yield* new Rejected({ reason: 'invalid-image' });
         const animation = {

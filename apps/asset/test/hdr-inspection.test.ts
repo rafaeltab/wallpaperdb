@@ -23,7 +23,12 @@ import {
 } from '../src/capabilities/sources/index.js';
 import { encodeTransfer, hdrChart, mapColor, resample } from './fixtures/hdr-color.js';
 import { type Chart, chartSource, pq10 } from './fixtures/hdr-processing.js';
-import { encodeAvif, hdrToolchainDir, markQualifiedBuild } from './fixtures/hdr-tools.js';
+import {
+  encodeAnimatedAvif,
+  encodeAvif,
+  hdrToolchainDir,
+  markQualifiedBuild,
+} from './fixtures/hdr-tools.js';
 import { limitedSourceStorage } from './fixtures/native.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -41,7 +46,10 @@ const digestOf = (body: Buffer) => createHash('sha256').update(body).digest('hex
 const wallpaper = initialSourcePolicies.wallpaper;
 const picture = initialSourcePolicies.picture;
 
-async function storage(toolchainDir: string | undefined = hdrToolchainDir) {
+async function storage(
+  toolchainDir: string | undefined = hdrToolchainDir,
+  animationLimits?: { readonly maxAnimationFrames: number; readonly maxAnimationPixels: number }
+) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'hdr-inspection-test-'));
   scratch.push(stagingDir);
   const s3 = tester.getS3();
@@ -54,6 +62,7 @@ async function storage(toolchainDir: string | undefined = hdrToolchainDir) {
       bucket: 'hdr-inspection',
       stagingDir,
       ...(toolchainDir ? { hdrToolchainDir: toolchainDir } : {}),
+      ...(animationLimits ? { animationLimits } : {}),
     })
   );
   const inspect = async (id: string, body: Buffer, policy: SourcePolicy = wallpaper) => {
@@ -281,6 +290,124 @@ describe('mandatory inspection of HDR AVIF candidates', drivenAdapterIntegration
       expect(await inspect('pic-turned', turned, picture)).toEqual(noncanonical);
     } finally {
       await runtime.dispose();
+    }
+  });
+
+  it('admits animated PQ AVIF through MandatoryInspection when policy allows it and enforces limits', async () => {
+    const signal = mapColor(hdrChart(true), (rgb) => encodeTransfer('pq', 'rec2020', rgb));
+    const squareSignal = mapColor(resample(hdrChart(true), 64, 64), (rgb) =>
+      encodeTransfer('pq', 'rec2020', rgb)
+    );
+    const animPq = await encodeAnimatedAvif([signal, signal], {
+      primaries: 9,
+      transfer: 16,
+      matrix: 0,
+      bits: 10,
+      alpha: true,
+      timescale: 10,
+      durations: [3, 7],
+      repetitionCount: 2,
+    });
+    const animHlg = await encodeAnimatedAvif([signal, signal], {
+      primaries: 9,
+      transfer: 18,
+      matrix: 0,
+      bits: 10,
+      alpha: true,
+      timescale: 10,
+      durations: [3, 7],
+      repetitionCount: 'infinite',
+    });
+    const canonicalSquareAnim = await encodeAnimatedAvif([squareSignal, squareSignal], {
+      primaries: 9,
+      transfer: 16,
+      matrix: 0,
+      bits: 10,
+      alpha: true,
+      privateMetadata: false,
+      timescale: 10,
+      durations: [5, 5],
+      repetitionCount: 'infinite',
+    });
+    const animatedPicture: SourcePolicy = {
+      ...picture,
+      admission: {
+        ...picture.admission,
+        squareSize: 64,
+        sourceModels: [...picture.admission.sourceModels, 'animated-hdr-pq-avif'],
+      },
+    };
+    const animatedTemporary: SourcePolicy = {
+      ...wallpaper,
+      admission: {
+        ...wallpaper.admission,
+        sourceModels: [...wallpaper.admission.sourceModels, 'animated-hdr-pq-avif'],
+      },
+    };
+
+    const { runtime, stagingDir, inspect } = await storage();
+    try {
+      expect(await inspect('anim-pq-temp', animPq, animatedTemporary)).toEqual({
+        kind: 'verified',
+        facts: {
+          model: 'animated-hdr-pq-avif',
+          mimeType: 'image/avif',
+          width: 96,
+          height: 64,
+          hasAlpha: true,
+          orientation: 1,
+          animation: { frames: 2, loop: 3, delaysMs: [300, 700] },
+          digest: digestOf(animPq),
+          byteLength: animPq.length,
+        },
+      });
+      expect(await inspect('anim-hlg', animHlg, animatedTemporary)).toEqual({
+        kind: 'rejected',
+        reason: 'unsupported-source-model',
+      });
+      expect(await inspect('anim-pic-ok', canonicalSquareAnim, animatedPicture)).toMatchObject({
+        kind: 'verified',
+        facts: {
+          model: 'animated-hdr-pq-avif',
+          width: 64,
+          height: 64,
+          orientation: 1,
+          animation: { frames: 2, loop: 0, delaysMs: [500, 500] },
+        },
+      });
+      expect(await inspect('anim-pic-oblong', animPq, animatedPicture)).toEqual({
+        kind: 'rejected',
+        reason: 'noncanonical-picture',
+      });
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+
+    const tightFrames = await storage(hdrToolchainDir, {
+      maxAnimationFrames: 1,
+      maxAnimationPixels: 50000000,
+    });
+    try {
+      expect(await tightFrames.inspect('anim-frames-cap', animPq, animatedTemporary)).toEqual({
+        kind: 'rejected',
+        reason: 'geometry-limit',
+      });
+    } finally {
+      await tightFrames.runtime.dispose();
+    }
+
+    const tightPixels = await storage(hdrToolchainDir, {
+      maxAnimationFrames: 100,
+      maxAnimationPixels: 96 * 64,
+    });
+    try {
+      expect(await tightPixels.inspect('anim-pixels-cap', animPq, animatedTemporary)).toEqual({
+        kind: 'rejected',
+        reason: 'geometry-limit',
+      });
+    } finally {
+      await tightPixels.runtime.dispose();
     }
   });
 

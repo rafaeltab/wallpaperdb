@@ -1,5 +1,7 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +91,22 @@ describe('the output key of a rendition job', drivenAdapterIntegrationTests, () 
       sharp.simd(simd);
     }
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('differs with the CPUs an encoder may use', async () => {
+    const status = await readFile('/proc/self/status', 'utf8');
+    const allowed = /^Cpus_allowed_list:\s*(\S+)$/m.exec(status)?.[1] ?? '';
+    const allow = (cpus: string) =>
+      promisify(execFile)('taskset', ['-cp', cpus, String(process.pid)]);
+    const [first = ''] = allowed.split(/[-,]/);
+    const key = await outputKey(build);
+    await allow(first);
+    try {
+      expect(await outputKey(build)).not.toBe(key);
+    } finally {
+      await allow(allowed);
+    }
+    expect(await outputKey(build)).toBe(key);
   });
 
   it('differs with the bytes of a loaded library, wherever it is', async () => {

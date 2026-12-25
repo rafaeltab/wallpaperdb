@@ -49,7 +49,10 @@ export async function contributorErased(tx: Transaction, contributor: Creator) {
 
 /** The unsent messages go too: creation and publication name the contributor. A sender that
  * already claimed one can still send it, and settling the missing row does nothing. */
-async function applyRemoval(tx: Transaction, { wallpaper, assetDeletion, announcement }: Removal) {
+async function applyRemoval(
+  tx: Transaction,
+  { wallpaper, assetDeletion, announcement, trace }: Removal
+) {
   await tx.delete(sourceIntents).where(eq(sourceIntents.wallpaperId, wallpaper.id));
   await tx.delete(workflowOutbox).where(eq(workflowOutbox.wallpaperId, wallpaper.id));
   // Only a retained Source confirmation has its Asset ID here. A retained creation result stays:
@@ -61,8 +64,8 @@ async function applyRemoval(tx: Transaction, { wallpaper, assetDeletion, announc
     .set({ contributorId: null, key: null, assetId: wallpaper.assetId, state: wallpaper })
     .where(eq(wallpaperIntents.id, wallpaper.id));
   const messages = [
-    ...(assetDeletion ? [assetDeletionMessage(assetDeletion)] : []),
-    ...(announcement ? [wallpaperDeletedMessage(announcement, wallpaper.deletedAt)] : []),
+    ...(assetDeletion ? [assetDeletionMessage(assetDeletion, trace)] : []),
+    ...(announcement ? [wallpaperDeletedMessage(announcement, wallpaper.deletedAt, trace)] : []),
   ];
   if (messages.length) await tx.insert(workflowOutbox).values(messages);
 }
@@ -212,7 +215,11 @@ export function deletionStore(query: Query): DeletionStorePort {
       }),
     removeExpired: (now) =>
       run('remove-expired-erasures', async (tx) => {
-        await tx.delete(contributorErasures).where(lte(contributorErasures.expiresAt, now));
+        await tx
+          .delete(contributorErasures)
+          .where(
+            and(lte(contributorErasures.expiresAt, now), isNull(contributorErasures.resultDueAt))
+          );
       }),
   };
 }

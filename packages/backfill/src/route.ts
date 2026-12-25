@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from "node:http";
 import { serviceAuthenticator } from "@wallpaperdb/auth/service";
 import type { FastifyInstance, FastifyReply, FastifySchema } from "fastify";
 import {
@@ -14,6 +15,7 @@ import {
 export type BackfillRead = (request: {
   readonly after: string | undefined;
   readonly limit: number;
+  readonly headers: IncomingHttpHeaders;
   readonly signal: AbortSignal;
 }) => Promise<BackfillPage>;
 
@@ -59,7 +61,12 @@ export function registerBackfillRoute(app: FastifyInstance, route: BackfillRoute
     const abort = () => controller.abort();
     reply.raw.once("close", abort);
     try {
-      const read = await route.read({ after: cursor, limit, signal: controller.signal });
+      const read = await route.read({
+        after: cursor,
+        limit,
+        headers: request.headers,
+        signal: controller.signal,
+      });
       const page = validPage(read, { limit, cursor });
       if (page) return reply.send(page);
       request.log.error({ collection: route.collection }, "Backfill page breaks the contract");

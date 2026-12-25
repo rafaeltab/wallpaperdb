@@ -52,7 +52,8 @@ export function creationLayer(ownerNamespace: string) {
     Effect.gen(function* () {
       const store = yield* WorkflowStore;
       return Creation.of({
-        listPublished: (page) => store.listPublished(page),
+        listPublished: (page) =>
+          store.listPublished({ ...page, limit: Math.min(Math.max(1, page.limit), 201) }),
         list: (owner, before) =>
           owner.namespace === ownerNamespace ? store.list(owner, before) : Effect.succeed([]),
         begin: (owner, key, trace) =>

@@ -23,6 +23,7 @@ export interface Removal {
   readonly assetDeletion?: AssetDeletion;
   /** Present only for a published Wallpaper. */
   readonly announcement?: WallpaperDeletion;
+  readonly trace?: WorkflowTrace;
 }
 /** Must be pure. */
 type Remove = (wallpaper: LiveWallpaper) => Removal;
@@ -77,7 +78,7 @@ export interface DeletionStorePort {
   /** Keeps the result queued when a repeated command asked for it again after the claim. */
   readonly resultSent: (result: ErasureResult) => Effect.Effect<void, DeletionFailure>;
   readonly deletedAssets: () => Effect.Effect<readonly string[], DeletionFailure>;
-  /** Removes the fences that expired at or before now. An unfinished erasure has no expiry. */
+  /** Removes fences that expired at or before now once their result has been delivered. */
   readonly removeExpired: (now: Date) => Effect.Effect<void, DeletionFailure>;
 }
 export class DeletionStore extends Context.Service<DeletionStore, DeletionStorePort>()(

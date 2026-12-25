@@ -4,7 +4,7 @@ import {
   ProfileCreatedEventSchema,
   ProfileUpdatedEventSchema,
 } from '@wallpaperdb/events';
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
   AccessExportUnavailable,
@@ -96,7 +96,11 @@ export const profileRecordStoreLayer = Layer.effect(
                           gt(outboxEvents.createdAt, eventsAfter)
                         )
                       )
-                      .orderBy(asc(outboxEvents.createdAt), asc(outboxEvents.id));
+                      .orderBy(
+                        asc(outboxEvents.createdAt),
+                        asc(sql`(${outboxEvents.payload}->'profile'->>'version')::int`),
+                        asc(outboxEvents.id)
+                      );
                     const owned = await tx
                       .select({ wallpaperId: wallpaperOwnership.wallpaperId })
                       .from(wallpaperOwnership)

@@ -13,10 +13,14 @@ import {
 } from '../../src/capabilities/deletion/index.js';
 
 const namespace = 'authors';
+export const erasureTrace = {
+  traceparent: '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01',
+  tracestate: 'v=1',
+};
 export const erase = (commandId: string, contributorId: string): EraseContributor => ({
   commandId,
   contributorId,
-  occurrence: { id: `event-${commandId}`, source: 'https://wallpaperdb/user' },
+  occurrence: { id: `event-${commandId}`, source: 'https://wallpaperdb/user', ...erasureTrace },
 });
 
 export function deletionRuntime<E, Extra = never>(
@@ -206,6 +210,12 @@ export function deletionStoreContract(tags: { readonly tags: string[] }, setup: 
       const past = new Date('2020-01-01T00:00:00.000Z');
       await store((s) => s.complete('fence', past, past));
       expect((await begin(erased.subject, 'existing')).id).toBe(existing.id);
+      await store((s) => s.removeExpired(new Date('9999-01-01T00:00:00.000Z')));
+      const queued = await store((s) => s.claimResult(past, new Date('9999-01-01T00:00:00.000Z')));
+      expect(queued?.commandId).toBe('fence');
+      if (queued) await store((s) => s.resultSent(queued));
+      await store((s) => s.removeExpired(new Date('9999-01-01T00:00:00.000Z')));
+      expect(await store((s) => s.claimResult(past, past))).toBeNull();
     })
   );
   it("removes the erased contributor's Wallpapers in bounded batches and counts them", tags, () =>

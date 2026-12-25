@@ -23,7 +23,6 @@ interface ErasureLedgerOptions {
 }
 
 const TIMEOUT_MS = 2_000;
-/** The stream's age limit is in nanoseconds. */
 const RETENTION_NS = ERASURE_LEDGER_RETENTION_MS * 1_000_000;
 
 const fail = (cause: string) => new ErasureFailure({ operation: 'read-ledger', cause });

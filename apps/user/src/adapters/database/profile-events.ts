@@ -9,10 +9,12 @@ import {
 import { context, trace } from '@opentelemetry/api';
 import { and, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { ulid } from 'ulid';
+import { monotonicFactory } from 'ulid';
 import type { OwnerProfile, Profile, PublicProfile } from '../../capabilities/profile/index.js';
 import { handleClaims, outboxEvents } from '../../db/schema.js';
 import type { DatabaseReader, DatabaseTransaction } from './types.js';
+
+const nextEventUlid = monotonicFactory();
 
 export class ProfileInvariant extends Error {}
 export type ProfileEventTraceMetadata = {
@@ -92,7 +94,11 @@ export async function appendProfileEvent(
   metadata: ProfileEventTraceMetadata
 ) {
   const [snapshot] = await publicProfiles(tx, [profile]);
-  const occurrence = { eventId: `evt_${ulid()}`, timestamp: now.toISOString(), profile: snapshot };
+  const occurrence = {
+    eventId: `evt_${nextEventUlid(now.getTime())}`,
+    timestamp: now.toISOString(),
+    profile: snapshot,
+  };
   const event: ProfileCreatedEvent | ProfileUpdatedEvent =
     change.type === 'created'
       ? ProfileCreatedEventSchema.parse({

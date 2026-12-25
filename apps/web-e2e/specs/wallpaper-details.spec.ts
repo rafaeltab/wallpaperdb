@@ -155,7 +155,7 @@ test(
       await signIn(page, owner);
       const wallpaper = await uploadWallpaper(
         page,
-        "unknown-colors.png",
+        "unknown-colors.jpg",
         await pictureWithUnknownColors("#6f4f2f"),
       );
       const panel = details(page);

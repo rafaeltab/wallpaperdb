@@ -62,8 +62,8 @@ export function useOriginalFacts(assetId: string) {
     refetchOnWindowFocus: false,
   });
   return {
-    facts: query.data?.facts,
-    problem: query.data?.problem?.kind,
+    /** Undefined until the first read has ended. */
+    outcome: query.data,
     retrying: query.isFetching,
     retry: () => void query.refetch(),
   };

@@ -67,6 +67,7 @@
 				"@wallpaperdb/architecture-checker#coverage",
 				"@wallpaperdb/asset-core#coverage",
 				"@wallpaperdb/auth#coverage",
+				"@wallpaperdb/backfill#coverage",
 				"@wallpaperdb/biome-test-rules#coverage",
 				"@wallpaperdb/config#coverage",
 				"@wallpaperdb/connections#coverage",

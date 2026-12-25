@@ -85,6 +85,9 @@
 		"packages/auth": {
 			"entry": ["test/**/*.test.ts"]
 		},
+		"packages/backfill": {
+			"entry": ["test/**/*.test.ts"]
+		},
 		"packages/biome-test-rules": {
 			"entry": [
 				"src/correctness.ts",

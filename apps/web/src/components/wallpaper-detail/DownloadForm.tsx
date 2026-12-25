@@ -161,7 +161,7 @@ export function DownloadForm(props: DownloadFormProps) {
           onSelect={(target) => onSelect({ ...selection, target })}
           onCustomChange={(custom) => onSelect({ ...selection, target: customTarget, custom })}
           original={facts ?? onlyNativeSize(asset.capabilities)}
-          outcome={options?.color && options.outcome}
+          availability={options?.color && options.sizeAvailability}
         />
         <UnavailableSizes
           original={original}

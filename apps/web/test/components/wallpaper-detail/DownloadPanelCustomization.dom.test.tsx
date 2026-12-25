@@ -55,7 +55,7 @@ async function openExpanded(capabilities: DetailedAssetCapability[]) {
   await user.click(screen.getByRole('button', { name: 'Download' }));
   const dialog = await screen.findByRole('dialog', { name: 'Download' });
   const panel = within(dialog);
-  await waitFor(() => expect(panel.getByRole('radio', { name: '1920 × 1080' })).toBeEnabled());
+  await panel.findByRole('combobox', { name: 'Color' });
   await user.click(panel.getByRole('button', { name: 'Show more' }));
   return { user, dialog, panel };
 }
@@ -215,7 +215,18 @@ describe('Download panel customization', componentTests, () => {
     expect(summary(panel)).toHaveTextContent("Selected color depth isn't available");
   });
 
-  it('keeps gamut synchronized with color and validates custom inputs and hex colors', async () => {
+  it('rejects empty and non-positive custom size inputs', async () => {
+    const { user, panel } = await openExpanded([qualified('PNG', [photo])]);
+    await user.click(panel.getByRole('radio', { name: 'Custom' }));
+    expect(submit(panel)).toBeDisabled();
+    expect(summary(panel)).toHaveTextContent('Enter width, height, or both.');
+
+    await user.type(panel.getByRole('textbox', { name: 'Width' }), '0');
+    expect(submit(panel)).toBeDisabled();
+    expect(summary(panel)).toHaveTextContent('Enter positive whole numbers');
+  });
+
+  it('keeps gamut synchronized with color and refuses transparent padding on opaque formats', async () => {
     metadata.mockImplementation(async () =>
       Response.json({ ...baseFacts, format: 'png', alpha: 'fractional' })
     );
@@ -228,17 +239,7 @@ describe('Download panel customization', componentTests, () => {
     ];
     const { user, panel } = await openExpanded(caps);
 
-    await user.click(panel.getByRole('radio', { name: 'Custom' }));
-    expect(submit(panel)).toBeDisabled();
-    expect(summary(panel)).toHaveTextContent('Enter width, height, or both.');
-
-    const width = panel.getByRole('textbox', { name: 'Width' });
-    await user.type(width, '0');
-    expect(submit(panel)).toBeDisabled();
-    expect(summary(panel)).toHaveTextContent('Enter positive whole numbers');
-
-    await user.clear(width);
-    await user.type(width, '1200');
+    await user.type(panel.getByRole('textbox', { name: 'Width' }), '1200');
     await user.type(panel.getByRole('textbox', { name: 'Height' }), '900');
     await user.selectOptions(panel.getByRole('combobox', { name: 'Gamut' }), 'p3');
     expect(panel.getByRole('combobox', { name: 'Color' })).toHaveDisplayValue('SDR · Display P3');
@@ -249,5 +250,62 @@ describe('Download panel customization', componentTests, () => {
     await user.selectOptions(panel.getByRole('combobox', { name: 'Format' }), 'jpg');
     expect(submit(panel)).toBeDisabled();
     expect(summary(panel)).toHaveTextContent("Transparent padding isn't available in this format.");
+  });
+
+  it('explains invalid padding and background hex colors and disables download', async () => {
+    metadata.mockImplementation(async () =>
+      Response.json({ ...baseFacts, format: 'png', alpha: 'fractional' })
+    );
+    const caps = [
+      qualified('PNG', [photo], { alpha: 'FRACTIONAL' }),
+      qualified('PNG', [photo], { alpha: 'OPAQUE' }),
+    ];
+    const { user, panel } = await openExpanded(caps);
+    await user.click(panel.getByRole('radio', { name: '1920 × 1080' }));
+
+    await user.selectOptions(panel.getByRole('combobox', { name: 'Fit' }), 'contain');
+    const padColor = panel.getByRole('textbox', { name: 'Padding color' });
+    await user.clear(padColor);
+    await user.type(padColor, '#123');
+    expect(submit(panel)).toBeDisabled();
+    expect(summary(panel)).toHaveTextContent('Use a 6-digit hex color, such as #000000.');
+
+    await user.selectOptions(panel.getByRole('combobox', { name: 'Fit' }), 'inside');
+    await user.selectOptions(panel.getByRole('combobox', { name: 'Transparency' }), 'background');
+    const bgColor = panel.getByRole('textbox', { name: 'Background color' });
+    await user.clear(bgColor);
+    await user.type(bgColor, 'red');
+    expect(submit(panel)).toBeDisabled();
+    expect(summary(panel)).toHaveTextContent('Use a 6-digit hex color, such as #ffffff.');
+  });
+
+  it('keeps preset sizes selectable during single-axis custom sizing even with invalid contain padding', async () => {
+    const { user, panel } = await openExpanded([qualified('PNG', [photo])]);
+    await user.click(panel.getByRole('radio', { name: '1920 × 1080' }));
+    await user.selectOptions(panel.getByRole('combobox', { name: 'Fit' }), 'contain');
+    const padColor = panel.getByRole('textbox', { name: 'Padding color' });
+    await user.clear(padColor);
+    await user.type(padColor, '#123');
+
+    await user.type(panel.getByRole('textbox', { name: 'Width' }), '1200');
+    expect(panel.getByRole('radio', { name: '1920 × 1080' })).toBeEnabled();
+    await user.click(panel.getByRole('radio', { name: '1920 × 1080' }));
+    expect(panel.getByRole('textbox', { name: 'Padding color' })).toHaveValue('#123');
+    expect(submit(panel)).toBeDisabled();
+  });
+
+  it('lets the visitor switch to an announced fit when fit inside is unannounced', async () => {
+    const { user, panel } = await openExpanded([
+      qualified('JPG', [photo], {}, { fits: ['COVER'] }),
+    ]);
+    await user.type(panel.getByRole('textbox', { name: 'Width' }), '1200');
+    await user.type(panel.getByRole('textbox', { name: 'Height' }), '900');
+    const fitSelect = panel.getByRole('combobox', { name: 'Fit' });
+    expect(fitSelect).toHaveValue('inside');
+    expect(submit(panel)).toBeDisabled();
+
+    await user.selectOptions(fitSelect, 'cover');
+    expect(fitSelect).toHaveValue('cover');
+    expect(submit(panel)).toBeEnabled();
   });
 });

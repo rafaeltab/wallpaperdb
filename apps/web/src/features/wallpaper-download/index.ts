@@ -19,6 +19,7 @@ export {
   type DownloadOptions,
   downloadOptions,
   type EncodingRequest,
+  type PresetAvailability,
   type RefusalReason,
   type SizeOutcome,
 } from './selection';

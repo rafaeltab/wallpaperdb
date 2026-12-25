@@ -34,6 +34,19 @@ const hdrCapabilities = [
   qualified('AVIF', [photo], { depth: bits(12) }),
   qualified('AVIF', [photo], { range: 'HDR', gamut: 'P3', depth: bits(10) }),
 ];
+const animatedTransparentOriginal: Original = {
+  ...sdrOriginal,
+  format: 'webp',
+  motion: 'animated',
+  alpha: 'fractional',
+};
+const animatedTransparentCaps = [
+  qualified('WEBP', [photo], { motion: 'ANIMATED', alpha: 'FRACTIONAL' }),
+  qualified('WEBP', [photo], { motion: 'ANIMATED', alpha: 'OPAQUE' }),
+  qualified('WEBP', [photo], { motion: 'STATIC', alpha: 'FRACTIONAL' }),
+  qualified('WEBP', [photo], { motion: 'STATIC', alpha: 'OPAQUE' }),
+  qualified('JPG', [photo], { motion: 'STATIC', alpha: 'OPAQUE' }),
+];
 
 const options = (
   capabilities: DetailedAssetCapability[],
@@ -47,10 +60,30 @@ const choices = (listed: ReturnType<typeof options>['colors']) =>
 
 describe('Custom sizes and fits', capabilityTests, () => {
   it('lists the extra device presets for expanded view', () => {
-    expect(deviceSizes.map(({ device, more }) => [device, more.length])).toEqual([
-      ['Desktop', 4],
-      ['Ultrawide', 2],
-      ['Phone', 2],
+    expect(deviceSizes.map(({ device, more }) => ({ device, more }))).toEqual([
+      {
+        device: 'Desktop',
+        more: [
+          { width: 1920, height: 1200 },
+          { width: 2560, height: 1600 },
+          { width: 3840, height: 2400 },
+          { width: 5120, height: 2880 },
+        ],
+      },
+      {
+        device: 'Ultrawide',
+        more: [
+          { width: 3840, height: 1600 },
+          { width: 5120, height: 2160 },
+        ],
+      },
+      {
+        device: 'Phone',
+        more: [
+          { width: 1170, height: 2532 },
+          { width: 1290, height: 2796 },
+        ],
+      },
     ]);
   });
 
@@ -137,6 +170,13 @@ describe('Custom sizes and fits', capabilityTests, () => {
     expect(out).toMatchObject({ kind: 'available', width: 1500, height: 1000, reshaped: false });
   });
 
+  it('keeps an unannounced active fit visible as disabled so the visitor can switch away', () => {
+    const coverOnly = options([qualified('JPG', [photo], {}, { fits: ['COVER'] })]);
+    expect(coverOnly.fit).toBe('inside');
+    expect(choices(coverOnly.fits)).toEqual(['(Fit inside)', 'Cover (crop)']);
+    expect(coverOnly.outcome(fullHd)).toEqual({ kind: 'unsupported', reason: 'fit' });
+  });
+
   it('validates contain padding colors and transparent padding support', () => {
     const customPad = options([qualified('JPG', [photo])], sdrOriginal, {
       fit: 'contain',
@@ -169,6 +209,48 @@ describe('Custom sizes and fits', capabilityTests, () => {
     }).outcome(fullHd);
     expect(selectors(transparentPad)).toMatchObject({ fit: 'contain', padding: 'transparent' });
   });
+
+  it('keeps preset size availability independent of padding errors', () => {
+    const badPadding = options([qualified('JPG', [photo])], sdrOriginal, {
+      fit: 'contain',
+      padding: '#123',
+    });
+    expect(badPadding.sizeAvailability(fullHd)).toBe('available');
+    expect(badPadding.sizeAvailability({ width: 3840, height: 2160 })).toBe('enlarges');
+    expect(badPadding.outcome(fullHd)).toEqual({ kind: 'unsupported', reason: 'padding-color' });
+  });
+
+  it('rejects chromatic padding and background colors on Rec.2020 outputs while allowing black and white', () => {
+    const rec2020Original: Original = {
+      ...sdrOriginal,
+      format: 'png',
+      gamut: 'rec2020',
+      alpha: 'fractional',
+    };
+    const rec2020Caps = [
+      qualified('PNG', [photo], { gamut: 'REC2020', alpha: 'FRACTIONAL' }),
+      qualified('PNG', [photo], { gamut: 'REC2020', alpha: 'OPAQUE' }),
+    ];
+    expect(
+      options(rec2020Caps, rec2020Original, { fit: 'contain', padding: '#112233' }).outcome(fullHd)
+    ).toEqual({ kind: 'unsupported', reason: 'padding-gamut' });
+    expect(
+      options(rec2020Caps, rec2020Original, { fit: 'contain', padding: '#000000' }).outcome(fullHd)
+        .kind
+    ).toBe('available');
+    expect(
+      options(rec2020Caps, rec2020Original, {
+        transparency: 'background',
+        background: '#112233',
+      }).outcome(fullHd)
+    ).toEqual({ kind: 'unsupported', reason: 'background-gamut' });
+    expect(
+      options(rec2020Caps, rec2020Original, {
+        transparency: 'background',
+        background: '#FFFFFF',
+      }).outcome(fullHd).kind
+    ).toBe('available');
+  });
 });
 
 describe('Advanced customization controls', capabilityTests, () => {
@@ -198,22 +280,8 @@ describe('Advanced customization controls', capabilityTests, () => {
     expect(jpg16.outcome(fullHd)).toEqual({ kind: 'unsupported', reason: 'depth' });
   });
 
-  it('downloads a still frame or opaque file from an animated transparent original', () => {
-    const animatedTransparentOriginal: Original = {
-      ...sdrOriginal,
-      format: 'webp',
-      motion: 'animated',
-      alpha: 'fractional',
-    };
-    const caps = [
-      qualified('WEBP', [photo], { motion: 'ANIMATED', alpha: 'FRACTIONAL' }),
-      qualified('WEBP', [photo], { motion: 'ANIMATED', alpha: 'OPAQUE' }),
-      qualified('WEBP', [photo], { motion: 'STATIC', alpha: 'FRACTIONAL' }),
-      qualified('WEBP', [photo], { motion: 'STATIC', alpha: 'OPAQUE' }),
-      qualified('JPG', [photo], { motion: 'STATIC', alpha: 'OPAQUE' }),
-    ];
-
-    const stillOpaque = options(caps, animatedTransparentOriginal, {
+  it('downloads a still frame and opaque file from an animated transparent original', () => {
+    const stillOpaque = options(animatedTransparentCaps, animatedTransparentOriginal, {
       format: 'webp',
       motion: 'static',
       transparency: 'background',
@@ -235,16 +303,20 @@ describe('Advanced customization controls', capabilityTests, () => {
       motion: 'static',
       transparency: '#112233',
     });
+  });
 
+  it('refuses animated output on static-only formats', () => {
     expect(
-      options(caps, animatedTransparentOriginal, {
+      options(animatedTransparentCaps, animatedTransparentOriginal, {
         format: 'jpg',
         motion: 'animated',
       }).outcome(fullHd)
     ).toEqual({ kind: 'unsupported', reason: 'motion' });
+  });
 
+  it('validates explicit transparency modes and background colors', () => {
     expect(
-      options(caps, animatedTransparentOriginal, {
+      options(animatedTransparentCaps, animatedTransparentOriginal, {
         format: 'jpg',
         motion: 'static',
         transparency: 'preserve',
@@ -252,14 +324,14 @@ describe('Advanced customization controls', capabilityTests, () => {
     ).toEqual({ kind: 'unsupported', reason: 'transparency' });
 
     expect(
-      options(caps, animatedTransparentOriginal, {
+      options(animatedTransparentCaps, animatedTransparentOriginal, {
         format: 'webp',
         transparency: 'background',
         background: '#xyz',
       }).outcome(fullHd)
     ).toEqual({ kind: 'unsupported', reason: 'background-color' });
 
-    const coercedJpg = options(caps, animatedTransparentOriginal, {
+    const coercedJpg = options(animatedTransparentCaps, animatedTransparentOriginal, {
       format: 'jpg',
       motion: 'static',
       transparency: 'coerce',
@@ -271,11 +343,29 @@ describe('Advanced customization controls', capabilityTests, () => {
     expect(selectors(coercedJpg)).toMatchObject({ transparency: 'coerce' });
 
     expect(
-      options(caps, animatedTransparentOriginal, {
+      options(animatedTransparentCaps, animatedTransparentOriginal, {
         format: 'webp',
         transparency: 'coerce',
       }).outcome(fullHd)
     ).toEqual({ kind: 'unsupported', reason: 'transparency' });
+  });
+
+  it('includes coerce transparency when one color of a format is opaque-only', () => {
+    const multiColorCaps = [
+      qualified('PNG', [photo], { gamut: 'SRGB', alpha: 'FRACTIONAL' }),
+      qualified('PNG', [photo], { gamut: 'P3', alpha: 'OPAQUE' }),
+    ];
+    const p3Png = options(
+      multiColorCaps,
+      { ...sdrOriginal, format: 'png', alpha: 'fractional' },
+      { color: 'sdr:p3', format: 'png' }
+    );
+    expect(p3Png.transparency).toBe('coerce');
+    expect(choices(p3Png.transparencies)).toEqual([
+      '(Preserve (original))',
+      'Background color',
+      'Discard',
+    ]);
   });
 
   it('preserves binary transparency on binary or fractional outputs', () => {

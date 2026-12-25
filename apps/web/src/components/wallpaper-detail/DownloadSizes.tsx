@@ -2,7 +2,7 @@ import { Monitor, Smartphone } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { Input } from '@/components/ui/input';
 import { type DeviceSize, type DeviceSizeGroup, deviceSizes } from '@/features/device-sizes';
-import type { CustomSizeInput, SizeOutcome, SizeSpec } from '@/features/wallpaper-download';
+import type { CustomSizeInput, PresetAvailability } from '@/features/wallpaper-download';
 import { currentDeviceSize } from '@/features/wallpaper-download/adapters/react';
 
 /** The exact original, a preset/device box, or user-entered custom dimensions. */
@@ -31,7 +31,7 @@ interface DownloadSizesProps {
   /** Undefined while its size is unknown. */
   original?: DeviceSize;
   /** Undefined while there is only the original. */
-  outcome?: (size: SizeSpec) => SizeOutcome;
+  availability?: (size: DeviceSize) => PresetAvailability;
 }
 
 const refusals = { available: undefined, enlarges: 'Too large', unsupported: 'Unavailable' };
@@ -46,14 +46,14 @@ export function DownloadSizes({
   onSelect,
   onCustomChange,
   original,
-  outcome,
+  availability,
 }: DownloadSizesProps) {
   const name = useId();
   const widthId = useId();
   const heightId = useId();
   const option = (target: DownloadTarget, children: ReactNode) => {
-    const kind = target.size ? outcome?.(target.size).kind : 'available';
-    const disabled = target.id === 'custom' ? !outcome : kind !== 'available';
+    const kind = target.size ? availability?.(target.size) : 'available';
+    const disabled = target.id === 'custom' ? !availability : kind !== 'available';
     return (
       <label key={target.id} className={radioClass}>
         <input
@@ -121,7 +121,7 @@ export function DownloadSizes({
               className="h-11 w-24 tabular-nums sm:h-9 sm:w-28"
               inputMode="numeric"
               placeholder="Auto"
-              disabled={!outcome}
+              disabled={!availability}
               value={custom.width}
               onChange={(event) => onCustomChange({ ...custom, width: event.target.value })}
             />
@@ -136,7 +136,7 @@ export function DownloadSizes({
               className="h-11 w-24 tabular-nums sm:h-9 sm:w-28"
               inputMode="numeric"
               placeholder="Auto"
-              disabled={!outcome}
+              disabled={!availability}
               value={custom.height}
               onChange={(event) => onCustomChange({ ...custom, height: event.target.value })}
             />

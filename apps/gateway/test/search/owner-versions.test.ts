@@ -46,6 +46,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
   }
   const document = (id: string) => stored(search.options.wallpaperIndex, id);
   async function colorRecords(id: string) {
+    await client.indices.refresh({ index: search.options.assetColorsIndex });
     const { body } = await client.count({
       index: search.options.assetColorsIndex,
       body: { query: { term: { assetId: `asset-${id}` } } },

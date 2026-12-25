@@ -82,6 +82,7 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
   async function colored(...assetIds: string[]) {
     const client = new Client({ node: tester.search.options.url });
     try {
+      await client.indices.refresh({ index: tester.search.options.assetColorsIndex });
       const { body } = await client.search({
         index: tester.search.options.assetColorsIndex,
         body: { query: { terms: { assetId: assetIds } } },

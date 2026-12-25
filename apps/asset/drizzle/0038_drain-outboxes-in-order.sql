@@ -1,0 +1,5 @@
+CREATE INDEX "asset_result_outbox_unpublished" ON "asset_result_outbox" USING btree ("occurred_at") WHERE "asset_result_outbox"."status" IN ('pending', 'publishing');--> statement-breakpoint
+CREATE INDEX "asset_result_outbox_leased" ON "asset_result_outbox" USING btree ("available_at") WHERE "asset_result_outbox"."status" = 'publishing';--> statement-breakpoint
+CREATE INDEX "source_acceptance_outbox_unpublished" ON "source_acceptance_outbox" USING btree ("occurred_at") WHERE "source_acceptance_outbox"."status" IN ('pending', 'publishing');--> statement-breakpoint
+CREATE INDEX "source_acceptance_outbox_leased" ON "source_acceptance_outbox" USING btree ("available_at") WHERE "source_acceptance_outbox"."status" = 'publishing';--> statement-breakpoint
+CREATE INDEX "source_acceptance_outbox_unnotified" ON "source_acceptance_outbox" USING btree ("id") WHERE "source_acceptance_outbox"."status" = 'quarantined' AND "source_acceptance_outbox"."notified_at" IS NULL;

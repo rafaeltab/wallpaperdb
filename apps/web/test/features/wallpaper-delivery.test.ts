@@ -32,6 +32,19 @@ it('asks for explicit SDR images in several widths', capabilityTests, () => {
   });
 });
 
+it('offers larger images to a view that can show them', capabilityTests, () => {
+  const widths = (width: number, largestWidth?: number) =>
+    wallpaperImage(
+      { url, capabilities: [{ ...webp, coverage: [{ width, height: 100 }] }] },
+      largestWidth
+    )
+      .srcSet?.split(', ')
+      .map((candidate) => candidate.split(' ')[1]);
+  expect(widths(7680)).toEqual(['480w', '960w', '1920w']);
+  expect(widths(7680, 3840)).toEqual(['480w', '960w', '1920w', '2560w', '3840w']);
+  expect(widths(3000, 3840)).toEqual(['480w', '960w', '1920w', '2560w', '3000w']);
+});
+
 it('never asks for more pixels than a Source has', capabilityTests, () => {
   expect(image({ ...webp, coverage: [{ width: 600, height: 901 }] }).srcSet).toBe(
     `${rendition(480, 721)} 480w, ${rendition(600, 901)} 600w`

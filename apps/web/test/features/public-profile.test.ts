@@ -36,11 +36,14 @@ it(
       available: false,
     });
     expect(
-      embeddedWallpaperState({ wallpaperId: 'a', profileId: 'other', variants: [{}] }, 'a', 'owner')
+      embeddedWallpaperState({ wallpaperId: 'a', profileId: 'other', asset: {} }, 'a', 'owner')
     ).toMatchObject({ retryable: false, available: false });
     expect(
-      embeddedWallpaperState({ wallpaperId: 'a', profileId: 'owner', variants: [{}] }, 'a', 'owner')
+      embeddedWallpaperState({ wallpaperId: 'a', profileId: 'owner', asset: {} }, 'a', 'owner')
     ).toMatchObject({ retryable: false, available: true });
+    expect(
+      embeddedWallpaperState({ wallpaperId: 'a', profileId: 'owner', asset: null }, 'a', 'owner')
+    ).toMatchObject({ retryable: true, available: false });
     expect(projectionRetryDelay(0, false)).toBe(1000);
     expect(projectionRetryDelay(2, false)).toBe(4000);
     expect(projectionRetryDelay(3, false)).toBeUndefined();

@@ -6,8 +6,9 @@ This workspace tests complete user journeys in the WallpaperDB web application. 
 
 - Sign-in as the seeded user, with saved authentication state reused across specs.
 - Upload of committed image fixtures, with every file completing.
-- Fresh uploads found in the catalogue through colour and format filters, with a variant's declared dimensions matching its decoded pixels.
+- Fresh uploads found in the catalogue through colour and format filters.
 - Return from an upload notification to its queue, and keyboard access to wallpaper details.
+- Uploaded Wallpapers opened from the grid, by link and from a Biography, including after an Asset outage.
 - Asset URL revalidation after a picture is replaced, and download filenames for a Source and a converted Rendition, both with browser caching enabled.
 - Upload and removal of Profile pictures, checked from a separate anonymous browser.
 - Service readiness before any browser test, with health diagnostics when the stack is down.

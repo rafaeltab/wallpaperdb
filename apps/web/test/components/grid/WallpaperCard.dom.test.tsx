@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { WallpaperCard } from '@/components/grid/WallpaperCard';
 import type { GridItem } from '@/components/grid/types';
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { ListedWallpaper } from '@/lib/graphql/types';
 
 import { shareWallpaper } from '@/features/wallpaper-details/adapters/share';
 import { toast } from 'sonner';
@@ -59,22 +59,17 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 describe('WallpaperCard', componentTests, () => {
-  const mockWallpaper: Wallpaper = {
+  const mockWallpaper: ListedWallpaper = {
     wallpaperId: 'wlpr_test123',
     profileId: 'user_456',
     variants: [
       {
         width: 1920,
         height: 1080,
-        aspectRatio: 1.78,
         format: 'image/jpeg',
-        fileSizeBytes: 500000,
-        createdAt: '2024-01-15T10:30:00Z',
         url: 'https://example.com/wallpaper.jpg',
       },
     ],
-    uploadedAt: '2024-01-15T10:30:00Z',
-    updatedAt: '2024-01-15T10:30:00Z',
   };
 
   const mockGridItem: GridItem = {

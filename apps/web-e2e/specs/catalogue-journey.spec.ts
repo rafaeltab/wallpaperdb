@@ -11,7 +11,7 @@ import { journeyTests } from "./tags.ts";
 test.use({ actionTimeout: 15000 });
 
 test(
-  "catalogue pixels survive delivery, filtering and accessible details",
+  "catalogue pixels survive delivery and filtering",
   journeyTests,
   async ({ page }) => {
     // Projection and search readiness polls share this bounded journey deadline.
@@ -41,63 +41,6 @@ test(
     );
     await expect(card).toBeVisible();
     await expect(card.getByRole("img")).toBeVisible();
-    await card.focus();
-    await page.keyboard.press("Enter");
-    await expect(card).toHaveAttribute("aria-expanded", "true");
-    const detailsLink = page.getByRole("link", {
-      name: "View details",
-      exact: true,
-    });
-    await page.keyboard.press("Tab");
-    await expect(detailsLink).toBeFocused();
-    // Interactive actions must be siblings of the card button, never nested.
-    expect(
-      await detailsLink.evaluate((element) => element.closest("button")),
-    ).toBeNull();
-    await expect(
-      page.getByRole("button", { name: "Download original", exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Share", exact: true }),
-    ).toBeVisible();
-    const detailsOpened = page.waitForEvent("popup");
-    await page.keyboard.press("Enter");
-    const details = await detailsOpened;
-    details.on("pageerror", (error) => pageErrors.push(error.message));
-    try {
-      await expect(details).toHaveURL(
-        new RegExp(`/wallpapers/${wallpaperId}$`),
-      );
-      const panel = details.getByRole("dialog", {
-        name: "Wallpaper Details",
-        exact: true,
-      });
-      await expect(panel).toBeVisible();
-      await expect(panel).toHaveAccessibleDescription(/wallpaper/i);
-      await panel
-        .getByRole("button", { name: "Set 853×480 as display", exact: true })
-        .click();
-      await details.keyboard.press("Escape");
-      await expect(panel).not.toBeVisible();
-      const displayed = details
-        .getByTestId("wallpaper-container")
-        .getByRole("img");
-      await expect(displayed).toHaveAccessibleName("Wallpaper 853×480");
-      await expect
-        .poll(() =>
-          displayed.evaluate((image: HTMLImageElement) => ({
-            complete: image.complete,
-            width: image.naturalWidth,
-            height: image.naturalHeight,
-          })),
-        )
-        .toEqual({ complete: true, width: 853, height: 480 });
-      await details.keyboard.press("i");
-      await expect(panel).toBeVisible();
-    } finally {
-      await details.close();
-    }
-
     const colorCursor = await waitForCataloguePage(
       page,
       wallpaperId,

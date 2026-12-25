@@ -60,14 +60,19 @@ export const GET_WALLPAPER = gql`
       }
       uploadedAt
       updatedAt
-      variants {
-        width
-        height
-        aspectRatio
-        format
-        fileSizeBytes
-        createdAt
+      asset {
+        id
         url
+        capabilities {
+          kind
+          format
+          range
+          gamut
+          coverage {
+            width
+            height
+          }
+        }
       }
     }
   }

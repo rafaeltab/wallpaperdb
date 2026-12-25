@@ -1,22 +1,17 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WallpaperGrid } from '@/components/WallpaperGrid';
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { ListedWallpaper } from '@/lib/graphql/types';
 import { componentTests } from '../helpers/tags';
 
-const wallpaper: Wallpaper = {
+const wallpaper: ListedWallpaper = {
   wallpaperId: 'landscape',
   profileId: 'owner',
-  uploadedAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
   variants: [
     {
       width: 1920,
       height: 1080,
-      aspectRatio: 1920 / 1080,
       format: 'image/jpeg',
-      fileSizeBytes: 100,
-      createdAt: '2026-01-01T00:00:00Z',
       url: 'https://example.com/landscape.jpg',
     },
   ],

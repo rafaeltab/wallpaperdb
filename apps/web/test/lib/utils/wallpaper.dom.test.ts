@@ -1,58 +1,10 @@
 import { downloadAsset, downloadVariant } from '@/features/wallpaper-details/adapters/download';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import {
-  formatFileSize,
-  formatAspectRatio,
-  formatDate,
-  truncateId,
-  sortVariantsByQuality,
-} from '@/lib/utils/wallpaper';
+import { formatAspectRatio, formatDate, truncateId } from '@/lib/utils/wallpaper';
 import type { Variant } from '@/lib/graphql/types';
 import { drivenAdapterUnitTests, functionalDetailTests } from '../../helpers/tags';
 
 describe('wallpaper utilities', () => {
-  describe('formatFileSize', functionalDetailTests, () => {
-    it('formats bytes to B (< 1024)', () => {
-      expect(formatFileSize(0)).toBe('0 B');
-      expect(formatFileSize(100)).toBe('100 B');
-      expect(formatFileSize(1023)).toBe('1023 B');
-    });
-
-    it('formats to KB (1024 - 1MB)', () => {
-      expect(formatFileSize(1024)).toBe('1.00 KB');
-      expect(formatFileSize(2048)).toBe('2.00 KB');
-      expect(formatFileSize(1536)).toBe('1.50 KB');
-      expect(formatFileSize(1024 * 500)).toBe('500.00 KB');
-    });
-
-    it('formats to MB (1MB - 1GB)', () => {
-      expect(formatFileSize(1024 * 1024)).toBe('1.00 MB');
-      expect(formatFileSize(1024 * 1024 * 2)).toBe('2.00 MB');
-      expect(formatFileSize(1024 * 1024 * 1.5)).toBe('1.50 MB');
-      expect(formatFileSize(1024 * 1024 * 500)).toBe('500.00 MB');
-    });
-
-    it('formats to GB (>= 1GB)', () => {
-      expect(formatFileSize(1024 * 1024 * 1024)).toBe('1.00 GB');
-      expect(formatFileSize(1024 * 1024 * 1024 * 2)).toBe('2.00 GB');
-      expect(formatFileSize(1024 * 1024 * 1024 * 1.5)).toBe('1.50 GB');
-    });
-
-    it('rounds to 2 decimal places', () => {
-      expect(formatFileSize(1536)).toBe('1.50 KB');
-      expect(formatFileSize(1024 * 1.234)).toBe('1.23 KB');
-      expect(formatFileSize(1024 * 1024 * 2.567)).toBe('2.57 MB');
-    });
-
-    it('handles zero bytes', () => {
-      expect(formatFileSize(0)).toBe('0 B');
-    });
-
-    it('handles very large files', () => {
-      expect(formatFileSize(1024 * 1024 * 1024 * 10)).toBe('10.00 GB');
-    });
-  });
-
   describe('formatAspectRatio', functionalDetailTests, () => {
     it('formats common ratios to readable format (16:9)', () => {
       expect(formatAspectRatio(1.7777777777777777)).toBe('16:9');
@@ -160,93 +112,6 @@ describe('wallpaper utilities', () => {
       const truncated = truncateId(id);
 
       expect(truncated).toContain('...');
-    });
-  });
-
-  describe('sortVariantsByQuality', functionalDetailTests, () => {
-    const createVariant = (width: number, height: number, format = 'image/jpeg'): Variant => ({
-      width,
-      height,
-      aspectRatio: width / height,
-      format,
-      fileSizeBytes: width * height,
-      createdAt: new Date().toISOString(),
-      url: `https://example.com/${width}x${height}.jpg`,
-    });
-
-    it('sorts variants by resolution (width × height) descending', () => {
-      const variants: Variant[] = [
-        createVariant(1280, 720), // 921,600
-        createVariant(1920, 1080), // 2,073,600
-        createVariant(640, 480), // 307,200
-      ];
-
-      const sorted = sortVariantsByQuality(variants);
-
-      expect(sorted[0].width).toBe(1920);
-      expect(sorted[1].width).toBe(1280);
-      expect(sorted[2].width).toBe(640);
-    });
-
-    it('places highest resolution first', () => {
-      const variants: Variant[] = [
-        createVariant(1280, 720),
-        createVariant(3840, 2160), // 4K
-        createVariant(1920, 1080),
-      ];
-
-      const sorted = sortVariantsByQuality(variants);
-
-      expect(sorted[0].width).toBe(3840);
-      expect(sorted[0].height).toBe(2160);
-    });
-
-    it('maintains order for equal resolutions', () => {
-      const variants: Variant[] = [
-        createVariant(1920, 1080, 'image/jpeg'),
-        createVariant(1920, 1080, 'image/webp'),
-        createVariant(1920, 1080, 'image/png'),
-      ];
-
-      const sorted = sortVariantsByQuality(variants);
-
-      // All have same resolution, order should be stable
-      expect(sorted).toHaveLength(3);
-      sorted.forEach((variant) => {
-        expect(variant.width).toBe(1920);
-        expect(variant.height).toBe(1080);
-      });
-    });
-
-    it('handles single variant', () => {
-      const variants: Variant[] = [createVariant(1920, 1080)];
-
-      const sorted = sortVariantsByQuality(variants);
-
-      expect(sorted).toHaveLength(1);
-      expect(sorted[0]).toEqual(variants[0]);
-    });
-
-    it('handles empty array', () => {
-      const variants: Variant[] = [];
-
-      const sorted = sortVariantsByQuality(variants);
-
-      expect(sorted).toEqual([]);
-    });
-
-    it('handles different aspect ratios correctly', () => {
-      const variants: Variant[] = [
-        createVariant(1920, 1080), // 16:9, 2,073,600
-        createVariant(1600, 1200), // 4:3, 1,920,000
-        createVariant(2560, 1440), // 16:9, 3,686,400
-      ];
-
-      const sorted = sortVariantsByQuality(variants);
-
-      expect(sorted[0].width).toBe(2560); // Highest resolution
-      expect(sorted[1].width).toBe(1920);
-      expect(sorted[2].width).toBe(1600); // Lowest resolution
     });
   });
 

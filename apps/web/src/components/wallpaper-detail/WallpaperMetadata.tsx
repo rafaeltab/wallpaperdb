@@ -2,32 +2,18 @@ import { Link } from '@tanstack/react-router';
 import { Copy, Keyboard } from 'lucide-react';
 import { toast } from 'sonner';
 import { ProfilePicture } from '@/components/profile/profile-picture';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Kbd } from '@/components/ui/kbd';
 import { Separator } from '@/components/ui/separator';
 import type { Wallpaper } from '@/lib/graphql/types';
-import { formatAspectRatio, formatDate, formatFileSize, truncateId } from '@/lib/utils/wallpaper';
-import { VariantList } from './VariantList';
-
-interface WallpaperMetadataProps {
-  wallpaper: Wallpaper;
-  selectedVariantIndex: number;
-  onVariantSelect: (index: number) => void;
-}
+import { formatDate, truncateId } from '@/lib/utils/wallpaper';
+import { OriginalCard } from './OriginalCard';
 
 /**
  * Displays comprehensive wallpaper metadata in a scrollable panel.
  */
-export function WallpaperMetadata({
-  wallpaper,
-  selectedVariantIndex,
-  onVariantSelect,
-}: WallpaperMetadataProps) {
-  const selectedVariant = wallpaper.variants[selectedVariantIndex];
-  const formatName = selectedVariant.format.split('/')[1]?.toUpperCase() || 'UNKNOWN';
-
+export function WallpaperMetadata({ wallpaper }: { wallpaper: Wallpaper }) {
   const handleCopyId = async () => {
     try {
       await navigator.clipboard.writeText(wallpaper.wallpaperId);
@@ -79,29 +65,7 @@ export function WallpaperMetadata({
         </CardContent>
       </Card>
 
-      {/* Current Display Card */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Current Display</CardTitle>
-        </CardHeader>
-        <CardContent className="pt-0">
-          <div className="flex flex-wrap gap-1.5">
-            <Badge variant="secondary">
-              {selectedVariant.width}×{selectedVariant.height}
-            </Badge>
-            <Badge variant="secondary">{formatName}</Badge>
-            <Badge variant="secondary">{formatAspectRatio(selectedVariant.aspectRatio)}</Badge>
-            <Badge variant="secondary">{formatFileSize(selectedVariant.fileSizeBytes)}</Badge>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Variant List */}
-      <VariantList
-        variants={wallpaper.variants}
-        selectedIndex={selectedVariantIndex}
-        onSelect={onVariantSelect}
-      />
+      {wallpaper.asset && <OriginalCard asset={wallpaper.asset} />}
 
       {/* Keyboard Shortcuts */}
       <details className="group">
@@ -125,14 +89,6 @@ export function WallpaperMetadata({
           <div className="flex items-center justify-between">
             <span className="text-muted-foreground">Close panel</span>
             <Kbd>Esc</Kbd>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-muted-foreground">Prev variant</span>
-            <Kbd>←</Kbd>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-muted-foreground">Next variant</span>
-            <Kbd>→</Kbd>
           </div>
         </div>
       </details>

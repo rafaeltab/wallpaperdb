@@ -17,6 +17,7 @@ const publicAdapters = new Set([
   'request-admission/adapters/graphql.ts',
   'upload-queue/adapters/browser.ts',
   'wallpaper-creation/adapters/http.ts',
+  'wallpaper-delivery/adapters/react.ts',
   'wallpaper-details/adapters/download.ts',
   'wallpaper-details/adapters/react.ts',
   'wallpaper-details/adapters/share.ts',

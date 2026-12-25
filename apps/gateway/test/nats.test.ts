@@ -142,7 +142,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     try {
       await manager.streams.purge('GATEWAY_QUARANTINE');
     } catch {
-      /* Startup can fail first. */
+      /* It may not exist yet. */
     }
   });
 

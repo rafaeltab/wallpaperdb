@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { setup as setupCatalogue } from './helpers/catalogue.js';
+import type { Wallpaper } from '../src/capabilities/catalogue/index.js';
+import { wallpaper as listed, setup as setupCatalogue } from './helpers/catalogue.js';
 import { applications, closeApplications, setup, wallpaper } from './helpers/graphql.js';
 import { createTestHttpApp, httpConfig } from './helpers/http-fixture.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
@@ -92,19 +93,53 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
     expect(response.body.errors).toBeUndefined();
     expect(inbound.calls).toEqual([{ operation: 'wallpaper', input: id }]);
   });
+  /** As many rows and native sizes as Asset announces for the Sources of one Asset. */
+  const largestAsset: Wallpaper['asset'] = {
+    id: 'asset_01h455vb4pex5vsknk084sn02q',
+    capabilities: Array.from({ length: 86 }, (_, row) => ({
+      kind: 'qualified',
+      format: 'webp',
+      motion: 'animated',
+      range: 'hdr',
+      gamut: 'rec2020',
+      depth: { kind: 'gain-map', baseBits: 10, mapBits: 10 },
+      alpha: 'fractional',
+      coverage: Array.from({ length: row < 16 ? 6 : 5 }, () => ({
+        width: 16384,
+        height: 16384,
+        limits: {
+          maxWidth: 16384,
+          maxHeight: 16384,
+          maxPixels: 268435456,
+          maxAnimationFrames: 1000,
+          maxAnimationPixels: 268435456,
+          maxOutputBytes: 5368709120,
+          fits: ['inside', 'cover'],
+        },
+      })),
+    })),
+  };
   // Limits are one level deeper than the default depth of 7 reaches in a list.
   const limits = `limits {
     maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits
   }`;
   it.each([
     { depth: 7, coverage: 'width height', most: 23 },
-    { depth: 10, coverage: `width height ${limits}`, most: 15 },
+    { depth: 10, coverage: `width height ${limits}`, most: 7 },
   ])(
     'lists every capability of at most $most Wallpapers at depth $depth',
     async ({ depth, coverage, most }) => {
       const { read, catalogue } = await setupCatalogue();
+      read.response = {
+        entries: Array.from({ length: most }, (_, index) => ({
+          wallpaper: { ...listed(`wlp_${index}`), asset: largestAsset },
+          cursor: [index],
+        })),
+        total: most,
+      };
       const app = await createTestHttpApp({ ...httpConfig, graphqlMaxDepth: depth }, { catalogue });
       applications.push(app);
+      const sizes: number[] = [];
       for (const first of [most, most + 1, 100]) {
         const response = await app.inject({
           method: 'POST',
@@ -119,11 +154,15 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
             variables: { first },
           },
         });
+        sizes.push(response.body.length);
         expect(response.json().errors?.[0].extensions.code).toBe(
           first === most ? undefined : 'COMPLEXITY_LIMIT_EXCEEDED'
         );
       }
       expect(read.selections).toHaveLength(1);
+      // Even when every listed Asset is the largest possible.
+      expect(sizes[0]).toBeGreaterThan(100_000);
+      expect(sizes[0]).toBeLessThan(2_000_000);
     }
   );
 });

@@ -99,7 +99,9 @@ function connectionPageSize(
 function childMultiplier(name: string, connectionSize: number | undefined): number {
   return name === 'WallpaperConnection.edges' || name === 'ProfileConnection.edges'
     ? (connectionSize ?? 1)
-    : name === 'Wallpaper.variants' || name === 'WallpaperAsset.capabilities'
+    : name === 'Wallpaper.variants' ||
+        name === 'WallpaperAsset.capabilities' ||
+        name === 'AssetCoverage.limits'
       ? 5
       : 1;
 }

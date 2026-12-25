@@ -57,7 +57,7 @@ const sourcePolicy = z
         maxPixels: positive,
         maxAxis: positive,
         squareSize: positive.optional(),
-        // Gain-map and animated HDR classes stay disabled until their inspection is qualified.
+        // Animated HDR classes stay disabled until their inspection is qualified.
         sourceModels: z
           .array(
             z.enum([
@@ -67,6 +67,10 @@ const sourcePolicy = z
               'animated-sdr-webp',
               'hdr-pq-avif',
               'hdr-hlg-avif',
+              'gain-map-iso-jpeg',
+              'gain-map-ultra-hdr-jpeg',
+              'gain-map-apple-jpeg',
+              'gain-map-apple-maker-note-jpeg',
             ])
           )
           .min(1),

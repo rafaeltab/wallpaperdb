@@ -24,6 +24,16 @@ function isAvif(bytes: Buffer) {
     brands.push(bytes.toString('latin1', offset, offset + 4));
   return brands.some((brand) => brand === 'avif' || brand === 'avis');
 }
+/** A gain map is a complete image of its own: it has to fit the policy and decode cleanly. */
+async function decodeGainMap(map: Buffer) {
+  const metadata = await sharp(map, { limitInputPixels: false, failOn: 'warning' }).metadata();
+  const { width, height } = metadata;
+  if (!width || !height || metadata.format !== 'jpeg')
+    throw new SourceInspectionError('invalid-image');
+  if (width > options.maxAxis || height > options.maxAxis || width * height > options.maxPixels)
+    throw new SourceInspectionError('geometry-limit');
+  await sharp(map, { limitInputPixels: options.maxPixels, failOn: 'warning' }).stats();
+}
 try {
   const chunks: Buffer[] = [];
   let length = 0;
@@ -33,7 +43,7 @@ try {
     chunks.push(chunk);
   }
   const bytes = Buffer.concat(chunks);
-  checkEncodedPolicy(bytes, options.squareSize !== undefined);
+  const gainMap = checkEncodedPolicy(bytes, options.squareSize !== undefined);
   // An AVIF is inspected by the pinned HDR tools, which this worker cannot reach.
   if (isAvif(bytes)) throw new SourceInspectionError('avif-container');
   // Header discovery cannot allocate decoded frames. Bound the full decode below.
@@ -79,11 +89,16 @@ try {
       limitInputPixels: decodePixels,
       failOn: 'warning',
     }).stats();
+  if (gainMap) await decodeGainMap(gainMap.map);
   const swap =
     metadata.orientation !== undefined && metadata.orientation >= 5 && metadata.orientation <= 8;
   process.stdout.write(
     JSON.stringify({
-      model: animated ? 'animated-sdr-webp' : `sdr-${metadata.format}`,
+      model: gainMap
+        ? `gain-map-${gainMap.family}-jpeg`
+        : animated
+          ? 'animated-sdr-webp'
+          : `sdr-${metadata.format}`,
       mimeType: `image/${metadata.format}`,
       width: swap ? height : width,
       height: swap ? width : height,

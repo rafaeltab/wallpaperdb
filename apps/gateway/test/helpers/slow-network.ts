@@ -8,6 +8,7 @@ export async function slowNetwork(owner: string) {
     deliver = resolve;
   });
   let answers = 0;
+  const late: string[] = [];
   network.post('/internal/backfill/:collection', async (request, reply) => {
     const answer = await fetch(`${owner}${request.url}`, {
       method: 'POST',
@@ -18,10 +19,17 @@ export async function slowNetwork(owner: string) {
       body: JSON.stringify(request.body),
     });
     const body = await answer.text();
-    answers++;
+    if (answers++ === 0) reply.raw.once('finish', () => late.push(body));
     await delivered;
     return reply.code(answer.status).type('application/json').send(body);
   });
   const origin = await network.listen({ port: 0, host: '127.0.0.1' });
-  return { origin, deliver, answers: () => answers, close: () => network.close() };
+  return {
+    origin,
+    deliver,
+    answers: () => answers,
+    /** The first answer, once the reader has received it in full. */
+    late: () => late[0],
+    close: () => network.close(),
+  };
 }

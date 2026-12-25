@@ -110,7 +110,7 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
     );
     closing.push(() => app.close());
     async function pages(arguments_: string, fields: string) {
-      const nodes: Array<{ wallpaperId: string }> = [];
+      const nodes: Array<{ wallpaperId: string; updatedAt?: string }> = [];
       let after = '';
       do {
         const response = await app.inject({
@@ -156,6 +156,20 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
         colored: await pages('sort: { color: { targets: [{ name: RED }] } }', 'wallpaperId'),
       }),
     };
+  }
+
+  type Catalogue = Awaited<ReturnType<Awaited<ReturnType<typeof start>>['catalogue']>>;
+  /** Backfilled colors carry the time of their measurement, which is later than that of their event. */
+  function expectSame(actual: Catalogue, live: Catalogue, message: string) {
+    const listed = live.listed.map((wallpaper) => ({
+      ...wallpaper,
+      updatedAt: expect.any(String),
+    }));
+    expect(actual, message).toEqual({ ...live, listed });
+    const earlier = live.listed.filter(
+      ({ updatedAt = '' }, index) => (actual.listed[index]?.updatedAt ?? '') < updatedAt
+    );
+    expect(earlier, `${message} with an earlier update`).toEqual([]);
   }
 
   /** A new version whose owners answer at once, but whose answers wait for `deliver`. */
@@ -235,7 +249,7 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
       })
     );
     for (const { order, gateway } of versions)
-      expect(await gateway.catalogue(), order.join()).toEqual(expected);
+      expectSame(await gateway.catalogue(), expected, order.join());
 
     // A repeated run reads the owners again, and traffic can go back to the old version.
     const [canary] = versions;
@@ -258,7 +272,7 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
     expect(after.listed).toEqual(
       expected.listed.filter(({ wallpaperId }) => wallpaperId !== late.wallpaperId)
     );
-    expect(await canary.gateway.catalogue()).toEqual(after);
+    expectSame(await canary.gateway.catalogue(), after, 'after a repeated run');
     expect(await old.status()).toBe(200);
   }, 240_000);
 });

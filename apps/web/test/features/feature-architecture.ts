@@ -4,6 +4,9 @@ import ts from 'typescript';
 const approvedSharedModules = new Set(['@wallpaperdb/profile-markdown', '@/lib/graphql/types']);
 // These are deliberately public effectful entries. New adapter helpers remain private.
 const publicAdapters = new Set([
+  'account-erasure/adapters/http.ts',
+  'account-erasure/adapters/location.ts',
+  'account-erasure/adapters/react.ts',
   'authentication/adapters/navigation.ts',
   'bulk-generation/adapters/http.ts',
   'grid-layout/adapters/muuri.ts',

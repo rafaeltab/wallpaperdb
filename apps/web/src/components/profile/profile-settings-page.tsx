@@ -8,6 +8,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { type Profile, userApi } from '@/lib/api/user';
+import { AccountErasureSettings } from './account-erasure-settings';
 import { ProfileAliasSettings } from './profile-alias-settings';
 import { ProfileBiography } from './profile-biography';
 import { ProfileDialog } from './profile-dialog';
@@ -17,6 +18,20 @@ import { ProfilePicture } from './profile-picture';
 import { ProfilePictureSettings } from './profile-picture-settings';
 
 export function ProfileSettingsPage() {
+  const { getToken, isLoaded, isSignedIn, userId } = useAuth();
+  // Erasure stays available when the Profile can't be loaded: it may be erased already.
+  return (
+    <>
+      <ProfileSettings />
+      <AccountErasureSettings
+        userId={isLoaded && isSignedIn ? userId : null}
+        tokenProvider={getToken}
+      />
+    </>
+  );
+}
+
+function ProfileSettings() {
   const { getToken, isLoaded, isSignedIn, userId } = useAuth();
   const activeUserId = isLoaded && isSignedIn ? userId : null;
   const profileQuery = useQuery({

@@ -21,6 +21,17 @@
 #   /opensearch-dashboards/*  → opensearch-dashboards:5601 (prefix kept — SERVER_BASEPATH)
 #   /nats/*                   → nats:8222              (prefix stripped — plain HTTP API)
 
+# An erasure receipt's address is a secret. Caddy logs the whole request when a service can't be
+# reached.
+{
+    log {
+        format filter {
+            request>uri regexp "(?i)(/erasure-status/)[^?#]+" "${1}REDACTED"
+            request>headers>Referer regexp "(?i)(/erasure-status/)[^?#]+" "${1}REDACTED"
+        }
+    }
+}
+
 :{$INGRESS_PORT} {
 
     # Services call each other's /internal/* routes over the private network only.

@@ -9,6 +9,7 @@ The browser application lets people discover wallpapers, upload their own, and m
 - Upload multiple files with per-file progress and results, retry failures, and pause or resume the queue when an upload quota applies.
 - Visit public contributor Profiles and browse their wallpapers through current Handles and active aliases.
 - Edit Display names, Handles, and Markdown Biographies; manage pictures and previous Handles; preview saved Profiles and preserve drafts when edits conflict.
+- Delete the account, and follow the deletion through a receipt link that works signed out.
 - Choose light, dark, or system appearance and retain the preference between visits.
 
 ## Technology choices

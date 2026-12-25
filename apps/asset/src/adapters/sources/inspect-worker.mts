@@ -82,13 +82,19 @@ try {
     ? Math.max(options.maxPixels, animationDecodePixels)
     : options.maxPixels;
   const pages = Math.max(1, Math.floor(decodePixels / (width * height)));
-  for (let page = 0; page < frames; page += pages)
-    await sharp(bytes, {
+  for (let page = 0; page < frames; page += pages) {
+    const decoded = sharp(bytes, {
       page,
       pages: Math.min(pages, frames - page),
       limitInputPixels: decodePixels,
       failOn: 'warning',
-    }).stats();
+    });
+    // Animated WebP uses a sequential 1x1 raw decode so every frame's bitstream is decoded
+    // without .stats()'s random-access multi-pass statistics; stills keep .stats() to bound
+    // peak RSS on large images.
+    if (animated) await decoded.resize(1, 1, { fit: 'fill' }).raw().toBuffer();
+    else await decoded.stats();
+  }
   if (gainMap) await decodeGainMap(gainMap.map);
   const swap =
     metadata.orientation !== undefined && metadata.orientation >= 5 && metadata.orientation <= 8;

@@ -51,4 +51,11 @@ describe('inspecting a long picture', drivenAdapterIntegrationTests, () => {
     damaged.fill(0xff, image + 10);
     expect(await inspect(damaged)).toEqual({ rejected: 'invalid-image' });
   });
+
+  it('refuses a damaged last frame inside the single decode pass', async () => {
+    const damaged = Buffer.from(displayable);
+    const image = damaged.lastIndexOf('VP8 ') + 8;
+    damaged.fill(0xff, image + 10);
+    expect(await inspect(damaged)).toEqual({ rejected: 'invalid-image' });
+  });
 });

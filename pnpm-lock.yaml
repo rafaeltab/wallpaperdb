@@ -109,6 +109,9 @@ importers:
       '@wallpaperdb/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@wallpaperdb/backfill':
+        specifier: workspace:*
+        version: link:../../packages/backfill
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config

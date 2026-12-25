@@ -39,6 +39,7 @@ import {
   CleanupHealth,
 } from './adapters/cleanup/index.js';
 import {
+  announcedCapabilitiesPostgresLayer,
   AnnouncementAlertHealth,
   announcementAlertsLayer,
   announcementPostgresLayer,
@@ -487,6 +488,8 @@ export async function createApp(
       bulkGenerationServices: authority.bulkGeneration,
       analysisInputServices: authority.analysisInputs?.services,
       analysisServiceToken: config.analysisServiceToken,
+      backfillServices: announcedCapabilitiesPostgresLayer({ databaseUrl: config.databaseUrl }),
+      gatewayBackfillServiceToken: config.gatewayBackfillServiceToken,
     }
   );
 }

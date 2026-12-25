@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { AssetCapabilitiesCloudEventSchema } from "../src/schemas/index.js";
+import {
+  AnnouncedAssetCapabilitiesSchema,
+  AssetCapabilitiesCloudEventSchema,
+} from "../src/schemas/index.js";
 import { contractDetailTests } from "./helpers/tags.js";
 
 const png = {
@@ -108,4 +111,18 @@ it.each([
 ])("rejects a snapshot naming %s", contractDetailTests, (field) => {
   expect(accepted({ ...live, [field]: "private" })).toBe(false);
   expect(accepted({ ...live, capabilities: [{ ...png, [field]: "private" }] })).toBe(false);
+});
+
+it("requires the time and a valid snapshot of the newest announcement", contractDetailTests, () => {
+  const announced = { announcedAt: "2026-12-25T10:00:00.000Z", capabilities: live };
+  expect(AnnouncedAssetCapabilitiesSchema.parse(announced)).toEqual(announced);
+  for (const change of [
+    { announcedAt: undefined },
+    { announcedAt: "yesterday" },
+    { capabilities: { ...live, revision: "0" } },
+    { ownerSubject: "private" },
+  ])
+    expect(AnnouncedAssetCapabilitiesSchema.safeParse({ ...announced, ...change }).success).toBe(
+      false
+    );
 });

@@ -349,5 +349,9 @@ export {
   bulkGenerationRuns,
 } from './bulk-generation.js';
 export { analysisInputs } from './analysis-inputs.js';
-export { capabilityAnnouncements, capabilitySupport } from './capability-announcements.js';
+export {
+  announcedCapabilities,
+  capabilityAnnouncements,
+  capabilitySupport,
+} from './capability-announcements.js';
 export { assetCommands, erasedOwners, ownedAssets } from './owned-assets.js';

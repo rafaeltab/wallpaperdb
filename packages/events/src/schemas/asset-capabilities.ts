@@ -88,6 +88,12 @@ export const AssetCapabilitiesSchema = snapshot.superRefine((event, context) => 
   }
 });
 export type AssetCapabilities = z.infer<typeof AssetCapabilitiesSchema>;
+
+/** The newest snapshot that Asset announced. `announcedAt` is the time that its
+ * `asset.capabilities` event carries. */
+export const AnnouncedAssetCapabilitiesSchema = z
+  .object({ announcedAt: z.string().datetime(), capabilities: AssetCapabilitiesSchema })
+  .strict();
 export const ASSET_CAPABILITIES_SUBJECT = "asset.capabilities" as const;
 /** The whole message, headers included, never exceeds this. */
 export const ASSET_CAPABILITIES_MAX_BYTES = 64 * 1024;

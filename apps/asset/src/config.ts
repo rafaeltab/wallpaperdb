@@ -35,6 +35,7 @@ const configSchema = z.object({
   firstSourceServiceToken: z.string().min(1).optional(),
   assetStream: z.string().min(1).default('ASSET'),
   userExportServiceToken: z.string().min(32).optional(),
+  gatewayBackfillServiceToken: z.string().min(32).optional(),
 });
 
 export type Config = z.infer<typeof configSchema> & { readonly authority?: Authority };
@@ -81,6 +82,7 @@ export function loadConfig(): Config {
     firstSourceServiceToken: process.env.ASSET_FIRST_SOURCE_SERVICE_TOKEN,
     assetStream: getEnv('ASSET_STREAM', 'ASSET'),
     userExportServiceToken: process.env.USER_EXPORT_SERVICE_TOKEN || undefined,
+    gatewayBackfillServiceToken: process.env.GATEWAY_BACKFILL_SERVICE_TOKEN || undefined,
   };
 
   return {

@@ -81,7 +81,7 @@ const reducedThresholds = {
 };
 
 /** A 512 x 512 signal with film grain and a horizontal transparency ramp. */
-function grain(seed: number): Raster {
+function grain(seed: number, strength = 0.05): Raster {
   const size = 512;
   const data = new Float64Array(size * size * 4);
   let state = seed + 1;
@@ -89,11 +89,37 @@ function grain(seed: number): Raster {
     const x = (at / 4) % size;
     for (let channel = 0; channel < 3; channel++) {
       state = (state * 1664525 + 1013904223) >>> 0;
-      data[at + channel] = 0.35 + 0.15 * Math.sin((x + seed * 9) / 40) + 0.05 * (state / 2 ** 32);
+      data[at + channel] =
+        0.35 + 0.15 * Math.sin((x + seed * 9) / 40) + strength * (state / 2 ** 32);
     }
     data[at + 3] = x / size;
   }
   return { width: size, height: size, data };
+}
+
+/** Verifies every saved frame against its matching original frame at the `avif-8` fidelity class. */
+async function expectReducedFrames(
+  originalBytes: Buffer,
+  savedBytes: Buffer,
+  expectedIndices: readonly number[]
+) {
+  const originals = (await decodeAnimatedAvif(originalBytes)).frames;
+  const saved = await decodeAnimatedAvif(savedBytes);
+  expect(saved.info).toContain('Color Primaries: 9');
+  expect(saved.info).toContain('Bit Depth      : 10');
+  expect(saved.frames).toHaveLength(expectedIndices.length);
+  for (const [position, sourceIndex] of expectedIndices.entries()) {
+    const [original, frame] = [originals[sourceIndex], saved.frames[position]];
+    if (!original || !frame) throw new Error('Expected every frame');
+    const appearance = compareAppearance(
+      toLight(original, animatedPq),
+      toLight(frame, animatedPq),
+      'rec2020',
+      reducedThresholds
+    );
+    expect(appearance.failures).toEqual([]);
+    expect(appearance.maxAlphaError).toBeLessThanOrEqual(2 / 255);
+  }
 }
 
 /** The processes whose command names a path, which every native tool of a crop does. */
@@ -151,49 +177,98 @@ describe('animated temporary pictures in the composed service', serviceCompositi
     }
   });
 
-  it('reduces a crop above 5 MiB in time without changing its timing or loop count', {
+  it('reduces a crop above 5 MiB at quality 98 without changing its timing or loop count', {
     timeout: 120000,
   }, async () => {
     const asset = service();
     try {
-      const delaysMs = [40, 80, 40, 120, 40, 80, 40, 200, 40, 80, 40, 400];
+      const delaysMs = [50, 80, 50, 120, 50, 80, 50, 200, 50, 80, 50, 400];
       const body = await animate(
-        delaysMs.map((_, seed) => grain(seed)),
+        delaysMs.map((_, seed) => grain(seed, 0.02)),
         delaysMs
       );
-      // The crop is the whole picture at its own size, so losslessly it is as large.
       expect(body.length).toBeGreaterThan(5242880);
       const assetId = await createPicture(asset);
       const candidateId = await sendOriginal(asset, assetId, body);
-      const whole = { x: 0, y: 0, width: 1, height: 1 };
-      expect(await crop(asset, assetId, candidateId, whole)).toMatchObject({
-        candidate: { status: 'ready' },
-      });
+      expect(
+        await crop(asset, assetId, candidateId, { x: 0, y: 0, width: 1, height: 1 })
+      ).toMatchObject({ candidate: { status: 'ready' } });
       await accept(asset, assetId, candidateId);
       const { facts, bytes } = await acceptedBytes(asset, assetId);
       expect(bytes.length).toBeLessThanOrEqual(5242880);
       expect(facts).toMatchObject({
         model: 'animated-hdr-pq-avif',
         hasAlpha: true,
-        animation: { frames: 12, loop: 3, delaysMs },
+        animation: { frames: delaysMs.length, loop: 3, delaysMs },
       });
-      const originals = (await decodeAnimatedAvif(body)).frames;
-      const saved = await decodeAnimatedAvif(bytes);
-      expect(saved.info).toContain('Color Primaries: 9');
-      expect(saved.info).toContain('Bit Depth      : 10');
-      expect(saved.frames).toHaveLength(12);
-      for (const index of [0, 5, 11]) {
-        const [original, frame] = [originals[index], saved.frames[index]];
-        if (!original || !frame) throw new Error('Expected every frame');
-        const appearance = compareAppearance(
-          toLight(original, animatedPq),
-          toLight(frame, animatedPq),
-          'rec2020',
-          reducedThresholds
-        );
-        expect(appearance.failures).toEqual([]);
-        expect(appearance.maxAlphaError).toBeLessThanOrEqual(2 / 255);
-      }
+      await expectReducedFrames(
+        body,
+        bytes,
+        delaysMs.map((_, index) => index)
+      );
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('merges short frames to fit 5 MiB while keeping total duration and loop count', {
+    timeout: 120000,
+  }, async () => {
+    const asset = service();
+    try {
+      const delaysMs = Array.from({ length: 14 }, () => 20);
+      const body = await animate(
+        delaysMs.map((_, seed) => grain(seed, 0.05)),
+        delaysMs
+      );
+      expect(body.length).toBeGreaterThan(5242880);
+      const assetId = await createPicture(asset);
+      const candidateId = await sendOriginal(asset, assetId, body);
+      expect(
+        await crop(asset, assetId, candidateId, { x: 0, y: 0, width: 1, height: 1 })
+      ).toMatchObject({ candidate: { status: 'ready' } });
+      await accept(asset, assetId, candidateId);
+      const { facts, bytes } = await acceptedBytes(asset, assetId);
+      expect(bytes.length).toBeLessThanOrEqual(5242880);
+      expect(facts).toMatchObject({
+        model: 'animated-hdr-pq-avif',
+        hasAlpha: true,
+        animation: { frames: 7, loop: 3, delaysMs: Array.from({ length: 7 }, () => 40) },
+      });
+      await expectReducedFrames(body, bytes, [0, 2, 4, 6, 8, 10, 12]);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
+  it('refuses an animation that cannot fit 5 MiB and keeps the saved picture', {
+    timeout: 120000,
+  }, async () => {
+    const asset = service();
+    try {
+      const assetId = await createPicture(asset);
+      const existing = await animate(pqSignals(movingChart(2)), [120, 120]);
+      const firstCandidate = await sendOriginal(asset, assetId, existing);
+      expect(await crop(asset, assetId, firstCandidate, leftSquare)).toMatchObject({
+        candidate: { status: 'ready' },
+      });
+      await accept(asset, assetId, firstCandidate);
+      const before = (await acceptedBytes(asset, assetId)).facts.digest;
+
+      const delaysMs = [40, 80, 40, 120, 40, 80, 40, 200, 40, 80, 40, 400];
+      const oversized = await animate(
+        delaysMs.map((_, seed) => grain(seed, 0.05)),
+        delaysMs
+      );
+      expect(oversized.length).toBeGreaterThan(5242880);
+      const nextCandidate = await sendOriginal(asset, assetId, oversized, {
+        operation: 'replace-set',
+        expectedSourceSetRevision: '1',
+      });
+      expect(
+        await crop(asset, assetId, nextCandidate, { x: 0, y: 0, width: 1, height: 1 })
+      ).toMatchObject({ candidate: { status: 'rejected', reason: 'encoded-size-limit' } });
+      expect((await acceptedBytes(asset, assetId)).facts.digest).toBe(before);
     } finally {
       await asset.dispose();
     }

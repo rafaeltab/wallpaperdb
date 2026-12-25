@@ -4,7 +4,6 @@ import { expect, it, vi } from 'vitest';
 import { startFactory } from '../src/composition/index.js';
 import { fileScheduleStore } from '@wallpaperdb/factory-adapter-store';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
-import { requireFixture } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 
 it(
@@ -31,8 +30,6 @@ it(
       holdImplementation: true,
       base: host.base,
       planning: { candidates: [], issues },
-      // A cycle that plans before the proposal below is saved proposes nothing.
-      planner: { proposal: { deferred: [] } },
     };
     let running: Awaited<ReturnType<typeof startFactory>> | undefined;
     try {
@@ -40,7 +37,8 @@ it(
       await Effect.runPromise(
         fileScheduleStore(`${host.directory}/state`).save({
           revision: 0,
-          concurrency: 2,
+          // Issue 576 fills the only slot, so planning waits for the second slot below.
+          concurrency: 1,
           allowance: 2,
           paused: false,
           admissions: [],
@@ -57,13 +55,6 @@ it(
         FACTORY_PORT: '0',
       });
       expect(await running.start(576)).toMatchObject({ kind: 'job' });
-      await vi.waitFor(
-        async () =>
-          expect((await requireFixture(running, 'running').schedule()).jobs[0]).toMatchObject({
-            execution: { kind: 'found' },
-          }),
-        { timeout: 10000 }
-      );
       await host.save({
         ...settings,
         delayObserve: true,
@@ -85,6 +76,15 @@ it(
         },
       });
       await vi.waitFor(
+        async () =>
+          expect(await readFile(`${host.directory}/observing-websocket`, 'utf8')).toBe('held'),
+        { timeout: 10000 }
+      );
+      const { revision } = (await running.schedule()).state;
+      expect(
+        await running.configure({ revision, concurrency: 2, allowance: 2, paused: false })
+      ).toBe('saved');
+      await vi.waitFor(
         async () => {
           const calls = await host.calls();
           expect(
@@ -103,7 +103,6 @@ it(
       expect(
         JSON.parse(await readFile(`${host.directory}/planner.json`, 'utf8')).requestId
       ).toBeTruthy();
-      expect(await readFile(`${host.directory}/observing-websocket`, 'utf8')).toBe('held');
       const state = await Effect.runPromise(fileScheduleStore(`${host.directory}/state`).read());
       expect(state.admissions.map((item) => item.issue).sort()).toEqual([576, 578]);
       expect(state.allowance).toBe(2);

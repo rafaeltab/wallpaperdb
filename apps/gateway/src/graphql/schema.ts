@@ -33,6 +33,11 @@ export const schema = `#graphql
 		profile: Profile
 
 		"""
+		The Asset that delivers this Wallpaper. Null when it has variants instead.
+		"""
+		asset: WallpaperAsset
+
+		"""
 		Available variants (pre-generated sizes/formats)
 		"""
 		variants: [Variant!]!
@@ -46,6 +51,122 @@ export const schema = `#graphql
 		When the wallpaper metadata was last updated
 		"""
 		updatedAt: String!
+	}
+
+	type WallpaperAsset {
+		id: ID!
+
+		"""
+		The exact original. Select a Rendition by adding the Asset API's query parameters.
+		The URL stays the same when the Asset's Sources change.
+		"""
+		url: String!
+
+		"""
+		Every output the Asset can deliver, at least one
+		"""
+		capabilities: [AssetCapability!]!
+	}
+
+	"""
+	One output that has all of these characteristics together. Null means unknown.
+	"""
+	type AssetCapability {
+		kind: AssetCapabilityKind!
+		format: AssetFormat!
+		motion: AssetMotion
+		range: AssetRange
+		gamut: AssetGamut
+		depth: AssetDepth
+		alpha: AssetAlpha
+
+		"""
+		The native Source sizes this output can be made from
+		"""
+		coverage: [AssetCoverage!]!
+	}
+
+	type AssetCoverage {
+		width: Int!
+		height: Int!
+
+		"""
+		Limits of a transformed output. Null for an unchanged original.
+		"""
+		limits: AssetLimits
+	}
+
+	type AssetLimits {
+		maxWidth: Int!
+		maxHeight: Int!
+		maxPixels: Float!
+		maxAnimationFrames: Int!
+		maxAnimationPixels: Float!
+		maxOutputBytes: Float!
+		fits: [AssetFit!]!
+	}
+
+	"""
+	Bits per channel. SINGLE has bits. GAIN_MAP has baseBits and mapBits.
+	"""
+	type AssetDepth {
+		kind: AssetDepthKind!
+		bits: Int
+		baseBits: Int
+		mapBits: Int
+	}
+
+	enum AssetCapabilityKind {
+		"""
+		The Asset can transform to this output
+		"""
+		QUALIFIED
+		"""
+		Only the unchanged original has these characteristics
+		"""
+		ORIGINAL_ONLY
+	}
+
+	enum AssetFormat {
+		JPG
+		PNG
+		WEBP
+		AVIF
+		GIF
+	}
+
+	enum AssetMotion {
+		STATIC
+		ANIMATED
+	}
+
+	enum AssetRange {
+		SDR
+		HDR
+	}
+
+	enum AssetGamut {
+		SRGB
+		P3
+		REC2020
+	}
+
+	enum AssetDepthKind {
+		SINGLE
+		GAIN_MAP
+	}
+
+	enum AssetAlpha {
+		OPAQUE
+		BINARY
+		FRACTIONAL
+	}
+
+	enum AssetFit {
+		INSIDE
+		CONTAIN
+		COVER
+		FILL
 	}
 
 	"""

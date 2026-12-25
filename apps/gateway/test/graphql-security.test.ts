@@ -383,29 +383,26 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
       CURSOR_SECRET: 'test-secret-000000000000000000000000',
     });
     const app = await build(config, { catalogue });
-    const text = `
-      query SearchWallpapers($filter:WallpaperFilter,$sort:WallpaperSort,$first:Int,$after:String) {
-        searchWallpapers(filter:$filter,sort:$sort,first:$first,after:$after) {
-          edges {
-            node {
-              wallpaperId profileId uploadedAt updatedAt
-              variants {width height aspectRatio format fileSizeBytes createdAt url}
-            }
-          }
-          pageInfo {hasNextPage hasPreviousPage startCursor endCursor}
-        }
+    const text = `query($filter:WallpaperFilter,$sort:WallpaperSort,$first:Int,$after:String) {
+      searchWallpapers(filter:$filter,sort:$sort,first:$first,after:$after) {
+        edges {node {
+          wallpaperId profileId uploadedAt updatedAt
+          asset {url capabilities {kind format range gamut coverage {width height}}}
+          variants {width height format url}
+        }}
+        pageInfo {hasNextPage hasPreviousPage startCursor endCursor}
       }
-    `;
+    }`;
     expect((await execute(app, text, { first: 20 })).json().errors).toBeUndefined();
     expect(catalogue.calls).toEqual(['search']);
     catalogue.calls.length = 0;
     expect((await execute(app, nestedQueries[1])).json().errors).toBeDefined();
     expect(catalogue.calls).toEqual([]);
-    const strict = await build({ ...config, graphqlMaxComplexity: 1505 }, { catalogue });
+    const strict = await build({ ...config, graphqlMaxComplexity: 1965 }, { catalogue });
     expect((await execute(strict, text, { first: 20 })).json().errors?.[0].extensions).toEqual({
       code: 'COMPLEXITY_LIMIT_EXCEEDED',
-      complexity: 1506,
-      maxComplexity: 1505,
+      complexity: 1966,
+      maxComplexity: 1965,
     });
     expect(catalogue.calls).toEqual([]);
   });

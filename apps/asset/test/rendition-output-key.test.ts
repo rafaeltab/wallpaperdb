@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import fs, { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { Effect, Layer, ManagedRuntime } from 'effect';
@@ -107,6 +108,29 @@ describe('the output key of a rendition job', drivenAdapterIntegrationTests, () 
       await allow(allowed);
     }
     expect(await outputKey(build)).toBe(key);
+  });
+
+  it('differs with the instructions of the CPU', async () => {
+    const cpuinfo = await readFile('/proc/cpuinfo', 'utf8');
+    const on = async (contents: string) => {
+      const read = fs.readFile;
+      const spy = vi
+        .spyOn(fs, 'readFile')
+        .mockImplementation((path, options) =>
+          path === '/proc/cpuinfo' ? Promise.resolve(contents) : read(path, options)
+        );
+      syncBuiltinESMExports();
+      try {
+        return await outputKey(build);
+      } finally {
+        spy.mockRestore();
+        syncBuiltinESMExports();
+      }
+    };
+    const key = await outputKey(build);
+    // The clock changes by the moment and decides nothing.
+    expect(await on(cpuinfo.replace(/^cpu MHz.*$/gm, 'cpu MHz\t\t: 1.000'))).toBe(key);
+    expect(await on(cpuinfo.replace(/^((?:flags|Features)\s*:.*) \S+$/gm, '$1'))).not.toBe(key);
   });
 
   it('differs with the bytes of a loaded library, wherever it is', async () => {

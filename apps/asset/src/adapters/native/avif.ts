@@ -52,6 +52,8 @@ export interface AvifInfo {
   /** `maxCLL,maxPALL` when the container states a content light level. */
   readonly clli: string | undefined;
   readonly frames: number;
+  /** The coded pixel format, such as `YUV444`. */
+  readonly format: string | undefined;
 }
 
 function field(info: string, name: string) {
@@ -139,6 +141,7 @@ function parseAvifInfo(info: string): AvifInfo | undefined {
       ?.slice(1)
       .join(','),
     frames: Number(/,\s*(\d+) frames?\s*$/m.exec(info)?.[1] ?? 1),
+    format: field(info, 'Format'),
   };
 }
 
@@ -154,7 +157,11 @@ const hdrBits = (bits: number) => ([8, 10, 12] as const).find((supported) => sup
 /** One still layer whose pixels mean what its CICP says: no sequence, gain map, ICC profile
  * or aperture. */
 const plainStill = (info: AvifInfo) =>
-  info.frames === 1 && !info.gainMap && !info.icc && !info.aperture;
+  info.frames === 1 && !info.gainMap && !info.icc && !info.aperture && decodableMatrix(info);
+
+/** The identity matrix stores RGB planes, which subsampled chroma cannot hold; the decoder
+ * fails on such a file only after its container has parsed. */
+const decodableMatrix = (info: AvifInfo) => info.matrix !== 0 || info.format === 'YUV444';
 
 /** The encoding of a static PQ or HLG AVIF the HDR paths carry, or nothing for any other
  * AVIF. */

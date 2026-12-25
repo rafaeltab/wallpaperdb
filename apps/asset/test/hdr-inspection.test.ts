@@ -197,6 +197,24 @@ describe('mandatory inspection of HDR AVIF candidates', drivenAdapterIntegration
     }
   });
 
+  it('rejects subsampled chroma signaled with the identity matrix, which no decoder converts', async () => {
+    const { runtime, stagingDir, inspect } = await storage();
+    try {
+      const body = await chartSource(pq10, 9, true, { chroma: '420', privateMetadata: false });
+      // The colour box holds primaries, transfer and matrix as 16-bit codes after its type.
+      const matrix = body.indexOf('nclx') + 8;
+      expect(body.readUInt16BE(matrix)).toBe(9);
+      body.writeUInt16BE(0, matrix);
+      expect(await inspect('cand-identity-420', body)).toEqual({
+        kind: 'rejected',
+        reason: 'unsupported-source-model',
+      });
+      expect(await readdir(stagingDir)).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('rejects a long image sequence instead of decoding its frames', async () => {
     const { runtime, stagingDir, inspect } = await storage();
     try {

@@ -41,6 +41,7 @@
     "@opentelemetry/sdk-metrics": "2.11.0",
     "@opentelemetry/sdk-node": "0.222.0",
     "@wallpaperdb/auth": "workspace:*",
+    "@wallpaperdb/backfill": "workspace:*",
     "@wallpaperdb/config": "workspace:*",
     "@wallpaperdb/openapi": "workspace:*",
     "@wallpaperdb/telemetry": "workspace:*",

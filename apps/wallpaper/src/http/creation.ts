@@ -13,6 +13,7 @@ import {
   CreatorAuthentication,
   type WallpaperOutcome,
 } from '../capabilities/creation/index.js';
+import { registerWallpaperBackfill } from './backfill.js';
 const problem = (status: number, reason: string) => ({
   status,
   title: reason.replaceAll('-', ' '),
@@ -120,10 +121,15 @@ export interface ContributorReads {
   readonly authenticate: ServiceAuthenticator<'user'>;
   readonly contributorNamespace: string;
 }
+export interface CreationHttpOptions {
+  readonly monitorWorkflow?: boolean;
+  readonly contributorReads?: ContributorReads;
+  readonly gatewayBackfill?: { readonly token: string | undefined };
+}
 export async function registerCreationHttp<E>(
   app: FastifyInstance,
   services: Layer.Layer<Creation | CreatorAuthentication | WorkflowHealth, E>,
-  options: { readonly monitorWorkflow?: boolean; readonly contributorReads?: ContributorReads } = {}
+  options: CreationHttpOptions = {}
 ) {
   const runtime = ManagedRuntime.make(services);
   app.addHook('onRoute', (route) => {
@@ -305,6 +311,13 @@ export async function registerCreationHttp<E>(
       );
     }
   );
+  if (options.gatewayBackfill)
+    registerWallpaperBackfill(app, options.gatewayBackfill.token, (effect, signal) => {
+      const parent = trace.getSpan(context.active())?.spanContext();
+      return runtime.runPromise(parent ? OtelTracer.withSpanContext(effect, parent) : effect, {
+        signal,
+      });
+    });
   const reads = options.contributorReads;
   if (!reads) return;
   // The contributor travels in the body: request URLs reach logs and traces.

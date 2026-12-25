@@ -21,6 +21,7 @@ const configSchema = z.object({
   ...OtelConfigSchema.shape,
   otelEndpoint: serverUrl(['http:', 'https:']).optional(),
   userExportServiceToken: z.string().min(32).optional(),
+  gatewayBackfillServiceToken: z.string().min(32).optional(),
   port: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(65535)),
 });
 
@@ -37,6 +38,7 @@ export function loadConfig(
     otelEndpoint: environment.OTEL_EXPORTER_OTLP_ENDPOINT,
     otelServiceName: environment.OTEL_SERVICE_NAME ?? 'wallpaper',
     userExportServiceToken: environment.USER_EXPORT_SERVICE_TOKEN || undefined,
+    gatewayBackfillServiceToken: environment.GATEWAY_BACKFILL_SERVICE_TOKEN || undefined,
   });
   if (!environment.WALLPAPER_WORKFLOW_FILE) return parsed;
   try {

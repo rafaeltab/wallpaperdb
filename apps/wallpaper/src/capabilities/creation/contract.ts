@@ -34,6 +34,8 @@ export interface LiveWallpaper {
   initialAnalysisSourceId: string | null;
   /** 0 until the Wallpaper is published. */
   version: number;
+  /** Set once the Wallpaper is published. */
+  publishedAt?: string;
 }
 /** What stays of a deleted Wallpaper, permanently. Nothing here identifies the contributor or
  * derives from their request. The creation identities match an Asset confirmed after the
@@ -55,14 +57,18 @@ export interface AssetDeletion {
   readonly wallpaperId: string;
   readonly assetId: string;
 }
-export interface Publication {
-  readonly id: string;
+/** What the Catalogue shows of a Wallpaper, as its publication announced it at this version. */
+export interface PublishedWallpaper {
   readonly wallpaperId: string;
-  readonly assetId: string;
-  readonly sourceId: string;
-  readonly initialAnalysisSourceId: string;
   readonly contributorId: string;
+  readonly assetId: string;
+  readonly firstSourceId: string;
+  readonly initialAnalysisSourceId: string;
   readonly version: number;
+  readonly publishedAt: string;
+}
+export interface Publication extends PublishedWallpaper {
+  readonly id: string;
   readonly causationId: string;
   readonly trace?: WorkflowTrace;
 }
@@ -93,7 +99,16 @@ export interface CreationPosition {
   readonly createdAt: string;
   readonly id: string;
 }
+/** `after` is the ID of the last Wallpaper already read. */
+export interface PublishedPage {
+  readonly after: string | undefined;
+  readonly limit: number;
+}
 export interface CreationPort {
+  /** Every contributor's published Wallpapers, in a stable ID order. */
+  readonly listPublished: (
+    page: PublishedPage
+  ) => Effect.Effect<readonly PublishedWallpaper[], WorkflowFailure>;
   readonly list: (
     owner: Creator,
     before?: CreationPosition
@@ -121,6 +136,11 @@ export class Creation extends Context.Service<Creation, CreationPort>()(
   'wallpaperdb.wallpaper.creation.Creation'
 ) {}
 export interface WorkflowStorePort {
+  /** Published Wallpapers in a stable ID order, without deleted ones. Each one and its version
+   * come from one consistent state. */
+  readonly listPublished: (
+    page: PublishedPage
+  ) => Effect.Effect<readonly PublishedWallpaper[], WorkflowFailure>;
   readonly list: (
     owner: Creator,
     before?: CreationPosition

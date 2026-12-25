@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { Context, Effect, Layer } from 'effect';
-import { and, eq, lte, or, sql, isNull, ne } from 'drizzle-orm';
+import { and, eq, lte, or, isNull, ne } from 'drizzle-orm';
 import {
   WorkflowStore,
   WorkflowDelivery,
@@ -28,6 +28,7 @@ import {
   workflowDatabase,
   WorkflowPersistenceError,
 } from './database.js';
+import { listings } from './listings.js';
 import { assetCreationMessage, assetDeletionMessage, publicationMessage } from './messages.js';
 interface Options {
   readonly databaseUrl: string;
@@ -116,27 +117,7 @@ export function workflowPostgresLayer(options: Options) {
           await tx.insert(workflowOutbox).values(assetDeletionMessage(assetDeletion));
       };
       const store: WorkflowStorePort = {
-        list: (owner, before) =>
-          query('list', async (db) => {
-            const rows = await db
-              .select({ state: wallpaperIntents.state })
-              .from(wallpaperIntents)
-              .where(
-                and(
-                  eq(wallpaperIntents.ownerNamespace, owner.namespace),
-                  eq(wallpaperIntents.contributorId, owner.subject),
-                  before
-                    ? sql`(${wallpaperIntents.state}->>'createdAt', ${wallpaperIntents.id}) < (${before.createdAt}, ${before.id})`
-                    : undefined
-                )
-              )
-              .orderBy(
-                sql`${wallpaperIntents.state}->>'createdAt' desc`,
-                sql`${wallpaperIntents.id} desc nulls last`
-              )
-              .limit(100);
-            return rows.flatMap(({ state }) => (state.state === 'deleted' ? [] : [state]));
-          }),
+        ...listings(query),
         begin: (owner, key, trace) =>
           query('begin', (db) =>
             db.transaction(async (tx) => {

@@ -22,6 +22,7 @@ it(
           ),
       }),
       Layer.succeed(Creation, {
+        listPublished: () => Effect.succeed([]),
         list: () => Effect.succeed([]),
         begin: (owner, key) => {
           calls.push({ owner, key });
@@ -132,6 +133,7 @@ it(
           verify: () => Effect.succeed({ namespace: 'authors', subject: 'creator' }),
         }),
         Layer.succeed(Creation, {
+          listPublished: () => Effect.succeed([]),
           list: () => Effect.succeed([]),
           begin: () =>
             Effect.fail(
@@ -168,6 +170,7 @@ it('refuses creation for an erased contributor as gone', drivingAdapterUnitTests
         verify: () => Effect.succeed({ namespace: 'authors', subject: 'creator' }),
       }),
       Layer.succeed(Creation, {
+        listPublished: () => Effect.succeed([]),
         list: () => Effect.succeed([]),
         begin: () => Effect.succeed({ kind: 'contributor-erased' }),
         get: () => Effect.succeed({ kind: 'unavailable' }),
@@ -228,6 +231,7 @@ it.each([
             ),
         }),
         Layer.succeed(Creation, {
+          listPublished: () => Effect.succeed([]),
           list: () => {
             listCalls++;
             return Effect.fail(
@@ -294,6 +298,7 @@ it(
         Layer.succeed(CreatorAuthentication, { verify: () => Effect.succeed(owner) }),
         Layer.succeed(WorkflowHealth, { check: () => Effect.succeed(true) }),
         Layer.succeed(Creation, {
+          listPublished: () => Effect.succeed([]),
           list: (principal, before) => {
             calls.push({ principal, before });
             return Effect.succeed(
@@ -367,6 +372,7 @@ it.each([
         }),
         Layer.succeed(WorkflowHealth, { check: () => Effect.succeed(true) }),
         Layer.succeed(Creation, {
+          listPublished: () => Effect.succeed([]),
           list: () =>
             Effect.sync(() => {
               entered = true;
@@ -425,6 +431,7 @@ it(
         }),
         Layer.succeed(Creation, {
           list: () => Effect.succeed([]),
+          listPublished: () => Effect.succeed([]),
           begin: (owner, key) =>
             key === 'fail'
               ? Effect.fail(new WorkflowFailure({ operation: 'begin', cause: 'boom' }))

@@ -50,6 +50,22 @@ export function controlledStore(currentTime: () => Date = () => new Date()) {
   };
   const layer = Layer.merge(
     Layer.succeed(WorkflowStore, {
+      listPublished: ({ after = '', limit }) =>
+        Effect.sync(() =>
+          live()
+            .filter(({ id, state }) => state === 'published' && id > after)
+            .sort((a, b) => (a.id < b.id ? -1 : 1))
+            .slice(0, limit)
+            .map((w) => ({
+              wallpaperId: w.id,
+              contributorId: w.owner.subject,
+              assetId: w.assetId ?? '',
+              firstSourceId: w.sourceId ?? '',
+              initialAnalysisSourceId: w.initialAnalysisSourceId ?? '',
+              version: w.version,
+              publishedAt: w.publishedAt ?? '',
+            }))
+        ),
       list: (owner) => Effect.sync(() => live().filter((w) => same(w.owner, owner))),
       begin: (owner, key) =>
         Effect.sync(() => {

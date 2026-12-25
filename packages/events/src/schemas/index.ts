@@ -94,4 +94,9 @@ export {
   type WallpaperDeleted,
   WallpaperDeletedSchema,
 } from "./wallpaper-deleted.js";
-export { type WallpaperPublished, WallpaperPublishedSchema } from "./wallpaper-published.js";
+export {
+  type WallpaperPublished,
+  WallpaperPublishedSchema,
+  type WallpaperSnapshot,
+  WallpaperSnapshotSchema,
+} from "./wallpaper-published.js";

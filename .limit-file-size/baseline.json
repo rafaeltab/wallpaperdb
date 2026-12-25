@@ -1,7 +1,7 @@
 {
   "version": "0.0.1",
   "metrics": ["characters"],
-  "count": 112,
+  "count": 111,
   "baseline": {
     "apps/asset/src/adapters/native/encoding.ts": [25156],
     "apps/asset/src/adapters/sources/postgres.ts": [24861],
@@ -49,8 +49,7 @@
     "apps/user/test/profile-capability.test.ts": [38430],
     "apps/user/test/profile-picture-processing.test.ts": [44346],
     "apps/user/test/profile-transactions.test.ts": [60683],
-    "apps/wallpaper/src/adapters/workflow/index.ts": [20397],
-    "apps/wallpaper/test/asset-workflow.test.ts": [34880],
+    "apps/wallpaper/test/asset-workflow.test.ts": [34872],
     "apps/wallpaper/test/dependencies.test.ts": [25599],
     "apps/wallpaper/test/workflow-store.test.ts": [41783],
     "apps/web-e2e/test/playwright-config.test.ts": [21300],

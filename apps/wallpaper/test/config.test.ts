@@ -27,6 +27,14 @@ describe('wallpaper configuration', functionalDetailTests, () => {
     expect(() => load('t'.repeat(31))).toThrow();
   });
 
+  it('accepts a Gateway backfill token, treats a blank one as absent and rejects a short one', () => {
+    const load = (token: string) =>
+      loadConfig({ ...requiredEnvironment, GATEWAY_BACKFILL_SERVICE_TOKEN: token });
+    expect(load('t'.repeat(32)).gatewayBackfillServiceToken).toBe('t'.repeat(32));
+    expect(load('').gatewayBackfillServiceToken).toBeUndefined();
+    expect(() => load('t'.repeat(31))).toThrow();
+  });
+
   it.each(['3010oops', '3010.5', '1e3', '', ' ', 'Infinity', 'NaN', '-1', '0', '65536'])(
     'rejects invalid listen port %j before startup',
     (port) => {

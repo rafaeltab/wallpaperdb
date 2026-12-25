@@ -9,6 +9,7 @@ import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 const unexpected = () => Effect.die('No workflow work may run before broker acquisition');
 const dependencies = Layer.merge(
   Layer.succeed(Creation, {
+    listPublished: unexpected,
     list: unexpected,
     begin: unexpected,
     get: unexpected,

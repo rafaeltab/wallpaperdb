@@ -49,13 +49,12 @@ export interface DownloadOptions {
   outcome(size: DeviceSize): SizeOutcome;
 }
 
-function choose(choices: readonly Choice[], asked: string | undefined, closest?: string) {
+/** Uses the first available choice, the closest to the original, when the asked one isn't. */
+function choose(choices: readonly Choice[], asked: string | undefined) {
   const available = choices.filter((choice) => choice.available);
   const wanted = choices.find(({ value }) => value === asked);
-  const used =
-    available.find(({ value }) => value === asked) ??
-    available.find(({ value }) => value === closest);
-  return { used, replaced: wanted && wanted !== used ? [wanted] : [] };
+  const used = available.find(({ value }) => value === asked) ?? available[0];
+  return { used, value: used?.value, replaced: wanted && wanted !== used ? [wanted] : [] };
 }
 
 function outcomeOf(
@@ -86,11 +85,10 @@ export function downloadOptions(
 ): DownloadOptions {
   const offers = offersFor(asset.capabilities, original);
   const colors = colorChoices(offers, original);
-  const closest = colors.find(({ available }) => available);
-  const color = choose(colors, request.color, closest?.value);
-  const formats = formatChoices(offers, color.used?.value);
-  const format = choose(formats, request.format, formats.find(({ available }) => available)?.value);
-  const chosen = matchingOffers(offers, color.used?.value, format.used?.value);
+  const color = choose(colors, request.color);
+  const formats = formatChoices(offers, color.value);
+  const format = choose(formats, request.format);
+  const chosen = matchingOffers(offers, color.value, format.value);
   const [largest] = chosen
     .flatMap(({ coverage }) => coverage)
     .sort((a, b) => b.width * b.height - a.width * a.height);

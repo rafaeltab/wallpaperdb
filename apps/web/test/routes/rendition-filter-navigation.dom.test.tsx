@@ -6,14 +6,14 @@ import { renderBrowse } from '../helpers/browse';
 
 const everything =
   '/?profileId=user_Ada&format=avif&range=hdr&motion=animated&transparency=transparent' +
-  '&aspectRatio=16-9&color=%23FF0000&after=old_cursor';
+  '&sizeAndShape=3840x2160&color=%23FF0000&after=old_cursor';
 const everyFilter = {
   profileId: 'user_Ada',
   format: 'avif',
   range: 'hdr',
   motion: 'animated',
   transparency: 'transparent',
-  aspectRatio: '16-9',
+  sizeAndShape: '3840x2160',
   color: '#FF0000',
 };
 
@@ -34,6 +34,8 @@ function emptyCatalogue() {
   );
   return searches;
 }
+const chooser = (selection: string) =>
+  screen.getByRole('button', { name: `Size and shape: ${selection}` });
 const group = (name: string) => within(screen.getByRole('group', { name }));
 
 describe('Rendition filters', uiCompositionTests, () => {
@@ -87,7 +89,6 @@ describe('Rendition filters', uiCompositionTests, () => {
     ['Dynamic range', 'range'],
     ['Motion', 'motion'],
     ['Transparency', 'transparency'],
-    ['Aspect ratio', 'aspectRatio'],
   ] as const)('clears only %s', async (name, key) => {
     emptyCatalogue();
     const user = userEvent.setup();
@@ -97,6 +98,50 @@ describe('Rendition filters', uiCompositionTests, () => {
       await user.click(group(name).getByRole('button', { name: 'Any' }));
       const { [key]: _cleared, ...others } = everyFilter;
       await waitFor(() => expect(router.state.location.search).toEqual(others));
+    } finally {
+      close();
+    }
+  });
+
+  it('replaces a preset with a ratio and clears both without changing the other filters', async () => {
+    const searches = emptyCatalogue();
+    const user = userEvent.setup();
+    const { router, close } = renderBrowse(everything);
+    const searched = (coverage?: object) =>
+      waitFor(() =>
+        expect(searches.at(-1)).toMatchObject({
+          after: null,
+          filter: {
+            profileId: 'user_Ada',
+            rendition: {
+              format: 'AVIF',
+              range: 'HDR',
+              motion: 'ANIMATED',
+              transparency: 'TRANSPARENT',
+              ...(coverage && { coverage }),
+            },
+          },
+          sort: { color: { targets: [{ color: '#FF0000' }] } },
+        })
+      );
+    try {
+      await user.click(await screen.findByRole('button', { name: 'Toggle filters' }));
+      await user.click(chooser('3840 × 2160 or larger'));
+      const active = within(screen.getByRole('dialog')).getAllByRole('button', { pressed: true });
+      expect(active.map(({ textContent }) => textContent)).toEqual(['3840 × 2160']);
+      await user.click(screen.getByRole('button', { name: '9:16' }));
+      await searched({ aspectRatio: { width: 9, height: 16 } });
+      expect(searches.at(-1)).not.toHaveProperty('filter.rendition.coverage.minWidth');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(router.state.location.search).toEqual({ ...everyFilter, sizeAndShape: '9-16' });
+
+      await user.click(chooser('9:16, any size'));
+      await user.click(screen.getByRole('button', { name: 'Any size and shape' }));
+      await searched();
+      expect(searches.at(-1)).not.toHaveProperty('filter.rendition.coverage');
+      const { sizeAndShape: _cleared, ...others } = everyFilter;
+      expect(router.state.location.search).toEqual(others);
+      expect(chooser('Any size and shape')).toBeVisible();
     } finally {
       close();
     }
@@ -112,7 +157,7 @@ describe('Rendition filters', uiCompositionTests, () => {
         'Format: AVIF',
         'Motion: Animated',
         'Transparency: Transparent',
-        'Aspect ratio: 16:9',
+        'Size and shape: 3840 × 2160 or larger',
         'Color: #FF0000',
       ])
         expect(screen.getByText(label)).toBeVisible();

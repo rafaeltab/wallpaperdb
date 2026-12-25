@@ -64,7 +64,6 @@ export interface WallpaperConnection {
 export interface WallpaperFilter {
   profileId?: string;
   rendition?: RenditionFilter;
-  variants?: VariantFilter;
 }
 
 /** One deliverable output must have all of these. */
@@ -73,6 +72,14 @@ export interface RenditionFilter {
   motion?: 'STATIC' | 'ANIMATED';
   range?: NonNullable<AssetCapability['range']>;
   transparency?: 'OPAQUE' | 'TRANSPARENT';
+  coverage?: CoverageFilter;
+}
+
+/** What one native size of that output must satisfy. */
+export interface CoverageFilter {
+  minWidth?: number;
+  minHeight?: number;
+  aspectRatio?: { width: number; height: number };
 }
 
 export interface WallpaperSort {
@@ -116,12 +123,6 @@ export interface ColorTarget {
   color?: string;
   name?: ColorTargetName;
   percent?: number;
-}
-
-export interface VariantFilter {
-  width?: number;
-  height?: number;
-  aspectRatio?: number;
 }
 
 export interface ProfilePicture {

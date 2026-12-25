@@ -16,17 +16,6 @@ function render(element: ReactElement) {
   });
 }
 
-function setScreenSize(width: number, height: number) {
-  Object.defineProperty(window, 'screen', {
-    configurable: true,
-    value: {
-      ...window.screen,
-      width,
-      height,
-    },
-  });
-}
-
 vi.mock('@tanstack/react-router', () => ({
   createFileRoute: () => (config: Record<string, unknown>) => ({
     ...config,
@@ -75,12 +64,11 @@ describe('HomePage browse filters', componentTests, () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    setScreenSize(1920, 1080);
     mockUseSearch.mockReturnValue({
       after: undefined,
       color: undefined,
       format: undefined,
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: false,
@@ -128,7 +116,7 @@ describe('HomePage browse filters', componentTests, () => {
       after: undefined,
       color: undefined,
       format: 'png',
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
 
     render(<HomePage />);
@@ -140,18 +128,18 @@ describe('HomePage browse filters', componentTests, () => {
     });
   });
 
-  it('passes the selected URL-backed aspect ratio into wallpaper search', () => {
+  it('passes the selected URL-backed size and shape into wallpaper search', () => {
     mockUseSearch.mockReturnValue({
       after: undefined,
       color: undefined,
       format: undefined,
-      aspectRatio: '21-9',
+      sizeAndShape: '21-9',
     });
 
     render(<HomePage />);
 
     expect(useWallpaperInfiniteQuery).toHaveBeenCalledWith({
-      filter: { variants: { aspectRatio: 21 / 9 } },
+      filter: { rendition: { coverage: { aspectRatio: { width: 21, height: 9 } } } },
       initialCursor: null,
       sort: undefined,
     });
@@ -162,7 +150,7 @@ describe('HomePage browse filters', componentTests, () => {
       after: undefined,
       color: '#ff0000',
       format: undefined,
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
 
     render(<HomePage />);
@@ -180,29 +168,12 @@ describe('HomePage browse filters', componentTests, () => {
     });
   });
 
-  it('resolves the device aspect ratio before querying wallpapers', () => {
-    mockUseSearch.mockReturnValue({
-      after: undefined,
-      color: undefined,
-      format: undefined,
-      aspectRatio: 'device',
-    });
-
-    render(<HomePage />);
-
-    expect(useWallpaperInfiniteQuery).toHaveBeenCalledWith({
-      filter: { variants: { aspectRatio: 16 / 9 } },
-      initialCursor: null,
-      sort: undefined,
-    });
-  });
-
   it('shows the active format as a neutral badge when the panel is collapsed', () => {
     mockUseSearch.mockReturnValue({
       after: undefined,
       color: undefined,
       format: 'png',
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
 
     render(<HomePage />);
@@ -211,17 +182,17 @@ describe('HomePage browse filters', componentTests, () => {
     expect(screen.queryByText('JPEG')).not.toBeInTheDocument();
   });
 
-  it('shows the resolved device aspect ratio as a neutral badge when the panel is collapsed', () => {
+  it('shows the active size and shape as a neutral badge when the panel is collapsed', () => {
     mockUseSearch.mockReturnValue({
       after: undefined,
       color: undefined,
       format: undefined,
-      aspectRatio: 'device',
+      sizeAndShape: '1920x1080',
     });
 
     render(<HomePage />);
 
-    expect(screen.getByText('Aspect ratio: Device 16:9')).toBeInTheDocument();
+    expect(screen.getByText('Size and shape: 1920 × 1080 or larger')).toBeInTheDocument();
   });
 
   it('shows the active color as a neutral badge with a colored dot when the panel is collapsed', () => {
@@ -229,7 +200,7 @@ describe('HomePage browse filters', componentTests, () => {
       after: undefined,
       color: '#ff0000',
       format: undefined,
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
 
     render(<HomePage />);
@@ -243,7 +214,7 @@ describe('HomePage browse filters', componentTests, () => {
       after: undefined,
       color: undefined,
       format: undefined,
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: true,
@@ -263,7 +234,7 @@ describe('HomePage browse filters', componentTests, () => {
       after: 'cursor_123',
       color: undefined,
       format: undefined,
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: true,
@@ -286,13 +257,13 @@ describe('HomePage browse filters', componentTests, () => {
         after: 'cursor_123',
         color: undefined,
         format: undefined,
-        aspectRatio: undefined,
+        sizeAndShape: undefined,
       })
     ).toEqual({
       after: undefined,
       color: undefined,
       format: 'png',
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
   });
 
@@ -403,12 +374,12 @@ describe('HomePage browse filters', componentTests, () => {
     });
   });
 
-  it('updates the route search state when an aspect ratio is selected', () => {
+  it('updates the route search state when a ratio is selected', () => {
     mockUseSearch.mockReturnValue({
       after: 'cursor_123',
       color: undefined,
       format: 'png',
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
     (useBrowseFilterPanel as Mock).mockReturnValue({
       isOpen: true,
@@ -418,6 +389,7 @@ describe('HomePage browse filters', componentTests, () => {
 
     render(<HomePage />);
 
+    fireEvent.click(screen.getByRole('button', { name: /^Size and shape/ }));
     fireEvent.click(screen.getByRole('button', { name: '16:10' }));
 
     const navigateCall = mockNavigate.mock.calls[0][0];
@@ -426,37 +398,14 @@ describe('HomePage browse filters', componentTests, () => {
         after: 'cursor_123',
         color: undefined,
         format: 'png',
-        aspectRatio: undefined,
+        sizeAndShape: undefined,
       })
     ).toEqual({
       after: undefined,
       color: undefined,
       format: 'png',
-      aspectRatio: '16-10',
+      sizeAndShape: '16-10',
     });
-  });
-
-  it('updates the device label when the active display context changes', async () => {
-    mockUseSearch.mockReturnValue({
-      after: undefined,
-      color: undefined,
-      format: undefined,
-      aspectRatio: 'device',
-    });
-    (useBrowseFilterPanel as Mock).mockReturnValue({
-      isOpen: true,
-      setIsOpen: vi.fn(),
-      toggle: vi.fn(),
-    });
-
-    render(<HomePage />);
-
-    expect(screen.getByRole('button', { name: 'Device 16:9' })).toBeInTheDocument();
-
-    setScreenSize(1080, 1920);
-    window.dispatchEvent(new Event('resize'));
-
-    expect(await screen.findByRole('button', { name: 'Device 9:16' })).toBeInTheDocument();
   });
 
   it('removes a color immediately while keeping metadata and Profile filters', () => {

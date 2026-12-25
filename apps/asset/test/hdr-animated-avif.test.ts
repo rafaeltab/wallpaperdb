@@ -155,7 +155,19 @@ describe(
           get: async (key) => Readable.from([store.get(key) ?? Buffer.alloc(0)]),
         })
       );
-      const admission = initialSourcePolicies.wallpaper.admission;
+      const admission = {
+        ...initialSourcePolicies.wallpaper.admission,
+        sourceModels: [
+          ...initialSourcePolicies.wallpaper.admission.sourceModels,
+          'animated-hdr-pq-avif',
+        ],
+      };
+      expect(
+        await Effect.runPromise(inspect(initialSourcePolicies.wallpaper.admission, 'pq'))
+      ).toEqual({
+        kind: 'rejected',
+        reason: 'unsupported-source-model',
+      });
       const admitted = await Effect.runPromise(inspect(admission, 'pq'));
       expect(admitted).toEqual({
         kind: 'verified',

@@ -82,6 +82,30 @@ async function runRawStill(inputPath: string, outputPath: string, maxOutputBytes
   return { width, height, alpha, byteLength: still.length };
 }
 
+function hasProfiledWebpHeader(written: sharp.Metadata, profile: Buffer) {
+  return written.format === 'webp' && Boolean(written.icc?.equals(profile));
+}
+
+function checkedWebpTiming(written: sharp.Metadata) {
+  const frames = written.pages ?? 1;
+  const { loop, delay } = written;
+  if (frames < 2 || loop === undefined || delay?.length !== frames)
+    throw new HdrWebpWorkerError('Written WebP animation timing is incomplete');
+  return { frames, loop, delaysMs: delay };
+}
+
+function checkedAnimatedWebp(written: sharp.Metadata, profile: Buffer) {
+  const height = written.pageHeight ?? written.height;
+  if (!hasProfiledWebpHeader(written, profile) || !written.width || !height)
+    throw new HdrWebpWorkerError('Written WebP is not the profiled animation');
+  return {
+    width: written.width,
+    height,
+    alpha: written.hasAlpha === true,
+    animation: checkedWebpTiming(written),
+  };
+}
+
 async function runVerifyAnimation(outputPath: string, maxOutputBytes: number) {
   const size = (await stat(outputPath)).size;
   if (size > maxOutputBytes) return { limitExceeded: true as const };
@@ -91,25 +115,11 @@ async function runVerifyAnimation(outputPath: string, maxOutputBytes: number) {
     animated: true,
     failOn: 'warning',
   }).metadata();
-  const frames = written.pages ?? 1;
-  const height = written.pageHeight ?? written.height;
-  if (
-    written.format !== 'webp' ||
-    !written.icc?.equals(profile) ||
-    frames < 2 ||
-    !written.width ||
-    !height ||
-    written.loop === undefined ||
-    written.delay?.length !== frames
-  )
-    throw new HdrWebpWorkerError('Written WebP is not the profiled animation');
+  const verified = checkedAnimatedWebp(written, profile);
   return {
-    width: written.width,
-    height,
-    alpha: written.hasAlpha === true,
+    ...verified,
     byteLength: size,
     digest: await digestFile(outputPath),
-    animation: { frames, loop: written.loop, delaysMs: written.delay },
   };
 }
 

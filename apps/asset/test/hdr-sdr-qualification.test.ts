@@ -150,7 +150,9 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
   });
 
   it('declares the SDR output beside the HDR output of the same Source', () => {
-    expect(hdrToSdrAvifQualification.outputs(source().facts, pq10, limits)).toEqual([sdr12]);
+    expect(hdrToSdrAvifQualification.outputs(source().facts, pq10, limits)).toEqual([
+      { ...sdr12, fits: ['inside', 'cover', 'fill'] },
+    ]);
     expect(hdrToSdrAvifQualification.outputs(source().facts, null, limits)).toEqual([]);
     const combined = combinedQualification(
       defaultRenditionQualification,

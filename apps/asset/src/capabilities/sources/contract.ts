@@ -16,6 +16,8 @@ import type { SourceFailure } from './contract/failure.js';
 import type { AcceptedAnalysisInput } from './contract/analysis-input.js';
 import type {
   RenditionAlpha,
+  RenditionAlphaOperation,
+  RenditionColor,
   RenditionGamut,
   RenditionGamutOperation,
   RenditionMotion,
@@ -37,7 +39,6 @@ export const renditionSelectors = {
   depth: [8, 10, 12, 16],
 } as const;
 type Selector<K extends keyof typeof renditionSelectors> = (typeof renditionSelectors)[K][number];
-export type RenditionColor = `#${string}`;
 /** A normalized Rendition request. Omitted fit selects no automatic mode; omitted depth
  * (`auto`) differs from explicit depth preservation. Padding is present only for contain. */
 export interface RenditionRequest {
@@ -91,15 +92,9 @@ export interface QualifiedOutput {
   readonly gamut: RenditionGamut;
   readonly depth: SourceDepth;
   readonly alpha: RenditionAlpha;
+  /** Fits the qualified path accepts; defaults to every selector fit when omitted. */
+  readonly fits?: readonly Selector<'fit'>[];
 }
-/** How a qualified path treats Source alpha: `keep` retains it, `drop` removes it while
- * retaining the underlying color channels, `threshold` makes it binary at 50 percent and
- * `composite` places the Source over an opaque sRGB color. */
-export type RenditionAlphaOperation =
-  | { readonly kind: 'keep' }
-  | { readonly kind: 'drop' }
-  | { readonly kind: 'threshold' }
-  | { readonly kind: 'composite'; readonly color: RenditionColor };
 export interface RenditionProcessingFacts {
   readonly width: number;
   readonly height: number;

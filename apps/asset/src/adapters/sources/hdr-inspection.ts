@@ -36,6 +36,7 @@ interface Admission {
   readonly maxPixels: number;
   readonly maxAxis: number;
   readonly squareSize?: number | undefined;
+  readonly sourceModels?: readonly string[] | undefined;
 }
 
 type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
@@ -84,6 +85,8 @@ function admit(
   limits: AnimationLimits
 ): HdrAvifEncoding | Rejected {
   if (!info) return new Rejected({ reason: 'invalid-image' });
+  if (info.frames > 1 && !admission.sourceModels?.includes('animated-hdr-pq-avif'))
+    return new Rejected({ reason: 'unsupported-source-model' });
   const encoding = info.frames > 1 ? animatedHdrPqAvifEncoding(info) : hdrAvifEncoding(info);
   if (!encoding) return new Rejected({ reason: 'unsupported-source-model' });
   if (!withinGeometry(info, admission, limits)) return new Rejected({ reason: 'geometry-limit' });

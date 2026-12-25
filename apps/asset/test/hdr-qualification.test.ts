@@ -122,6 +122,7 @@ describe('same-transfer HDR AVIF qualification', capabilityTests, () => {
         gamut: 'rec2020',
         depth: { kind: 'single', bits: 10 },
         alpha: 'fractional',
+        fits: ['inside', 'cover', 'fill'],
       },
     ]);
     expect(hdrAvifQualification.outputs(source().facts, null, limits)).toEqual([]);

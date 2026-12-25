@@ -1,7 +1,7 @@
 {
-  "rows": 89,
-  "coverage": 449,
-  "bytes": 36280,
+  "rows": 110,
+  "coverage": 470,
+  "bytes": 40410,
   "event": {
     "specversion": "1.0",
     "source": "https://wallpaperdb/asset",
@@ -19,22 +19,70 @@
       "revision": "999999999999999999",
       "terminal": false,
       "nativeCoverage": [
-        { "width": 99999, "height": 99999 },
-        { "width": 99998, "height": 99999 },
-        { "width": 99997, "height": 99999 },
-        { "width": 99996, "height": 99999 },
-        { "width": 99995, "height": 99999 },
-        { "width": 99994, "height": 99999 },
-        { "width": 99993, "height": 99999 },
-        { "width": 99992, "height": 99999 },
-        { "width": 99991, "height": 99999 },
-        { "width": 99990, "height": 99999 },
-        { "width": 99989, "height": 99999 },
-        { "width": 99988, "height": 99999 },
-        { "width": 99987, "height": 99999 },
-        { "width": 99986, "height": 99999 },
-        { "width": 99985, "height": 99999 },
-        { "width": 99984, "height": 99999 }
+        {
+          "width": 99999,
+          "height": 99999
+        },
+        {
+          "width": 99998,
+          "height": 99999
+        },
+        {
+          "width": 99997,
+          "height": 99999
+        },
+        {
+          "width": 99996,
+          "height": 99999
+        },
+        {
+          "width": 99995,
+          "height": 99999
+        },
+        {
+          "width": 99994,
+          "height": 99999
+        },
+        {
+          "width": 99993,
+          "height": 99999
+        },
+        {
+          "width": 99992,
+          "height": 99999
+        },
+        {
+          "width": 99991,
+          "height": 99999
+        },
+        {
+          "width": 99990,
+          "height": 99999
+        },
+        {
+          "width": 99989,
+          "height": 99999
+        },
+        {
+          "width": 99988,
+          "height": 99999
+        },
+        {
+          "width": 99987,
+          "height": 99999
+        },
+        {
+          "width": 99986,
+          "height": 99999
+        },
+        {
+          "width": 99985,
+          "height": 99999
+        },
+        {
+          "width": 99984,
+          "height": 99999
+        }
       ],
       "limits": [
         {
@@ -45,98 +93,53 @@
           "maxAnimationPixels": 50000000,
           "maxOutputBytes": 67108864,
           "fits": ["inside", "contain", "cover", "fill"]
+        },
+        {
+          "maxWidth": 7680,
+          "maxHeight": 7680,
+          "maxPixels": 33177600,
+          "maxAnimationFrames": 10000,
+          "maxAnimationPixels": 50000000,
+          "maxOutputBytes": 67108864,
+          "fits": ["inside", "cover", "fill"]
         }
       ],
       "capabilities": [
         {
           "kind": "qualified",
-          "format": "webp",
+          "format": "avif",
           "motion": "animated",
-          "range": "sdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "avif",
-          "motion": "static",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 10 },
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
           "format": "avif",
-          "motion": "static",
-          "range": "hdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 12 },
-          "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "avif",
-          "motion": "static",
-          "range": "sdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "png",
-          "motion": "static",
-          "range": "sdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 16 },
-          "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "webp",
-          "motion": "static",
-          "range": "sdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "avif",
-          "motion": "static",
-          "range": "hdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "png",
-          "motion": "static",
-          "range": "sdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "webp",
           "motion": "animated",
-          "range": "sdr",
-          "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -144,9 +147,269 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "static",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "static",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "static",
+          "range": "sdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "png",
+          "motion": "static",
+          "range": "sdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "webp",
+          "motion": "static",
+          "range": "sdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "static",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "sdr",
+          "gamut": "srgb",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "png",
+          "motion": "static",
+          "range": "sdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "webp",
+          "motion": "animated",
+          "range": "sdr",
+          "gamut": "srgb",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -154,9 +417,35 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "webp",
+          "motion": "animated",
+          "range": "sdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -164,9 +453,89 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 12 },
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -174,9 +543,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -184,9 +561,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 16 },
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -194,9 +579,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -204,9 +597,17 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -214,9 +615,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 10 },
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -224,9 +633,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 10 },
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -234,9 +651,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 12 },
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -244,9 +669,35 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 12 },
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "fractional",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -254,9 +705,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -264,9 +723,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -274,9 +741,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 16 },
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -284,9 +759,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -294,9 +777,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -304,9 +795,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 16 },
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -314,9 +813,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -324,9 +831,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 10 },
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -334,9 +849,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 12 },
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -344,9 +867,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -354,9 +885,53 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "sdr",
+          "gamut": "srgb",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "sdr",
+          "gamut": "srgb",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -364,9 +939,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -374,9 +957,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -384,9 +975,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 16 },
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -394,55 +993,52 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "png",
-          "motion": "static",
-          "range": "sdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "png",
-          "motion": "static",
-          "range": "sdr",
-          "gamut": "rec2020",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "webp",
-          "motion": "animated",
-          "range": "sdr",
-          "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "png",
+          "motion": "static",
+          "range": "sdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "png",
+          "motion": "static",
+          "range": "sdr",
+          "gamut": "rec2020",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -451,25 +1047,154 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "webp",
+          "motion": "animated",
+          "range": "sdr",
+          "gamut": "srgb",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -478,9 +1203,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -488,35 +1221,16 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "gif",
-          "motion": "animated",
-          "range": "sdr",
-          "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
-          "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -525,25 +1239,154 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "gif",
+          "motion": "animated",
+          "range": "sdr",
+          "gamut": "srgb",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -552,45 +1395,184 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 12 },
-          "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "avif",
-          "motion": "static",
-          "range": "sdr",
-          "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 12 },
-          "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
-        },
-        {
-          "kind": "qualified",
-          "format": "avif",
-          "motion": "static",
-          "range": "sdr",
-          "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "static",
+          "range": "sdr",
+          "gamut": "srgb",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "static",
+          "range": "sdr",
+          "gamut": "srgb",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -599,25 +1581,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 16 },
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -626,25 +1659,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -653,25 +1737,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -680,25 +1815,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 16 },
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -707,25 +1893,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -734,25 +1971,76 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -761,25 +2049,112 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "opaque",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
+        },
+        {
+          "kind": "qualified",
+          "format": "avif",
+          "motion": "animated",
+          "range": "hdr",
+          "gamut": "p3",
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
+          "alpha": "binary",
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -788,25 +2163,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -815,25 +2241,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -842,25 +2319,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -869,25 +2397,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -896,25 +2475,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "srgb",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -923,9 +2553,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 10 },
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -933,9 +2571,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 10 },
+          "depth": {
+            "kind": "single",
+            "bits": 10
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -943,9 +2589,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 12 },
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -953,9 +2607,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 12 },
+          "depth": {
+            "kind": "single",
+            "bits": 12
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -963,25 +2625,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -990,25 +2703,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -1017,25 +2781,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -1044,25 +2859,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -1071,9 +2937,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 16 },
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -1081,9 +2955,17 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 16 },
+          "depth": {
+            "kind": "single",
+            "bits": 16
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -1091,9 +2973,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -1101,9 +2991,17 @@
           "motion": "static",
           "range": "hdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": 0 }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
+          ]
         },
         {
           "kind": "qualified",
@@ -1111,25 +3009,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -1138,25 +3087,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "opaque",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -1165,25 +3165,76 @@
           "motion": "static",
           "range": "sdr",
           "gamut": "p3",
-          "depth": { "kind": "single", "bits": 8 },
+          "depth": {
+            "kind": "single",
+            "bits": 8
+          },
           "alpha": "binary",
           "coverage": [
-            { "nativeIndex": 0, "limitsIndex": 0 },
-            { "nativeIndex": 1, "limitsIndex": 0 },
-            { "nativeIndex": 2, "limitsIndex": 0 },
-            { "nativeIndex": 3, "limitsIndex": 0 },
-            { "nativeIndex": 4, "limitsIndex": 0 },
-            { "nativeIndex": 5, "limitsIndex": 0 },
-            { "nativeIndex": 6, "limitsIndex": 0 },
-            { "nativeIndex": 7, "limitsIndex": 0 },
-            { "nativeIndex": 8, "limitsIndex": 0 },
-            { "nativeIndex": 9, "limitsIndex": 0 },
-            { "nativeIndex": 10, "limitsIndex": 0 },
-            { "nativeIndex": 11, "limitsIndex": 0 },
-            { "nativeIndex": 12, "limitsIndex": 0 },
-            { "nativeIndex": 13, "limitsIndex": 0 },
-            { "nativeIndex": 14, "limitsIndex": 0 },
-            { "nativeIndex": 15, "limitsIndex": 0 }
+            {
+              "nativeIndex": 0,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 1,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 2,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 3,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 4,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 5,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 6,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 7,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 8,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 9,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 10,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 11,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 12,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 13,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 14,
+              "limitsIndex": 1
+            },
+            {
+              "nativeIndex": 15,
+              "limitsIndex": 1
+            }
           ]
         },
         {
@@ -1192,9 +3243,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 10, "mapBits": 10 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 10,
+            "mapBits": 10
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 0, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 0,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1202,9 +3262,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 10, "mapBits": 12 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 10,
+            "mapBits": 12
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 1, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 1,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1212,9 +3281,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 10, "mapBits": 16 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 10,
+            "mapBits": 16
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 2, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 2,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1222,9 +3300,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 12, "mapBits": 10 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 12,
+            "mapBits": 10
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 3, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 3,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1232,9 +3319,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 12, "mapBits": 12 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 12,
+            "mapBits": 12
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 4, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 4,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1242,9 +3338,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 12, "mapBits": 16 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 12,
+            "mapBits": 16
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 5, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 5,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1252,9 +3357,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 16, "mapBits": 10 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 16,
+            "mapBits": 10
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 6, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 6,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1262,9 +3376,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 16, "mapBits": 12 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 16,
+            "mapBits": 12
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 7, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 7,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1272,9 +3395,18 @@
           "motion": "animated",
           "range": "sdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 16, "mapBits": 16 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 16,
+            "mapBits": 16
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 8, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 8,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1282,9 +3414,18 @@
           "motion": "animated",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 10, "mapBits": 10 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 10,
+            "mapBits": 10
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 9, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 9,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1292,9 +3433,18 @@
           "motion": "animated",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 10, "mapBits": 12 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 10,
+            "mapBits": 12
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 10, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 10,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1302,9 +3452,18 @@
           "motion": "animated",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 10, "mapBits": 16 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 10,
+            "mapBits": 16
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 11, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 11,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1312,9 +3471,18 @@
           "motion": "animated",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 12, "mapBits": 10 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 12,
+            "mapBits": 10
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 12, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 12,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1322,9 +3490,18 @@
           "motion": "animated",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 12, "mapBits": 12 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 12,
+            "mapBits": 12
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 13, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 13,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1332,9 +3509,18 @@
           "motion": "animated",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 12, "mapBits": 16 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 12,
+            "mapBits": 16
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 14, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 14,
+              "limitsIndex": null
+            }
+          ]
         },
         {
           "kind": "original-only",
@@ -1342,9 +3528,18 @@
           "motion": "animated",
           "range": "hdr",
           "gamut": "rec2020",
-          "depth": { "kind": "gain-map", "baseBits": 16, "mapBits": 10 },
+          "depth": {
+            "kind": "gain-map",
+            "baseBits": 16,
+            "mapBits": 10
+          },
           "alpha": "fractional",
-          "coverage": [{ "nativeIndex": 15, "limitsIndex": null }]
+          "coverage": [
+            {
+              "nativeIndex": 15,
+              "limitsIndex": null
+            }
+          ]
         }
       ]
     }

@@ -6,7 +6,7 @@ import {
   durationsToDelaysMs,
   parseAvifAnimationHeader,
   parseAvifSequenceTiming,
-} from '../src/adapters/native/avif-sequence.js';
+} from '../src/adapters/native/index.js';
 import { sizeFitAttempts, thinSequenceFrames } from '../src/adapters/sources/hdr-avif-animation.js';
 import { parseAuthority } from '../src/authority.js';
 import {
@@ -179,6 +179,7 @@ describe('animated PQ AVIF sequence helpers and qualification', capabilityTests,
       sup,
       initialRenditionLimits
     );
+    const hdrFits = ['inside', 'cover', 'fill'];
     expect(all).toEqual(
       expect.arrayContaining([
         {
@@ -188,6 +189,7 @@ describe('animated PQ AVIF sequence helpers and qualification', capabilityTests,
           gamut: 'rec2020',
           depth: { kind: 'single', bits: 10 },
           alpha: 'fractional',
+          fits: hdrFits,
         },
         {
           format: 'avif',
@@ -196,6 +198,7 @@ describe('animated PQ AVIF sequence helpers and qualification', capabilityTests,
           gamut: 'rec2020',
           depth: { kind: 'single', bits: 10 },
           alpha: 'fractional',
+          fits: hdrFits,
         },
         {
           format: 'avif',
@@ -204,6 +207,7 @@ describe('animated PQ AVIF sequence helpers and qualification', capabilityTests,
           gamut: 'srgb',
           depth: { kind: 'single', bits: 12 },
           alpha: 'fractional',
+          fits: hdrFits,
         },
         {
           format: 'avif',
@@ -212,6 +216,7 @@ describe('animated PQ AVIF sequence helpers and qualification', capabilityTests,
           gamut: 'srgb',
           depth: { kind: 'single', bits: 12 },
           alpha: 'fractional',
+          fits: hdrFits,
         },
         {
           format: 'webp',
@@ -220,6 +225,7 @@ describe('animated PQ AVIF sequence helpers and qualification', capabilityTests,
           gamut: 'srgb',
           depth: { kind: 'single', bits: 8 },
           alpha: 'fractional',
+          fits: hdrFits,
         },
         {
           format: 'webp',
@@ -228,6 +234,7 @@ describe('animated PQ AVIF sequence helpers and qualification', capabilityTests,
           gamut: 'srgb',
           depth: { kind: 'single', bits: 8 },
           alpha: 'fractional',
+          fits: hdrFits,
         },
       ])
     );

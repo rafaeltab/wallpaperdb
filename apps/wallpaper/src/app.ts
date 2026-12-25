@@ -34,7 +34,6 @@ export function wallpaperLayer(config: Config, options: AppOptions = {}) {
     Layer.provideMerge(tracingLayer)
   );
 }
-/** Readiness covers the workflow's transport, contributor erasure and retention. */
 const workersHealthLayer = Layer.effect(
   WorkflowHealth,
   Effect.gen(function* () {

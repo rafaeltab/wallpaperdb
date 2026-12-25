@@ -51,7 +51,6 @@ function setup() {
     );
   return { ...fixture, claimed, [Symbol.asyncDispose]: fixture.close };
 }
-/** Every table that names the contributor or their request key. */
 async function tablesHolding(...values: string[]) {
   const { rows } = await pool.query<{ table_name: string }>(
     "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"

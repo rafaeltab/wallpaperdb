@@ -52,6 +52,7 @@ export function services(
     }),
     Layer.succeed(Profiles, {
       ensure,
+      listPublic: unexpected,
       updateDetails,
       changeHandle: unexpected,
       reactivateAlias: unexpected,

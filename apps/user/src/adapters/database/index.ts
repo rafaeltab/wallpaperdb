@@ -152,5 +152,6 @@ export {
   currentTrace,
   type ProfileEventTraceMetadata,
   ProfileInvariant,
+  publicProfiles,
 } from './profile-events.js';
 export type { DatabaseTransaction } from './types.js';

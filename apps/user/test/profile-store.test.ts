@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Effect, Layer, Logger, ManagedRuntime, Tracer } from 'effect';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { databaseLayer } from '../src/adapters/database/index.js';
 import { erasureStoreLayer } from '../src/adapters/erasure/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
@@ -98,6 +98,28 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
     }));
   });
 
+  it('lists a Profile as it was before an erasure that commits during the read', async () => {
+    await run((profiles) => profiles.ensure({ profileId: 'owner' }));
+    let listing: Promise<unknown> | undefined;
+    await sql.begin(async (erasure) => {
+      await erasure`lock table handle_claims in access exclusive mode`;
+      listing = run((profiles) => profiles.listPublic({ after: undefined, limit: 10 }));
+      await vi.waitFor(
+        async () =>
+          expect(
+            await sql`select 1 from pg_locks where relation = 'handle_claims'::regclass and not granted`
+          ).toHaveLength(1),
+        { timeout: 10_000 }
+      );
+      await erasure`delete from handle_claims`;
+      await erasure`delete from profile_picture_imports`;
+      await erasure`delete from profiles`;
+    });
+    expect(await listing).toMatchObject([{ id: 'owner', handle: 'ada-lovelace', version: 1 }]);
+    expect(await run((profiles) => profiles.listPublic({ after: undefined, limit: 10 }))).toEqual(
+      []
+    );
+  });
   it('does not disguise an unrelated unique constraint failure as a Handle collision', async () => {
     await sql.unsafe(
       `create function reject_outbox_identity() returns trigger language plpgsql as $$ begin raise exception using errcode = '23505', constraint = 'outbox_events_pkey', message = 'outbox identity collision'; end $$`

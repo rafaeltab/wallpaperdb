@@ -55,6 +55,26 @@ export interface OwnerProfile extends Profile {
   }>;
 }
 
+/** What everyone may see of a Profile, as its events carry it at the same version. */
+export interface PublicProfile {
+  readonly id: string;
+  readonly displayName: string;
+  readonly handle: string;
+  readonly claimGeneration: number;
+  readonly aliases: OwnerProfile['aliases'];
+  readonly biographyMarkdown: string;
+  readonly pictureAssetId: string | null;
+  readonly version: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** `after` is the ID of the last Profile already read. */
+export interface PublicProfilePage {
+  readonly after: string | undefined;
+  readonly limit: number;
+}
+
 export interface AliasClaimReference {
   profileId: string;
   handle: string;
@@ -176,10 +196,13 @@ export interface ProfileQuery {
  * The decision must not escape its scope or perform external effects.
  * An erased Profile cannot be created or changed: create returns null and transact
  * rejects with profile-erased.
+ * listPublic returns live Profiles in a stable ID order. Each Profile, its Handles and its
+ * version come from one consistent state.
  */
 export interface ProfileStore {
   isErased(profileId: string): Effect.Effect<boolean, ProfileUnavailable>;
   read(profileId: string, now: Date): Effect.Effect<OwnerProfile | null, ProfileUnavailable>;
+  listPublic(page: PublicProfilePage): Effect.Effect<readonly PublicProfile[], ProfileUnavailable>;
   create(input: CreateProfile): Effect.Effect<OwnerProfile | null, ProfileUnavailable>;
   transact(
     query: ProfileQuery,
@@ -190,6 +213,7 @@ export interface ProfileStore {
 export const ProfileStore = Context.Service<ProfileStore>('wallpaperdb.user.profile.ProfileStore');
 
 export interface Profiles {
+  listPublic(page: PublicProfilePage): Effect.Effect<readonly PublicProfile[], ProfileUnavailable>;
   ensure(principal: ProfilePrincipal): Effect.Effect<ProfileOutcome, ProfileUnavailable>;
   removePicture(
     principal: ProfilePrincipal,

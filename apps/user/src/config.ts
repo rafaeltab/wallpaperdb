@@ -45,6 +45,7 @@ const configSchema = z
     wallpaperServiceUrl: z.string().url().optional(),
     assetServiceUrl: z.string().url().optional(),
     userExportServiceToken: z.string().min(32).optional(),
+    gatewayBackfillServiceToken: z.string().min(32).optional(),
     attachmentWorkflow: z.unknown().transform(parseAttachmentConfig).optional(),
     assetFirstSourceServiceToken: z.string().min(1).optional(),
   })
@@ -119,6 +120,7 @@ export function loadConfig(): Config {
     wallpaperServiceUrl: process.env.WALLPAPER_SERVICE_URL || undefined,
     assetServiceUrl: process.env.ASSET_SERVICE_URL || undefined,
     userExportServiceToken: process.env.USER_EXPORT_SERVICE_TOKEN || undefined,
+    gatewayBackfillServiceToken: process.env.GATEWAY_BACKFILL_SERVICE_TOKEN || undefined,
     attachmentWorkflow: process.env.USER_ASSET_WORKFLOW_FILE
       ? readAttachmentConfig(process.env.USER_ASSET_WORKFLOW_FILE)
       : undefined,

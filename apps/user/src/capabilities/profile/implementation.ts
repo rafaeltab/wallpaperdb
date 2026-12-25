@@ -304,6 +304,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
         return result.outcome;
       });
       return Profiles.of({
+        listPublic: (page) => store.listPublic(page),
         updateDetails,
         removePicture,
         changeHandle,

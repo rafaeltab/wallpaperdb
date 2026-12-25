@@ -7,10 +7,10 @@ import {
   type ProfileUpdatedEvent,
 } from '@wallpaperdb/events';
 import { context, trace } from '@opentelemetry/api';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { ulid } from 'ulid';
-import type { OwnerProfile, Profile } from '../../capabilities/profile/index.js';
+import type { OwnerProfile, Profile, PublicProfile } from '../../capabilities/profile/index.js';
 import { handleClaims, outboxEvents } from '../../db/schema.js';
 import type { DatabaseReader, DatabaseTransaction } from './types.js';
 
@@ -37,14 +37,51 @@ export async function activeProfileAliases(
 ): Promise<OwnerProfile['aliases']> {
   const claims = await reader.query.handleClaims.findMany({
     where: and(eq(handleClaims.profileId, profileId), eq(handleClaims.kind, 'alias')),
-    columns: { handle: true, claimGeneration: true, createdAt: true, expiresAt: true },
     orderBy: [handleClaims.createdAt, handleClaims.handle],
   });
-  return claims.map((claim) => ({
-    ...claim,
+  return claims.map(activeAlias);
+}
+
+function activeAlias(claim: typeof handleClaims.$inferSelect): OwnerProfile['aliases'][number] {
+  return {
+    handle: claim.handle,
+    claimGeneration: claim.claimGeneration,
     createdAt: claim.createdAt.toISOString(),
     expiresAt: claim.expiresAt?.toISOString() ?? null,
-  }));
+  };
+}
+
+/** Read the Profiles and call this in one consistent snapshot. */
+export async function publicProfiles(
+  reader: DatabaseReader,
+  profiles: readonly Profile[]
+): Promise<PublicProfile[]> {
+  const claims = await reader.query.handleClaims.findMany({
+    where: inArray(
+      handleClaims.profileId,
+      profiles.map(({ id }) => id)
+    ),
+    orderBy: [handleClaims.createdAt, handleClaims.handle],
+  });
+  return profiles.map((profile) => {
+    const handles = claims.filter(({ profileId }) => profileId === profile.id);
+    const current = handles.find(
+      ({ handle, kind }) => kind === 'profile' && handle === profile.handle
+    );
+    if (!current) throw new ProfileInvariant('Current Profile Handle claim is missing');
+    return {
+      id: profile.id,
+      displayName: profile.displayName,
+      handle: profile.handle,
+      claimGeneration: current.claimGeneration,
+      aliases: handles.filter(({ kind }) => kind === 'alias').map(activeAlias),
+      biographyMarkdown: profile.biographyMarkdown,
+      pictureAssetId: profile.pictureAssetId,
+      version: profile.version,
+      createdAt: profile.createdAt.toISOString(),
+      updatedAt: profile.updatedAt.toISOString(),
+    };
+  });
 }
 
 export async function appendProfileEvent(
@@ -54,26 +91,7 @@ export async function appendProfileEvent(
   now: Date,
   metadata: ProfileEventTraceMetadata
 ) {
-  const claim = await tx.query.handleClaims.findFirst({
-    where: and(
-      eq(handleClaims.handle, profile.handle),
-      eq(handleClaims.profileId, profile.id),
-      eq(handleClaims.kind, 'profile')
-    ),
-  });
-  if (!claim) throw new ProfileInvariant('Current Profile Handle claim is missing');
-  const snapshot = {
-    id: profile.id,
-    displayName: profile.displayName,
-    handle: profile.handle,
-    claimGeneration: claim.claimGeneration,
-    aliases: await activeProfileAliases(tx, profile.id),
-    biographyMarkdown: profile.biographyMarkdown,
-    pictureAssetId: profile.pictureAssetId,
-    version: profile.version,
-    createdAt: profile.createdAt.toISOString(),
-    updatedAt: profile.updatedAt.toISOString(),
-  };
+  const [snapshot] = await publicProfiles(tx, [profile]);
   const occurrence = { eventId: `evt_${ulid()}`, timestamp: now.toISOString(), profile: snapshot };
   const event: ProfileCreatedEvent | ProfileUpdatedEvent =
     change.type === 'created'

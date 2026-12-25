@@ -13,6 +13,8 @@ export interface Execution {
     request: FastifyRequest,
     reply: FastifyReply
   ): Promise<A>;
+  /** For a caller that owns cancellation and has no request to give. */
+  runWithSignal<A, E>(effect: Effect.Effect<A, E, HttpServices>, signal: AbortSignal): Promise<A>;
 }
 export const Execution = Context.Service<Execution>('wallpaperdb.user.http.Execution');
 export const executionLayer = Layer.effect(
@@ -25,6 +27,10 @@ export const executionLayer = Layer.effect(
     const fibers = yield* FiberSet.make();
     const run = yield* FiberSet.runtimePromise(fibers)<HttpServices>();
     return Execution.of({
+      runWithSignal: (effect, signal) => {
+        const parent = trace.getSpan(context.active())?.spanContext();
+        return run(parent ? OtelTracer.withSpanContext(effect, parent) : effect, { signal });
+      },
       run: async (effect, request, reply) => {
         const active = context.active();
         const parent = (

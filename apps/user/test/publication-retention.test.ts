@@ -46,6 +46,7 @@ async function prune(
                 expireAliasImmediately: unused,
                 updateDetails: unused,
                 removePicture: unused,
+                listPublic: unused,
                 expireDueAlias: unused,
               })
             )

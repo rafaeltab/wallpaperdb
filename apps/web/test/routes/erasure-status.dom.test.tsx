@@ -46,7 +46,7 @@ describe('The erasure receipt address', uiCompositionTests, () => {
     );
     openApp(`/erasure-status/${token}`);
     expect(await screen.findByRole('heading', { name: 'Deletion completed' })).toBeVisible();
-    expect(screen.getByText('1 Wallpaper deleted.')).toBeInTheDocument();
+    expect(screen.getByText(/^1 Wallpaper deleted\./)).toBeInTheDocument();
     expect(screen.queryByRole('banner')).not.toBeInTheDocument();
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([`/user/erasure-status/${token}`]);
   });

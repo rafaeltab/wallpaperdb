@@ -76,6 +76,14 @@ describe('requesting an erasure', capabilityTests, () => {
     await expect(request()).resolves.toEqual({ kind: 'signed-out', mayHaveStarted: true });
   });
 
+  it('forgets the previous credential once a repeated request is refused', async () => {
+    const { request, sent } = setup([unconfirmed, unauthorized], ['first', null, null]);
+    await request();
+    await request();
+    await expect(request()).resolves.toEqual({ kind: 'signed-out', mayHaveStarted: true });
+    expect(sent).toEqual(['first', 'first']);
+  });
+
   it('sends nothing without a credential', async () => {
     const { request, sent } = setup([], [null]);
     await expect(request()).resolves.toEqual({ kind: 'signed-out', mayHaveStarted: false });
@@ -166,9 +174,9 @@ describe('describing a receipt', capabilityTests, () => {
     [0, '0 Wallpapers deleted.'],
     [1, '1 Wallpaper deleted.'],
     [2, '2 Wallpapers deleted.'],
-  ])('counts Wallpapers only once the count is known (%s)', (deletedWallpapers, detail) => {
+  ])('counts Wallpapers once known (%s)', (deletedWallpapers, expected) => {
     const steps = erasureSteps({ ...confirmed, deletedWallpapers });
-    expect(steps.find((step) => step.name === 'Wallpapers')?.detail).toBe(detail);
+    expect(steps.find((step) => step.name === 'Wallpapers')?.detail).toBe(expected);
   });
 
   it('keeps an erasure in progress until its status completes, even with every step done', () => {

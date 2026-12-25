@@ -57,7 +57,8 @@ export function useOriginalFacts(assetId: string) {
     queryKey: ['original-facts', assetId],
     queryFn: ({ signal }) => readOriginalFacts(assetId, signal),
     refetchInterval: ({ state }) => factsRetryDelay(state.data, state.dataUpdateCount),
-    staleTime: ({ state }) => (state.data?.facts ? 5 * 60 * 1000 : 0),
+    // Known facts are never read again, so an outage can't erase them.
+    staleTime: ({ state }) => (state.data?.facts ? Number.POSITIVE_INFINITY : 0),
     refetchOnWindowFocus: false,
   });
   return {

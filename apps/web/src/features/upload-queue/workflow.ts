@@ -273,7 +273,8 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
         hasStartedSending: () => false,
       };
       active.set(next.id, attempt);
-      updateFile(next.id, { status: 'uploading' });
+      interruptedIds.delete(next.id);
+      updateFile(next.id, { status: 'uploading', error: undefined });
       state = { ...state, isProcessing: true };
       publish();
       if (active.get(next.id) === attempt) void upload(next.file, attempt);

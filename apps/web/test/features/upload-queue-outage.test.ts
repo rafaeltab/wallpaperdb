@@ -120,6 +120,23 @@ describe('uploading through an outage', capabilityTests, () => {
     expect(uploads.map(({ file }) => file)).toEqual(['a', 'hanging', 'a', 'b']);
   });
 
+  it('keeps the reason of a file that restarted without a pause and then failed for good', async () => {
+    const { queue, uploads, advance } = setup(2);
+    queue.addFiles(['a', 'b', 'c']);
+    await complete(uploads[0], unavailable);
+    advance(2000);
+    await complete(uploads[1], unavailable);
+    expect(uploads[3].file).toBe('b');
+    expect(queue.getSnapshot().state.files[1].error).toBeUndefined();
+    await complete(uploads[3], failed);
+    await complete(uploads[2], unavailable);
+    advance(2000);
+    expect(queue.getSnapshot().state.files[1]).toMatchObject({
+      status: 'failed',
+      error: failed.error,
+    });
+  });
+
   it('gives a resumed queue the full time to survive an outage again', async () => {
     const { queue, uploads, advance, answer } = setup(1);
     queue.addFiles(names(5));

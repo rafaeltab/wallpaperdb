@@ -66,7 +66,7 @@ export function summaryText(receipt: ErasureReceipt): { title: string; detail: s
   if (erasureSteps(receipt).every((step) => step.progress !== 'working'))
     return {
       title: 'Deletion in progress',
-      detail: 'Every step below is done. The services are confirming it a last time.',
+      detail: 'The services have reported their parts. Their final confirmation is still pending.',
     };
   return {
     title: 'Deletion in progress',

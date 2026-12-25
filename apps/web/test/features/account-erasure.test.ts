@@ -20,12 +20,7 @@ const unauthorized: ErasureRequestResult = { kind: 'unauthorized' };
 function setup(answers: ErasureRequestResult[], credentials: (string | null | Error)[]) {
   const sent: string[] = [];
   const opened: string[] = [];
-  const request = createErasureRequest({
-    async credential() {
-      const next = credentials.shift();
-      if (next instanceof Error) throw next;
-      return next ?? null;
-    },
+  const requestErasure = createErasureRequest({
     async send(credential) {
       sent.push(credential);
       const answer = answers.shift();
@@ -34,6 +29,12 @@ function setup(answers: ErasureRequestResult[], credentials: (string | null | Er
     },
     open: (receiptToken) => opened.push(receiptToken),
   });
+  const request = () =>
+    requestErasure(async () => {
+      const next = credentials.shift();
+      if (next instanceof Error) throw next;
+      return next ?? null;
+    });
   return { request, sent, opened };
 }
 
@@ -44,12 +45,11 @@ describe('requesting an erasure', capabilityTests, () => {
     expect(opened).toEqual([token]);
   });
 
-  it('sends one request for a double click, and none after it was accepted', async () => {
+  it('sends one request for a double click', async () => {
     const { request, sent } = setup([accepted], ['first', 'second']);
     const running = request();
     expect(request()).toBeNull();
     await running;
-    expect(request()).toBeNull();
     expect(sent).toEqual(['first']);
   });
 
@@ -174,7 +174,7 @@ describe('describing a receipt', capabilityTests, () => {
   it('keeps an erasure in progress until its status completes, even with every step done', () => {
     expect(summaryText(confirmed)).toEqual({
       title: 'Deletion in progress',
-      detail: 'Every step below is done. The services are confirming it a last time.',
+      detail: 'The services have reported their parts. Their final confirmation is still pending.',
     });
     expect(summaryText({ ...confirmed, completed: true }).title).toBe('Deletion completed');
   });

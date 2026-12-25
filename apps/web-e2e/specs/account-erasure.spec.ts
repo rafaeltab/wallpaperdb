@@ -149,7 +149,9 @@ test(
         await expect(
           visitor.getByRole("heading", { name: "Deletion completed" }),
         ).toBeVisible();
-        await visitor.goto(`${receiptUrl.slice(0, -1)}`);
+        // Another well-formed token, so that User's own answer decides.
+        const other = `${token.startsWith("A") ? "B" : "A"}${token.slice(1)}`;
+        await visitor.goto(receiptUrl.replace(token, other));
         await expect(
           visitor.getByRole("heading", {
             name: "This receipt isn't available",

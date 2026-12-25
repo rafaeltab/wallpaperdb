@@ -69,12 +69,13 @@ describe('Erasure receipt page', componentTests, () => {
     fetcher.mockImplementationOnce(async () => receipt('in-progress', true));
     fetcher.mockImplementation(async () => receipt('completed', true, '2027-01-05T23:30:00.000Z'));
     renderReceipt();
-    expect(await screen.findByText(/Every step below is done/)).toBeInTheDocument();
+    expect(await screen.findByText(/final confirmation is still pending/)).toBeInTheDocument();
     expect(screen.queryByText('Deletion completed')).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(await screen.findByRole('heading', { name: 'Deletion completed' })).toBeVisible();
     expect(screen.getByText(/expire by 5 January 2027/)).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(120_000));
+    act(() => void window.dispatchEvent(new Event('visibilitychange')));
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
@@ -122,7 +123,7 @@ describe('Erasure receipt page', componentTests, () => {
     }
   );
 
-  it('copies the link, or says that it could not', async () => {
+  it('copies the link', async () => {
     fetcher.mockImplementation(async () => receipt('completed', true));
     renderReceipt();
     const user = userEvent.setup();
@@ -130,7 +131,13 @@ describe('Erasure receipt page', componentTests, () => {
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
     expect(await screen.findByText(/Link copied/)).toBeInTheDocument();
     expect(write).toHaveBeenCalledWith(`${window.location.origin}/web/erasure-status/${token}`);
-    write.mockRejectedValueOnce(new Error('insecure origin'));
+  });
+
+  it('says that the link could not be copied', async () => {
+    fetcher.mockImplementation(async () => receipt('completed', true));
+    renderReceipt();
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('insecure origin'));
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
     expect(await screen.findByText(/couldn't be copied/)).toBeInTheDocument();
   });

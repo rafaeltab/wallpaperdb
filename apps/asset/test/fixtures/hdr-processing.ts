@@ -13,7 +13,14 @@ import {
   SourceFailure,
 } from '../../src/capabilities/sources/index.js';
 import { controlledMaterializedBytes } from './controlled-sources.js';
-import { encodeTransfer, type Gamut, hdrChart, mapColor, type Transfer } from './hdr-color.js';
+import {
+  encodeTransfer,
+  type Gamut,
+  hdrChart,
+  mapColor,
+  type Raster,
+  type Transfer,
+} from './hdr-color.js';
 import { type AvifEncoding, encodeAvif, hdrToolchainDir } from './hdr-tools.js';
 
 export const primaries = { p3: 12, rec2020: 9 } as const;
@@ -101,9 +108,11 @@ export async function chartSource(
   chart: Chart,
   matrix = 0,
   fullRange = true,
-  extra: Pick<AvifEncoding, 'icc' | 'clli'> = {}
+  extra: Partial<
+    Pick<AvifEncoding, 'icc' | 'clli' | 'irot' | 'imir' | 'frames' | 'privateMetadata'>
+  > = {},
+  light: Raster = hdrChart(chart.alpha)
 ) {
-  const light = hdrChart(chart.alpha);
   const signal = mapColor(light, (rgb) => encodeTransfer(chart.transfer, chart.gamut, rgb));
   return encodeAvif(signal, {
     primaries: primaries[chart.gamut],
@@ -121,7 +130,8 @@ export function job(
   sourceId: string,
   body: Buffer,
   chart: Chart,
-  target: Pick<RenditionProcessingJob, 'width' | 'height' | 'framing'>
+  target: Pick<RenditionProcessingJob, 'width' | 'height' | 'framing'>,
+  facts: Partial<RenditionProcessingJob['sourceFacts']> = {}
 ): RenditionProcessingJob {
   stored.set(sourceId, body);
   return {
@@ -136,6 +146,7 @@ export function job(
       digest: createHash('sha256').update(body).digest('hex'),
       hasAlpha: chart.alpha,
       orientation: 1,
+      ...facts,
     },
     path: 'hdr-resize',
     format: 'avif',

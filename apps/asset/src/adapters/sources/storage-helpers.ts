@@ -58,6 +58,8 @@ const rejectedSchema = z.object({
   ]),
 });
 
+const avifSchema = z.object({ container: z.literal('avif') }).strict();
+
 /** Resizable upfront reservation against a shared `StagedByteBudget`. */
 export interface StagedByteReservation {
   readonly bytes: number;
@@ -139,8 +141,21 @@ export function createTransferBudget(maxConcurrent: number) {
   };
 }
 
+/** The largest facts output of the mandatory inspection worker. A WebP frame uses at least 24
+ * encoded bytes (ANMF chunk and frame headers), and its 24-bit delay uses at most eight JSON
+ * digits plus a separator. */
+export function maxMandatoryFactsBytes(admission: {
+  readonly maxBytes: number;
+  readonly squareSize?: number | undefined;
+}) {
+  const timingBytes =
+    admission.squareSize === undefined ? 0 : Math.floor(admission.maxBytes / 24) * 9;
+  return 1024 + timingBytes;
+}
+
 export function parseMandatoryInspection(stdout: Buffer) {
   const parsed: unknown = JSON.parse(stdout.toString('utf8'));
+  if (avifSchema.safeParse(parsed).success) return { kind: 'avif' as const };
   const rejected = rejectedSchema.safeParse(parsed);
   if (rejected.success) return { kind: 'rejected' as const, reason: rejected.data.rejected };
   const facts: SourceFacts = factsSchema.parse(parsed);

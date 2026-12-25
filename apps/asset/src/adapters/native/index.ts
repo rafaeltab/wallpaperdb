@@ -13,10 +13,23 @@ export {
 } from './child.js';
 export {
   openHdrToolchain,
-  NativeToolError,
   runNativeTool,
   type HdrToolchain,
 } from './tools.js';
+export {
+  type AvifInfo,
+  avifTools,
+  cicpPrimaries,
+  cicpTransfers,
+  type HdrAvifEncoding,
+  type HdrGamut,
+  type HdrTransfer,
+  hdrAvifEncoding,
+  hdrGamutOf,
+  decodedPngBytes,
+  hdrTransferOf,
+  stageBounded,
+} from './avif.js';
 export {
   alphaCoverage,
   encodingSignals,

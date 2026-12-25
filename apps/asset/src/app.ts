@@ -151,6 +151,7 @@ function authorityComposition(config: Config) {
     maxConcurrentTransfers: authority.sourceOperations.maxConcurrentTransfers,
     stagedBudget,
     inspectionTimeoutMs: authority.inspection.timeoutMs,
+    ...hdrTools,
   }).pipe(Layer.provide(native));
   const renditionProcessor = renditionProcessorLayer({
     timeoutMs: authority.renditionProcessing.timeoutMs,
@@ -200,9 +201,11 @@ function authorityComposition(config: Config) {
     Layer.provide(
       Layer.mergeAll(
         inspectionPersistence,
-        supplementaryInspectorLayer(authority.inspection).pipe(
-          Layer.provide(Layer.merge(native, sourceStorage))
-        ),
+        supplementaryInspectorLayer({
+          ...authority.inspection,
+          stagedBudget,
+          ...hdrTools,
+        }).pipe(Layer.provide(Layer.merge(native, sourceStorage))),
         renditionProcessor
       )
     )

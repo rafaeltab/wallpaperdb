@@ -104,7 +104,9 @@ describe('same-transfer HDR AVIF qualification', capabilityTests, () => {
     ).toBeUndefined();
     expect(qualify({}, { ...pq10, alpha: null })).toBeUndefined();
     expect(qualify({}, pq10, source({ mimeType: 'image/png' }))).toBeUndefined();
-    expect(qualify({}, pq10, source({ orientation: 6 }))).toBeUndefined();
+    expect(qualify({}, pq10, source({ width: 4096, height: 4097 }))).toBeUndefined();
+    expect(qualify({}, pq10, source({ width: 4096, height: 4096 }))?.path).toBe('hdr-resize');
+    expect(qualify({}, pq10, source({ orientation: 6 }))?.path).toBe('hdr-resize');
     expect(
       qualify({}, pq10, source({ animation: { frames: 2, loop: 0, delaysMs: [100, 100] } }))
     ).toBeUndefined();

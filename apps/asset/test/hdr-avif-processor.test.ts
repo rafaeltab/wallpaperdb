@@ -9,6 +9,7 @@ import {
   mapColor,
   type Raster,
   resample,
+  turnAndMirror,
   type Thresholds,
 } from './fixtures/hdr-color.js';
 import {
@@ -180,6 +181,61 @@ describe('native same-transfer HDR AVIF processing', drivenAdapterIntegrationTes
           toLight(decoded.signal, chart),
           chart.gamut,
           thresholds[chart.bits]
+        );
+        expect(appearance.failures).toEqual([]);
+      } finally {
+        await runtime.dispose();
+      }
+    }
+  );
+
+  it.each(
+    ([0, 1, 2, 3] as const).flatMap((irot) =>
+      ([undefined, 0, 1] as const).map((imir) => ({ irot, imir: imir ?? ('none' as const) }))
+    )
+  )(
+    'applies container rotation $irot and mirror $imir once and writes an upright picture',
+    async ({ irot, imir }) => {
+      const { runtime } = await createRuntime();
+      try {
+        const upright = toLight((await decodeAvif(await chartSource(pq10))).signal, pq10);
+        const displayed = turnAndMirror(
+          upright,
+          irot,
+          imir === 'none' ? 'none' : imir === 0 ? 'top-bottom' : 'left-right'
+        );
+        const body = await chartSource(pq10, 0, true, {
+          irot,
+          ...(imir === 'none' ? {} : { imir }),
+        });
+        const target = {
+          width: Math.round(displayed.width / 2),
+          height: Math.round(displayed.height / 2),
+          framing: 'proportional',
+        } as const;
+        const result = await runtime.runPromise(
+          RenditionProcessor.use((p) =>
+            p.process(
+              job(`turned-${irot}-${imir}`, body, pq10, target, {
+                width: displayed.width,
+                height: displayed.height,
+              })
+            )
+          )
+        );
+        if (result.kind !== 'processed') throw new Error('Expected processed');
+        expect(result.facts).toMatchObject({
+          width: target.width,
+          height: target.height,
+          orientation: 1,
+        });
+        const decoded = await decodeAvif(await drain(result.bytes));
+        expect(decoded.info).toContain('Transformations: None');
+        const appearance = compareAppearance(
+          resample(displayed, target.width, target.height),
+          toLight(decoded.signal, pq10),
+          pq10.gamut,
+          thresholds[pq10.bits]
         );
         expect(appearance.failures).toEqual([]);
       } finally {

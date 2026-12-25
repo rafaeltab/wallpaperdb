@@ -15,6 +15,15 @@ const options = z
     squareSize: z.number().int().positive().optional(),
   })
   .parse(JSON.parse(process.argv[2] ?? 'null'));
+/** An ISO BMFF file whose `ftyp` box names an AVIF image or image sequence brand. */
+function isAvif(bytes: Buffer) {
+  if (bytes.length < 16 || bytes.toString('latin1', 4, 8) !== 'ftyp') return false;
+  const end = Math.min(bytes.readUInt32BE(0), bytes.length);
+  const brands = [bytes.toString('latin1', 8, 12)];
+  for (let offset = 16; offset + 4 <= end; offset += 4)
+    brands.push(bytes.toString('latin1', offset, offset + 4));
+  return brands.some((brand) => brand === 'avif' || brand === 'avis');
+}
 try {
   const chunks: Buffer[] = [];
   let length = 0;
@@ -25,6 +34,8 @@ try {
   }
   const bytes = Buffer.concat(chunks);
   checkEncodedPolicy(bytes, options.squareSize !== undefined);
+  // An AVIF is inspected by the pinned HDR tools, which this worker cannot reach.
+  if (isAvif(bytes)) throw new SourceInspectionError('avif-container');
   // Header discovery cannot allocate decoded frames. Bound the full decode below.
   const metadata = await sharp(bytes, {
     limitInputPixels: false,
@@ -93,5 +104,7 @@ try {
   ].includes(message)
     ? message
     : 'invalid-image';
-  process.stdout.write(JSON.stringify({ rejected: safe }));
+  process.stdout.write(
+    JSON.stringify(message === 'avif-container' ? { container: 'avif' } : { rejected: safe })
+  );
 }

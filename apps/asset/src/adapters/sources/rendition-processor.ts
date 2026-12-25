@@ -23,7 +23,7 @@ import {
   openHdrToolchain,
   runNativeChild,
 } from '../native/index.js';
-import { processHdrAvif } from './hdr-avif.js';
+import { hdrAvifScratchBytes, processHdrAvif } from './hdr-avif.js';
 import { stagedFile } from './staged-file.js';
 import {
   createStagedByteBudget,
@@ -281,6 +281,11 @@ export function renditionProcessorLayer(options: Options) {
               return reserved;
             });
             if (!reservation) return yield* stagedLimitExceeded();
+            if (path.kind === 'hdr-avif') {
+              const scratch = stagedBudget.reserve(hdrAvifScratchBytes(job));
+              if (!scratch) return yield* stagedLimitExceeded();
+              yield* Effect.addFinalizer(() => Effect.sync(scratch));
+            }
             const work: Effect.Effect<
               z.infer<typeof workerOutcomeSchema>,
               SourceFailure

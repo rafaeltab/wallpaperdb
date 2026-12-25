@@ -1,0 +1,329 @@
+import { createHash } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { Effect } from 'effect';
+import type { ActiveNative } from './child.js';
+import { type HdrToolchain, NativeToolError, runNativeTool } from './tools.js';
+
+export type HdrGamut = 'p3' | 'rec2020';
+export type HdrTransfer = 'pq' | 'hlg';
+
+/** CICP colour primaries of the gamuts the HDR paths carry. */
+export const cicpPrimaries = { p3: 12, rec2020: 9 } as const satisfies Record<HdrGamut, number>;
+/** CICP transfer characteristics of the HDR transfers. */
+export const cicpTransfers = { pq: 16, hlg: 18 } as const satisfies Record<HdrTransfer, number>;
+
+const gamutByPrimaries = new Map<number, HdrGamut>(
+  (['p3', 'rec2020'] as const).map((gamut) => [cicpPrimaries[gamut], gamut])
+);
+const transferByCode = new Map<number, HdrTransfer>(
+  (['pq', 'hlg'] as const).map((transfer) => [cicpTransfers[transfer], transfer])
+);
+export const hdrGamutOf = (primaries: number) => gamutByPrimaries.get(primaries);
+export const hdrTransferOf = (transfer: number) => transferByCode.get(transfer);
+
+/** Matrix coefficients the encoder writes back unchanged at 4:4:4. */
+const keptMatrices: ReadonlySet<number> = new Set([0, 1, 6, 9]);
+
+/** Bytes of the 16-bit RGBA picture the decoder writes, with room for its container. */
+export const decodedPngBytes = (width: number, height: number) => width * height * 8 + 65536;
+
+export interface AvifInfo {
+  /** Coded size, before the container's rotation and mirroring. */
+  readonly width: number;
+  readonly height: number;
+  /** Size as displayed and as the decoder writes it. */
+  readonly orientedWidth: number;
+  readonly orientedHeight: number;
+  readonly bits: number;
+  readonly primaries: number;
+  readonly transfer: number;
+  readonly matrix: number;
+  readonly fullRange: boolean;
+  readonly alpha: 'absent' | 'straight' | 'premultiplied';
+  /** The Exif orientation equal to the container's rotation and mirroring. */
+  readonly orientation: number;
+  /** A clean aperture or pixel aspect ratio, which no path applies. */
+  readonly aperture: boolean;
+  readonly gainMap: boolean;
+  readonly icc: boolean;
+  readonly exif: boolean;
+  readonly xmp: boolean;
+  /** `maxCLL,maxPALL` when the container states a content light level. */
+  readonly clli: string | undefined;
+  readonly frames: number;
+}
+
+function field(info: string, name: string) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^\\s*\\*?\\s*${escaped}\\s*:\\s*(.*)$`, 'm').exec(info)?.[1]?.trim();
+}
+
+function alphaOf(value: string | undefined): AvifInfo['alpha'] | undefined {
+  if (value === 'Absent') return 'absent';
+  if (value === 'Not premultiplied') return 'straight';
+  return value === 'Premultiplied' ? 'premultiplied' : undefined;
+}
+
+function integers(info: string, names: readonly string[]) {
+  const values = names.map((name) => Number.parseInt(field(info, name) ?? '', 10));
+  return values.every(Number.isInteger) ? values : undefined;
+}
+
+/** Exif orientations by `irot` angle (quarter turns anticlockwise), then by mirror: none,
+ * `imir` axis 0 (top-to-bottom) and axis 1 (left-to-right), applied after the rotation. */
+const orientations = [
+  [1, 4, 2],
+  [8, 5, 7],
+  [3, 2, 4],
+  [6, 7, 5],
+] as const;
+
+function orientationOf(info: string) {
+  const angle = Number(/^\s*\* irot \(Rotation\)\s*:\s*([0-3])\s*$/m.exec(info)?.[1] ?? 0);
+  const axis = /^\s*\* imir \(Mirror\)\s*:\s*([01]) /m.exec(info)?.[1];
+  return orientations[angle]?.[axis === undefined ? 0 : Number(axis) + 1] ?? 1;
+}
+
+function flags(info: string) {
+  const stated = ['Range', 'Transformations', 'Gain map', 'ICC Profile', 'Exif Metadata'].map(
+    (name) => field(info, name)
+  );
+  const xmp = field(info, 'XMP Metadata');
+  const [range, transformations, gainMap, icc, exif] = stated;
+  if (stated.includes(undefined) || xmp === undefined) return undefined;
+  if (range !== 'Full' && range !== 'Limited') return undefined;
+  return {
+    fullRange: range === 'Full',
+    orientation: transformations === 'None' ? 1 : orientationOf(info),
+    aperture: /^\s*\* (pasp|clap) \(/m.test(info),
+    gainMap: gainMap !== 'Absent',
+    icc: icc !== 'Absent',
+    exif: exif !== 'Absent',
+    xmp: xmp !== 'Absent',
+  };
+}
+
+/** Reads the container facts `avifdec --info` prints. Anything it does not state is unknown,
+ * which no caller treats as a default. */
+export function parseAvifInfo(info: string): AvifInfo | undefined {
+  const resolution = /^(\d+)x(\d+)$/.exec(field(info, 'Resolution') ?? '');
+  const codes = integers(info, [
+    'Bit Depth',
+    'Color Primaries',
+    'Transfer Char.',
+    'Matrix Coeffs.',
+  ]);
+  const alpha = alphaOf(field(info, 'Alpha'));
+  const stated = flags(info);
+  if (!resolution || !codes || !alpha || !stated) return undefined;
+  const [bits = 0, primaries = 0, transfer = 0, matrix = 0] = codes;
+  const width = Number(resolution[1]);
+  const height = Number(resolution[2]);
+  const turned = stated.orientation >= 5;
+  const frames = /,\s*(\d+) frames?\s*$/m.exec(info)?.[1];
+  return {
+    width,
+    height,
+    orientedWidth: turned ? height : width,
+    orientedHeight: turned ? width : height,
+    bits,
+    primaries,
+    transfer,
+    matrix,
+    alpha,
+    ...stated,
+    clli: /^(\d+),\s*(\d+)$/
+      .exec(field(info, 'CLLI') ?? '')
+      ?.slice(1)
+      .join(','),
+    frames: frames ? Number(frames) : 1,
+  };
+}
+
+export interface HdrAvifEncoding {
+  readonly info: AvifInfo;
+  readonly transfer: HdrTransfer;
+  readonly gamut: HdrGamut;
+  readonly bits: 8 | 10 | 12;
+}
+
+const hdrBits = (bits: number) => ([8, 10, 12] as const).find((supported) => supported === bits);
+
+/** One still layer whose pixels mean what its CICP says: no sequence, gain map, ICC profile
+ * or aperture. */
+const plainStill = (info: AvifInfo) =>
+  info.frames === 1 && !info.gainMap && !info.icc && !info.aperture;
+
+/** The encoding of a static PQ or HLG AVIF the HDR paths carry, or nothing for any other
+ * AVIF. */
+export function hdrAvifEncoding(info: AvifInfo | undefined): HdrAvifEncoding | undefined {
+  if (!info || !plainStill(info) || info.alpha === 'premultiplied') return undefined;
+  const transfer = hdrTransferOf(info.transfer);
+  const gamut = hdrGamutOf(info.primaries);
+  const bits = hdrBits(info.bits);
+  if (!transfer || !gamut || !bits) return undefined;
+  return keptMatrices.has(info.matrix) ? { info, transfer, gamut, bits } : undefined;
+}
+
+/** Classifies little-endian 16-bit alpha as the encoder stores it: rounded to the coded depth. */
+export function codedAlphaCoverage(bits: number) {
+  const max = 2 ** bits - 1;
+  let opaque = true;
+  let binary = true;
+  let carry: number | undefined;
+  const add = (low: number, high: number) => {
+    const coded = Math.round((((high << 8) | low) * max) / 65535);
+    if (coded !== max) opaque = false;
+    if (coded !== 0 && coded !== max) binary = false;
+  };
+  return {
+    add: (chunk: Buffer) => {
+      let offset = 0;
+      if (carry !== undefined && chunk.length > 0) {
+        add(carry, chunk.readUInt8(0));
+        carry = undefined;
+        offset = 1;
+      }
+      for (; offset + 1 < chunk.length; offset += 2)
+        add(chunk.readUInt8(offset), chunk.readUInt8(offset + 1));
+      if (offset < chunk.length) carry = chunk.readUInt8(offset);
+    },
+    result: (): 'opaque' | 'binary' | 'fractional' =>
+      opaque ? 'opaque' : binary ? 'binary' : 'fractional',
+  };
+}
+
+const ownExit = (cause: unknown) =>
+  cause instanceof NativeToolError && cause.exit.code !== null && !cause.exit.aborted
+    ? cause.exit
+    : undefined;
+
+/** Reading container facts writes nothing, so a tool that exits on its own there rejects the
+ * bytes, and does so again on every retry. A killed tool does not. */
+export const avifUnreadable = (cause: unknown) => ownExit(cause) !== undefined;
+
+/** The decode also writes an intermediate, so only its stated decode error blames the bytes;
+ * a full disk or failed allocation is a host fault. */
+export function avifUndecodable(cause: unknown) {
+  const diagnostics = ownExit(cause)?.diagnostics ?? '';
+  return diagnostics.includes('Failed to decode') && !diagnostics.includes('memory');
+}
+
+/** Writes at most `maxBytes` of a stream to a new file and reports what arrived. */
+export async function stageBounded(
+  input: AsyncIterable<Uint8Array>,
+  path: string,
+  maxBytes: number,
+  signal: AbortSignal
+) {
+  const hash = createHash('sha256');
+  let length = 0;
+  const bounded = async function* () {
+    for await (const chunk of input) {
+      length += chunk.length;
+      if (length > maxBytes) return;
+      hash.update(chunk);
+      yield chunk;
+    }
+  };
+  await pipeline(bounded, createWriteStream(path, { flags: 'wx' }), { signal });
+  return { byteLength: length, digest: hash.digest('hex'), exceeded: length > maxBytes };
+}
+
+interface AvifToolOptions<E> {
+  readonly toolchain: HdrToolchain;
+  readonly threads: number;
+  /** The largest picture the decoder may allocate. */
+  readonly maxPixels: number;
+  readonly active?: Set<ActiveNative>;
+  /** Maps a tool failure; `rejected` says the failure blames the bytes the tool read. */
+  readonly onError: (cause: unknown, rejected: boolean) => E;
+}
+
+/** The steps every HDR AVIF path shares. Each tool is a direct child of this process, so
+ * interruption kills and reaps whichever one is running. */
+export function avifTools<E>(options: AvifToolOptions<E>) {
+  const { toolchain } = options;
+  const threads = String(options.threads);
+  const active = options.active ? { active: options.active } : {};
+  const host = (cause: unknown) => options.onError(cause, false);
+  return {
+    /** Container facts of a file. A file avifdec cannot parse fails as rejected. */
+    info: (path: string, source: boolean) =>
+      runNativeTool({
+        path: toolchain.avifdec,
+        args: ['--info', path],
+        maxStdoutBytes: 16384,
+        onError: (cause) => options.onError(cause, source && avifUnreadable(cause)),
+        ...active,
+      }).pipe(Effect.map((stdout) => parseAvifInfo(stdout.toString('utf8')))),
+    /** Decodes with dav1d to an oriented 16-bit PNG. */
+    decode: (source: string, png: string) =>
+      runNativeTool({
+        path: toolchain.avifdec,
+        args: [
+          '-j',
+          threads,
+          '-c',
+          'dav1d',
+          '-d',
+          '16',
+          '--png-compress',
+          '0',
+          '--size-limit',
+          String(options.maxPixels),
+          source,
+          png,
+        ],
+        maxStdoutBytes: 16384,
+        onError: (cause) => options.onError(cause, avifUndecodable(cause)),
+        ...active,
+      }),
+    /** Scans the alpha of a 16-bit PNG at the coded depth. */
+    alphaCoverage: (png: string, bits: number) => {
+      const coverage = codedAlphaCoverage(bits);
+      // A separate pass: extracting alpha from a split of another graph crashes FFmpeg 8.1.2.
+      return runNativeTool({
+        path: toolchain.ffmpeg,
+        args: [
+          '-v',
+          'error',
+          '-nostdin',
+          '-i',
+          png,
+          '-vf',
+          'format=rgba64le,alphaextract,format=gray16le',
+          '-frames:v',
+          '1',
+          '-threads',
+          threads,
+          '-f',
+          'rawvideo',
+          'pipe:1',
+        ],
+        failOnDiagnostics: true,
+        onStdout: coverage.add,
+        onError: host,
+        ...active,
+      }).pipe(Effect.map(() => coverage.result()));
+    },
+    /** Runs FFmpeg, where any diagnostic at its error level disqualifies the output. */
+    ffmpeg: (args: readonly string[]) =>
+      runNativeTool({
+        path: toolchain.ffmpeg,
+        args: ['-v', 'error', '-nostdin', ...args],
+        failOnDiagnostics: true,
+        onError: host,
+        ...active,
+      }),
+    avifenc: (args: readonly string[]) =>
+      runNativeTool({
+        path: toolchain.avifenc,
+        args: ['-j', threads, ...args],
+        maxStdoutBytes: 16384,
+        onError: host,
+        ...active,
+      }),
+  };
+}

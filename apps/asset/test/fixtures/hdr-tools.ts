@@ -31,6 +31,12 @@ export interface AvifEncoding {
   readonly privateMetadata?: boolean;
   readonly icc?: boolean;
   readonly clli?: readonly [maxCll: number, maxPall: number];
+  /** Container rotation in anticlockwise quarter turns. */
+  readonly irot?: 0 | 1 | 2 | 3;
+  /** Container mirror applied after the rotation: 0 top-to-bottom, 1 left-to-right. */
+  readonly imir?: 0 | 1;
+  /** More than one makes an image sequence that repeats the picture. */
+  readonly frames?: number;
 }
 
 const privateXmp =
@@ -108,7 +114,9 @@ export function encodeAvif(signal: Raster, encoding: AvifEncoding): Promise<Buff
       ...(encoding.privateMetadata ? ['--xmp', xmp, '--exif', exif] : []),
       ...(encoding.icc ? ['--icc', icc] : []),
       ...(encoding.clli ? ['--clli', encoding.clli.join(',')] : []),
-      join(dir, 'source.png'),
+      ...(encoding.irot === undefined ? [] : ['--irot', String(encoding.irot)]),
+      ...(encoding.imir === undefined ? [] : ['--imir', String(encoding.imir)]),
+      ...Array.from({ length: encoding.frames ?? 1 }, () => join(dir, 'source.png')),
       join(dir, 'source.avif'),
     ]);
     return readFile(join(dir, 'source.avif'));

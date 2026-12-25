@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-import { context as otelContext, propagation } from '@opentelemetry/api';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable } from 'node:stream';
 import { Effect } from 'effect';
@@ -7,14 +5,16 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { AuthorAuthentication } from '../adapters/authors/index.js';
-import {
-  Sources,
-  type Candidate,
-  type SourcesPort,
-  type SourceOutcome,
-  type SourceChangeOutcome,
-} from '../capabilities/sources/index.js';
+import { Sources, type SourcesPort } from '../capabilities/sources/index.js';
 import type { Owner } from '../capabilities/lifecycle/index.js';
+import {
+  acceptanceStatus,
+  outcome,
+  problem,
+  publicCandidate,
+  receiveBytes,
+  requestContext,
+} from './source-responses.js';
 export interface SourceExecution {
   run<A, E>(
     effect: Effect.Effect<A, E, AuthorAuthentication | Sources>,
@@ -22,11 +22,6 @@ export interface SourceExecution {
     signal?: AbortSignal
   ): Promise<A>;
 }
-const problem = (status: number, reason: string) => ({
-  type: `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/${reason}.md`,
-  status,
-  title: reason.replaceAll('-', ' '),
-});
 const intent = z
   .object({
     operation: z.enum(['add', 'replace-one', 'replace-set']),
@@ -58,55 +53,6 @@ function sourceChangeOptions(schema: z.AnyZodObject) {
         : { error: new Error('Invalid Source mutation') };
     },
   };
-}
-function requestContext(request: FastifyRequest) {
-  const carrier: Record<string, string> = {};
-  propagation.inject(propagation.extract(otelContext.active(), request.headers), carrier);
-  const correlation = request.headers['x-correlation-id'];
-  return {
-    occurrence: { source: 'https://wallpaperdb/asset/authors', id: randomUUID() },
-    ...(typeof correlation === 'string' &&
-    Buffer.byteLength(correlation) > 0 &&
-    Buffer.byteLength(correlation) <= 256
-      ? { correlationId: correlation }
-      : {}),
-    ...(carrier.traceparent ? { traceparent: carrier.traceparent } : {}),
-    ...(carrier.tracestate ? { tracestate: carrier.tracestate } : {}),
-  };
-}
-function publicCandidate(candidate: Candidate) {
-  return {
-    candidateId: candidate.candidateId,
-    status: candidate.status,
-    operation: candidate.operation,
-    expectedSourceSetRevision: candidate.expectedSourceSetRevision,
-    ...(candidate.targetSourceId ? { targetSourceId: candidate.targetSourceId } : {}),
-    ...(candidate.reason ? { reason: candidate.reason } : {}),
-    ...(candidate.status === 'accepted'
-      ? { sourceId: candidate.sourceId, sourceSetRevision: candidate.sourceSetRevision }
-      : {}),
-    expiresAt: candidate.expiresAt,
-  };
-}
-function outcome(reply: FastifyReply, result: SourceOutcome | SourceChangeOutcome, success = 200) {
-  if (result.kind === 'unavailable')
-    return reply.code(404).type('application/problem+json').send(problem(404, 'not-found'));
-  if (result.kind === 'rejected') {
-    const status =
-      result.reason === 'encoded-size-limit'
-        ? 413
-        : /conflict|already-accepted|count-limit|source-withdrawal/.test(result.reason)
-          ? 409
-          : 422;
-    return reply.code(status).type('application/problem+json').send(problem(status, result.reason));
-  }
-  if (result.kind === 'changed')
-    return reply.code(success).send({
-      sourceSetRevision: result.sourceSetRevision,
-      deliveryRevision: result.deliveryRevision,
-      defaultSourceId: result.defaultSourceId,
-    });
-  return reply.code(success).send(publicCandidate(result.candidate));
 }
 export function registerSourceRoutes(app: FastifyInstance, execution: SourceExecution) {
   app.addHook('onRoute', (route) => {
@@ -316,7 +262,7 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
           .code(400)
           .type('application/problem+json')
           .send(problem(400, 'invalid-request'));
-      const body = request.body;
+      const { bytes, finish } = receiveBytes(request.body, reply);
       return run(
         request,
         reply,
@@ -325,18 +271,11 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
             owner,
             request.params.assetId,
             request.params.candidateId,
-            Object.assign(body.iterator({ destroyOnReturn: false }), {
-              cancel: () => {
-                body.destroy();
-              },
-            }),
+            bytes,
             requestContext(request)
           ),
         (result) => {
-          if (!body.readableEnded) {
-            reply.header('Connection', 'close');
-            reply.raw.once('finish', () => body.destroy());
-          }
+          finish();
           return outcome(reply, result);
         }
       );
@@ -360,15 +299,7 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
             ...body.data,
             context: requestContext(request),
           }),
-        (result) =>
-          outcome(
-            reply,
-            result,
-            result.kind === 'candidate' &&
-              ['accepting', 'inspecting'].includes(result.candidate.status)
-              ? 202
-              : 200
-          )
+        (result) => outcome(reply, result, acceptanceStatus(result))
       );
     }
   );

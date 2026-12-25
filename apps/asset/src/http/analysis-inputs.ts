@@ -1,6 +1,5 @@
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
-import { timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable } from 'node:stream';
 import { Context, Effect, FiberSet, Layer } from 'effect';
@@ -10,6 +9,7 @@ import {
   type AnalysisAdmission,
   type AnalysisInput,
 } from '../capabilities/analysis-inputs/index.js';
+import { serviceCredential } from './service-credential.js';
 
 interface AnalysisInputExecutionPort {
   run<A, E>(
@@ -76,15 +76,7 @@ export function registerAnalysisInputRoutes(
   execution: AnalysisInputExecutionPort,
   serviceToken: string | undefined
 ) {
-  const expected = serviceToken ? Buffer.from(`Bearer ${serviceToken}`) : undefined;
-  const authorized = (header: string | undefined) => {
-    const supplied = Buffer.from(header ?? '');
-    return (
-      expected !== undefined &&
-      supplied.length === expected.length &&
-      timingSafeEqual(supplied, expected)
-    );
-  };
+  const authorized = serviceCredential(serviceToken);
   const url = '/internal/analysis-inputs/:analysisInputId';
   const failure = {
     description: 'Problem Details',

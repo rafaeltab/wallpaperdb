@@ -53,7 +53,8 @@ import {
 } from './adapters/announcements/index.js';
 import { analysisInputPostgresLayer } from './adapters/analysis-inputs/index.js';
 import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
-import { sourcesLayer } from './capabilities/sources/index.js';
+import { resolveRenditionLimits, sourcesLayer } from './capabilities/sources/index.js';
+import { firstSourcesLayer } from './capabilities/first-sources/index.js';
 import { makeMaterializationLayer } from './capabilities/materialization/index.js';
 import {
   materializationPostgresLayer,
@@ -97,6 +98,7 @@ function authorityComposition(config: Config) {
       }),
       authors: undefined,
       sourceAuthors: undefined,
+      firstSources: undefined,
       inspection: undefined,
       bulkGeneration: undefined,
       analysisInputs: undefined,
@@ -172,6 +174,11 @@ function authorityComposition(config: Config) {
     renditionLimits: authority.renditionProcessing,
     reuseQualityGate: authority.renditionReuse,
   }).pipe(Layer.provide(Layer.mergeAll(sourcePersistence, sourceStorage, renditionProcessor)));
+  const firstSources = firstSourcesLayer({
+    applicationId: 'user',
+    assetType: 'picture',
+    limits: resolveRenditionLimits(authority.renditionProcessing),
+  }).pipe(Layer.provide(Layer.merge(persistence, sources)));
   const sourcePublisher = sourceConfirmationsLayer(commandOptions).pipe(
     Layer.provide(sourcePersistence)
   );
@@ -323,6 +330,7 @@ function authorityComposition(config: Config) {
     operations,
     authors,
     sourceAuthors,
+    firstSources,
     inspection,
     bulkGeneration,
     analysisInputs,
@@ -458,6 +466,8 @@ export function createApp(config: Config, options: AppOptions = {}): Promise<Fas
       ...options,
       authorServices: authority.authors,
       sourceServices: authority.sourceAuthors,
+      firstSourceServices: authority.firstSources,
+      firstSourceServiceToken: config.firstSourceServiceToken,
       inspectionServices: authority.inspection,
       bulkGenerationServices: authority.bulkGeneration,
       analysisInputServices: authority.analysisInputs?.services,

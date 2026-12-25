@@ -38,6 +38,7 @@ export {
   type AnalysisPurpose,
   type AcceptedAnalysisInput,
   type SourceOutcome,
+  type SourceUpload,
   type SourceChangeOutcome,
   type SourceStorePort,
   type SourceBytesPort,
@@ -58,6 +59,7 @@ export {
 } from './contract/picture-crop.js';
 export { sourcesLayer } from './implementation.js';
 export { protectedReads } from './protected-read.js';
+export { animationWithinLimits } from './rendition-motion.js';
 export { normalizeRenditionRequest } from './rendition-request.js';
 export { canonicalJson, resolveMaterialization } from './materialization.js';
 export { decideMaterialization } from './materialization-planning.js';

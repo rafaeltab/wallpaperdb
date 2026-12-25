@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialPictureCrop } from '@/features/picture-editor';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
-import { gifPictureJob } from '@/features/picture-editor/adapters/gif';
-import { picturePolicy } from '../fixtures/picture-policy';
-import { drivenAdapterUnitTests } from '../helpers/tags';
+import { initialPictureCrop } from '../index';
+import { openPictureSource } from './browser';
+import { gifPictureJob } from './gif';
+import { picturePolicy } from '../../../../test/fixtures/picture-policy';
+import { drivenAdapterUnitTests } from '../../../../test/helpers/tags';
 
 /** A looping GIF of single-pixel frames that each last 100 ms. */
 function animation(frames: number) {

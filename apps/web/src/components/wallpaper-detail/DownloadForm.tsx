@@ -139,6 +139,9 @@ function DownloadAction({
   );
 }
 
+const isSingleAxis = (requested: SizeSpec | undefined) =>
+  requested !== undefined && (requested.width === undefined || requested.height === undefined);
+
 export function DownloadForm(props: DownloadFormProps) {
   const { asset, selection, expanded, onToggleExpanded, onSelect, progress, onDownload, refresh } =
     props;
@@ -146,9 +149,6 @@ export function DownloadForm(props: DownloadFormProps) {
   const facts = original.outcome?.facts;
   const options = facts && downloadOptions(asset, facts, selection);
   const chosen = chosenDownload(asset, selection, facts, options);
-  const singleAxis =
-    chosen.requested !== undefined &&
-    (chosen.requested.width === undefined || chosen.requested.height === undefined);
   useCheckedCapabilities(asset, original, refresh);
 
   return (
@@ -178,7 +178,7 @@ export function DownloadForm(props: DownloadFormProps) {
             options={options}
             selection={selection}
             expanded={expanded}
-            singleAxis={singleAxis}
+            singleAxis={isSingleAxis(chosen.requested)}
             onSelect={onSelect}
           />
         )}

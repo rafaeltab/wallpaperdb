@@ -258,6 +258,47 @@ describe('Advanced customization controls', capabilityTests, () => {
         background: '#xyz',
       }).outcome(fullHd)
     ).toEqual({ kind: 'unsupported', reason: 'background-color' });
+
+    const coercedJpg = options(caps, animatedTransparentOriginal, {
+      format: 'jpg',
+      motion: 'static',
+      transparency: 'coerce',
+    }).outcome(fullHd);
+    expect(coercedJpg).toMatchObject({
+      kind: 'available',
+      losses: ['Still frame', 'Transparency removed'],
+    });
+    expect(selectors(coercedJpg)).toMatchObject({ transparency: 'coerce' });
+
+    expect(
+      options(caps, animatedTransparentOriginal, {
+        format: 'webp',
+        transparency: 'coerce',
+      }).outcome(fullHd)
+    ).toEqual({ kind: 'unsupported', reason: 'transparency' });
+  });
+
+  it('preserves binary transparency on binary or fractional outputs', () => {
+    const binaryOriginal: Original = { ...sdrOriginal, format: 'gif', alpha: 'binary' };
+    const caps = [
+      qualified('PNG', [photo], { alpha: 'FRACTIONAL' }),
+      qualified('GIF', [photo], { alpha: 'BINARY' }),
+      qualified('JPG', [photo], { alpha: 'OPAQUE' }),
+    ];
+    expect(
+      options(caps, binaryOriginal, { format: 'png', transparency: 'preserve' }).outcome(fullHd)
+    ).toMatchObject({ kind: 'available', losses: [] });
+    expect(
+      options(caps, binaryOriginal, { format: 'gif', transparency: 'preserve' }).outcome(fullHd)
+    ).toMatchObject({ kind: 'available', losses: [] });
+    expect(
+      options(caps, binaryOriginal, { format: 'jpg', transparency: 'preserve' }).outcome(fullHd)
+    ).toEqual({ kind: 'unsupported', reason: 'transparency' });
+    expect(
+      options([qualified('JPG', [photo])], sdrOriginal, { transparency: 'preserve' }).outcome(
+        fullHd
+      )
+    ).toMatchObject({ kind: 'available' });
   });
 
   it('omits motion, transparency, depth, and gamut controls when they do not apply', () => {

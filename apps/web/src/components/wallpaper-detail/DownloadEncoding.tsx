@@ -132,6 +132,120 @@ function PaddingControls({ options, selection, onSelect }: PaddingControlsProps)
   );
 }
 
+interface AdvancedFieldsProps {
+  options: DownloadOptions;
+  selection: DownloadSelection;
+  unchanged: boolean;
+  singleAxis: boolean;
+  onSelect: (selection: DownloadSelection) => void;
+}
+
+function FitFields({ options, selection, unchanged, singleAxis, onSelect }: AdvancedFieldsProps) {
+  const showPadding = !unchanged && options.fit === 'contain' && !singleAxis;
+  return (
+    <>
+      {options.fits.length > 0 && (
+        <EncodingField
+          label="Fit"
+          value={options.fit}
+          choices={options.fits}
+          unavailable="not available"
+          disabled={unchanged || singleAxis}
+          onChange={(fit) => {
+            if (isFitMode(fit)) onSelect({ ...selection, fit });
+          }}
+        />
+      )}
+      {showPadding && (
+        <PaddingControls options={options} selection={selection} onSelect={onSelect} />
+      )}
+    </>
+  );
+}
+
+function ColorDepthFields({
+  options,
+  selection,
+  onSelect,
+}: Pick<AdvancedFieldsProps, 'options' | 'selection' | 'onSelect'>) {
+  const activeRange = options.color?.value.split(':')[0];
+  return (
+    <>
+      {options.gamuts.length > 1 && (
+        <EncodingField
+          label="Gamut"
+          value={options.gamut?.value}
+          choices={options.gamuts}
+          unavailable={`not in ${activeRange?.toUpperCase() ?? 'this range'}`}
+          onChange={(gamut) =>
+            onSelect({
+              ...selection,
+              color: activeRange ? `${activeRange}:${gamut}` : selection.color,
+            })
+          }
+        />
+      )}
+      {options.depths.length > 0 && (
+        <EncodingField
+          label="Depth"
+          value={options.depth}
+          choices={options.depths}
+          unavailable="not in this format"
+          onChange={(depth) => onSelect({ ...selection, depth })}
+        />
+      )}
+    </>
+  );
+}
+
+function MotionAlphaFields({
+  options,
+  selection,
+  unchanged,
+  onSelect,
+}: Omit<AdvancedFieldsProps, 'singleAxis'>) {
+  return (
+    <>
+      {options.motions.length > 0 && (
+        <EncodingField
+          label="Motion"
+          value={options.motion}
+          choices={options.motions}
+          unavailable="not in this format"
+          onChange={(motion) => {
+            if (motion === 'animated' || motion === 'static') onSelect({ ...selection, motion });
+          }}
+        />
+      )}
+      {options.transparencies.length > 0 && (
+        <EncodingField
+          label="Transparency"
+          value={options.transparency}
+          choices={options.transparencies}
+          unavailable="not in this format"
+          onChange={(transparency) => {
+            if (!isTransparencyMode(transparency)) return;
+            onSelect({
+              ...selection,
+              transparency,
+              ...(transparency === 'background' && !selection.background
+                ? { background: '#ffffff' }
+                : {}),
+            });
+          }}
+        />
+      )}
+      {!unchanged && options.transparency === 'background' && (
+        <HexColorField
+          label="Background color"
+          value={selection.background ?? '#ffffff'}
+          onChange={(background) => onSelect({ ...selection, background })}
+        />
+      )}
+    </>
+  );
+}
+
 interface DownloadEncodingProps {
   facts: Original;
   options: DownloadOptions;
@@ -150,8 +264,7 @@ export function DownloadEncoding({
   onSelect,
 }: DownloadEncodingProps) {
   const unchanged = selection.target.id === 'original';
-  const activeRange = options.color?.value.split(':')[0];
-  const showAdvanced = expanded && !unchanged;
+  const showSingleAxisHint = expanded && !unchanged && singleAxis && options.fits.length > 0;
 
   return (
     <fieldset disabled={unchanged} className="space-y-2">
@@ -171,79 +284,23 @@ export function DownloadEncoding({
           unavailable="not in this color"
           onChange={(format) => onSelect({ ...selection, format })}
         />
-        {expanded && options.fits.length > 0 && (
-          <EncodingField
-            label="Fit"
-            value={options.fit}
-            choices={options.fits}
-            unavailable="not available"
-            disabled={unchanged || singleAxis}
-            onChange={(fit) => {
-              if (isFitMode(fit)) onSelect({ ...selection, fit });
-            }}
-          />
-        )}
-        {showAdvanced && options.fit === 'contain' && !singleAxis && (
-          <PaddingControls options={options} selection={selection} onSelect={onSelect} />
-        )}
-        {expanded && options.gamuts.length > 1 && (
-          <EncodingField
-            label="Gamut"
-            value={options.gamut?.value}
-            choices={options.gamuts}
-            unavailable={`not in ${activeRange?.toUpperCase() ?? 'this range'}`}
-            onChange={(gamut) =>
-              onSelect({
-                ...selection,
-                color: activeRange ? `${activeRange}:${gamut}` : selection.color,
-              })
-            }
-          />
-        )}
-        {expanded && options.depths.length > 0 && (
-          <EncodingField
-            label="Depth"
-            value={options.depth}
-            choices={options.depths}
-            unavailable="not in this format"
-            onChange={(depth) => onSelect({ ...selection, depth })}
-          />
-        )}
-        {expanded && options.motions.length > 0 && (
-          <EncodingField
-            label="Motion"
-            value={options.motion}
-            choices={options.motions}
-            unavailable="not in this format"
-            onChange={(motion) => {
-              if (motion === 'animated' || motion === 'static') onSelect({ ...selection, motion });
-            }}
-          />
-        )}
-        {expanded && options.transparencies.length > 0 && (
-          <EncodingField
-            label="Transparency"
-            value={options.transparency}
-            choices={options.transparencies}
-            unavailable="not in this format"
-            onChange={(transparency) => {
-              if (!isTransparencyMode(transparency)) return;
-              onSelect({
-                ...selection,
-                transparency,
-                ...(transparency === 'background' && !selection.background
-                  ? { background: '#ffffff' }
-                  : {}),
-              });
-            }}
-          />
-        )}
-        {showAdvanced && options.transparency === 'background' && (
-          <HexColorField
-            label="Background color"
-            value={selection.background ?? '#ffffff'}
-            onChange={(background) => onSelect({ ...selection, background })}
-          />
+        {expanded && (
+          <>
+            <FitFields
+              options={options}
+              selection={selection}
+              unchanged={unchanged}
+              singleAxis={singleAxis}
+              onSelect={onSelect}
+            />
+            <ColorDepthFields options={options} selection={selection} onSelect={onSelect} />
+            <MotionAlphaFields
+              options={options}
+              selection={selection}
+              unchanged={unchanged}
+              onSelect={onSelect}
+            />
+          </>
         )}
       </div>
       {unchanged && (
@@ -251,7 +308,7 @@ export function DownloadEncoding({
           The original stays unchanged. Choose a size to change its color or format.
         </p>
       )}
-      {showAdvanced && singleAxis && options.fits.length > 0 && (
+      {showSingleAxisHint && (
         <p className="text-xs text-muted-foreground">
           Fit applies when both width and height are set.
         </p>

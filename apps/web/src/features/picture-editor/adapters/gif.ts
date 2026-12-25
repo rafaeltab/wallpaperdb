@@ -210,6 +210,22 @@ async function gifPictureAttempt(
     if (animated && plannedFrames > capacity) throw new OutputFrameLimitError(job.policy, limits);
   }
 
+  async function finishAttempt(summary: { animated: boolean; loop: number }): Promise<GifAttempt> {
+    signal.throwIfAborted();
+    if (!source || !output || !frames.length) throw new Error('Unable to decode this GIF picture.');
+    await yieldPictureWork(signal, offscreen);
+    validateCompletedAnimation(summary.animated);
+    if (animationIsOversized()) return { kind: 'oversized', durations };
+    const blob = await encodeGifResult(job, output, frames, summary, quality, signal);
+    signal.throwIfAborted();
+    if (summary.animated && blob.size > job.policy.maxOutputBytes)
+      return { kind: 'oversized', durations };
+    return {
+      kind: 'fitted',
+      result: { ok: true, blob, width: source.width, height: source.height },
+    };
+  }
+
   try {
     let step = decoder.next();
     while (!step.done) {
@@ -225,19 +241,7 @@ async function gifPictureAttempt(
       }
       step = decoder.next();
     }
-    signal.throwIfAborted();
-    if (!source || !output || !frames.length) throw new Error('Unable to decode this GIF picture.');
-    await yieldPictureWork(signal, offscreen);
-    validateCompletedAnimation(step.value.animated);
-    if (animationIsOversized()) return { kind: 'oversized', durations };
-    const blob = await encodeGifResult(job, output, frames, step.value, quality, signal);
-    signal.throwIfAborted();
-    if (step.value.animated && blob.size > job.policy.maxOutputBytes)
-      return { kind: 'oversized', durations };
-    return {
-      kind: 'fitted',
-      result: { ok: true, blob, width: source.width, height: source.height },
-    };
+    return await finishAttempt(step.value);
   } finally {
     decoder.return({ loop: 1, frameCount: 0, animated: false });
     if (source) {

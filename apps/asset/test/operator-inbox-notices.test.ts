@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createOperatorInbox } from '@wallpaperdb/scripts/operator-inbox';
 import { expect, it } from 'vitest';
-import { noticeSchema } from '../src/adapters/commands/notifications.js';
+import { noticeSchema } from '../src/adapters/commands/index.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
 it(

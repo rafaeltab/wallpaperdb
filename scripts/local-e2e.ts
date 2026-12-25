@@ -466,10 +466,7 @@ async function preflightBrowser() {
 	);
 	for (const service of Object.values(config.services))
 		rememberSecrets(service.environment ?? {});
-	const sharedTokens = [
-		"USER_MEDIA_SERVICE_TOKEN",
-		"ASSET_FIRST_SOURCE_SERVICE_TOKEN",
-	];
+	const sharedTokens = ["ASSET_FIRST_SOURCE_SERVICE_TOKEN"];
 	const requirements = {
 		user: ["CLERK_SECRET_KEY", "CLERK_PUBLISHABLE_KEY", ...sharedTokens],
 		asset: sharedTokens,

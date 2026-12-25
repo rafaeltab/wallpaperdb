@@ -55,7 +55,7 @@ it.each([
   ['filter', 40],
   ['contributor', 48],
 ] as const)(
-  'preserves %s dimensions and its accessible name through delayed success of an old-storage picture',
+  'preserves %s dimensions and its accessible name through delayed success',
   componentTests,
   async (slot, size) => {
     await page.viewport(1280, 800);
@@ -68,7 +68,7 @@ it.each([
       vi.stubEnv('VITE_ASSET_URL', `${DELAYED_IMAGE_PREFIX}${delayedToken}`);
       const view = render(
         <ProfilePicture
-          profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'pic_delayed' } }}
+          profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'asset_delayed' } }}
           slot={slot}
         />
       );
@@ -123,7 +123,7 @@ it.each([
       vi.stubEnv('VITE_ASSET_URL', `${DELAYED_IMAGE_PREFIX}${failureToken}`);
       view.rerender(
         <ProfilePicture
-          profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'pic_failure' } }}
+          profile={{ id: 'ada', displayName: 'Ada Lovelace', picture: { id: 'asset_failure' } }}
           slot={slot}
         />
       );

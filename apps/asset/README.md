@@ -1,8 +1,8 @@
 # Asset
 
-Asset owns stable Assets and their immutable Sources. Applications create empty owned Assets through protected durable commands. Authenticated Owners discover admission policy, prepare private candidates, accept the first Source and read its exact original bytes. The legacy Profile picture delivery catalog remains alongside this lifecycle while its integration is rebuilt.
+Asset owns stable Assets and their immutable Sources. Applications create empty owned Assets through protected durable commands. Authenticated Owners discover admission policy, prepare private candidates, accept the first Source and read its exact original bytes.
 
-Read the [domain context](GLOSSARY.md), [delivery decision](docs/adr/0001-replay-safe-delivery-catalog.md) and [storage ownership decision](../../docs/adr/0012-own-stable-assets-and-immutable-sources-in-media.md) before changing delivery or replaying events.
+Read the [domain context](GLOSSARY.md) and [storage ownership decision](../../docs/adr/0012-own-stable-assets-and-immutable-sources-in-media.md) before changing delivery or replaying events.
 
 ## Core capabilities
 
@@ -11,7 +11,6 @@ Read the [domain context](GLOSSARY.md), [delivery decision](docs/adr/0001-replay
 - Inspect each accepted Source in the background for range, color primaries, depth and alpha. Unknown facts stay explicit.
 - Answer byte-free reads of an Asset's capability snapshot and its Default Source's facts and readiness.
 - Serve exact Source bytes and qualified SDR resizes and conversions to JPEG, PNG, WebP, AVIF and GIF at the stable [Asset URL](src/http/renditions.ts), using the shared [Rendition request](src/capabilities/sources/rendition-request.ts). Pending or incomplete Sources serve only their original. Animations stay animated in WebP and GIF. Delivery never stores on-request output.
-- Serve current Profile pictures only after User confirms the picture is still public. Clients may keep cached copies after that changes.
 
 ## Authority and recovery
 

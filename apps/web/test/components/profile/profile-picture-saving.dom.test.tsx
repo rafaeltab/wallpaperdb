@@ -137,16 +137,6 @@ describe('saving an edited Profile picture', componentTests, () => {
     );
   });
 
-  it('attaches a new Asset for a picture that is still in the old storage', async () => {
-    vi.mocked(pictureStorage.save).mockResolvedValue(profile);
-    const { user } = await editPicture({ ...profile, pictureAssetId: 'pic_old' });
-    await user.click(await screen.findByRole('button', { name: 'Apply' }));
-    await waitFor(() =>
-      expect(pictureStorage.save).toHaveBeenCalledWith(expect.objectContaining({ asset: null }))
-    );
-    expect(pictureStorage.asset).not.toHaveBeenCalled();
-  });
-
   it('reads the rules again when Asset rejects the picture, and applies them on Retry', async () => {
     vi.mocked(pictureStorage.save)
       .mockRejectedValueOnce(new PictureSaveError('rejected', 'Rules changed.'))

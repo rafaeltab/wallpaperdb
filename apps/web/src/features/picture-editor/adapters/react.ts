@@ -5,7 +5,6 @@ import {
   profileQueryKey,
   useOwnerProfileMutation,
 } from '@/features/profile-management/adapters/query';
-import { isPictureAsset } from '@/features/public-profile';
 import { type Profile, UserApiError, userApi } from '@/lib/api/user';
 import {
   createPictureEditor,
@@ -33,10 +32,7 @@ function changedElsewhere(cause: unknown): boolean {
 
 /** The Asset a new picture replaces. Null when saving attaches a new Asset. */
 function pictureAssetOptions(profile: Profile, tokenProvider: TokenProvider) {
-  const assetId =
-    profile.pictureAssetId && isPictureAsset(profile.pictureAssetId)
-      ? profile.pictureAssetId
-      : null;
+  const assetId = profile.pictureAssetId;
   return {
     queryKey: [...profileQueryKey(profile.id), 'picture-asset', assetId],
     queryFn: ({ signal }: { signal: AbortSignal }) =>

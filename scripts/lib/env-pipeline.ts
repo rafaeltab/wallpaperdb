@@ -91,7 +91,6 @@ export function filterApplicableSecrets(
 
 export const knownUserSecrets = {
 	CURSOR_SECRET: () => randomBytes(32).toString("hex"),
-	USER_MEDIA_SERVICE_TOKEN: () => randomBytes(32).toString("hex"),
 	ASSET_ANALYSIS_SERVICE_TOKEN: () => randomBytes(32).toString("hex"),
 	ASSET_FIRST_SOURCE_SERVICE_TOKEN: () => randomBytes(32).toString("hex"),
 	VITE_CLERK_PUBLISHABLE_KEY: undefined,

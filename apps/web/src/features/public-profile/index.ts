@@ -17,4 +17,4 @@ export {
   type PictureHdrPolicy,
   type ProfilePictureHdr,
 } from './picture-hdr-policy';
-export { isPictureAsset, profilePictureImage, type ProfilePictureSlot } from './picture-image';
+export { profilePictureImage, type ProfilePictureSlot } from './picture-image';

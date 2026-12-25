@@ -470,7 +470,6 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 		VITE_CLERK_PUBLISHABLE_KEY: "pk_test_public",
 		CLERK_DOMAIN: "https://example.clerk.accounts.dev",
 		CURSOR_SECRET: "private-cursor-secret-with-32-characters",
-		USER_MEDIA_SERVICE_TOKEN: "private-service-token",
 		ASSET_FIRST_SOURCE_SERVICE_TOKEN: "private-first-source-token",
 	};
 	writeFileSync(

@@ -105,7 +105,7 @@ describe('UserMenu', componentTests, () => {
     expect(screen.getByRole('status')).toHaveTextContent('Loading profile picture');
     expect(screen.getByAltText("Ada Lovelace's profile picture")).toHaveAttribute(
       'src',
-      '/asset/profile-pictures/owner_picture'
+      '/asset/assets/owner_picture?w=24&h=24&format=webp&range=sdr&gamut=srgb'
     );
     expect(screen.getByTestId('user-menu-trigger')).toHaveAccessibleName(
       "Ada Lovelace's profile picture Ada Lovelace"

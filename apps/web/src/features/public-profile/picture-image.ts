@@ -14,8 +14,6 @@ const slotWidths: Record<
 };
 const screenDensities = [1, 2, 3];
 
-export const isPictureAsset = (pictureId: string) => pictureId.startsWith('asset_');
-
 /** Asset's picture policy lists exactly these requests, so static ones are ready ahead of time. */
 const sdrRenditionUrl = (assetUrl: string, assetId: string, width: number) =>
   `${assetUrl}/assets/${encodeURIComponent(assetId)}?w=${width}&h=${width}&format=webp&range=sdr&gamut=srgb`;
@@ -36,11 +34,8 @@ export function profilePictureImage(
   generation = 0,
   /** Accepted HDR representation for this display; null or omitted requests explicit SDR WebP. */
   hdr: ProfilePictureHdr | null = null
-): { src: string; srcSet?: string; sizes?: string } {
+): { src: string; srcSet: string; sizes: string } {
   const assetUrl = assetBaseUrl.replace(/\/+$/, '');
-  // Pictures in User's old storage keep their single-file URL until #1465 removes it.
-  if (!isPictureAsset(pictureId))
-    return { src: `${assetUrl}/profile-pictures/${encodeURIComponent(pictureId)}` };
   const displayed = slotWidths[slot];
   const url = (width: number) =>
     (hdr

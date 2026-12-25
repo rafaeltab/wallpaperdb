@@ -765,9 +765,6 @@ importers:
 
   apps/user:
     dependencies:
-      '@aws-sdk/client-s3':
-        specifier: ^3.709.0
-        version: 3.958.0
       '@clerk/fastify':
         specifier: ^3.1.19
         version: 3.1.19(fastify@5.6.2)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -780,9 +777,6 @@ importers:
       '@fastify/cors':
         specifier: ^10.0.1
         version: 10.1.0
-      '@fastify/multipart':
-        specifier: ^9.0.1
-        version: 9.3.0
       '@fastify/swagger':
         specifier: ^9.0.0
         version: 9.6.1
@@ -825,9 +819,6 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 1.43.0
         version: 1.43.0
-      '@wallpaperdb/asset-core':
-        specifier: workspace:*
-        version: link:../../packages/asset-core
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config

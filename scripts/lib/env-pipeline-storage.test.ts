@@ -11,7 +11,6 @@ import {
 const templatePaths = [
 	"infra/.env.example",
 	"apps/asset/.env.example",
-	"apps/user/.env.example",
 ];
 
 for (const path of templatePaths) {
@@ -95,26 +94,5 @@ test(
 
 		expect(generated.S3_ACCESS_KEY_ID).toBe("storageadmin");
 		expect(generated.S3_SECRET_ACCESS_KEY).toBe("storageadmin");
-	},
-);
-
-test(
-	"User picture storage and infrastructure share default S3 credentials",
-	functionalDetailTests,
-	() => {
-		const infrastructure = parseEnvValues(
-			readFileSync(
-				new URL("../../infra/.env.example", import.meta.url),
-				"utf8",
-			),
-		);
-		const user = parseEnvValues(
-			readFileSync(
-				new URL("../../apps/user/.env.example", import.meta.url),
-				"utf8",
-			),
-		);
-		expect(user.S3_ACCESS_KEY_ID).toBe(infrastructure.S3_ACCESS_KEY_ID);
-		expect(user.S3_SECRET_ACCESS_KEY).toBe(infrastructure.S3_SECRET_ACCESS_KEY);
 	},
 );

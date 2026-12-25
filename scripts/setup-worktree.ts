@@ -458,7 +458,6 @@ function buildServiceOverrides(): Record<
 		},
 		"apps/asset": {
 			DATABASE_URL: databaseUrl("media"),
-			USER_SERVICE_URL: "http://user:3009",
 		},
 		"apps/gateway": {
 			OPENSEARCH_URL: "http://opensearch:9200",

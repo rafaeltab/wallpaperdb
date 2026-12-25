@@ -14,6 +14,6 @@ Workspace READMEs explain their purpose, core capabilities, and relevant technol
 
 ## Core capabilities
 
-- Upload wallpapers, filter discovery by contributor, format, and aspect ratio, and rank results by color preference.
+- Upload wallpapers, filter discovery by contributor, what can be delivered, and size and shape, and rank results by color preference.
 - Retrieve original images and renditions sized for different devices.
 - Manage public contributor Profiles with Handles, Biographies, and pictures.

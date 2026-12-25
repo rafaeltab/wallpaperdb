@@ -52,7 +52,6 @@ function sizeRequirements({
   ];
 }
 
-/** What one output document must satisfy for each selected criterion. */
 function requirements({
   format,
   motion,

@@ -137,8 +137,8 @@ describe('Rendition filters', uiCompositionTests, () => {
 
       await user.click(chooser('9:16, any size'));
       await user.click(screen.getByRole('button', { name: 'Any size and shape' }));
+      await waitFor(() => expect(searches.at(-1)).not.toHaveProperty('filter.rendition.coverage'));
       await searched();
-      expect(searches.at(-1)).not.toHaveProperty('filter.rendition.coverage');
       const { sizeAndShape: _cleared, ...others } = everyFilter;
       expect(router.state.location.search).toEqual(others);
       expect(chooser('Any size and shape')).toBeVisible();

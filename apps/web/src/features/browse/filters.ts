@@ -10,7 +10,6 @@ import type { WallpaperFilter, WallpaperSort } from '@/lib/graphql/types';
 export interface BrowseSearchState extends RenditionSelection {
   profileId?: string;
   after?: string;
-  /** One preset or ratio of `SIZE_AND_SHAPE_OPTIONS`. */
   sizeAndShape?: string;
   color?: string;
   colors?: ColorPreference[];

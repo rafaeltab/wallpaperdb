@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import sharp from "sharp";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
@@ -6,6 +6,7 @@ import { withAssetServiceStopped } from "./asset-service.ts";
 import {
   expectCards,
   expectListed,
+  filterable,
   plainPicture,
   uploadWallpaper,
 } from "./catalogue-wallpaper.ts";
@@ -34,24 +35,6 @@ const cutout = () =>
   )
     .png()
     .toBuffer();
-
-/** How many of the owner's Wallpapers Gateway can rank by color among those delivered as AVIF. */
-async function filterable(page: Page, profileId: string) {
-  const response = await page.request.post("/gateway/graphql", {
-    data: {
-      query: `query($filter:WallpaperFilter,$sort:WallpaperSort) {
-        searchWallpapers(filter:$filter,sort:$sort,first:20) { edges { node { wallpaperId } } }
-      }`,
-      variables: {
-        filter: { profileId, rendition: { format: "AVIF" } },
-        sort: { color: { targets: [{ color: red }] } },
-      },
-    },
-  });
-  const body = await response.json();
-  expect(body.errors).toBeUndefined();
-  return body.data.searchWallpapers.edges.length;
-}
 
 test(
   "filters by what can be delivered, combines with color, resets and survives a reload",

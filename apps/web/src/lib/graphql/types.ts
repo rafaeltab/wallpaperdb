@@ -75,7 +75,6 @@ export interface RenditionFilter {
   coverage?: CoverageFilter;
 }
 
-/** What one native size of that output must satisfy. */
 export interface CoverageFilter {
   minWidth?: number;
   minHeight?: number;

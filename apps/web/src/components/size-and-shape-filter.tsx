@@ -7,7 +7,6 @@ import { SIZE_AND_SHAPE_OPTIONS, sizeAndShapeLabel } from '@/features/browse';
 type Choose = (value?: string) => void;
 const unrestricted = 'Any size and shape';
 
-/** Exactly one choice is active: a preset, a ratio, or no restriction. */
 export function SizeAndShapeFilter({ value, onChange }: { value?: string; onChange: Choose }) {
   const [open, setOpen] = useState(false);
   const title = useId();

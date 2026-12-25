@@ -175,10 +175,7 @@ function matchesMetadata(hit: typeof wallpaperHit.Type, selection: SearchSelecti
   if (selection.rendition && !matchesRendition(hit._source.asset?.snapshot, selection.rendition))
     return false;
   const filters = selection.variantFilters;
-  if (
-    !filters ||
-    [filters.width, filters.height].every((value) => value === undefined)
-  )
+  if (!filters || [filters.width, filters.height].every((value) => value === undefined))
     return true;
   return hit._source.variants.some(
     (variant) =>

@@ -8,10 +8,7 @@ const validAspectRatio = Schema.is(
   Schema.optional(Schema.Struct({ width: positiveInteger, height: positiveInteger }))
 );
 
-/**
- * `width / height` may differ from the target by a factor of 21/20. Each bound is one division of
- * integers, so a native size exactly on it divides to the same number.
- */
+/** Each bound is one division of integers, so a native size exactly on it divides to the same number. */
 function shapeRange({ width, height }: { readonly width: number; readonly height: number }) {
   return { from: (width * 20) / (height * 21), to: (width * 21) / (height * 20) };
 }

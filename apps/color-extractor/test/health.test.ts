@@ -1,8 +1,8 @@
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
-  S3TesterBuilder,
   NatsTesterBuilder,
+  PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import { serviceCompositionTests } from './helpers/tags.js';
 
 const TesterClass = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
-  .with(S3TesterBuilder)
+  .with(PostgresTesterBuilder)
   .with(NatsTesterBuilder)
   .with(InProcessColorExtractorTesterBuilder)
   .build();
@@ -23,11 +23,10 @@ describe('Health Endpoints', serviceCompositionTests, () => {
   beforeAll(async () => {
     tester = new TesterClass();
     tester
-      .withS3()
-      .withS3Bucket('wallpapers')
-
+      .withPostgres()
       .withNats((builder) => builder.withJetstream())
       .withStream('WALLPAPER')
+      .withStream('ASSET')
       .withInProcessApp();
 
     await tester.setup();
@@ -49,8 +48,9 @@ describe('Health Endpoints', serviceCompositionTests, () => {
       const body = JSON.parse(response.body);
       expect(body.status).toBe('healthy');
       expect(body.checks).toBeDefined();
-      expect(body.checks.s3).toBe(true);
+      expect(body.checks.database).toBe(true);
       expect(body.checks.nats).toBe(true);
+      expect(body.checks.consumer).toBe(true);
       expect(body.checks.otel).toBe(true);
     });
   });

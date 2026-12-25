@@ -6,7 +6,7 @@ import {
 import { Effect, ManagedRuntime } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { natsEventsLayer } from '../src/adapters/events/index.js';
-import { ColorEvents, type ExtractionInput } from '../src/capabilities/extraction/index.js';
+import { SourceColorEvents, type AnalysisRequest } from '../src/capabilities/analysis/index.js';
 import { WallpaperColorsExtractedCloudEventSchema } from '@wallpaperdb/events';
 import { measuredImage } from './fixtures/measurements.js';
 import { AckPolicy, RetentionPolicy } from 'nats';
@@ -19,11 +19,11 @@ const Tester = createDefaultTesterBuilder()
 const tester = new Tester().withNats((nats) => nats.withJetstream()).withStream('WALLPAPER');
 beforeAll(() => tester.setup());
 afterAll(() => tester.destroy());
-const input: ExtractionInput = {
-  wallpaperId: 'wallpaper-test',
-  fileType: 'image',
-  storage: { bucket: 'wallpapers', key: 'test.png' },
-  occurrence: { source: 'https://wallpaperdb/ingestor', id: 'uploaded-test' },
+const request: AnalysisRequest = {
+  analysisInputId: 'analysis-test',
+  assetId: 'asset-test',
+  sourceId: 'source-test',
+  occurrence: { source: 'https://wallpaperdb/asset', id: 'analysis-test' },
   timestamp: '2026-09-24T10:00:00.000Z',
   correlationId: 'workflow-test',
 };
@@ -40,8 +40,8 @@ it(
       })
     );
     try {
-      const publish = Effect.flatMap(ColorEvents, (events) =>
-        events.publish({ input, ...measuredImage() })
+      const publish = Effect.flatMap(SourceColorEvents, (events) =>
+        events.publish(request, measuredImage())
       );
       await runtime.runPromise(publish);
       await runtime.runPromise(publish);
@@ -56,13 +56,14 @@ it(
       expect(message.json()).toMatchObject({
         specversion: '1.0',
         type: 'wallpaper.colors.extracted',
-        time: input.timestamp,
+        time: request.timestamp,
         correlationid: 'workflow-test',
-        causationid: input.occurrence.id,
+        causationid: request.occurrence.id,
+        causationsource: request.occurrence.source,
         data: {
-          wallpaperId: input.wallpaperId,
-          schemaVersion: 1,
-          original: { owner: 'ingestor', id: input.wallpaperId },
+          schemaVersion: 2,
+          assetId: request.assetId,
+          sourceId: request.sourceId,
           measurements: measuredImage().measurements,
         },
       });
@@ -116,17 +117,20 @@ it(
     };
     try {
       await runtime.runPromise(
-        Effect.flatMap(ColorEvents, (events) =>
-          events.publish({
-            input: {
-              ...input,
-              wallpaperId: 'x'.repeat(255),
+        Effect.flatMap(SourceColorEvents, (events) =>
+          events.publish(
+            {
+              ...request,
+              assetId: 'a'.repeat(256),
+              sourceId: 's'.repeat(256),
               occurrence: { source: 's'.repeat(1024), id: 'i'.repeat(1024) },
               correlationId: 'c'.repeat(1024),
             },
-            originalSha256: image.originalSha256,
-            measurements: dense,
-          })
+            {
+              originalSha256: image.originalSha256,
+              measurements: dense,
+            }
+          )
         )
       );
       const stored = await manager.streams.getMessage('WALLPAPER', {
@@ -143,7 +147,7 @@ it(
 );
 
 it(
-  'rejects invalid measurements and mismatched original identity before publishing',
+  'rejects invalid measurements before publishing',
   drivenAdapterIntegrationTests,
   async () => {
     const runtime = ManagedRuntime.make(
@@ -156,35 +160,26 @@ it(
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     const before = (await manager.streams.info('WALLPAPER')).state.messages;
     try {
-      for (const result of [
-        {
-          input,
-          ...measuredImage(),
-          measurements: { ...measuredImage().measurements, layers: [] },
-        },
-        {
-          input: {
-            ...input,
-            storage: { owner: 'ingestor' as const, id: 'different', mimeType: 'image/png' },
-          },
-          ...measuredImage(),
-        },
-      ]) {
-        expect(
-          await runtime.runPromise(
-            Effect.flatMap(ColorEvents, (events) => events.publish(result)).pipe(Effect.result)
-          )
-        ).toMatchObject({
-          _tag: 'Failure',
-          failure: { _tag: 'ExtractionUnavailable', operation: 'validate-colors' },
-        });
-      }
+      expect(
+        await runtime.runPromise(
+          Effect.flatMap(SourceColorEvents, (events) =>
+            events.publish(request, {
+              ...measuredImage(),
+              measurements: { ...measuredImage().measurements, layers: [] },
+            })
+          ).pipe(Effect.result)
+        )
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { _tag: 'ExtractionUnavailable', operation: 'validate-colors' },
+      });
       expect((await manager.streams.info('WALLPAPER')).state.messages).toBe(before);
     } finally {
       await runtime.dispose();
     }
   }
 );
+
 it(
   'reports rejected publication as a typed failure without claiming completion',
   drivenAdapterIntegrationTests,
@@ -202,11 +197,11 @@ it(
     try {
       await manager.streams.update('WALLPAPER', { max_msg_size: 1 });
       const result = await runtime.runPromise(
-        Effect.flatMap(ColorEvents, (events) =>
-          events.publish({
-            input: { ...input, occurrence: { ...input.occurrence, id: 'rejected' } },
-            ...measuredImage(),
-          })
+        Effect.flatMap(SourceColorEvents, (events) =>
+          events.publish(
+            { ...request, sourceId: 'rejected-source' },
+            measuredImage()
+          )
         ).pipe(Effect.result)
       );
       expect(result._tag).toBe('Failure');

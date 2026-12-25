@@ -10,7 +10,7 @@ import { drivingAdapterUnitTests } from './helpers/tags.js';
 const services = availabilityLayer.pipe(
   Layer.provide(
     Layer.succeed(AvailabilityProbe, {
-      inspect: () => Effect.succeed({ s3: true, nats: true, otel: true, consumer: true }),
+      inspect: () => Effect.succeed({ database: true, nats: true, otel: true, consumer: true }),
     })
   )
 );
@@ -52,7 +52,7 @@ it('serves health, readiness, OpenAPI, CORS and safe errors', drivingAdapterUnit
   try {
     expect((await app.inject('/health')).json()).toMatchObject({
       status: 'healthy',
-      checks: { s3: true, nats: true, otel: true, consumer: true },
+      checks: { database: true, nats: true, otel: true, consumer: true },
     });
     expect((await app.inject('/ready')).json()).toMatchObject({ ready: true });
     expect((await app.inject('/documentation/json')).statusCode).toBe(200);

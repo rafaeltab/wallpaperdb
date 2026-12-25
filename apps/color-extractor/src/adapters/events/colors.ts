@@ -9,23 +9,14 @@ import {
 import { context, propagation, trace } from '@opentelemetry/api';
 import { Clock, Data, Effect, Exit, Option, type Semaphore } from 'effect';
 import { headers, type JetStreamClient } from 'nats';
-import type { SourceColorEvents } from '../../capabilities/analysis/index.js';
-import {
-  ExtractionUnavailable,
-  type ColorEvents,
-  type MeasuredImage,
-} from '../../capabilities/extraction/index.js';
+import type { AnalysisRequest, SourceColorEvents } from '../../capabilities/analysis/index.js';
+import { ExtractionUnavailable, type MeasuredImage } from '../../capabilities/extraction/index.js';
 import { broker } from './broker-operation.js';
 
 class ColorEventBudgetError extends Data.TaggedError('ColorEventBudgetError')<{
   readonly message: string;
 }> {}
 const source = 'https://wallpaperdb/color-extractor';
-interface Occurrence {
-  readonly timestamp: string;
-  readonly correlationId?: string;
-  readonly occurrence: { readonly source: string; readonly id: string };
-}
 const rejected = (operation: string, cause: unknown) =>
   Effect.fail(new ExtractionUnavailable({ operation, cause })).pipe(
     Effect.tapError((error) =>
@@ -36,33 +27,36 @@ const rejected = (operation: string, cause: unknown) =>
     )
   );
 
-/** Publishes measurements of uploads and of Asset Sources with stable, separate identities. */
+/** Publishes measurements of Asset Sources with stable, replay-safe identities. */
 export function colorEvents(
   client: JetStreamClient,
   stream: string,
   permits: Semaphore.Semaphore
-): { readonly uploads: ColorEvents; readonly sources: SourceColorEvents } {
+): SourceColorEvents {
   const publish = Effect.fn('colors.events.publish')(function* (
-    identity: readonly [string, string],
-    cause: Occurrence,
-    subject: Readonly<Record<string, unknown>>,
+    request: AnalysisRequest,
     { measurements, originalSha256 }: MeasuredImage
   ) {
+    // The measured Source names the event, so any redelivery repeats the same occurrence.
     const id = createHash('sha256')
-      .update(JSON.stringify(['colors-extracted', measurements.version, ...identity]))
+      .update(
+        JSON.stringify(['colors-extracted', measurements.version, request.assetId, request.sourceId])
+      )
       .digest('hex');
     const parsed = WallpaperColorsExtractedCloudEventSchema.safeParse({
       specversion: '1.0',
       source,
       id,
       type: 'wallpaper.colors.extracted',
-      time: cause.timestamp,
+      time: request.timestamp,
       datacontenttype: 'application/json',
-      correlationid: cause.correlationId,
-      causationid: cause.occurrence.id,
-      causationsource: cause.occurrence.source,
+      correlationid: request.correlationId,
+      causationid: request.occurrence.id,
+      causationsource: request.occurrence.source,
       data: {
-        ...subject,
+        schemaVersion: 2,
+        assetId: request.assetId,
+        sourceId: request.sourceId,
         provenance: {
           referenceCommit: COLOR_REFERENCE_COMMIT,
           anchorsSha256: COLOR_ANCHORS_SHA256,
@@ -119,32 +113,5 @@ export function colorEvents(
       )
     );
   });
-  return {
-    uploads: {
-      publish: ({ input, ...measured }) =>
-        publish(
-          [input.occurrence.source, input.occurrence.id],
-          input,
-          {
-            schemaVersion: 1,
-            wallpaperId: input.wallpaperId,
-            original: {
-              owner: 'ingestor',
-              id: 'owner' in input.storage ? input.storage.id : input.wallpaperId,
-            },
-          },
-          measured
-        ),
-    },
-    sources: {
-      // The measured Source names the event, so any redelivery repeats the same occurrence.
-      publish: (request, measured) =>
-        publish(
-          [request.assetId, request.sourceId],
-          request,
-          { schemaVersion: 2, assetId: request.assetId, sourceId: request.sourceId },
-          measured
-        ),
-    },
-  };
+  return { publish };
 }

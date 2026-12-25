@@ -4,7 +4,6 @@ import {
   NatsConfigSchema,
   OtelConfigSchema,
   parseIntEnv,
-  S3ConfigSchema,
   ServerConfigSchema,
 } from '@wallpaperdb/config';
 import { config as loadEnv } from 'dotenv';
@@ -25,21 +24,17 @@ const operatorFileSchema = z.object({
 
 const configSchema = z.object({
   ...ServerConfigSchema.shape,
-  ...S3ConfigSchema.shape,
   ...NatsConfigSchema.shape,
   ...OtelConfigSchema.shape,
   assetStream: z.string().min(1).default('ASSET'),
-  // Without it, only uploads are measured.
-  analysis: analysisSchema.optional(),
+  analysis: analysisSchema,
 });
 
 export type Config = z.infer<typeof configSchema>;
 
 function analysisFromEnvironment() {
-  const assetServiceUrl = process.env.ASSET_SERVICE_URL;
-  if (!assetServiceUrl) return undefined;
   return {
-    assetServiceUrl,
+    assetServiceUrl: process.env.ASSET_SERVICE_URL,
     serviceToken: process.env.ASSET_ANALYSIS_SERVICE_TOKEN,
     databaseUrl: process.env.DATABASE_URL,
     operatorNotification: {
@@ -59,12 +54,6 @@ export function loadConfig(): Config {
   const raw = {
     port: parseIntEnv(process.env.PORT, 3007),
     nodeEnv,
-
-    s3Endpoint: process.env.S3_ENDPOINT,
-    s3AccessKeyId: process.env.S3_ACCESS_KEY_ID,
-    s3SecretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-    s3Bucket: getEnv('S3_BUCKET', 'wallpapers'),
-    s3Region: getEnv('S3_REGION', 'us-east-1'),
 
     natsUrl: process.env.NATS_URL,
     natsStream: getEnv('NATS_STREAM', 'WALLPAPER'),

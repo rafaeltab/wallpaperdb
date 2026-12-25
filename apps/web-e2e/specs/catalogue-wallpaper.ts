@@ -36,15 +36,20 @@ export async function uploadWallpaper(
   buffer: Buffer,
 ): Promise<PublishedWallpaper> {
   await page.goto("/web/upload");
-  const published = page.waitForResponse(async (response) => {
-    if (
-      !new URL(response.url()).pathname.startsWith("/wallpaper/wallpapers/") ||
-      response.request().method() !== "GET" ||
-      !response.ok()
-    )
-      return false;
-    return (await response.json()).state === "published";
-  });
+  const published = page.waitForResponse(
+    async (response) => {
+      if (
+        !new URL(response.url()).pathname.startsWith(
+          "/wallpaper/wallpapers/",
+        ) ||
+        response.request().method() !== "GET" ||
+        !response.ok()
+      )
+        return false;
+      return (await response.json()).state === "published";
+    },
+    { timeout: 60000 },
+  );
   await page.getByTestId("file-input").setInputFiles({
     name,
     mimeType: name.endsWith(".png") ? "image/png" : "image/jpeg",

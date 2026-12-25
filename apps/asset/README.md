@@ -22,7 +22,7 @@ The [development authority setup](scripts/development-authority.ts) keeps existi
 
 Only the Creating application can delete a whole Asset. Credential rotation must keep its identity.
 
-Exhausted Source confirmations, cleanup and inspection wait for an operator to recover them with the [operator script](scripts/operator.ts). No Owner route can recover them.
+Exhausted Source confirmations, cleanup and inspection, and capability snapshots that cannot be published, wait for an operator to recover them with the [operator script](scripts/operator.ts). No Owner route can recover them.
 
 ## Processing and storage limits
 

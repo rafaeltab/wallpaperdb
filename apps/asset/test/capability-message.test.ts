@@ -43,7 +43,7 @@ it('refuses a policy whose Assets could outgrow the message limit', functionalDe
     assetTypes: { ...raw.assetTypes, wallpaper: { ...wallpaper, maxActiveSources } },
   });
   expect(() => parseAuthority(withSources(16))).not.toThrow();
-  for (const maxActiveSources of [32, Number.MAX_SAFE_INTEGER])
+  for (const maxActiveSources of [64, Number.MAX_SAFE_INTEGER])
     expect(() => parseAuthority(withSources(maxActiveSources))).toThrow(
       'Asset capabilities could not be announced'
     );

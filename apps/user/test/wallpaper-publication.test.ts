@@ -15,6 +15,7 @@ import {
   eventPublisherLayer,
   eventStoreLayer,
   ownershipConsumerLayer,
+  wallpaperHistoryLayer,
 } from '../src/adapters/events/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { maintenanceLayer } from '../src/capabilities/maintenance/index.js';
@@ -326,6 +327,7 @@ it(
         Layer.provide(
           Layer.mergeAll(
             profiles,
+            wallpaperHistoryLayer(eventOptions).pipe(Layer.provide(brokerAdapter)),
             eventStoreLayer().pipe(Layer.provide(databaseAdapter)),
             eventPublisherLayer().pipe(Layer.provide(Layer.merge(databaseAdapter, brokerAdapter)))
           )

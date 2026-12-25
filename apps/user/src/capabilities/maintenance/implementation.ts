@@ -11,11 +11,12 @@ import {
   type MaintenanceFailure,
   MaintenanceStore,
   ProfileEvents,
+  WallpaperHistory,
 } from './contract.js';
 
 const publishedRetentionMs = 7 * 86_400_000;
-/** A publication can wait 7 days in its stream, then 14 in quarantine, then 7 in the stream again. */
-const deletedWallpaperMs = 28 * 86_400_000;
+/** After it left the history, a publication can wait 14 days in quarantine and 7 in a retry. */
+const replayMs = 21 * 86_400_000;
 
 /** Each workflow owns a cursor, but shares the rule that failed rows must not
  * block later pages and shutdown must preserve the last attempted position. */
@@ -55,6 +56,7 @@ export const maintenanceLayer = (policy: { retentionDays: number }) =>
       const store = yield* MaintenanceStore;
       const events = yield* ProfileEvents;
       const profiles = yield* Profiles;
+      const history = yield* WallpaperHistory;
       const expireAliases = batchProcessor(
         (now: Date, after?: DueAlias) => store.dueAliases(now, after),
         (alias, now) => profiles.expireDueAlias(alias, now)
@@ -91,7 +93,13 @@ export const maintenanceLayer = (policy: { retentionDays: number }) =>
           )
         ),
         forgetDeletedWallpapers: Effect.fn('profiles.forget-deleted-wallpapers')((now) =>
-          store.forgetDeletedWallpapers(new Date(now.getTime() - deletedWallpaperMs))
+          history
+            .oldest()
+            .pipe(
+              Effect.flatMap((oldest) =>
+                store.forgetDeletedWallpapers(new Date((oldest ?? now).getTime() - replayMs))
+              )
+            )
         ),
         cleanupEvents: Effect.fn('profiles.cleanup-events')((now, isStopping = () => false) =>
           cleanupEvents(

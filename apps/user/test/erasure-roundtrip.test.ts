@@ -260,6 +260,7 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
     const repeated = await receive();
     expect(repeated.data).toEqual(lost.data);
     expect(repeated.id).not.toBe(lost.id);
+    expect(repeated.correlationid).toBe(lost.correlationid);
     const { data, ...envelope } = repeated;
     expect(JSON.stringify([envelope, data.commandId])).not.toContain('private');
     await confirm(repeated, 3);
@@ -313,6 +314,7 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
     await userSql`update profile_erasures set next_attempt_at = now()`;
     const last = await receive();
     expect(last.data.commandId).not.toBe(repeated.data.commandId);
+    expect(last.correlationid).toBe(repeated.correlationid);
     await expect
       .poll(async () => (await receipt()).stages.clerk, waiting)
       .toEqual({ state: 'deleted' });
@@ -328,5 +330,18 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
     expect(JSON.stringify(await userSql`select * from erasure_receipt_tokens`)).not.toContain(
       receiptToken
     );
+  });
+
+  it('quarantines a reference to an answer that it cannot read', async () => {
+    await restart();
+    const { seq } = await wallpaper.jetstream().publish(CONTRIBUTOR_ERASED_SUBJECT, 'private');
+    await expect
+      .poll(() => userSql`select payload, reason from picture_attachment_quarantine`, waiting)
+      .toEqual([
+        {
+          payload: JSON.stringify({ stream: CONTRIBUTOR_ERASURE_STREAM, sequence: seq }),
+          reason: 'invalid-erasure',
+        },
+      ]);
   });
 });

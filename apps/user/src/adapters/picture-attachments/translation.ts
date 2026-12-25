@@ -81,7 +81,6 @@ function decodeOwnerErased(
     erasure: {
       commandId: data.data.commandId,
       target: 'assets',
-      count: data.data.deletedAssets,
     },
   };
 }

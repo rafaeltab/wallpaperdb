@@ -6,6 +6,7 @@ import {
   eventStoreLayer,
   eventPublisherLayer,
   ownershipConsumerLayer,
+  wallpaperHistoryLayer,
   EventsHealth,
   ConsumerHealth,
 } from './adapters/events/index.js';
@@ -27,8 +28,10 @@ import {
 import { accessExportsLayer } from './capabilities/access-export/index.js';
 import { Identities, profilesLayer } from './capabilities/profile/index.js';
 import {
+  ErasureCommands,
   ErasureDispatch,
   erasureDispatchLayer,
+  ErasureFailure,
   erasureResultsLayer,
   Erasures,
   erasuresLayer,
@@ -69,17 +72,26 @@ const idleErasureLayer = Layer.merge(
   Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) })
 );
 
-/** The workflow file holds the logins for Wallpaper and Asset. */
-const unconfiguredErasureLayer = Layer.merge(
-  idleErasureLayer,
-  Layer.effectDiscard(
-    Effect.logWarning(
-      'USER_ASSET_WORKFLOW_FILE is not set: User erasures wait and stay unfinished until it is'
-    )
-  )
+/** The workflow file holds the logins for Wallpaper and Asset. An erasure that waits for it makes
+ * the service unhealthy, like any other command that cannot be delivered. */
+const unconfiguredErasureLayer = erasureDispatchLayer.pipe(
+  Layer.provide(
+    Layer.succeed(ErasureCommands, {
+      send: () =>
+        Effect.logError('User erasure waits: USER_ASSET_WORKFLOW_FILE is not set', {
+          cause: { category: 'configuration' },
+        }).pipe(
+          Effect.andThen(
+            Effect.fail(new ErasureFailure({ operation: 'send-command', cause: 'unconfigured' }))
+          )
+        ),
+    })
+  ),
+  Layer.merge(Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) }))
 );
 
-function erasureTransportLayer({ attachmentWorkflow, natsUrl }: Config) {
+function erasureTransportLayer(config: Config) {
+  const { attachmentWorkflow, natsUrl } = config;
   if (!attachmentWorkflow) return unconfiguredErasureLayer;
   const { credential, contributorErasure, ...delivery } = attachmentWorkflow;
   return erasureDispatchLayer.pipe(
@@ -89,7 +101,9 @@ function erasureTransportLayer({ attachmentWorkflow, natsUrl }: Config) {
         natsUrl,
         asset: credential,
         wallpaper: contributorErasure.credential,
-      }).pipe(Layer.provide(erasureResultsLayer))
+      }).pipe(
+        Layer.provide(Layer.merge(erasureResultsLayer, attachmentPersistence(attachmentWorkflow)))
+      )
     )
   );
 }
@@ -115,6 +129,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
   };
   const broker = brokerLayer(eventOptions);
   const publisher = eventPublisherLayer().pipe(Layer.provide(Layer.merge(database, broker)));
+  const history = wallpaperHistoryLayer(eventOptions).pipe(Layer.provide(broker));
   const profiles = profilesLayer(profilePolicy).pipe(
     Layer.provide(
       Layer.merge(
@@ -140,7 +155,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
   const erasureTransport =
     options.workers === false
       ? idleErasureLayer
-      : erasureTransportLayer(config).pipe(Layer.provide(erasureStore));
+      : erasureTransportLayer(config).pipe(Layer.provide(Layer.merge(erasureStore, database)));
   const pictures = picturesLayer({
     profilePictureMaxBytes: config.profilePictureMaxBytes,
   }).pipe(
@@ -195,7 +210,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
   );
   const maintenance = maintenanceLayer({ retentionDays: config.profileEvidenceRetentionDays }).pipe(
     Layer.provide(
-      Layer.mergeAll(profiles, eventStoreLayer().pipe(Layer.provide(database)), publisher)
+      Layer.mergeAll(profiles, eventStoreLayer().pipe(Layer.provide(database)), publisher, history)
     )
   );
   const consumer = ownershipConsumerLayer(eventOptions).pipe(

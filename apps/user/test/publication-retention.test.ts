@@ -7,6 +7,7 @@ import {
   maintenanceLayer,
 } from '../src/capabilities/maintenance/index.js';
 import { Profiles } from '../src/capabilities/profile/index.js';
+import { unusedWallpaperHistory } from './helpers/maintenance.js';
 import { publishedOutboxContract } from './contracts/published-outbox.js';
 import { controlledPublishedOutbox } from './helpers/controlled-published-outbox.js';
 import { capabilityTests } from './helpers/tags.js';
@@ -39,6 +40,7 @@ async function prune(
                 recordWallpaperOwnership: unused,
                 prunePublishedAttachments: outbox.prune,
               }),
+              unusedWallpaperHistory,
               Layer.succeed(ProfileEvents, { publish: unused }),
               Layer.succeed(Profiles, {
                 ensure: unused,

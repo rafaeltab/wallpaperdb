@@ -23,8 +23,17 @@ export function controlledErasures() {
     return fence && !fence.expiresAt ? fence : undefined;
   };
   const addCommands = (profileId: string, dueAt: Date) => {
+    const correlationId = `erasure-${[...receipts].indexOf(fences.get(profileId)?.receipt as Receipt)}`;
     for (const target of ['wallpapers', 'assets'] as const)
-      commands.push({ id: `command-${++sequence}`, profileId, target, attempts: 0, dueAt });
+      commands.push({
+        id: `command-${++sequence}`,
+        profileId,
+        target,
+        correlationId,
+        attempts: 0,
+        trace: { traceParent: null, traceState: null },
+        dueAt,
+      });
   };
   const earliest = <A>(items: readonly A[], due: (item: A) => Date) =>
     [...items].sort((a, b) => due(a).getTime() - due(b).getTime())[0];
@@ -35,7 +44,7 @@ export function controlledErasures() {
         if (!fence) {
           const receipt: Receipt = {
             deletedWallpapers: null,
-            withdrawnAssets: null,
+            assetsWithdrawn: false,
             identityDeleted: false,
             completedAt: null,
             tokens: [],
@@ -89,16 +98,19 @@ export function controlledErasures() {
       Effect.sync(() => {
         for (const command of commands) if (command.id === commandId) command.dueAt = until;
       }),
-    confirmCommand: ({ commandId, target, count }, now) =>
+    confirmCommand: (confirmation, now) =>
       Effect.sync(() => {
-        const command = commands.find((open) => open.id === commandId && open.target === target);
+        const command = commands.find(
+          ({ id, target }) => id === confirmation.commandId && target === confirmation.target
+        );
         const fence = command && fences.get(command.profileId);
         if (!fence) return false;
         commands = commands.filter((open) => open !== command);
         const { receipt } = fence;
-        if (target === 'wallpapers')
-          receipt.deletedWallpapers = (receipt.deletedWallpapers ?? 0) + count;
-        else receipt.withdrawnAssets = (receipt.withdrawnAssets ?? 0) + count;
+        if (confirmation.target === 'wallpapers')
+          receipt.deletedWallpapers =
+            (receipt.deletedWallpapers ?? 0) + confirmation.deletedWallpapers;
+        else receipt.assetsWithdrawn = true;
         if (fence.expiresAt && !commands.some(({ profileId }) => profileId === command.profileId))
           receipt.completedAt = now;
         return true;

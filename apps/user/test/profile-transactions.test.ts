@@ -12,11 +12,7 @@ import {
   type ExternalIdentity,
   type AliasClaimReference,
 } from '../src/capabilities/profile/index.js';
-import {
-  Maintenance,
-  ProfileEvents,
-  maintenanceLayer,
-} from '../src/capabilities/maintenance/index.js';
+import { Maintenance, maintenanceLayer } from '../src/capabilities/maintenance/index.js';
 import { databaseLayer } from '../src/adapters/database/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { eventStoreLayer } from '../src/adapters/events/index.js';
@@ -26,6 +22,7 @@ import {
   type ProfilePolicy,
   type ProfileRejection,
 } from '../src/capabilities/profile/index.js';
+import { unusedEventBroker } from './helpers/maintenance.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 const migrationDirectory = join(dirname(fileURLToPath(import.meta.url)), '../drizzle');
@@ -107,9 +104,7 @@ describe('PostgreSQL Profile command contracts', serviceCompositionTests, () => 
           Layer.mergeAll(
             profiles,
             eventStoreLayer().pipe(Layer.provide(database)),
-            Layer.succeed(ProfileEvents, {
-              publish: () => Effect.die('Publication is outside this adapter contract'),
-            })
+            unusedEventBroker
           )
         )
       )

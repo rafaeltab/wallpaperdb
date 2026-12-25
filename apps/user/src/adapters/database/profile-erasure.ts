@@ -41,13 +41,19 @@ export async function isProfileErased(
 export const erasureCommandId = () => `erase_${randomUUID()}`;
 
 /** The caller holds the lock on the fence. */
-export async function addErasureCommands(tx: DatabaseTransaction, profileId: string, dueAt: Date) {
+export async function addErasureCommands(
+  tx: DatabaseTransaction,
+  profileId: string,
+  dueAt: Date,
+  trace: ProfileEventTraceMetadata
+) {
   await tx.insert(erasureCommands).values(
     (['wallpapers', 'assets'] as const).map((target) => ({
       id: erasureCommandId(),
       profileId,
       target,
       nextAttemptAt: dueAt,
+      ...trace,
     }))
   );
 }
@@ -68,7 +74,7 @@ export async function eraseProfile(
   const receiptId = randomUUID();
   await tx.insert(erasureReceipts).values({ id: receiptId });
   await tx.insert(profileErasures).values({ profileId, nextAttemptAt: now, receiptId });
-  await addErasureCommands(tx, profileId, now);
+  await addErasureCommands(tx, profileId, now, metadata);
   await tx.delete(wallpaperOwnership).where(eq(wallpaperOwnership.profileId, profileId));
   const [profile] = await tx
     .select({ version: profiles.version, pictureAssetId: profiles.pictureAssetId })

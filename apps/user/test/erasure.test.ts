@@ -72,8 +72,12 @@ function erasures(
     results,
     dispatch: (isStopping?: () => boolean) =>
       runtime.runPromise(ErasureDispatch.use((dispatch) => dispatch.sendDue(isStopping))),
-    confirm: ({ id, target }: ErasureCommand, count = 0) =>
-      results((service) => service.confirmed({ commandId: id, target, count })),
+    confirm: ({ id: commandId, target }: ErasureCommand, deletedWallpapers = 0) =>
+      results((service) =>
+        service.confirmed(
+          target === 'wallpapers' ? { commandId, target, deletedWallpapers } : { commandId, target }
+        )
+      ),
     request: async (profileId = 'owner') => {
       const outcome = await run((e) => e.request({ profileId }));
       if (outcome._tag !== 'Accepted') throw new Error(outcome.reason);
@@ -210,7 +214,7 @@ describe('User erasure across services', capabilityTests, () => {
     for (const command of first) expect(await test.confirm(command, 3)).toBe('applied');
     expect(await test.receipt(token)).toEqual({
       deletedWallpapers: 3,
-      withdrawnAssets: 3,
+      assetsWithdrawn: true,
       identityDeleted: false,
       completedAt: null,
     });
@@ -296,7 +300,10 @@ describe('User erasure across services', capabilityTests, () => {
     await test.dispatch();
     for (const command of test.sent.splice(0)) await test.confirm(command, 2);
     const token = await test.request();
-    expect(await test.receipt(token)).toMatchObject({ deletedWallpapers: 2, withdrawnAssets: 2 });
+    expect(await test.receipt(token)).toMatchObject({
+      deletedWallpapers: 2,
+      assetsWithdrawn: true,
+    });
   });
 
   it('gives a repeated request another token for the same receipt', async () => {

@@ -8,6 +8,7 @@ import {
   AttachmentHealth,
 } from '../../capabilities/picture-attachments/index.js';
 import { type ErasureFailure, ErasureResults } from '../../capabilities/erasure/index.js';
+import { CONTRIBUTOR_ERASED_SUBJECT } from '@wallpaperdb/events/schemas';
 import type { AttachmentConfig } from '../../attachment-config.js';
 import { decodeConfirmation, type Confirmation } from './translation.js';
 import { observeWorkflow } from '../observations/index.js';
@@ -17,6 +18,11 @@ class OperatorNotificationRejectedError extends Data.TaggedError(
   readonly message: string;
 }> {}
 
+const alertSubjects = {
+  outbox: 'user.workflow.outbox',
+  confirmation: 'asset.results.user',
+  erasure: CONTRIBUTOR_ERASED_SUBJECT,
+};
 interface Options extends Omit<AttachmentConfig, 'contributorErasure'> {
   readonly natsUrl: string;
 }
@@ -42,13 +48,15 @@ function commandResultOperation(
   );
   // A refusal doesn't say which kind of command it answers.
   return result.outcome === 'rejected'
-    ? erasures
-        .refused(result.commandId)
-        .pipe(
-          Effect.flatMap((outcome) =>
-            outcome === 'applied' ? Effect.succeed('erasure-refused') : attachment
-          )
+    ? erasures.refused(result.commandId).pipe(
+        Effect.flatMap((outcome) =>
+          outcome === 'applied'
+            ? Effect.logError('Asset refused an erasure command; check its erase-owner grant', {
+                cause: { commandId: result.commandId },
+              }).pipe(Effect.as('erasure-refused'))
+            : attachment
         )
+      )
     : attachment;
 }
 
@@ -224,7 +232,7 @@ export function attachmentBrokerLayer(options: Options) {
                   id,
                   applicationId: 'user',
                   kind: 'user-workflow-quarantine',
-                  subject: alert.scope === 'outbox' ? 'user.workflow.outbox' : 'asset.results.user',
+                  subject: alertSubjects[alert.scope],
                   reason: alert.reason,
                   recoveryId: alert.id,
                   recoveryScope: alert.scope,

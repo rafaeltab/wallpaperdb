@@ -3,19 +3,25 @@ import { decodeContributorErased, erasureCommandEvent } from '../src/adapters/er
 import { drivenAdapterUnitTests, drivingAdapterUnitTests } from './helpers/tags.js';
 
 const at = new Date('2030-01-01T00:00:00.000Z');
-const command = { id: 'erase_1', profileId: 'user_private', attempts: 2 } as const;
+const command = {
+  id: 'erase_1',
+  profileId: 'user_private',
+  correlationId: 'erasure_1',
+  attempts: 2,
+  trace: { traceParent: null, traceState: null },
+} as const;
 const context = {
   specversion: '1.0',
   id: 'erase_1:2',
   source: 'https://wallpaperdb/user',
   time: '2030-01-01T00:00:00.000Z',
   datacontenttype: 'application/json',
-  correlationid: 'erase_1',
+  correlationid: 'erasure_1',
 };
 
 describe('erasure commands', drivenAdapterUnitTests, () => {
   it('asks Wallpaper to erase the contributor', () => {
-    expect(erasureCommandEvent({ ...command, target: 'wallpapers' }, at, {})).toEqual({
+    expect(erasureCommandEvent({ ...command, target: 'wallpapers' }, at)).toEqual({
       ...context,
       type: 'contributor.commands.erase',
       data: { commandId: 'erase_1', contributorId: 'user_private' },
@@ -23,10 +29,14 @@ describe('erasure commands', drivenAdapterUnitTests, () => {
   });
   it('asks Asset to erase the Owner', () => {
     expect(
-      erasureCommandEvent({ ...command, target: 'assets' }, at, { traceparent: 'trace' })
+      erasureCommandEvent(
+        { ...command, target: 'assets', trace: { traceParent: 'parent', traceState: 'state' } },
+        at
+      )
     ).toEqual({
       ...context,
-      traceparent: 'trace',
+      traceparent: 'parent',
+      tracestate: 'state',
       type: 'asset.command.erase-owner',
       data: {
         commandId: 'erase_1',
@@ -39,7 +49,7 @@ describe('erasure commands', drivenAdapterUnitTests, () => {
     'is a new occurrence of the same command to %s with every attempt',
     (target) => {
       const [first, second] = [0, 1].map((attempts) =>
-        erasureCommandEvent({ ...command, target, attempts }, at, {})
+        erasureCommandEvent({ ...command, target, attempts }, at)
       );
       expect(second?.id).not.toBe(first?.id);
       expect(second?.data).toEqual(first?.data);
@@ -65,7 +75,7 @@ describe('contributor erasure results', drivingAdapterUnitTests, () => {
   it('confirms the command with the number of deleted Wallpapers', () => {
     const { data: _data, ...result } = event;
     expect(decode(event)).toEqual({
-      confirmation: { commandId: 'erase_1', target: 'wallpapers', count: 4 },
+      confirmation: { commandId: 'erase_1', target: 'wallpapers', deletedWallpapers: 4 },
       context: result,
     });
   });

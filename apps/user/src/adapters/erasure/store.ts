@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, lte, notExists, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lte, notExists, notInArray, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
   ErasureFailure,
@@ -21,7 +21,7 @@ import {
   eraseProfile,
 } from '../database/index.js';
 
-const unfinished = isNull(profileErasures.expiresAt);
+const receiptOfErasure = eq(erasureReceipts.id, profileErasures.receiptId);
 
 async function addToken(tx: DatabaseTransaction, receiptId: string, hash: string) {
   await tx.insert(erasureReceiptTokens).values({ hash, receiptId });
@@ -76,10 +76,16 @@ export const erasureStoreLayer = Layer.effect(
             const [due] = await tx
               .select({ profileId: profileErasures.profileId, attempts: profileErasures.attempts })
               .from(profileErasures)
-              .where(and(unfinished, lte(profileErasures.nextAttemptAt, now)))
+              .innerJoin(erasureReceipts, receiptOfErasure)
+              .where(
+                and(
+                  eq(erasureReceipts.identityDeleted, false),
+                  lte(profileErasures.nextAttemptAt, now)
+                )
+              )
               .orderBy(asc(profileErasures.nextAttemptAt))
               .limit(1)
-              .for('update', { skipLocked: true });
+              .for('update', { of: profileErasures, skipLocked: true });
             if (!due) return null;
             await tx
               .update(profileErasures)
@@ -93,23 +99,38 @@ export const erasureStoreLayer = Layer.effect(
           await db
             .update(profileErasures)
             .set({ nextAttemptAt: at })
-            .where(and(eq(profileErasures.profileId, profileId), unfinished));
+            .where(eq(profileErasures.profileId, profileId));
         }),
       confirmIdentityDeletion: (profileId, now, expiresAt) =>
-        query('confirm-identity-deletion', (db) =>
-          db.transaction(async (tx) => {
-            const [confirmed] = await tx
-              .update(profileErasures)
-              .set({ expiresAt })
-              .where(and(eq(profileErasures.profileId, profileId), unfinished))
-              .returning({ receiptId: profileErasures.receiptId });
-            if (!confirmed) return;
-            await tx
-              .update(erasureReceipts)
-              .set({ identityDeleted: true })
-              .where(eq(erasureReceipts.id, confirmed.receiptId));
-            await addErasureCommands(tx, profileId, now);
-          })
+        currentTrace.pipe(
+          Effect.flatMap((metadata) =>
+            query('confirm-identity-deletion', (db) =>
+              db.transaction(async (tx) => {
+                const [fence] = await tx
+                  .select({ receiptId: profileErasures.receiptId })
+                  .from(profileErasures)
+                  .where(eq(profileErasures.profileId, profileId))
+                  .for('update');
+                if (!fence) return;
+                const confirmed = await tx
+                  .update(erasureReceipts)
+                  .set({ identityDeleted: true })
+                  .where(
+                    and(
+                      eq(erasureReceipts.id, fence.receiptId),
+                      eq(erasureReceipts.identityDeleted, false)
+                    )
+                  )
+                  .returning({ id: erasureReceipts.id });
+                if (!confirmed.length) return;
+                await tx
+                  .update(profileErasures)
+                  .set({ expiresAt })
+                  .where(eq(profileErasures.profileId, profileId));
+                await addErasureCommands(tx, profileId, now, metadata);
+              })
+            )
+          )
         ),
       claimCommand: (now, leaseUntil) =>
         query('claim-command', (db) =>
@@ -120,12 +141,18 @@ export const erasureStoreLayer = Layer.effect(
                 target: erasureCommands.target,
                 profileId: erasureCommands.profileId,
                 attempts: erasureCommands.attempts,
+                correlationId: profileErasures.receiptId,
+                trace: {
+                  traceParent: erasureCommands.traceParent,
+                  traceState: erasureCommands.traceState,
+                },
               })
               .from(erasureCommands)
+              .innerJoin(profileErasures, eq(profileErasures.profileId, erasureCommands.profileId))
               .where(lte(erasureCommands.nextAttemptAt, now))
               .orderBy(asc(erasureCommands.nextAttemptAt))
               .limit(1)
-              .for('update', { skipLocked: true });
+              .for('update', { of: erasureCommands, skipLocked: true });
             if (!due) return null;
             await tx
               .update(erasureCommands)
@@ -141,12 +168,12 @@ export const erasureStoreLayer = Layer.effect(
             .set({ nextAttemptAt: until })
             .where(eq(erasureCommands.id, commandId));
         }),
-      confirmCommand: ({ commandId, target, count }, now) =>
+      confirmCommand: (confirmation, now) =>
         query('confirm-command', (db) =>
           db.transaction(async (tx) => {
             const known = and(
-              eq(erasureCommands.id, commandId),
-              eq(erasureCommands.target, target)
+              eq(erasureCommands.id, confirmation.commandId),
+              eq(erasureCommands.target, confirmation.target)
             );
             // Confirmations of one erasure wait for each other here, or each would see the other's
             // command as still open and neither would complete the receipt.
@@ -154,7 +181,6 @@ export const erasureStoreLayer = Layer.effect(
               .select({
                 profileId: profileErasures.profileId,
                 receiptId: profileErasures.receiptId,
-                expiresAt: profileErasures.expiresAt,
               })
               .from(profileErasures)
               .innerJoin(erasureCommands, eq(erasureCommands.profileId, profileErasures.profileId))
@@ -171,14 +197,20 @@ export const erasureStoreLayer = Layer.effect(
               .from(erasureCommands)
               .where(eq(erasureCommands.profileId, erasure.profileId))
               .limit(1);
-            const { deletedWallpapers, withdrawnAssets } = erasureReceipts;
+            const { deletedWallpapers, identityDeleted } = erasureReceipts;
             await tx
               .update(erasureReceipts)
               .set({
-                ...(target === 'wallpapers'
-                  ? { deletedWallpapers: sql`coalesce(${deletedWallpapers}, 0) + ${count}` }
-                  : { withdrawnAssets: sql`coalesce(${withdrawnAssets}, 0) + ${count}` }),
-                ...(erasure.expiresAt && !open.length ? { completedAt: now } : {}),
+                ...(confirmation.target === 'wallpapers'
+                  ? {
+                      deletedWallpapers: sql`coalesce(${deletedWallpapers}, 0) + ${confirmation.deletedWallpapers}`,
+                    }
+                  : { assetsWithdrawn: true }),
+                ...(open.length
+                  ? {}
+                  : {
+                      completedAt: sql`case when ${identityDeleted} then ${now.toISOString()}::timestamptz end`,
+                    }),
               })
               .where(eq(erasureReceipts.id, erasure.receiptId));
             return true;
@@ -198,7 +230,7 @@ export const erasureStoreLayer = Layer.effect(
           const [receipt] = await db
             .select({
               deletedWallpapers: erasureReceipts.deletedWallpapers,
-              withdrawnAssets: erasureReceipts.withdrawnAssets,
+              assetsWithdrawn: erasureReceipts.assetsWithdrawn,
               identityDeleted: erasureReceipts.identityDeleted,
               completedAt: erasureReceipts.completedAt,
             })
@@ -214,6 +246,13 @@ export const erasureStoreLayer = Layer.effect(
             .where(
               and(
                 lte(profileErasures.expiresAt, now),
+                inArray(
+                  profileErasures.receiptId,
+                  db
+                    .select({ id: erasureReceipts.id })
+                    .from(erasureReceipts)
+                    .where(eq(erasureReceipts.identityDeleted, true))
+                ),
                 notExists(
                   db
                     .select({ id: erasureCommands.id })

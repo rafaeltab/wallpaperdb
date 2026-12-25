@@ -48,7 +48,7 @@
     "apps/user/test/picture-attachment-store.test.ts": [57789],
     "apps/user/test/profile-capability.test.ts": [38430],
     "apps/user/test/profile-picture-processing.test.ts": [44346],
-    "apps/user/test/profile-transactions.test.ts": [60760],
+    "apps/user/test/profile-transactions.test.ts": [60683],
     "apps/wallpaper/src/adapters/workflow/index.ts": [20397],
     "apps/wallpaper/test/asset-workflow.test.ts": [34880],
     "apps/wallpaper/test/dependencies.test.ts": [25599],

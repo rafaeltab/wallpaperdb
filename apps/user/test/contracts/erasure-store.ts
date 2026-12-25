@@ -24,8 +24,18 @@ async function claimAll(store: ErasureStore, now: Date) {
     claimed.push(command);
   }
 }
-const confirm = (store: ErasureStore, { id, target }: ErasureCommand, now: Date, count = 0) =>
-  run(store.confirmCommand({ commandId: id, target, count }, now));
+const confirm = (
+  store: ErasureStore,
+  { id: commandId, target }: Pick<ErasureCommand, 'id' | 'target'>,
+  now: Date,
+  deletedWallpapers = 0
+) =>
+  run(
+    store.confirmCommand(
+      target === 'wallpapers' ? { commandId, target, deletedWallpapers } : { commandId, target },
+      now
+    )
+  );
 async function confirmAll(store: ErasureStore, now: Date) {
   const commands = await claimAll(store, now);
   for (const command of commands) await confirm(store, command, now);
@@ -90,9 +100,9 @@ const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<
       await run(store.begin('erased', at(0)));
       await run(store.begin('erased', at(0)));
       const commands = await claimAll(store, at(0));
-      expect(commands).toEqual([
-        { id: expect.any(String), profileId: 'erased', target: 'assets', attempts: 0 },
-        { id: expect.any(String), profileId: 'erased', target: 'wallpapers', attempts: 0 },
+      expect(commands).toMatchObject([
+        { profileId: 'erased', target: 'assets', attempts: 0 },
+        { profileId: 'erased', target: 'wallpapers', attempts: 0 },
       ]);
       expect(new Set(commands.map(({ id }) => id)).size).toBe(2);
     },
@@ -121,7 +131,7 @@ const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<
       expect(await confirm(store, wallpapers, at(1), 3)).toBe(false);
       expect(await run(store.receipt('hash'))).toEqual({
         deletedWallpapers: 3,
-        withdrawnAssets: null,
+        assetsWithdrawn: false,
         identityDeleted: false,
         completedAt: null,
       });
@@ -143,7 +153,7 @@ const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<
       }
       expect(await run(store.receipt('hash'))).toEqual({
         deletedWallpapers: 2,
-        withdrawnAssets: 2,
+        assetsWithdrawn: true,
         identityDeleted: true,
         completedAt: at(5),
       });
@@ -193,6 +203,27 @@ const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<
     },
   },
   {
+    id: 'correlates all commands of one erasure, and of no other',
+    async check({ store }) {
+      await run(store.begin('erased', at(0)));
+      await run(store.begin('other', at(0)));
+      const first = await claimAll(store, at(0));
+      const [refused] = first.filter(({ profileId }) => profileId === 'erased');
+      await run(store.replaceCommand(refused?.id ?? '', at(1)));
+      await run(store.confirmIdentityDeletion('erased', at(1), at(2)));
+      const commands = [...first, ...(await claimAll(store, at(1)))];
+      const correlations = (user: string) =>
+        new Set(
+          commands
+            .filter(({ profileId }) => profileId === user)
+            .map(({ correlationId }) => correlationId)
+        );
+      expect(correlations('erased').size).toBe(1);
+      expect(correlations('other').size).toBe(1);
+      expect(correlations('erased')).not.toEqual(correlations('other'));
+    },
+  },
+  {
     id: 'gives every erasure of the same User unrelated command identities',
     async check({ store }) {
       const ids: string[] = [];
@@ -201,10 +232,11 @@ const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<
         const [refused] = await claimAll(store, at(0));
         await run(store.replaceCommand(refused?.id ?? '', at(0)));
         await run(store.confirmIdentityDeletion('user_private', at(1), at(2)));
-        ids.push(refused?.id ?? '', ...(await confirmAll(store, at(1))).map(({ id }) => id));
+        const rest = await confirmAll(store, at(1));
+        ids.push(refused?.id ?? '', refused?.correlationId ?? '', ...rest.map(({ id }) => id));
         await run(store.removeExpired(at(2), at(0)));
       }
-      expect(ids).toHaveLength(10);
+      expect(ids).toHaveLength(12);
       expect(new Set(ids).size).toBe(ids.length);
       expect(ids.filter((id) => id.includes('private'))).toEqual([]);
     },
@@ -219,12 +251,12 @@ const cases: ReadonlyArray<{ id: string; check(f: ErasureStoreFixture): Promise<
         ({ profileId, target }) => profileId === 'erased' && target === 'assets'
       );
       if (!command) throw new Error('fixture command missing');
-      await confirm(store, command, at(0), 4);
+      await confirm(store, command, at(0));
       const [oldest, ...newest] = tokens;
       expect(await run(store.receipt(oldest ?? ''))).toBeNull();
       for (const token of newest)
-        expect(await run(store.receipt(token))).toMatchObject({ withdrawnAssets: 4 });
-      expect(await run(store.receipt('other'))).toMatchObject({ withdrawnAssets: null });
+        expect(await run(store.receipt(token))).toMatchObject({ assetsWithdrawn: true });
+      expect(await run(store.receipt('other'))).toMatchObject({ assetsWithdrawn: false });
       expect(await run(store.receipt('unknown'))).toBeNull();
     },
   },

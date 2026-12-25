@@ -132,7 +132,11 @@ function authorityComposition(config: Config) {
     Layer.provide(Layer.merge(lifecycle, persistence))
   );
   const hdrTools = config.hdrToolchainDir ? { hdrToolchainDir: config.hdrToolchainDir } : {};
-  const support = { renditionLimits: authority.renditionProcessing, ...hdrTools };
+  const support = {
+    renditionLimits: authority.renditionProcessing,
+    capabilityCode: config.capabilityCode,
+    ...hdrTools,
+  };
   const sourcePersistence = sourcePostgresLayer({
     databaseUrl: config.databaseUrl,
     ...support,
@@ -190,7 +194,8 @@ function authorityComposition(config: Config) {
         databaseUrl: config.databaseUrl,
         configuration: authority.identity,
         ...support,
-        leaseMs: 30000,
+        // Outlives several polls, each of which renews it.
+        leaseMs: Math.max(30000, 3 * authority.delivery.pollMs),
       })
     )
   );

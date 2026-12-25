@@ -166,6 +166,35 @@ const advance = (db: Database, support: DescribedSupport, limit: number) =>
     return page.length;
   });
 
+/** Gives the work one connection, which it loses at the deadline or when interrupted. */
+async function connected<A>(pool: Pool, signal: AbortSignal, work: (db: Database) => Promise<A>) {
+  const client = await pool.connect();
+  let failed = false;
+  // Without a listener, a lost connection would end the process.
+  const onError = () => {
+    failed = true;
+  };
+  client.on('error', onError);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+  let released = false;
+  const abort = () => {
+    released = true;
+    client.release(true);
+  };
+  deadline.addEventListener('abort', abort, { once: true });
+  try {
+    if (deadline.aborted) {
+      abort();
+      throw new ReannouncementError({ message: 'Reannouncement cancelled' });
+    }
+    return await work(drizzle(client));
+  } finally {
+    deadline.removeEventListener('abort', abort);
+    if (!released) client.release(failed);
+    client.off('error', onError);
+  }
+}
+
 export function reannouncementPostgresLayer(options: Options) {
   return Layer.effect(
     Reannouncement,
@@ -190,10 +219,9 @@ export function reannouncementPostgresLayer(options: Options) {
         }),
         (pool) => Effect.promise(() => pool.end())
       );
-      const db = drizzle(pool);
-      const run = <A>(operation: string, work: () => Promise<A>) =>
+      const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
-          try: work,
+          try: (signal) => connected(pool, signal, work),
           catch: (cause) => new AnnouncementFailure({ operation, cause }),
         }).pipe(
           Effect.tapError((error) =>
@@ -207,7 +235,7 @@ export function reannouncementPostgresLayer(options: Options) {
           })
         );
       return Reannouncement.of({
-        start: run('start-reannouncement', () =>
+        start: run('start-reannouncement', (db) =>
           db.transaction(async (tx) => {
             if (!(await configured(tx, options.configuration)))
               throw new ReannouncementError({ message: 'Inactive Asset configuration' });
@@ -219,7 +247,7 @@ export function reannouncementPostgresLayer(options: Options) {
           })
         ),
         advance: (limit) =>
-          run('reannounce', async () =>
+          run('reannounce', async (db) =>
             (await holdSupport(db, support.revision, options)) ? advance(db, support, limit) : 0
           ),
       });

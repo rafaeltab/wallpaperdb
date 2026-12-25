@@ -1,7 +1,8 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
+import { capabilityCode } from '../scripts/capability-code.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 async function importsFrom(
@@ -65,3 +66,9 @@ it(
       expect(await readFile(`dist/${worker}.mjs`, 'utf8')).toContain('sharp');
   }
 );
+
+it('identifies its capability code in the built service', serviceCompositionTests, async () => {
+  const files = (await readdir('dist')).filter((name) => name.endsWith('.mjs'));
+  const built = await Promise.all(files.map((name) => readFile(`dist/${name}`, 'utf8')));
+  expect(built.join('')).toContain(`capabilityCode: "${await capabilityCode(process.cwd())}"`);
+});

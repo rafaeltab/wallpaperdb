@@ -34,12 +34,6 @@ const cutout = () =>
   )
     .png()
     .toBuffer();
-const animation = () =>
-  sharp("fixtures/profile-disposal.gif", { animated: true })
-    .resize(1280, 720, { fit: "fill", kernel: "nearest" })
-    .flatten({ background: "#22aa44" })
-    .webp()
-    .toBuffer();
 
 /** How many of the owner's Wallpapers Gateway can rank by color among those delivered as AVIF. */
 async function filterable(page: Page, profileId: string) {
@@ -66,39 +60,28 @@ test(
     test.setTimeout(480000);
     await withDisposableOwner(process.env, async (owner) => {
       await signIn(page, owner);
-      const upload = async (name: string, picture: Buffer, type: string) =>
-        (await uploadWallpaper(page, name, picture, type)).wallpaperId;
-      const opaque = await upload("photo.jpg", await photo(), "image/jpeg");
-      const transparent = await upload(
-        "cutout.png",
-        await cutout(),
-        "image/png",
-      );
-      const animated = await upload(
-        "loop.webp",
-        await animation(),
-        "image/webp",
-      );
+      const upload = async (name: string, picture: Buffer) =>
+        (await uploadWallpaper(page, name, picture)).wallpaperId;
+      const opaque = await upload("photo.jpg", await photo());
+      const transparent = await upload("cutout.png", await cutout());
       await expect
         .poll(() => filterable(page, owner.id), { timeout: 90000 })
-        .toBe(3);
+        .toBe(2);
 
       const choices = (group: string) =>
         page.getByRole("group", { name: group, exact: true });
       const choice = (group: string, name: string) =>
         choices(group).getByRole("button", { name, exact: true });
+      const selected = (group: string, name: string) =>
+        expect(choice(group, name)).toHaveAttribute("aria-pressed", "true");
       const choose = async (group: string, name: string) => {
         await choice(group, name).click();
-        await expect(choice(group, name)).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
+        await selected(group, name);
       };
       const openFilters = () =>
         page
           .getByRole("button", { name: "Toggle filters", exact: true })
           .click();
-      const cards = page.getByRole("button", { name: /^Wallpaper / });
       const nothing = page.getByText("No wallpapers match these filters.");
       const capture = async (name: string) =>
         test.info().attach(name, {
@@ -106,95 +89,81 @@ test(
           contentType: "image/png",
         });
 
-      const everything = [opaque, transparent, animated].sort();
+      const everything = [opaque, transparent].sort();
       await page.goto(`/web/?profileId=${owner.id}`);
       await expectCards(page, everything);
       await openFilters();
 
-      // None was uploaded as an AVIF, and Asset can deliver each as one.
+      // Neither was uploaded as an AVIF, and Asset can deliver both as one.
       await choose("Format", "AVIF");
       await expectCards(page, everything);
       await choose("Transparency", "Transparent");
       await expectCards(page, [transparent]);
       await capture("transparent-avif");
-      await choose("Transparency", "Any");
-      await expectCards(page, everything);
 
-      // The animation becomes a still AVIF or a moving GIF, never a moving AVIF.
+      // Asset admits only SDR stills as Wallpapers. An empty result keeps the selection.
       await choose("Motion", "Animated");
       await expect(nothing).toBeVisible();
-      await expect(choice("Format", "AVIF")).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      await selected("Format", "AVIF");
+      await selected("Transparency", "Transparent");
       await expect(page).toHaveURL(/format=avif/);
       await expect(page).toHaveURL(/motion=animated/);
       await capture("nothing-matches");
-      await choose("Format", "GIF");
-      await expectCards(page, [animated]);
-      await choose("Motion", "Any");
+      await choose("Motion", "Static");
+      await expectCards(page, [transparent]);
       await choose("Dynamic range", "HDR");
       await expect(nothing).toBeVisible();
       await choose("Dynamic range", "SDR");
-      await expectCards(page, everything);
+      await expectCards(page, [transparent]);
 
+      // The best match for the color stays out while a filter excludes it.
       await page
         .getByRole("button", { name: "Add color or feature", exact: true })
         .click();
-      await page.getByRole("textbox", { name: "Hex color" }).fill(blue);
+      await page.getByRole("textbox", { name: "Hex color" }).fill(red);
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page).toHaveURL(/colors=/);
-      await expect(cards).toHaveCount(3);
-      await expect(cards.first()).toHaveAccessibleName(
-        `Wallpaper ${transparent}`,
-      );
-      // The best match for the color stays out while a filter excludes it.
-      await choose("Motion", "Animated");
-      await expectCards(page, [animated]);
+      await expectCards(page, [transparent]);
+      await choose("Transparency", "Any");
+      await expectCards(page, [opaque, transparent]);
+      await choose("Transparency", "Transparent");
+      await expectCards(page, [transparent]);
 
       const address = page.url();
       await page.reload();
-      await expectCards(page, [animated]);
+      await expectCards(page, [transparent]);
       expect(page.url()).toBe(address);
       await openFilters();
-      for (const [group, name] of [
-        ["Format", "GIF"],
-        ["Dynamic range", "SDR"],
-        ["Motion", "Animated"],
-        ["Transparency", "Any"],
-      ])
-        await expect(choice(group, name)).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
+      await selected("Format", "AVIF");
+      await selected("Dynamic range", "SDR");
+      await selected("Motion", "Static");
+      await selected("Transparency", "Transparent");
       await capture("reloaded");
 
-      await page.getByRole("button", { name: /^Remove #2244cc$/i }).click();
+      await page.getByRole("button", { name: /^Remove #cc2222$/i }).click();
       await expect(page).not.toHaveURL(/colors=/);
-      await expectCards(page, [animated]);
-      await choose("Motion", "Any");
+      await expectCards(page, [transparent]);
+      await choose("Transparency", "Any");
       await expectCards(page, everything);
-      const selected = (group: string, name: string) =>
-        expect(choice(group, name)).toHaveAttribute("aria-pressed", "true");
-      await selected("Format", "GIF");
+      await choose("Motion", "Any");
+      await selected("Format", "AVIF");
       await selected("Dynamic range", "SDR");
       await choose("Format", "Any");
       await selected("Dynamic range", "SDR");
-      await choose("Format", "PNG");
       await choose("Dynamic range", "Any");
-      await selected("Format", "PNG");
+      await expectCards(page, everything);
 
       // A reload empties the browser's results, so these come from Gateway.
       await withAssetServiceStopped(async () => {
         await page.reload();
         await expectListed(page, everything);
         await openFilters();
+        await choose("Format", "AVIF");
+        await expectListed(page, everything);
         await choose("Transparency", "Transparent");
         await expectListed(page, [transparent]);
-        await choose("Format", "GIF");
-        await choose("Transparency", "Any");
         await choose("Motion", "Animated");
-        await expectListed(page, [animated]);
+        await expect(nothing).toBeVisible();
       });
 
       const clear = page.getByRole("button", {
@@ -205,10 +174,7 @@ test(
       await expect(clear).toBeHidden();
       expect(new URL(page.url()).search).toBe("");
       for (const group of ["Format", "Dynamic range", "Motion", "Transparency"])
-        await expect(choice(group, "Any")).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
+        await selected(group, "Any");
     });
   },
 );

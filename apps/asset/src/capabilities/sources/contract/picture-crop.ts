@@ -31,7 +31,9 @@ export type PictureCropResult =
   | { readonly kind: 'invalid-crop' }
   /** The picture is not of a model this processor crops. */
   | { readonly kind: 'unsupported-source-model' }
-  | { readonly kind: 'output-limit-exceeded' };
+  | { readonly kind: 'output-limit-exceeded' }
+  /** The frames need more scratch space than all crops together may use. */
+  | { readonly kind: 'processing-limit-exceeded' };
 
 interface PictureCropPort {
   /** Whether a picture with these verified facts can be cropped by the running build. */

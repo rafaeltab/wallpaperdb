@@ -154,18 +154,40 @@ describe('temporary picture routes', drivingAdapterUnitTests, () => {
   );
 
   it.each([
-    { bound: 'capacity', reason: 'processing-busy', retryAfter: '5' },
-    { bound: 'deadline', reason: 'processing-busy', retryAfter: '5' },
-    { bound: 'shutdown', reason: 'service-unavailable', retryAfter: undefined },
-    { bound: undefined, reason: 'service-unavailable', retryAfter: undefined },
+    { operation: 'crop-picture', bound: 'capacity', reason: 'processing-busy', retryAfter: '5' },
+    {
+      operation: 'crop-picture',
+      bound: 'deadline',
+      reason: 'processing-timeout',
+      retryAfter: undefined,
+    },
+    {
+      operation: 'crop-picture',
+      bound: 'shutdown',
+      reason: 'service-unavailable',
+      retryAfter: undefined,
+    },
+    {
+      operation: 'crop-picture',
+      bound: undefined,
+      reason: 'service-unavailable',
+      retryAfter: undefined,
+    },
+    {
+      operation: 'inspect-mandatory',
+      bound: 'deadline',
+      reason: 'processing-timeout',
+      retryAfter: undefined,
+    },
+    { operation: 'put-crop', bound: 'deadline', reason: 'processing-busy', retryAfter: '5' },
   ] as const)(
-    'tells busy processing from an outage: $bound',
-    async ({ bound, reason, retryAfter }) => {
+    'answers a $bound failure of $operation with $reason',
+    async ({ operation, bound, reason, retryAfter }) => {
       const app = await http({
         crop: () =>
           Effect.fail(
             new SourceFailure({
-              operation: 'crop-picture',
+              operation,
               cause: 'secret cause',
               ...(bound ? { bound } : {}),
             })

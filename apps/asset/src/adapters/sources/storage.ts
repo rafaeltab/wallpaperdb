@@ -313,12 +313,19 @@ export function sourceStorageLayer(options: Options) {
         ...options,
         stagedBudget,
         claim: claimTransfer,
-        get,
       });
       const inspection: MandatoryInspectionPort = {
         inspect: (id, policy) =>
           Effect.suspend(() => {
             const deadlineAt = Date.now() + inspectionTimeoutMs;
+            let arrived = false;
+            const open = async (signal: AbortSignal) => {
+              arrived = false;
+              const body = await get(candidateKey(id), signal);
+              return body.once('end', () => {
+                arrived = true;
+              });
+            };
             return native
               .run(
                 'foreground',
@@ -337,10 +344,7 @@ export function sourceStorageLayer(options: Options) {
                           const release = claimTransfer();
                           const deadline = AbortSignal.timeout(remainingMs);
                           try {
-                            const body = await get(
-                              candidateKey(id),
-                              AbortSignal.any([signal, deadline])
-                            );
+                            const body = await open(AbortSignal.any([signal, deadline]));
                             body.once('close', release);
                             opened = { body, release };
                             return opened;
@@ -363,7 +367,7 @@ export function sourceStorageLayer(options: Options) {
                       );
                       if (inspected.kind !== 'avif') return inspected;
                       yield* closeOpened;
-                      return yield* restore(inspectAvif(admission, candidateKey(id)));
+                      return yield* restore(inspectAvif(admission, open));
                     }).pipe(Effect.ensuring(closeOpened));
                   })
                 )
@@ -385,7 +389,8 @@ export function sourceStorageLayer(options: Options) {
                       new SourceFailure({
                         operation: 'inspect-mandatory',
                         cause: 'timeout',
-                        bound: 'deadline',
+                        // Until all bytes arrived, the wait was for a slot or for storage.
+                        bound: arrived ? 'deadline' : 'capacity',
                       })
                     ),
                 }),

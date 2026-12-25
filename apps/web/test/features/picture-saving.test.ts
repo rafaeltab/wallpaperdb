@@ -230,7 +230,12 @@ describe('saving a picture that Asset has to crop', capabilityTests, () => {
   });
 
   it.each([
-    { reason: 'encoded-size-limit', kind: 'rejected', message: 'too large to save' },
+    {
+      reason: 'encoded-size-limit',
+      kind: 'rejected',
+      message: 'shorter or less detailed animation',
+    },
+    { reason: 'geometry-limit', kind: 'rejected', message: 'animation is too long' },
     { reason: 'invalid-image', kind: 'rejected', message: 'damaged' },
     { reason: 'unsupported-source-model', kind: 'rejected', message: 'Choose another picture' },
     { reason: 'temporary-input-expired', kind: 'unavailable', message: 'took too long' },

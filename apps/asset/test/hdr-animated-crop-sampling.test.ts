@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Layer, ManagedRuntime } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import {
@@ -16,7 +16,6 @@ import {
   PictureCrop,
   type PictureCropRegion,
   type SourceFacts,
-  SourceFailure,
 } from '../src/capabilities/sources/index.js';
 import type { Raster } from './fixtures/hdr-color.js';
 import { encodeAnimatedAvif, hdrToolchainDir } from './fixtures/hdr-tools.js';
@@ -355,18 +354,16 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
     const filterTight = await boundedCropper(body.length + 4_500_000);
     try {
       const decodeFail = await decodeTight.runtime.runPromise(
-        PictureCrop.use((port) => port.crop(job(64))).pipe(Effect.flip)
+        PictureCrop.use((port) => port.crop(job(64)))
       );
-      expect(decodeFail).toBeInstanceOf(SourceFailure);
-      expect(decodeFail.bound).toBe('capacity');
+      expect(decodeFail).toEqual({ kind: 'processing-limit-exceeded' });
       expect(decodeTight.stagedBudget.usedBytes()).toBe(0);
       expect(await readdir(decodeTight.stagingDir)).toEqual([]);
 
       const filterFail = await filterTight.runtime.runPromise(
-        PictureCrop.use((port) => port.crop(job(512))).pipe(Effect.flip)
+        PictureCrop.use((port) => port.crop(job(512)))
       );
-      expect(filterFail).toBeInstanceOf(SourceFailure);
-      expect(filterFail.bound).toBe('capacity');
+      expect(filterFail).toEqual({ kind: 'processing-limit-exceeded' });
       expect(filterTight.stagedBudget.usedBytes()).toBe(0);
       expect(await readdir(filterTight.stagingDir)).toEqual([]);
     } finally {

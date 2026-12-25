@@ -16,8 +16,15 @@ export interface OwnerExecution<Services> {
 
 /** Processing slots free up within seconds. */
 const busyRetryAfterSeconds = 5;
-const busy = (cause: unknown) =>
-  cause instanceof SourceFailure && (cause.bound === 'capacity' || cause.bound === 'deadline');
+/** Work whose duration depends on the picture. Other deadlines, such as storage's, do not. */
+const pictureWork: ReadonlySet<string> = new Set(['crop-picture', 'inspect-mandatory']);
+const failureKind = (cause: unknown) => {
+  if (!(cause instanceof SourceFailure)) return 'failure' as const;
+  if (cause.bound === 'deadline' && pictureWork.has(cause.operation)) return 'timeout' as const;
+  return cause.bound === 'capacity' || cause.bound === 'deadline'
+    ? ('busy' as const)
+    : ('failure' as const);
+};
 
 /** Runs one request for the authenticated Owner, and interrupts it when the client goes away. */
 export function ownerRequests<Services>(execution: OwnerExecution<Services>) {
@@ -41,11 +48,7 @@ export function ownerRequests<Services>(execution: OwnerExecution<Services>) {
           const owner = yield* auth.verify(request.headers.authorization);
           if (!owner) return { kind: 'unauthorized' as const };
           return { kind: 'result' as const, value: yield* call(owner) };
-        }).pipe(
-          Effect.catch((cause) =>
-            Effect.succeed({ kind: busy(cause) ? ('busy' as const) : ('failure' as const) })
-          )
-        ),
+        }).pipe(Effect.catch((cause) => Effect.succeed({ kind: failureKind(cause) }))),
         request.headers,
         controller.signal
       );
@@ -57,6 +60,8 @@ export function ownerRequests<Services>(execution: OwnerExecution<Services>) {
         case 'busy':
           reply.header('Retry-After', String(busyRetryAfterSeconds));
           return refuse(503, 'processing-busy');
+        case 'timeout':
+          return refuse(503, 'processing-timeout');
         case 'failure':
           return refuse(503, 'service-unavailable');
       }

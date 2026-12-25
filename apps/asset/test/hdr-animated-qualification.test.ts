@@ -235,18 +235,11 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
     expect(snapshot.limits.map((entry) => entry.fits)).toEqual([['inside', 'cover', 'fill']]);
   });
 
-  it('allows animated-hdr-pq-avif in authority files and strips it when HDR tools are absent', () => {
+  it('admits animated-hdr-pq-avif for pictures and strips it when HDR tools are absent', () => {
     const raw = authorityFixture();
-    raw.assetTypes.picture.admission.sourceModels = [
-      ...raw.assetTypes.picture.admission.sourceModels,
-      'animated-hdr-pq-avif',
-    ];
     const parsed = parseAuthority(raw);
     expect(parsed.assetTypes.picture?.admission.sourceModels).toContain('animated-hdr-pq-avif');
     expect(withoutHdrModels(parsed.assetTypes.picture!).admission.sourceModels).not.toContain(
-      'animated-hdr-pq-avif'
-    );
-    expect(initialSourcePolicies.picture.admission.sourceModels).not.toContain(
       'animated-hdr-pq-avif'
     );
   });

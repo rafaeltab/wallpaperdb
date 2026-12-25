@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { FramedPictureSource, RecognizedPicture } from '@/features/picture-editor';
+import type {
+  FramedPictureSource,
+  HdrPictureModel,
+  RecognizedPicture,
+} from '@/features/picture-editor';
 import { capabilityTests } from '../helpers/tags';
 import { asset, canonical, policy, selectReady, setup, source } from './controlled-picture-editor';
 
@@ -7,17 +11,12 @@ const file = (name: string, type = 'image/png') => new File([name], name, { type
 
 const refusals: { name: string; picture: RecognizedPicture; message: string }[] = [
   {
-    name: 'an animated PQ AVIF',
-    picture: { kind: 'hdr', model: 'animated-pq-avif' },
-    message: 'do not support this kind of HDR picture yet',
-  },
-  {
     name: 'an Android photo',
     picture: { kind: 'hdr', model: 'android-gain-map-jpeg' },
     message: 'do not support this kind of HDR picture yet',
   },
   {
-    name: 'an HDR PNG',
+    name: 'an animated HLG AVIF or an HDR PNG',
     picture: { kind: 'refused', reason: 'unsupported-hdr' },
     message: 'This kind of HDR picture is not supported',
   },
@@ -58,7 +57,7 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     const held = context.holdRecognition('hdr');
     const selecting = context.editor.select(file('hdr'), policy);
     expect(context.editor.getSnapshot()).toEqual({ ...edit, refusal: null });
-    held.result.resolve({ kind: 'hdr', model: 'animated-pq-avif' });
+    held.result.resolve({ kind: 'hdr', model: 'android-gain-map-jpeg' });
     await selecting;
     expect(context.editor.getSnapshot()).toEqual({ ...edit, refusal: expect.any(String) });
     expect(decoded.isDisposed()).toBe(false);
@@ -92,7 +91,7 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
   it('forgets the refusal once an SDR picture is chosen', async () => {
     const context = setup();
     const held = context.holdRecognition('hdr');
-    held.result.resolve({ kind: 'hdr', model: 'animated-pq-avif' });
+    held.result.resolve({ kind: 'hdr', model: 'android-gain-map-jpeg' });
     await context.editor.select(file('hdr'), policy);
     await selectReady(context);
     expect(context.editor.getSnapshot()).toMatchObject({
@@ -119,7 +118,7 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     const selecting = context.editor.select(file('first'), policy);
     await selectReady(context);
     expect(first.signal?.aborted).toBe(true);
-    first.result.resolve({ kind: 'hdr', model: 'animated-pq-avif' });
+    first.result.resolve({ kind: 'hdr', model: 'android-gain-map-jpeg' });
     await selecting;
     expect(context.editor.getSnapshot()).toMatchObject({
       refusal: null,
@@ -195,9 +194,13 @@ describe('framing an HDR picture that Asset crops', capabilityTests, () => {
     original,
     dispose,
   });
-  function choose(context: ReturnType<typeof setup>, options = policy) {
+  function choose(
+    context: ReturnType<typeof setup>,
+    options = policy,
+    model: HdrPictureModel = 'pq-avif'
+  ) {
     const held = context.holdRecognition('hdr');
-    held.result.resolve({ kind: 'hdr', model: 'pq-avif' });
+    held.result.resolve({ kind: 'hdr', model });
     return context.editor.select(original, options);
   }
   async function frame(context: ReturnType<typeof setup>) {
@@ -236,6 +239,19 @@ describe('framing an HDR picture that Asset crops', capabilityTests, () => {
     context.requests[0].result.resolve({ success: true });
     await applying;
     expect(context.notices).toEqual(['Profile picture saved']);
+    expect(context.decodes).toEqual([]);
+  });
+
+  it('frames an animated PQ picture for Asset too', async () => {
+    const context = setup();
+    const selecting = choose(context, policy, 'animated-pq-avif');
+    await expect.poll(() => context.hdrDecodes.length).toBe(1);
+    context.hdrDecodes[0].result.resolve(framed());
+    await selecting;
+    expect(context.editor.getSnapshot()).toMatchObject({
+      refusal: null,
+      selection: { source: { original }, crop: { x: 200, y: 0, size: 400 } },
+    });
     expect(context.decodes).toEqual([]);
   });
 

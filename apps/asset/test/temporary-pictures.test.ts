@@ -305,6 +305,20 @@ describe('temporary pictures', capabilityTests, () => {
     }
   });
 
+  it('ends the candidate when its picture needs more processing than Asset allows', async () => {
+    const f = fixture();
+    try {
+      const id = await f.propose('edit');
+      await f.send(id);
+      f.behavior.crop = () => Effect.succeed({ kind: 'processing-limit-exceeded' });
+      expect(await f.crop(id)).toMatchObject({
+        candidate: { status: 'rejected', reason: 'geometry-limit' },
+      });
+    } finally {
+      await f.dispose();
+    }
+  });
+
   it('ends the candidate when its picture cannot be decoded', async () => {
     const f = fixture();
     try {

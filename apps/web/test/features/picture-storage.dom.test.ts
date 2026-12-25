@@ -86,7 +86,13 @@ describe('picture policy', drivenAdapterUnitTests, () => {
       admission: {
         maxBytes: 1234,
         squareSize: 256,
-        sourceModels: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-future'],
+        sourceModels: [
+          'sdr-webp',
+          'animated-sdr-webp',
+          'hdr-pq-avif',
+          'animated-hdr-pq-avif',
+          'hdr-future',
+        ],
       },
       temporaryInput: { maxBytes: 5678 },
     },
@@ -102,10 +108,11 @@ describe('picture policy', drivenAdapterUnitTests, () => {
       maxOutputBytes: 1234,
       // Models this editor cannot frame are left out.
       temporaryInput: {
-        models: ['pq-avif'],
+        models: ['pq-avif', 'animated-pq-avif'],
         formats: ['image/avif'],
         maxBytes: 5678,
         maxPixels: 9012,
+        animation: { maxFrames: 10000, maxPixels: 50000000 },
       },
       // 762 frames of 256x256 fit in 50 million pixels.
       animation: { available: true, maxFrames: 762 },
@@ -366,6 +373,12 @@ describe('saving a picture that Asset crops', drivenAdapterUnitTests, () => {
       message: 'Other pictures are being processed',
     },
     {
+      name: 'processing that takes too long',
+      routes: { [crop]: problem(503, 'processing-timeout') },
+      kind: 'unavailable',
+      message: 'Choose a smaller picture or a shorter animation',
+    },
+    {
       name: 'a crop that is too large',
       routes: {
         [crop]: {
@@ -377,7 +390,7 @@ describe('saving a picture that Asset crops', drivenAdapterUnitTests, () => {
         },
       },
       kind: 'rejected',
-      message: 'too large to save',
+      message: 'shorter or less detailed animation',
     },
     {
       name: 'an upload that is cut off',

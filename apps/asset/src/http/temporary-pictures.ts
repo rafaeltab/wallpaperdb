@@ -58,7 +58,9 @@ const schema = {
     409: failure('The candidate already holds other bytes or another crop'),
     413: failure("The picture exceeds the policy's temporary input limit"),
     422: failure('The crop is not a square part of the picture, or nothing is ready to crop'),
-    503: failure('Processing is busy or temporarily unavailable. Retry-After says when to retry'),
+    503: failure(
+      'Processing is busy, took too long or is temporarily unavailable. Retry-After says when to retry'
+    ),
   },
 };
 

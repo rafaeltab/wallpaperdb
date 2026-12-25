@@ -43,6 +43,42 @@ const failed = (cause: unknown) => new SourceFailure({ operation, cause });
 const bounded = (bound: 'deadline' | 'shutdown' | 'capacity', cause: unknown) =>
   new SourceFailure({ operation, cause, bound });
 
+/** Reserves for one crop, and tells whether it alone needed more than the whole budget. */
+function ownReservations(budget: StagedByteBudget) {
+  let held = 0;
+  let exceeded = false;
+  return {
+    exceeded: () => exceeded,
+    reserve: (bytes: number) => {
+      const release = budget.reserve(bytes);
+      if (!release) {
+        exceeded ||= held + bytes > budget.maxBytes;
+        return null;
+      }
+      held += bytes;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        held -= bytes;
+        release();
+      };
+    },
+  };
+}
+
+/** Passes a picture through, and tells whether all of it arrived. */
+function arrivals(bytes: AsyncIterable<Uint8Array>) {
+  let complete = false;
+  return {
+    complete: () => complete,
+    bytes: (async function* () {
+      yield* bytes;
+      complete = true;
+    })(),
+  };
+}
+
 const staticHdrModels: ReadonlySet<string> = new Set(['hdr-pq-avif', 'hdr-hlg-avif']);
 
 const croppable = (facts: SourceFacts, limits: AnimationLimits) => {
@@ -98,13 +134,14 @@ export function pictureCropLayer(options: Options) {
 
       const run = (
         job: PictureCropJob,
-        pixels: NonNullable<ReturnType<typeof resolvePictureCrop>>
+        pixels: NonNullable<ReturnType<typeof resolvePictureCrop>>,
+        scratch: ReturnType<typeof ownReservations>
       ) =>
         Effect.scoped(
           Effect.gen(function* () {
             if (!toolchain) return { kind: 'unsupported-source-model' } as const;
             const output = { width: job.size, height: job.size };
-            const release = options.stagedBudget.reserve(
+            const release = scratch.reserve(
               hdrAvifScratchBytes(job.facts, output) + job.maxOutputBytes
             );
             if (!release) return yield* bounded('capacity', 'staged-bytes-limit');
@@ -139,7 +176,7 @@ export function pictureCropLayer(options: Options) {
                 accepts: (source) => source.transfer === 'pq',
                 sizeFit: true,
                 maxOutputFrames,
-                reserveExtra: (bytes) => options.stagedBudget.reserve(bytes),
+                reserveExtra: scratch.reserve,
               });
               if ('limitExceeded' in result) return { kind: 'output-limit-exceeded' } as const;
               const bytes = yield* Effect.tryPromise({
@@ -202,13 +239,24 @@ export function pictureCropLayer(options: Options) {
             const pixels = resolvePictureCrop(job.facts, job.region);
             if (!pixels) return Effect.succeed({ kind: 'invalid-crop' });
             if (disposed) return Effect.fail(bounded('shutdown', 'shutting-down'));
-            return native.run('foreground', run(job, pixels)).pipe(
+            const scratch = ownReservations(options.stagedBudget);
+            const input = arrivals(job.bytes);
+            const work = run({ ...job, bytes: input.bytes }, pixels, scratch).pipe(
+              Effect.catchTag('SourceFailure', (failure) =>
+                failure.bound === 'capacity' && scratch.exceeded()
+                  ? Effect.succeed({ kind: 'processing-limit-exceeded' } as const)
+                  : Effect.fail(failure)
+              )
+            );
+            return native.run('foreground', work).pipe(
               Effect.catchTag('NativeCapacityExceeded', (cause) =>
                 Effect.fail(bounded('capacity', cause))
               ),
               Effect.timeoutOrElse({
                 duration: options.timeoutMs,
-                orElse: () => Effect.fail(bounded('deadline', 'timeout')),
+                // Until all of the picture arrived, the wait was for a slot or for storage.
+                orElse: () =>
+                  Effect.fail(bounded(input.complete() ? 'deadline' : 'capacity', 'timeout')),
               }),
               Effect.mapError((error) =>
                 disposed && !error.bound ? bounded('shutdown', error.cause) : error

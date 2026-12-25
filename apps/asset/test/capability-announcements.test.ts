@@ -83,7 +83,7 @@ describe('announcing what an Asset can deliver', drivenAdapterIntegrationTests, 
     await unchanged(() =>
       assets.sources.run((s) => s.selectDefault(sourceOwner, id, second, '2', announcementContext))
     );
-    expect((await assets.pending(id)).at(-1)?.context).toEqual(announcementContext);
+    expect(await assets.lastContext(id)).toEqual(announcementContext);
     await unchanged(accept('third', { operation: 'replace-one', targetSourceId: second }));
     await unchanged(() =>
       assets.sources.run((s) => s.withdraw(sourceOwner, id, first, '4', announcementContext))
@@ -97,7 +97,7 @@ describe('announcing what an Asset can deliver', drivenAdapterIntegrationTests, 
       limits: [],
       capabilities: [],
     });
-    expect((await assets.pending(id)).at(-1)?.context).toEqual(announcementContext);
+    expect(await assets.lastContext(id)).toEqual(announcementContext);
   });
 
   it('gives different content with equal categories its own revision', async () => {
@@ -337,6 +337,28 @@ describe('keeping announcements until they are published', drivenAdapterIntegrat
     await run((outbox) => outbox.alerted(alert));
     const again = (await alerts()).find(({ id }) => id === announcement.id);
     expect(again?.notificationId).not.toBe(alert.notificationId);
+  });
+
+  it('offers an Asset’s announcements strictly in order, without holding back others', async () => {
+    const { assetId, announcement: first } = await announceOne();
+    await assets.delete(assetId);
+    const other = await announceOne();
+    expect(await assets.pending(assetId)).toEqual([first]);
+    expect(await assets.pending(other.assetId)).toEqual([other.announcement]);
+    await run((outbox) => outbox.published(first.id));
+    expect(await assets.pending(assetId)).toMatchObject([{ snapshot: { terminal: true } }]);
+  });
+
+  it('never offers a quarantined announcement again once a newer one replaced it', async () => {
+    const { assetId, announcement: replaced } = await announceOne();
+    await run((outbox) => outbox.quarantine(replaced.id));
+    await assets.delete(assetId);
+    const [terminal] = await assets.pending(assetId);
+    if (!terminal) throw new Error('Expected the terminal announcement');
+    expect(terminal.snapshot.terminal).toBe(true);
+    await run((outbox) => outbox.published(terminal.id));
+    expect(await run((outbox) => outbox.recover(replaced.id))).toBe(false);
+    expect(await assets.pending(assetId)).toEqual([]);
   });
 
   it('reports the quarantines of configured applications first', async () => {

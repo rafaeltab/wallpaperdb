@@ -1,6 +1,7 @@
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, lt, notExists, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { alias } from 'drizzle-orm/pg-core';
 import { Effect, Layer } from 'effect';
 import { Pool } from 'pg';
 import {
@@ -12,6 +13,7 @@ import { capabilityAnnouncements } from '../../db/schema.js';
 
 type Database = ReturnType<typeof drizzle>;
 const table = capabilityAnnouncements;
+const other = alias(table, 'other');
 
 const outboxOver = (db: Database): AnnouncementOutboxPort => {
   const run = <A>(operation: string, work: () => Promise<A>) =>
@@ -33,7 +35,23 @@ const outboxOver = (db: Database): AnnouncementOutboxPort => {
         const rows = await db
           .select()
           .from(table)
-          .where(eq(table.status, 'pending'))
+          .where(
+            and(
+              eq(table.status, 'pending'),
+              notExists(
+                db
+                  .select({ id: other.id })
+                  .from(other)
+                  .where(
+                    and(
+                      eq(other.assetId, table.assetId),
+                      eq(other.status, 'pending'),
+                      lt(other.position, table.position)
+                    )
+                  )
+              )
+            )
+          )
           .orderBy(asc(table.position))
           .limit(limit);
         return rows.map(({ id, applicationId, snapshot, announcedAt, context }) => ({
@@ -93,7 +111,18 @@ const outboxOver = (db: Database): AnnouncementOutboxPort => {
             notifiedAt: null,
             notificationId: sql`gen_random_uuid()::text`,
           })
-          .where(and(eq(table.id, id), eq(table.status, 'quarantined')))
+          .where(
+            and(
+              eq(table.id, id),
+              eq(table.status, 'quarantined'),
+              notExists(
+                db
+                  .select({ id: other.id })
+                  .from(other)
+                  .where(and(eq(other.assetId, table.assetId), gt(other.position, table.position)))
+              )
+            )
+          )
           .returning({ id: table.id });
         return recovered.length === 1;
       }),

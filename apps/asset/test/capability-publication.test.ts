@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { decodeQuarantineReplay, planQuarantine } from '@wallpaperdb/asset-core/quarantine';
 import {
@@ -22,9 +23,7 @@ import {
   AnnouncementOutbox,
   type AnnouncementOutboxPort,
   type CapabilityAnnouncement,
-  largestSnapshot,
 } from '../src/capabilities/announcements/index.js';
-import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
 import { announcementContext, announcingAssets } from './fixtures/announcements.js';
 import { activateAs, authorityFixture } from './fixtures/authority.js';
 import { migrateAsset, openPool } from './helpers/postgres.js';
@@ -71,14 +70,18 @@ afterAll(async () => {
   await closePool?.();
   await Promise.all([postgres?.stop(), broker?.stop()]);
 });
-/** The stream as infra/nats/init/setup-streams.sh creates it. */
-const stream = {
-  name: 'ASSET',
-  subjects: ['asset.analysis-input.>', subject],
-  max_msg_size: 65536,
-};
+/** The stream with the subjects and size limit that deployments configure. */
+async function configuredStream() {
+  const script = await readFile('../../infra/nats/init/setup-streams.sh', 'utf8');
+  const subjects = /ensure_stream "ASSET" "([^"]+)"/.exec(script)?.[1];
+  const limit = /--max-msg-size=(\d+)/.exec(script)?.[1];
+  if (!subjects || !limit) throw new Error('Expected the configured ASSET stream');
+  return { name: 'ASSET', subjects: subjects.split(','), max_msg_size: Number(limit) };
+}
+let stream: Awaited<ReturnType<typeof configuredStream>>;
 beforeEach(async () => {
   await pool.query('DELETE FROM capability_announcements');
+  stream = await configuredStream();
   await (await legacy.jetstreamManager()).streams.add(stream);
 });
 afterEach(async () => {
@@ -280,12 +283,36 @@ it(
   'fits the largest snapshot through the stream, a quarantine and its replay',
   drivenAdapterIntegrationTests,
   async () => {
-    const { maxActiveSources, admission } = initialSourcePolicies.wallpaper;
-    const snapshot = largestSnapshot({ maxActiveSources, maxAxis: admission.maxAxis });
-    await publish(held({ ...announcement, snapshot }));
+    const recorded = JSON.parse(
+      await readFile('./test/fixtures/largest-capabilities.json', 'utf8')
+    );
+    const {
+      id,
+      time,
+      data: snapshot,
+      correlationid,
+      causationid,
+      causationsource,
+    } = recorded.event;
+    const { traceparent, tracestate } = recorded.event;
+    await publish(
+      held({
+        id,
+        applicationId: 'wallpaper',
+        announcedAt: time,
+        snapshot,
+        context: {
+          occurrence: { id: causationid, source: causationsource },
+          correlationId: correlationid,
+          traceparent,
+          tracestate,
+        },
+      })
+    );
     await expect.poll(async () => (await messages()).length).toBe(1);
     const [message] = await messages();
     if (!message) throw new Error('Expected the largest message');
+    expect(message.json()).toEqual(recorded.event);
     const manager = await legacy.jetstreamManager();
     await manager.streams.add({
       name: 'CONSUMER_QUARANTINE',

@@ -8,7 +8,7 @@ type Row = typeof sourceInspections.$inferSelect;
 type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0];
 
 /** Maps a stored inspection row to the inspection state Source delivery and inspection share. */
-export function sourceInspectionOfRow(row: Row | undefined): SourceInspection {
+function sourceInspectionOfRow(row: Row | undefined): SourceInspection {
   if (!row) return { status: 'pending', facts: null };
   switch (row.status) {
     case 'inspected':

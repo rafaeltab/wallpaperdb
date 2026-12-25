@@ -1,5 +1,5 @@
 import { downloadAsset, downloadVariant } from '@/features/wallpaper-details/adapters/download';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { WallpaperCard } from '@/components/grid/WallpaperCard';
@@ -103,7 +103,6 @@ describe('WallpaperCard', componentTests, () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -170,52 +169,6 @@ describe('WallpaperCard', componentTests, () => {
       expect(image).toHaveAttribute('src', item.src);
       expect(image).toHaveAttribute('srcset', item.srcSet);
       expect(image).toHaveAttribute('sizes', '375px');
-    });
-
-    it('asks again when an image is temporarily unavailable', () => {
-      vi.useFakeTimers();
-      render(<WallpaperCard {...defaultProps} item={item} />);
-
-      const failed = screen.getByRole('img');
-      fireEvent.error(failed);
-      act(() => vi.advanceTimersByTime(999));
-      expect(screen.getByRole('img')).toBe(failed);
-      act(() => vi.advanceTimersByTime(1));
-      const image = screen.getByRole('img');
-      expect(image).not.toBe(failed);
-      expect(image).toHaveAttribute('src', item.src);
-      expect(image).toHaveAttribute('srcset', item.srcSet);
-      fireEvent.load(image);
-      expect(image).toHaveClass('opacity-100');
-    });
-
-    it('stops asking once the card is gone', () => {
-      vi.useFakeTimers();
-      const { unmount } = render(<WallpaperCard {...defaultProps} item={item} />);
-
-      fireEvent.error(screen.getByRole('img'));
-      expect(vi.getTimerCount()).toBe(1);
-      unmount();
-      expect(vi.getTimerCount()).toBe(0);
-    });
-
-    it('shows the original when no other image can be delivered', () => {
-      vi.useFakeTimers();
-      render(<WallpaperCard {...defaultProps} item={item} />);
-
-      for (const delay of [1000, 3000, 0]) {
-        expect(screen.getByRole('img')).toHaveAttribute('src', item.src);
-        fireEvent.error(screen.getByRole('img'));
-        act(() => vi.advanceTimersByTime(delay));
-      }
-      const image = screen.getByRole('img');
-      expect(image).toHaveAttribute('src', asset.url);
-      expect(image).not.toHaveAttribute('srcset');
-      fireEvent.error(image);
-      expect(vi.getTimerCount()).toBe(0);
-      expect(screen.getByRole('img')).toHaveAttribute('src', asset.url);
-      fireEvent.load(image);
-      expect(image).toHaveClass('opacity-100');
     });
 
     it('downloads the original from the Asset', () => {

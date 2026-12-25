@@ -316,7 +316,10 @@ describe('wallpaper utilities', () => {
       it('saves what the Asset delivers now, never a stored copy', async () => {
         mockFetch.mockResolvedValueOnce(
           new Response(new Blob(['original']), {
-            headers: { 'Content-Disposition': 'inline; filename="asset_1.png"' },
+            headers: {
+              'Content-Type': 'image/png',
+              'Content-Disposition': 'inline; filename="asset_1.png"',
+            },
           })
         );
 
@@ -325,6 +328,9 @@ describe('wallpaper utilities', () => {
         expect(mockFetch).toHaveBeenCalledExactlyOnceWith(asset.url);
         expect(caches.open).not.toHaveBeenCalled();
         expect(mockLink.download).toBe('asset_1.png');
+        expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ type: 'image/png' })
+        );
         expect(mockLink.click).toHaveBeenCalledOnce();
       });
 

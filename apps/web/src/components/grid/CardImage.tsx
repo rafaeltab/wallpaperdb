@@ -5,7 +5,6 @@ import type { GridItemRendererProps } from './types';
 /** How long to wait before asking again for an image that Asset may be too busy to make. */
 const retryDelays = [1000, 3000];
 
-/** The image of a card, which becomes the original when nothing smaller can be delivered. */
 export function CardImage({
   item,
   displayWidth,
@@ -18,7 +17,13 @@ export function CardImage({
   const showsFallback = failures > retryDelays.length;
   const image = showsFallback ? { src: item.fallbackSrc } : { src: item.src, srcSet: item.srcSet };
 
+  const handleLoad = () => {
+    clearTimeout(retry.current);
+    setIsLoaded(true);
+  };
   const handleError = () => {
+    clearTimeout(retry.current);
+    setIsLoaded(false);
     if (!item.fallbackSrc || showsFallback) return;
     retry.current = setTimeout(() => setFailures(failures + 1), retryDelays[failures] ?? 0);
   };
@@ -38,7 +43,7 @@ export function CardImage({
         `}
         loading="lazy"
         draggable={false}
-        onLoad={() => setIsLoaded(true)}
+        onLoad={handleLoad}
         onError={handleError}
       />
     </>

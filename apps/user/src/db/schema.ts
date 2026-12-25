@@ -78,6 +78,12 @@ export const outboxEvents = pgTable(
   (table) => [
     index('outbox_events_unpublished_idx').on(table.publishedAt),
     index('outbox_events_profile_history_idx').on(table.aggregateId, table.createdAt),
+    // PostgreSQL uses this index only while its condition matches the Handle history query's.
+    index('outbox_events_handle_history_idx')
+      .on(table.aggregateId, table.createdAt)
+      .where(
+        sql`${table.subject} = 'profile.created' or (${table.subject} = 'profile.updated' and ${table.payload}->'change'->>'type' in ('handle-changed', 'alias-expiry-scheduled', 'alias-expired', 'alias-reactivated'))`
+      ),
     index('outbox_events_profile_cleanup_idx')
       .on(table.createdAt, table.id)
       .where(
@@ -198,6 +204,7 @@ export const attachmentOutbox = pgTable(
   },
   (t) => [
     index('picture_attachment_outbox_due').on(t.status, t.availableAt),
+    index('picture_attachment_outbox_attachment').on(t.attachmentId),
     check(
       'picture_attachment_outbox_status',
       sql`${t.status} IN ('pending','leased','published','quarantined')`

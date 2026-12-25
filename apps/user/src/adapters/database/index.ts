@@ -42,6 +42,10 @@ async function withConnection<A>(
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
   deadline.throwIfAborted();
   const client: PoolClient = await pool.connect();
+  // The pool stops listening while a client is checked out. A connection lost between
+  // queries must fail the next one, not crash the process.
+  const ignoreConnectionLoss = () => {};
+  client.on('error', ignoreConnectionLoss);
   let released = false;
   let backendPid: number | undefined;
   let cancelled: Promise<unknown> | undefined;
@@ -70,6 +74,7 @@ async function withConnection<A>(
   } finally {
     await cancelled;
     deadline.removeEventListener('abort', abort);
+    client.off('error', ignoreConnectionLoss);
     if (!released) {
       released = true;
       client.release();

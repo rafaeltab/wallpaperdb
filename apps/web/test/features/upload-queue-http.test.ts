@@ -124,4 +124,91 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(queue.getSnapshot().counts).toMatchObject({ total: 2, success: 2 });
   });
+
+  it('sends an image again when the connection dropped during its inspection', async () => {
+    const { keys, held } = services();
+    const respond = fetch;
+    let inspecting = '';
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const id = url.split('/')[3];
+      if (url.endsWith('/bytes') && !inspecting) {
+        inspecting = id;
+        throw new TypeError('Failed to fetch');
+      }
+      if (id === inspecting && held.length === 0 && /source-candidates(\/[^/]+)?$/.test(url))
+        return Response.json({ candidateId: id, status: 'inspecting' });
+      return respond(url, init);
+    });
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(1));
+    await vi.advanceTimersByTimeAsync(2000 + 5000);
+    expect(held.map(({ asset }) => asset)).toEqual([keys[0]]);
+    held[0].release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.getSnapshot().counts).toMatchObject({ total: 1, success: 1 });
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it('waits for the connection when the session cannot refresh its token', async () => {
+    const { keys } = services();
+    setTokenProvider(async () => {
+      throw new Error('Offline');
+    });
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(20));
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(queue.getSnapshot().counts).toMatchObject({ pending: 20, failed: 0 });
+    setTokenProvider(async () => 'owner-token');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(keys).toHaveLength(12);
+  });
+
+  it('does not retry by itself when the user is signed out', async () => {
+    services();
+    clearTokenProvider();
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(2));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.getSnapshot()).toMatchObject({
+      counts: { failed: 2 },
+      state: {
+        isPaused: false,
+        files: [{ error: { message: 'Sign in to create a Wallpaper.' } }, {}],
+      },
+    });
+  });
+
+  it('retries files that a long outage failed with their original creation keys', async () => {
+    const { keys, held } = services();
+    const respond = fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const response = await respond(url, init);
+      if (url === '/wallpaper/wallpapers') throw new TypeError('Failed to fetch');
+      return response;
+    });
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    queue.addFiles(images(3));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(queue.getSnapshot()).toMatchObject({
+      counts: { failed: 3 },
+      state: {
+        files: [{ error: { message: expect.stringContaining('Check your connection') } }, {}, {}],
+      },
+    });
+    const original = new Set(keys);
+    vi.stubGlobal('fetch', respond);
+    queue.retryFailed();
+    for (let sent = 0; sent < 3; sent++) {
+      await vi.advanceTimersByTimeAsync(0);
+      held[sent].release();
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.getSnapshot().counts).toMatchObject({ total: 3, success: 3 });
+    expect(original.size).toBe(3);
+    expect(new Set(keys)).toEqual(original);
+  });
 });

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { uploadFirstSource, type CreationApi } from '@/features/wallpaper-creation';
 import { capabilityTests } from '../helpers/tags';
+
 it(
   'records the candidate intent before acceptance and waits for durable Wallpaper publication',
   capabilityTests,
@@ -151,6 +152,47 @@ it(
       )
     ).toMatchObject({ kind: 'published' });
     expect(calls).toEqual(['inspect', 'inspect', 'intent', 'accept']);
+  }
+);
+it(
+  'sends the image again when the inspection of a retained candidate was interrupted',
+  capabilityTests,
+  async () => {
+    const sent: string[] = [];
+    const status = {
+      wallpaperId: 'wallpaper',
+      state: 'awaiting-source' as const,
+      assetId: 'asset',
+      sourceId: null,
+      createdAt: '2026-10-22T00:00:00Z',
+    };
+    const candidate = () => ({
+      candidateId: 'candidate',
+      status: sent.length > 0 ? 'ready' : 'inspecting',
+    });
+    const api: CreationApi<string> = {
+      begin: async () => status,
+      status: async () => ({ ...status, state: 'published', sourceId: 'source' }),
+      policy: async () => ({ maxBytes: 100 }),
+      candidate: async () => candidate(),
+      candidateStatus: async () => candidate(),
+      expectSource: async () => {},
+      upload: async (_asset, id, file) => {
+        sent.push(`${id}:${file}`);
+        return candidate();
+      },
+      accept: async () => ({ candidateId: 'candidate', status: 'accepted' }),
+      wait: async () => {},
+    };
+    expect(
+      await uploadFirstSource(
+        api,
+        { value: 'image', size: 80 },
+        'key',
+        new AbortController().signal
+      )
+    ).toMatchObject({ kind: 'published' });
+    expect(sent).toEqual(['candidate:image']);
   }
 );
 it(

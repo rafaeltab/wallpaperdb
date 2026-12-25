@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { rename, unlink } from 'node:fs/promises';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { finished, pipeline } from 'node:stream/promises';
 import sharp, { type Metadata } from 'sharp';
-import { z } from 'zod';
 import {
   centeredPadding,
   composite16,
@@ -20,50 +20,12 @@ import {
   stripPngMetadataTransform,
   wrapTiff16,
 } from '../image/index.js';
+import { type RenditionInput, renditionInput } from './rendition-protocol.js';
 import { workerExitFor, workerExits } from './worker-exits.js';
 
 class RenditionWorkerError extends Error {
   readonly _tag = 'RenditionWorkerError';
 }
-
-const hexColor = z.string().regex(/^#[0-9a-f]{6}$/);
-const formats = z.enum(['jpg', 'png', 'webp', 'avif', 'gif']);
-const input = z
-  .object({
-    sourceFormat: formats,
-    format: formats,
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
-    framing: z.enum(['proportional', 'contain', 'cover', 'fill']),
-    contentWidth: z.number().int().positive(),
-    contentHeight: z.number().int().positive(),
-    padding: z.union([z.literal('transparent'), hexColor]).optional(),
-    gamut: z.enum(['srgb', 'p3', 'rec2020']),
-    gamutOperation: z.enum(['keep', 'convert']),
-    alphaOperation: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('keep') }).strict(),
-      z.object({ kind: z.literal('drop') }).strict(),
-      z.object({ kind: z.literal('threshold') }).strict(),
-      z.object({ kind: z.literal('composite'), color: hexColor }).strict(),
-    ]),
-    depthBits: z.union([z.literal(8), z.literal(16)]),
-    motion: z.enum(['static', 'animated']),
-    profile: z.enum(['sdr-hq-1', 'sdr-hq-2']).optional(),
-    sourceFrames: z.number().int().positive(),
-    sourceByteLength: z.number().int().positive(),
-    sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    sourcePixels: z.number().int().positive(),
-    maxOutputBytes: z.number().int().positive(),
-    inputPath: z.string().min(1),
-    stagePath: z.string().min(1),
-    framesPath: z.string().min(1),
-    outputPath: z.string().min(1),
-  })
-  .strict()
-  .refine((value) => value.gamutOperation === 'keep' || value.gamut !== 'rec2020')
-  .parse(JSON.parse(process.argv[2] ?? 'null'));
-// Stored profiles pin their encoder threads.
-if (input.profile) sharp.concurrency(1);
 
 const sharpFormats = {
   jpg: 'jpeg',
@@ -72,12 +34,29 @@ const sharpFormats = {
   avif: 'heif',
   gif: 'gif',
 } as const;
-const convertGamut = input.gamutOperation === 'convert';
-const compositeColor =
-  input.alphaOperation.kind === 'composite' ? input.alphaOperation.color : undefined;
+
+let input: RenditionInput;
+let convertGamut: boolean;
+let compositeColor: string | undefined;
 /** Animated output decodes every fully composed frame; static output only the first. */
-const animatedOutput = input.motion === 'animated';
-const outputFrames = animatedOutput ? input.sourceFrames : 1;
+let animatedOutput: boolean;
+let outputFrames: number;
+let basePath: string;
+let dropAlphaInPipeline: boolean;
+
+/** A session renders several jobs, one after another. Each sets all of the state above, so none
+ * sees what an earlier one left. */
+function startJob(next: RenditionInput) {
+  input = next;
+  convertGamut = next.gamutOperation === 'convert';
+  compositeColor = next.alphaOperation.kind === 'composite' ? next.alphaOperation.color : undefined;
+  animatedOutput = next.motion === 'animated';
+  outputFrames = animatedOutput ? next.sourceFrames : 1;
+  basePath = next.inputPath;
+  dropAlphaInPipeline = false;
+  // Stored profiles pin their encoder threads.
+  if (next.profile) sharp.concurrency(1);
+}
 
 async function streamSourceToFile(): Promise<boolean> {
   const hash = createHash('sha256');
@@ -103,18 +82,14 @@ async function streamSourceToFile(): Promise<boolean> {
   }
 }
 
-const openOptions = {
-  sequentialRead: true,
-  failOn: 'warning',
-  limitInputPixels: input.sourcePixels,
-} as const;
-const canvasOptions = { failOn: 'warning', limitInputPixels: input.width * input.height } as const;
-let basePath = input.inputPath;
-let dropAlphaInPipeline = false;
+const openOptions = () =>
+  ({ sequentialRead: true, failOn: 'warning', limitInputPixels: input.sourcePixels }) as const;
+const canvasOptions = () =>
+  ({ failOn: 'warning', limitInputPixels: input.width * input.height }) as const;
 
 /** Opens the upright Source image a pipeline starts from: the staged Source or one frame. */
 type Open = () => sharp.Sharp;
-const openSource: Open = () => sharp(basePath, openOptions).rotate();
+const openSource: Open = () => sharp(basePath, openOptions()).rotate();
 
 function sourceBase(open: Open) {
   const base = open();
@@ -140,7 +115,7 @@ async function prepareSource(sourceMeta: Metadata) {
     dropAlphaInPipeline = true;
     return;
   }
-  await sharp(input.inputPath, openOptions)
+  await sharp(input.inputPath, openOptions())
     .rotate()
     .removeAlpha()
     .keepIccProfile()
@@ -245,7 +220,11 @@ async function buildRaw16(content: Content, sourceMeta: Metadata): Promise<Conte
       padding: padding16(input.padding, content.grey),
     }));
   const tiff = wrapTiff16(input.width, input.height, channels, pixels, sourceMeta.icc);
-  return { image: sharp(tiff, canvasOptions).keepIccProfile(), grey: content.grey, sixteen: true };
+  return {
+    image: sharp(tiff, canvasOptions()).keepIccProfile(),
+    grey: content.grey,
+    sixteen: true,
+  };
 }
 
 async function promoteGrey(content: Content): Promise<Content> {
@@ -254,7 +233,7 @@ async function promoteGrey(content: Content): Promise<Content> {
     .keepIccProfile()
     .png({ compressionLevel: 0 })
     .toBuffer();
-  return { image: sharp(promoted, canvasOptions), grey: false, sixteen: false };
+  return { image: sharp(promoted, canvasOptions()), grey: false, sixteen: false };
 }
 
 function rgb(hex: string) {
@@ -541,7 +520,7 @@ async function substituteSrgbProfile() {
  * Source profile unchanged. */
 async function reduceToEightBits(sourceMeta: Metadata) {
   const grey = isGrey(sourceMeta);
-  const { data, info } = await sharp(input.inputPath, openOptions)
+  const { data, info } = await sharp(input.inputPath, openOptions())
     .rotate()
     .keepIccProfile()
     .toColourspace(grey ? 'grey16' : 'rgb16')
@@ -568,7 +547,7 @@ const hasRgbProfile = (meta: Metadata) =>
  * same samples and profile. */
 async function expandProfiledGrey(sourceMeta: Metadata) {
   const space = sourceMeta.depth === 'ushort' ? 'rgb16' : 'srgb';
-  await sharp(input.inputPath, openOptions)
+  await sharp(input.inputPath, openOptions())
     .rotate()
     .keepIccProfile()
     .pipelineColourspace(space)
@@ -595,43 +574,75 @@ const supportedSource = (sourceMeta: Metadata) =>
 process.on('uncaughtException', (error) => process.exit(workerExitFor(error)));
 process.on('unhandledRejection', (error) => process.exit(workerExitFor(error)));
 
-try {
-  const valid = await streamSourceToFile();
-  if (!valid) {
+/** Renders the job from its staged input. A failure ends the process, so nothing it broke can
+ * reach another job. */
+async function render() {
+  try {
+    const readMeta = () =>
+      sharp(input.inputPath, {
+        failOn: 'warning',
+        limitInputPixels: input.sourcePixels,
+      }).metadata();
+    let sourceMeta = await readMeta();
+    const cicp = await sourceCicp(sourceMeta);
+    if (!supportedSource(sourceMeta) || cicp.unsupported) {
+      await removeStaged();
+      process.exit(workerExits.unsupportedSource);
+    }
+    if (cicp.substitute) {
+      await substituteSrgbProfile();
+      sourceMeta = await readMeta();
+    }
+    if (isGrey(sourceMeta) && hasRgbProfile(sourceMeta)) {
+      await expandProfiledGrey(sourceMeta);
+      sourceMeta = await readMeta();
+    }
+    if (sourceMeta.depth === 'ushort' && input.depthBits === 8) {
+      await reduceToEightBits(sourceMeta);
+      sourceMeta = await readMeta();
+    }
+    const encoded = await encodeBounded(sourceMeta, cicp.preserve);
     await removeStaged();
-    process.exit(workerExits.mismatchedBytes);
-  }
-  const readMeta = () =>
-    sharp(input.inputPath, { failOn: 'warning', limitInputPixels: input.sourcePixels }).metadata();
-  let sourceMeta = await readMeta();
-  const cicp = await sourceCicp(sourceMeta);
-  if (!supportedSource(sourceMeta) || cicp.unsupported) {
+    if (encoded.limitExceeded) {
+      await unlink(input.outputPath).catch(() => undefined);
+      return { limitExceeded: true };
+    }
+    return { facts: await inspectOutput(encoded.byteLength, encoded.digest) };
+  } catch (error) {
     await removeStaged();
-    process.exit(workerExits.unsupportedSource);
-  }
-  if (cicp.substitute) {
-    await substituteSrgbProfile();
-    sourceMeta = await readMeta();
-  }
-  if (isGrey(sourceMeta) && hasRgbProfile(sourceMeta)) {
-    await expandProfiledGrey(sourceMeta);
-    sourceMeta = await readMeta();
-  }
-  if (sourceMeta.depth === 'ushort' && input.depthBits === 8) {
-    await reduceToEightBits(sourceMeta);
-    sourceMeta = await readMeta();
-  }
-  const encoded = await encodeBounded(sourceMeta, cicp.preserve);
-  await removeStaged();
-  if (encoded.limitExceeded) {
     await unlink(input.outputPath).catch(() => undefined);
-    process.stdout.write(JSON.stringify({ limitExceeded: true }));
-  } else {
-    const facts = await inspectOutput(encoded.byteLength, encoded.digest);
-    process.stdout.write(JSON.stringify({ facts }));
+    process.exit(workerExitFor(error));
   }
-} catch (error) {
+}
+
+/** Stages the Source from stdin once and verifies it. */
+async function receiveSource() {
+  try {
+    if (await streamSourceToFile()) return;
+  } catch (error) {
+    await removeStaged();
+    process.exit(workerExitFor(error));
+  }
   await removeStaged();
-  await unlink(input.outputPath).catch(() => undefined);
-  process.exit(workerExitFor(error));
+  process.exit(workerExits.mismatchedBytes);
+}
+
+async function reply() {
+  process.stdout.write(`${JSON.stringify(await render())}\n`);
+}
+
+const startNext = (job: string) => startJob(renditionInput.parse(JSON.parse(job)));
+const argument = process.argv[2] ?? 'null';
+if (argument === 'session') {
+  // The parent has staged and verified the input of each job it sends. It closes stdin, or dies,
+  // to end the session. A cache would keep an earlier job's deleted files open.
+  sharp.cache(false);
+  for await (const job of createInterface({ input: process.stdin })) {
+    startNext(job);
+    await reply();
+  }
+} else {
+  startNext(argument);
+  await receiveSource();
+  await reply();
 }

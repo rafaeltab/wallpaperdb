@@ -76,6 +76,7 @@ export async function announcingAssets(
           Layer.succeed(RenditionProcessor, {
             qualification,
             process: () => Effect.die('unused'),
+            forAsset: () => Effect.die('unused'),
           }),
           Layer.succeed(SupplementaryInspector, {
             reserve: (work) => work,

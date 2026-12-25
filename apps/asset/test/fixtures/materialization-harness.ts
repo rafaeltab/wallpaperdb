@@ -134,9 +134,12 @@ export function harness(
   let recordFailures = options.recordFailures ?? 0;
   let lostCommits = options.lostCommits ?? 0;
   const lost = new SourceFailure({ operation: 'record', cause: 'lost' });
+  const processing: string[] = [];
   const processor = controlledRenditionProcessor({
+    onAsset: (event, assetId) => processing.push(`${event} ${assetId}`),
     onProcess: (job) => {
       jobs.push(job);
+      processing.push(`job ${job.assetId}`);
       return options.onProcess ? options.onProcess(job, sources) : processed(job);
     },
   });
@@ -176,6 +179,8 @@ export function harness(
   );
   return {
     jobs,
+    /** The processor scopes and jobs of each Asset, in order. */
+    processing,
     bytes,
     store,
     sources,

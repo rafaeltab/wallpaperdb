@@ -23,6 +23,8 @@ export {
 } from './avif-sequence.js';
 export {
   type ActiveNative,
+  type NativeSession,
+  nativeSession,
   nativeWorkerPath,
   runNativeChild,
 } from './child.js';

@@ -1,8 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Cause, Clock, Effect, Exit, Layer } from 'effect';
-import { z } from 'zod';
+import { Cause, Clock, Effect, Exit, Layer, Semaphore } from 'effect';
 import {
   MaterializedBytes,
   processorQualification,
@@ -27,6 +26,8 @@ import {
 } from '../native/index.js';
 import { gainMapBaseArgument } from './gain-map-base.js';
 import { type HdrJobOutput, hdrAvifScratchBytes, processHdrAvif } from './hdr-avif.js';
+import { parseOutcome, type WorkerOutcome } from './rendition-protocol.js';
+import { renditionSession, type SessionJob } from './rendition-session.js';
 import { stagedFile } from './staged-file.js';
 import {
   createStagedByteBudget,
@@ -35,42 +36,7 @@ import {
 } from './storage-helpers.js';
 import { persistentWorkerExits } from './worker-exits.js';
 
-const workerOutcomeSchema = z.union([
-  z.object({ limitExceeded: z.literal(true) }).strict(),
-  z
-    .object({
-      facts: z
-        .object({
-          width: z.number().int().positive(),
-          height: z.number().int().positive(),
-          format: z.enum(['jpg', 'png', 'webp', 'avif', 'gif']),
-          mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']),
-          byteLength: z.number().int().positive(),
-          digest: z.string().regex(/^[a-f0-9]{64}$/),
-          motion: z.enum(['static', 'animated']),
-          range: z.enum(['sdr', 'hdr']).nullable(),
-          gamut: z.enum(['srgb', 'p3', 'rec2020']).nullable(),
-          depth: z
-            .object({ kind: z.literal('single'), bits: z.number().int().min(1).max(32) })
-            .strict()
-            .nullable(),
-          alpha: z.enum(['opaque', 'binary', 'fractional']).nullable(),
-          orientation: z.number().int().min(1).max(8),
-          animation: z
-            .object({
-              frames: z.number().int().min(2),
-              loop: z.number().int().min(0).max(65535),
-              delaysMs: z.array(z.number().int().min(0).max(16777215)),
-            })
-            .strict()
-            .optional(),
-        })
-        .strict(),
-    })
-    .strict(),
-]);
-
-type ProcessedFacts = Extract<z.infer<typeof workerOutcomeSchema>, { facts: unknown }>['facts'];
+type ProcessedFacts = Extract<WorkerOutcome, { facts: unknown }>['facts'];
 /** Output facts take at most 4 KiB plus nine bytes per frame delay: eight digits of a 24-bit
  * millisecond value and a separator. An output never has more frames than its Source. */
 const maxStdoutBytes = (job: RenditionProcessingJob) =>
@@ -276,7 +242,7 @@ export function renditionProcessorLayer(options: Options) {
         dir: string,
         input: AsyncIterable<Uint8Array>,
         maxOutputBytes: number
-      ): Effect.Effect<z.infer<typeof workerOutcomeSchema>, SourceFailure> =>
+      ): Effect.Effect<WorkerOutcome, SourceFailure> =>
         path.kind === 'hdr-avif'
           ? processHdrAvif({
               job,
@@ -298,13 +264,52 @@ export function renditionProcessorLayer(options: Options) {
                   : gainMapBaseArgument(job, dir, maxOutputBytes),
               input,
               maxStdoutBytes: maxStdoutBytes(job),
-              parse: (stdout) => workerOutcomeSchema.parse(JSON.parse(stdout.toString('utf8'))),
+              parse: parseOutcome,
               onError: workerFailure,
               active: activeChildren,
             });
+      const stagingDir = options.stagingDir ?? tmpdir();
+      const openSession = renditionSession({
+        workerPath,
+        stagingDir,
+        active: activeChildren,
+        recordDir: (dir) => stagedDirs.set(dir, () => undefined),
+        removeDir,
+        parse: parseOutcome,
+        onError: workerFailure,
+        running: Effect.suspend(() => (disposed ? shuttingDown() : Effect.void)),
+        isRunning: () => !disposed,
+      });
+      type Session = Effect.Success<typeof openSession>;
+      /** Opens the input, unless the session may already hold it, and returns the job's worker run. */
+      const openWork = (
+        job: RenditionProcessingJob,
+        path: JobPath,
+        dir: string,
+        source: SessionJob['source'],
+        session: Session | undefined
+      ) =>
+        session && path.kind === 'sdr' && job.storedProfile && !job.input
+          ? Effect.succeed((maxOutputBytes: number) =>
+              session({
+                job,
+                argument: workerArgument(job, path.depthBits, dir, maxOutputBytes),
+                dir,
+                maxReplyBytes: maxStdoutBytes(job),
+                source,
+              })
+            )
+          : source.pipe(
+              Effect.map(
+                ({ bytes }) =>
+                  (maxOutputBytes: number) =>
+                    runJobWorker(job, path, dir, bytes, maxOutputBytes)
+              )
+            );
       const runInSlot = (
         job: RenditionProcessingJob,
         path: JobPath,
+        session: Session | undefined,
         recordDir: (dir: string) => void,
         recordReservation: (reservation: StagedByteReservation) => void
       ) =>
@@ -318,15 +323,16 @@ export function renditionProcessorLayer(options: Options) {
             // Create and register the staging directory uninterruptibly so mkdtemp cannot leak.
             const dir = yield* Effect.uninterruptible(
               Effect.tryPromise({
-                try: () => mkdtemp(join(options.stagingDir ?? tmpdir(), 'wallpaperdb-rendition-')),
+                try: () => mkdtemp(join(stagingDir, 'wallpaperdb-rendition-')),
                 catch: failure('stage-rendition'),
               }).pipe(Effect.tap((created) => Effect.sync(() => recordDir(created))))
             );
             if (disposed) return yield* shuttingDown();
-            const opened = yield* Effect.acquireRelease(
+            const source = Effect.acquireRelease(
               openInput(job, Math.min(options.timeoutMs, remainingReadMs)),
               (stream) => stream.close()
             );
+            const work = yield* openWork(job, path, dir, source, session);
             if (disposed) return yield* shuttingDown();
             // Reserve upfront output capacity before launching the worker so concurrent transforms
             // never exceed stagedBudget.maxBytes on disk.
@@ -337,7 +343,7 @@ export function renditionProcessorLayer(options: Options) {
             });
             if (!reservation) return yield* stagedLimitExceeded();
             yield* reserveScratch(job, path);
-            const outcome = yield* runJobWorker(job, path, dir, opened.bytes, reservation.bytes);
+            const outcome = yield* work(reservation.bytes);
             return { dir, outcome, reservation };
           })
         );
@@ -345,13 +351,14 @@ export function renditionProcessorLayer(options: Options) {
       const executeBounded = (
         job: RenditionProcessingJob,
         path: JobPath,
+        session: Session | undefined,
         recordDir: (dir: string) => void,
         recordReservation: (reservation: StagedByteReservation) => void
       ) =>
         native
           .run(
             job.storedProfile ? 'background' : 'foreground',
-            runInSlot(job, path, recordDir, recordReservation)
+            runInSlot(job, path, session, recordDir, recordReservation)
           )
           .pipe(
             Effect.catchTag('NativeCapacityExceeded', (cause) =>
@@ -376,81 +383,93 @@ export function renditionProcessorLayer(options: Options) {
             })
           );
 
+      const process = (
+        job: RenditionProcessingJob,
+        session?: Session
+      ): Effect.Effect<RenditionProcessingResult, SourceFailure> =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const path = jobPath(job);
+            if (!path)
+              return yield* new SourceFailure({
+                operation: 'unsupported-path',
+                cause: job.path,
+                persistent: true,
+              });
+            if (disposed) return yield* shuttingDown();
+            if (stagedBudget.usedBytes() >= stagedBudget.maxBytes)
+              return yield* stagedLimitExceeded();
+            let createdDir: string | undefined;
+            let upfrontReservation: StagedByteReservation | undefined;
+            const recordDir = (dir: string) => {
+              createdDir = dir;
+              stagedDirs.set(dir, () => undefined);
+            };
+            const recordReservation = (reservation: StagedByteReservation) => {
+              upfrontReservation = reservation;
+            };
+            const { dir, outcome, reservation } = yield* restore(
+              executeBounded(job, path, session, recordDir, recordReservation)
+            ).pipe(
+              Effect.mapError(boundedByShutdown),
+              Effect.onExit((exit) => {
+                if (!Exit.isFailure(exit)) return Effect.void;
+                upfrontReservation?.release();
+                const dir = createdDir;
+                return dir ? Effect.promise(() => removeDir(dir)) : Effect.void;
+              })
+            );
+            const cleanupDir = Effect.promise(() => removeDir(dir));
+            if ('limitExceeded' in outcome) {
+              reservation.release();
+              yield* cleanupDir;
+              if (reservation.bytes < job.maxOutputBytes) return yield* stagedLimitExceeded();
+              return {
+                kind: 'output-limit-exceeded' as const,
+              } satisfies RenditionProcessingResult;
+            }
+            if (disposed) {
+              reservation.release();
+              yield* cleanupDir;
+              return yield* shuttingDown();
+            }
+            if (outcome.facts.byteLength > reservation.bytes) {
+              reservation.release();
+              yield* cleanupDir;
+              return yield* stagedLimitExceeded();
+            }
+            reservation.shrink(outcome.facts.byteLength);
+            stagedDirs.set(dir, reservation.release);
+            return openStagedRendition(
+              join(dir, 'output'),
+              outcome.facts,
+              () => removeDir(dir),
+              activeStaged
+            );
+          })
+        ).pipe(
+          Effect.tapError((error) =>
+            error.operation === 'read-original'
+              ? Effect.void
+              : Effect.logWarning(
+                  'Rendition processing failed',
+                  { sourceId: job.sourceId, operation: error.operation },
+                  Cause.fail(error)
+                )
+          ),
+          Effect.withSpan('asset.sources.resize-rendition')
+        );
+
       return RenditionProcessor.of({
         qualification: processorQualification(hdrToolchain !== undefined),
-        process: (job) =>
-          Effect.uninterruptibleMask((restore) =>
-            Effect.gen(function* () {
-              const path = jobPath(job);
-              if (!path)
-                return yield* new SourceFailure({
-                  operation: 'unsupported-path',
-                  cause: job.path,
-                  persistent: true,
-                });
-              if (disposed) return yield* shuttingDown();
-              if (stagedBudget.usedBytes() >= stagedBudget.maxBytes)
-                return yield* stagedLimitExceeded();
-              let createdDir: string | undefined;
-              let upfrontReservation: StagedByteReservation | undefined;
-              const recordDir = (dir: string) => {
-                createdDir = dir;
-                stagedDirs.set(dir, () => undefined);
-              };
-              const recordReservation = (reservation: StagedByteReservation) => {
-                upfrontReservation = reservation;
-              };
-              const { dir, outcome, reservation } = yield* restore(
-                executeBounded(job, path, recordDir, recordReservation)
-              ).pipe(
-                Effect.mapError(boundedByShutdown),
-                Effect.onExit((exit) => {
-                  if (!Exit.isFailure(exit)) return Effect.void;
-                  upfrontReservation?.release();
-                  const dir = createdDir;
-                  return dir ? Effect.promise(() => removeDir(dir)) : Effect.void;
-                })
-              );
-              const cleanupDir = Effect.promise(() => removeDir(dir));
-              if ('limitExceeded' in outcome) {
-                reservation.release();
-                yield* cleanupDir;
-                if (reservation.bytes < job.maxOutputBytes) return yield* stagedLimitExceeded();
-                return {
-                  kind: 'output-limit-exceeded' as const,
-                } satisfies RenditionProcessingResult;
-              }
-              if (disposed) {
-                reservation.release();
-                yield* cleanupDir;
-                return yield* shuttingDown();
-              }
-              if (outcome.facts.byteLength > reservation.bytes) {
-                reservation.release();
-                yield* cleanupDir;
-                return yield* stagedLimitExceeded();
-              }
-              reservation.shrink(outcome.facts.byteLength);
-              stagedDirs.set(dir, reservation.release);
-              return openStagedRendition(
-                join(dir, 'output'),
-                outcome.facts,
-                () => removeDir(dir),
-                activeStaged
-              );
-            })
-          ).pipe(
-            Effect.tapError((error) =>
-              error.operation === 'read-original'
-                ? Effect.void
-                : Effect.logWarning(
-                    'Rendition processing failed',
-                    { sourceId: job.sourceId, operation: error.operation },
-                    Cause.fail(error)
-                  )
-            ),
-            Effect.withSpan('asset.sources.resize-rendition')
-          ),
+        process: (job) => process(job),
+        forAsset: (assetId) =>
+          Effect.gen(function* () {
+            const session = yield* openSession;
+            const turn = yield* Semaphore.make(1);
+            return (job) =>
+              turn.withPermits(1)(process(job, job.assetId === assetId ? session : undefined));
+          }),
       });
     })
   );

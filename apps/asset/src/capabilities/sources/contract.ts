@@ -1,4 +1,4 @@
-import { Context, type Effect } from 'effect';
+import { Context, type Effect, type Scope } from 'effect';
 import type { OwnedAsset, Owner, CommandContext } from '../lifecycle/index.js';
 import type {
   MaterializedProvenance,
@@ -30,32 +30,8 @@ export * from './contract/failure.js';
 export * from './contract/analysis-input.js';
 import type { DescribedPolicy, SourcePolicy } from './contract/limits.js';
 export * from './contract/limits.js';
-export const renditionSelectors = {
-  format: ['jpg', 'png', 'webp', 'avif', 'gif', 'preserve', 'inherit'],
-  fit: ['inside', 'contain', 'cover', 'fill'],
-  motion: ['preserve', 'inherit', 'static', 'animated'],
-  range: ['preserve', 'inherit', 'sdr', 'hdr'],
-  gamut: ['preserve', 'inherit', 'srgb', 'p3', 'rec2020'],
-  depth: [8, 10, 12, 16],
-} as const;
-type Selector<K extends keyof typeof renditionSelectors> = (typeof renditionSelectors)[K][number];
-/** A normalized Rendition request. Omitted fit selects no automatic mode; omitted depth
- * (`auto`) differs from explicit depth preservation. Padding is present only for contain. */
-export interface RenditionRequest {
-  readonly width: number | 'preserve' | 'inherit';
-  readonly height: number | 'preserve' | 'inherit';
-  readonly format: Selector<'format'>;
-  readonly fit?: Selector<'fit'>;
-  readonly padding?: RenditionColor | 'transparent';
-  readonly motion: Selector<'motion'>;
-  readonly range: Selector<'range'>;
-  readonly gamut: Selector<'gamut'>;
-  readonly depth: 'auto' | 'preserve' | 'inherit' | Selector<'depth'>;
-  readonly transparency: 'preserve' | 'inherit' | 'coerce' | RenditionColor;
-}
-export type RenditionRequestNormalization =
-  | { readonly kind: 'valid'; readonly request: RenditionRequest }
-  | { readonly kind: 'invalid'; readonly reason: string };
+import type { RenditionRequest } from './contract/rendition-request.js';
+export * from './contract/rendition-request.js';
 export type SourceDepth =
   | { readonly kind: 'single'; readonly bits: number }
   | { readonly kind: 'gain-map'; readonly baseBits: number; readonly mapBits: number };
@@ -93,7 +69,7 @@ export interface QualifiedOutput {
   readonly depth: SourceDepth;
   readonly alpha: RenditionAlpha;
   /** Fits the qualified path accepts; defaults to every selector fit when omitted. */
-  readonly fits?: readonly Selector<'fit'>[];
+  readonly fits?: readonly NonNullable<RenditionRequest['fit']>[];
 }
 export interface RenditionProcessingFacts {
   readonly width: number;
@@ -244,6 +220,11 @@ export interface RenditionProcessorPort {
   readonly process: (
     job: RenditionProcessingJob
   ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
+  /** Processes the stored outputs of one Asset one at a time. They may share a native process and
+   * a Source read, which end with the scope and never serve another Asset. */
+  readonly forAsset: (
+    assetId: string
+  ) => Effect.Effect<RenditionProcessorPort['process'], never, Scope.Scope>;
 }
 export class RenditionProcessor extends Context.Service<
   RenditionProcessor,

@@ -231,41 +231,36 @@ export function decodeAnimatedAvif(
     await writeFile(path, bytes);
     const { stdout: info } = await run(tool('avifdec'), ['-j', '1', '-c', 'dav1d', '--info', path]);
     const count = Number(/,\s*(\d+) frames?\s*$/m.exec(info)?.[1] ?? 1);
+    const rawSize = /Resolution\s*:\s*(\d+)x(\d+)/.exec(info);
+    if (!rawSize) throw new Error('Decoder reported no resolution');
+    const turned = /^\s*\* irot \(Rotation\)\s*:\s*[13]\s*$/m.test(info);
+    const width = Number(turned ? rawSize[2] : rawSize[1]);
+    const height = Number(turned ? rawSize[1] : rawSize[2]);
+    // One pass: decoding a frame by its index decodes every frame before it again.
+    await run(tool('avifdec'), [
+      '-j',
+      '1',
+      '-c',
+      'dav1d',
+      '-d',
+      '16',
+      '--png-compress',
+      '0',
+      '--index',
+      'all',
+      path,
+      join(dir, 'out.png'),
+    ]);
+    const frameBytes = width * height * 8;
     const frames: Raster[] = [];
     for (let index = 0; index < count; index++) {
-      const png = join(dir, `out-${index}.png`);
-      await run(tool('avifdec'), [
-        '-j',
-        '1',
-        '-c',
-        'dav1d',
-        '-d',
-        '16',
-        '--index',
-        String(index),
-        path,
-        png,
-      ]);
-      const { stdout: probe } = await run(tool('avifdec'), [
-        '-j',
-        '1',
-        '-c',
-        'dav1d',
-        '--index',
-        String(index),
-        '--info',
-        path,
-      ]);
-      const rawSize = /Resolution\s*:\s*(\d+)x(\d+)/.exec(probe);
-      if (!rawSize) throw new Error('Decoder reported no resolution');
-      const turned = /^\s*\* irot \(Rotation\)\s*:\s*[13]\s*$/m.test(probe);
-      const width = Number(turned ? rawSize[2] : rawSize[1]);
-      const height = Number(turned ? rawSize[1] : rawSize[2]);
+      const png = join(dir, `out-${String(index).padStart(10, '0')}.png`);
       const { stdout } = await run(
         tool('ffmpeg'),
         ['-v', 'error', '-i', png, '-f', 'rawvideo', '-pix_fmt', 'rgba64le', 'pipe:1'],
-        { encoding: 'buffer', maxBuffer: width * height * 8 + 1024 }
+        { encoding: 'buffer', maxBuffer: frameBytes + 1024 }
       );
+      if (stdout.length !== frameBytes) throw new Error('Unexpected frame size');
       const data = new Float64Array(width * height * 4);
       for (let i = 0; i < data.length; i++) data[i] = stdout.readUInt16LE(i * 2) / 65535;
       frames.push({ width, height, data });

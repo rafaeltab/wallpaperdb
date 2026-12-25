@@ -6,14 +6,11 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  assetColorsCollection,
-  wallpaperAssetCollection,
-  wallpaperCollection,
-} from '../../src/adapters/backfill-sources/index.js';
-import { type CatalogueBackfill, createApp } from '../../src/app.js';
+import { createApp } from '../../src/app.js';
+import type { Config } from '../../src/config.js';
 import { startAssetApplication } from '../helpers/asset-application.js';
 import { startColorExtractor } from '../helpers/color-extractor-application.js';
+import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { startWallpaperApplication } from '../helpers/wallpaper-application.js';
@@ -93,7 +90,8 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
       .toBe(0);
   }
 
-  async function start(projectionVersion: number, backfills: readonly CatalogueBackfill[]) {
+  /** Fills its new indices from the owners, or from events only if there are none. */
+  async function start(projectionVersion: number, owners?: Partial<Config>) {
     const name = `three_owners_${projectionVersion}`;
     const app = await createApp(
       {
@@ -105,8 +103,9 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
         opensearchAssetCapabilitiesIndex: tester.search.index(`asset-capabilities_${name}`),
         backfillServiceToken: Redacted.make(token),
         operatorToken: Redacted.make(operatorToken),
+        ...owners,
       },
-      { logger: false, enableOtel: false, backfills }
+      { logger: false, enableOtel: false, ...(owners ? {} : { backfills: [] }) }
     );
     closing.push(() => app.close());
     async function pages(arguments_: string, fields: string) {
@@ -183,17 +182,20 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
       closing.push(network.close);
       closing.push(async () => network.deliver());
     }
-    const gateway = await start(projectionVersion, [
-      { index: 'wallpapers', ...wallpaperCollection(networks.wallpapers.origin) },
-      { index: 'wallpapers', ...wallpaperAssetCollection(networks['wallpaper-assets'].origin) },
-      { index: 'wallpapers', ...assetColorsCollection(networks['asset-colors'].origin) },
-    ]);
+    const profiles = await serveEmptyOwners();
+    closing.push(profiles.close);
+    const gateway = await start(projectionVersion, {
+      userServiceUrl: profiles.origin,
+      wallpaperServiceUrl: networks.wallpapers.origin,
+      assetPrivateUrl: networks['wallpaper-assets'].origin,
+      colorExtractorServiceUrl: networks['asset-colors'].origin,
+    });
     return { ...gateway, networks };
   }
 
   it('matches the live version whatever backfill completes first, and restores nothing on a rollback', async () => {
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    const old = await start(1, []);
+    const old = await start(1);
     await expect.poll(old.status, waiting).toBe(200);
     const contributed = await contribute(105);
     contributed.sort((left, right) => (left.wallpaperId < right.wallpaperId ? -1 : 1));

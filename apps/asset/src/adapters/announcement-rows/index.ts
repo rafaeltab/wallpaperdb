@@ -13,6 +13,7 @@ import {
   resolveRenditionLimits,
 } from '../../capabilities/sources/index.js';
 import {
+  announcedCapabilities,
   assetDeletions,
   assetSourceState,
   capabilityAnnouncements,
@@ -74,6 +75,34 @@ export async function announcedSupport(tx: Transaction) {
   return active?.revision;
 }
 
+/** Stores announcements of locked Assets. Each must be the newest of its Asset. */
+export async function insertAnnouncements(
+  tx: Transaction,
+  announcements: readonly {
+    readonly applicationId: string;
+    readonly snapshot: CapabilitySnapshot;
+    readonly context?: CommandContext;
+  }[]
+) {
+  await tx.insert(capabilityAnnouncements).values(
+    announcements.map(({ applicationId, snapshot, context }) => ({
+      assetId: snapshot.assetId,
+      applicationId,
+      revision: snapshot.revision,
+      snapshot,
+      context,
+    }))
+  );
+  await tx
+    .insert(announcedCapabilities)
+    .values(announcements.map(({ snapshot }) => ({ assetId: snapshot.assetId, snapshot })))
+    .onConflictDoUpdate({ target: announcedCapabilities.assetId, set: newestAnnouncement });
+}
+const newestAnnouncement = {
+  snapshot: sql`excluded.snapshot`,
+  announcedAt: sql`excluded.announced_at`,
+};
+
 /** Announces what the Asset can deliver at its new delivery revision. Call it after every other
  * write of the change, while the transaction holds the Asset's lock. A process whose support is
  * not the announced one leaves the announcement to reannouncement. */
@@ -92,13 +121,7 @@ export async function announceCapabilities(
     return;
   }
   const snapshot = support.describe(await inspectedAsset(tx, assetId, state));
-  await tx.insert(capabilityAnnouncements).values({
-    assetId,
-    applicationId: state.asset.applicationId,
-    revision: snapshot.revision,
-    snapshot,
-    context,
-  });
+  await insertAnnouncements(tx, [{ applicationId: state.asset.applicationId, snapshot, context }]);
   await record({ announcedSupport: support.revision, announcedContent: contentDigest(snapshot) });
 }
 
@@ -109,12 +132,18 @@ export async function announceDeletions(
   context: CommandContext | undefined
 ) {
   await tx.execute(sql`
-    INSERT INTO ${capabilityAnnouncements} (asset_id, application_id, revision, snapshot, context)
-    SELECT asset.id, asset.application_id, deletion.delivery_revision,
-      jsonb_build_object('assetId', asset.id, 'revision', deletion.delivery_revision,
-        'terminal', true, 'nativeCoverage', '[]'::jsonb, 'limits', '[]'::jsonb,
-        'capabilities', '[]'::jsonb),
-      ${context ? JSON.stringify(context) : null}::jsonb
-    FROM ${assetDeletions} deletion JOIN ${ownedAssets} asset ON asset.id = deletion.asset_id
-    WHERE asset.id = ANY(${sql.param(assetIds)}::text[])`);
+    WITH ended AS (
+      INSERT INTO ${capabilityAnnouncements} (asset_id, application_id, revision, snapshot, context)
+      SELECT asset.id, asset.application_id, deletion.delivery_revision,
+        jsonb_build_object('assetId', asset.id, 'revision', deletion.delivery_revision,
+          'terminal', true, 'nativeCoverage', '[]'::jsonb, 'limits', '[]'::jsonb,
+          'capabilities', '[]'::jsonb),
+        ${context ? JSON.stringify(context) : null}::jsonb
+      FROM ${assetDeletions} deletion JOIN ${ownedAssets} asset ON asset.id = deletion.asset_id
+      WHERE asset.id = ANY(${sql.param(assetIds)}::text[])
+      RETURNING asset_id, snapshot, announced_at)
+    INSERT INTO ${announcedCapabilities} (asset_id, snapshot, announced_at)
+    SELECT asset_id, snapshot, announced_at FROM ended
+    ON CONFLICT (asset_id) DO UPDATE
+      SET snapshot = excluded.snapshot, announced_at = excluded.announced_at`);
 }

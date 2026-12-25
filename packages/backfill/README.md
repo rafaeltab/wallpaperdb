@@ -11,7 +11,7 @@ The contract that lets a projection, such as the Gateway Catalogue, rebuild from
 
 - A page holds current state. Each entity's revision and snapshot come from the same read.
 - The revision grows with every change to the entity, including its deletion. It is the version that the entity's events carry.
-- Deleted entities are left out. A projection learns about deletions from events.
+- Deleted entities are left out, or returned as ended. An owner returns them as ended when a projection without the deletion event would otherwise be wrong.
 - The order is stable, and an entity never changes its position. An entity that exists during the whole backfill is therefore never skipped.
 
 A projection attaches its event consumers before it reads the first page. Changes during the backfill then reach it as events.

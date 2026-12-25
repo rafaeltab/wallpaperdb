@@ -1,4 +1,7 @@
 export {
+  AnnouncedCapabilities,
+  type AnnouncedCapabilitiesPort,
+  type AnnouncedSnapshot,
   AnnouncementFailure,
   AnnouncementOutbox,
   type AnnouncementAlert,

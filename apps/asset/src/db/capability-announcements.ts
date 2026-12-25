@@ -45,6 +45,16 @@ export const capabilityAnnouncements = pgTable(
   ]
 );
 
+/** The newest announced snapshot of each Asset, written with its announcement and never pruned. A
+ * live read can describe other content at the same revision, so projections rebuild from this. */
+export const announcedCapabilities = pgTable('announced_capabilities', {
+  assetId: text('asset_id').primaryKey(),
+  snapshot: jsonb('snapshot')
+    .notNull()
+    .$type<import('../capabilities/inspection/index.js').CapabilitySnapshot>(),
+  announcedAt: timestamp('announced_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** The processing support that announcements describe; empty until a process has it. */
 export const capabilitySupport = pgTable(
   'capability_support',

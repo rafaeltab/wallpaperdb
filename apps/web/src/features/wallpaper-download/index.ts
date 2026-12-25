@@ -10,6 +10,8 @@ export {
   type FitMode,
   fitName,
   formatName,
+  isFitMode,
+  isTransparencyMode,
   type Original,
   type TransparencyMode,
 } from './offers';

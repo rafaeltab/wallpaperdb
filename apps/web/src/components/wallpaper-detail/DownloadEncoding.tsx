@@ -1,14 +1,20 @@
+import { useId } from 'react';
+import { Input } from '@/components/ui/input';
 import {
+  type CustomSizeInput,
   colorName,
   type DownloadOptions,
   type EncodingRequest,
   formatName,
+  isFitMode,
+  isTransparencyMode,
   type Original,
 } from '@/features/wallpaper-download';
 import type { DownloadTarget } from './DownloadSizes';
 
 export interface DownloadSelection extends EncodingRequest {
   readonly target: DownloadTarget;
+  readonly custom: CustomSizeInput;
 }
 
 interface EncodingFieldProps {
@@ -17,15 +23,24 @@ interface EncodingFieldProps {
   choices: DownloadOptions['colors'];
   /** Follows the name of a choice that isn't available. */
   unavailable: string;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }
 
-function EncodingField({ label, value, choices, unavailable, onChange }: EncodingFieldProps) {
+function EncodingField({
+  label,
+  value,
+  choices,
+  unavailable,
+  disabled,
+  onChange,
+}: EncodingFieldProps) {
   return (
     <label className="grid min-w-0 flex-1 basis-40 gap-1.5 text-xs font-medium">
       {label}
       <select
         value={value}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
         className="h-11 w-full min-w-0 truncate rounded-md border border-input bg-background px-2 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60 sm:h-9"
       >
@@ -39,17 +54,105 @@ function EncodingField({ label, value, choices, unavailable, onChange }: Encodin
   );
 }
 
+interface HexColorFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+function HexColorField({ label, value, onChange }: HexColorFieldProps) {
+  const id = useId();
+  const swatch = /^#[0-9a-f]{6}$/i.test(value) ? value : '#000000';
+  return (
+    <div className="grid min-w-0 flex-1 basis-40 gap-1.5 text-xs font-medium">
+      <label htmlFor={id}>{label}</label>
+      <div className="flex items-center gap-2">
+        <input
+          type="color"
+          aria-hidden
+          tabIndex={-1}
+          value={swatch}
+          onChange={(event) => onChange(event.target.value)}
+          className="h-11 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-background p-1 sm:h-9"
+        />
+        <Input
+          id={id}
+          className="h-11 min-w-0 flex-1 font-mono text-sm sm:h-9"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </div>
+    </div>
+  );
+}
+
 const only = (label: string) => [{ value: 'original', label, available: true }];
 
-interface DownloadEncodingProps {
-  facts: Original;
+interface PaddingControlsProps {
   options: DownloadOptions;
   selection: DownloadSelection;
   onSelect: (selection: DownloadSelection) => void;
 }
 
-export function DownloadEncoding({ facts, options, selection, onSelect }: DownloadEncodingProps) {
-  const unchanged = selection.target.size === undefined;
+function PaddingControls({ options, selection, onSelect }: PaddingControlsProps) {
+  const padding = selection.padding ?? '#000000';
+  const transparentSelected = padding === 'transparent';
+  const showMode = options.transparentPaddingAvailable || transparentSelected;
+  return (
+    <>
+      {showMode && (
+        <EncodingField
+          label="Padding"
+          value={transparentSelected ? 'transparent' : 'color'}
+          choices={[
+            { value: 'color', label: 'Color', available: true },
+            {
+              value: 'transparent',
+              label: 'Transparent',
+              available: options.transparentPaddingAvailable,
+            },
+          ]}
+          unavailable="not in this format"
+          onChange={(mode) =>
+            onSelect({
+              ...selection,
+              padding: mode === 'transparent' ? 'transparent' : '#000000',
+            })
+          }
+        />
+      )}
+      {!transparentSelected && (
+        <HexColorField
+          label="Padding color"
+          value={padding}
+          onChange={(value) => onSelect({ ...selection, padding: value })}
+        />
+      )}
+    </>
+  );
+}
+
+interface DownloadEncodingProps {
+  facts: Original;
+  options: DownloadOptions;
+  selection: DownloadSelection;
+  expanded: boolean;
+  singleAxis: boolean;
+  onSelect: (selection: DownloadSelection) => void;
+}
+
+export function DownloadEncoding({
+  facts,
+  options,
+  selection,
+  expanded,
+  singleAxis,
+  onSelect,
+}: DownloadEncodingProps) {
+  const unchanged = selection.target.id === 'original';
+  const activeRange = options.color?.value.split(':')[0];
+  const showAdvanced = expanded && !unchanged;
+
   return (
     <fieldset disabled={unchanged} className="space-y-2">
       <legend className="sr-only">Color and format</legend>
@@ -68,10 +171,89 @@ export function DownloadEncoding({ facts, options, selection, onSelect }: Downlo
           unavailable="not in this color"
           onChange={(format) => onSelect({ ...selection, format })}
         />
+        {expanded && options.fits.length > 0 && (
+          <EncodingField
+            label="Fit"
+            value={options.fit}
+            choices={options.fits}
+            unavailable="not available"
+            disabled={unchanged || singleAxis}
+            onChange={(fit) => {
+              if (isFitMode(fit)) onSelect({ ...selection, fit });
+            }}
+          />
+        )}
+        {showAdvanced && options.fit === 'contain' && !singleAxis && (
+          <PaddingControls options={options} selection={selection} onSelect={onSelect} />
+        )}
+        {expanded && options.gamuts.length > 1 && (
+          <EncodingField
+            label="Gamut"
+            value={options.gamut?.value}
+            choices={options.gamuts}
+            unavailable={`not in ${activeRange?.toUpperCase() ?? 'this range'}`}
+            onChange={(gamut) =>
+              onSelect({
+                ...selection,
+                color: activeRange ? `${activeRange}:${gamut}` : selection.color,
+              })
+            }
+          />
+        )}
+        {expanded && options.depths.length > 0 && (
+          <EncodingField
+            label="Depth"
+            value={options.depth}
+            choices={options.depths}
+            unavailable="not in this format"
+            onChange={(depth) => onSelect({ ...selection, depth })}
+          />
+        )}
+        {expanded && options.motions.length > 0 && (
+          <EncodingField
+            label="Motion"
+            value={options.motion}
+            choices={options.motions}
+            unavailable="not in this format"
+            onChange={(motion) => {
+              if (motion === 'animated' || motion === 'static') onSelect({ ...selection, motion });
+            }}
+          />
+        )}
+        {expanded && options.transparencies.length > 0 && (
+          <EncodingField
+            label="Transparency"
+            value={options.transparency}
+            choices={options.transparencies}
+            unavailable="not in this format"
+            onChange={(transparency) => {
+              if (!isTransparencyMode(transparency)) return;
+              onSelect({
+                ...selection,
+                transparency,
+                ...(transparency === 'background' && !selection.background
+                  ? { background: '#ffffff' }
+                  : {}),
+              });
+            }}
+          />
+        )}
+        {showAdvanced && options.transparency === 'background' && (
+          <HexColorField
+            label="Background color"
+            value={selection.background ?? '#ffffff'}
+            onChange={(background) => onSelect({ ...selection, background })}
+          />
+        )}
       </div>
       {unchanged && (
         <p className="text-xs text-muted-foreground">
           The original stays unchanged. Choose a size to change its color or format.
+        </p>
+      )}
+      {showAdvanced && singleAxis && options.fits.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Fit applies when both width and height are set.
         </p>
       )}
     </fieldset>

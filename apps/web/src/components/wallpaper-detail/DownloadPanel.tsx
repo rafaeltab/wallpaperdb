@@ -8,6 +8,7 @@ import type { IdentifiedWallpaperAsset } from '@/lib/graphql/types';
 import type { DownloadSelection } from './DownloadEncoding';
 import { DownloadForm } from './DownloadForm';
 import { originalTarget } from './DownloadSizes';
+import './download-panel.css';
 
 interface DownloadPanelProps {
   asset: IdentifiedWallpaperAsset;
@@ -17,8 +18,14 @@ interface DownloadPanelProps {
   refresh: () => void;
 }
 
+const initialSelection: DownloadSelection = {
+  target: originalTarget,
+  custom: { width: '', height: '' },
+};
+
 export function DownloadPanel({ asset, open, onOpenChange, refresh }: DownloadPanelProps) {
-  const [selection, setSelection] = useState<DownloadSelection>({ target: originalTarget });
+  const [selection, setSelection] = useState<DownloadSelection>(initialSelection);
+  const [expanded, setExpanded] = useState(false);
   const { progress, start, reset } = useDownload();
 
   const [submitted, setSubmitted] = useState<DownloadSelection>();
@@ -35,6 +42,7 @@ export function DownloadPanel({ asset, open, onOpenChange, refresh }: DownloadPa
       open={open}
       onOpenChange={(next) => {
         reset();
+        if (!next) setExpanded(false);
         onOpenChange(next);
       }}
     >
@@ -45,10 +53,11 @@ export function DownloadPanel({ asset, open, onOpenChange, refresh }: DownloadPa
         </Button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/10" />
+        <Dialog.Overlay className="download-panel-backdrop" data-expanded={expanded} />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed inset-x-4 bottom-4 z-50 mx-auto flex max-h-[calc(100dvh-2rem)] max-w-[660px] flex-col rounded-2xl border bg-background shadow-2xl outline-none sm:bottom-16 sm:max-h-[calc(100dvh-5rem)]"
+          data-expanded={expanded}
+          className="download-panel-content rounded-2xl border bg-background shadow-2xl outline-none"
         >
           <div className="flex shrink-0 items-center justify-between border-b px-4 py-2 sm:px-5">
             <Dialog.Title className="text-sm font-semibold">Download</Dialog.Title>
@@ -61,6 +70,8 @@ export function DownloadPanel({ asset, open, onOpenChange, refresh }: DownloadPa
           <DownloadForm
             asset={asset}
             selection={selection}
+            expanded={expanded}
+            onToggleExpanded={() => setExpanded((current) => !current)}
             onSelect={(next) => {
               reset();
               setSelection(next);

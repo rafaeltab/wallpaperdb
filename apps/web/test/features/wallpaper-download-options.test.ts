@@ -115,10 +115,13 @@ describe('Download sizes', capabilityTests, () => {
       { maxPixels: 1620 * 1080 - 1 },
       { maxWidth: 8192, maxHeight: 8192, maxPixels: 1620 * 1080 - 1 },
     ],
-  ])('refuses sizes beyond the announced %s limit and reports the limits', (_name, limits, expected) => {
-    const { outcome } = options([qualified('JPG', [photo], {}, limits)]);
-    expect(outcome(fullHd)).toEqual({ kind: 'unsupported', reason: 'limits', limits: expected });
-  });
+  ])(
+    'refuses sizes beyond the announced %s limit and reports the limits',
+    (_name, limits, expected) => {
+      const { outcome } = options([qualified('JPG', [photo], {}, limits)]);
+      expect(outcome(fullHd)).toEqual({ kind: 'unsupported', reason: 'limits', limits: expected });
+    }
+  );
 
   it('refuses fits not in the announced limits', () => {
     const { outcome } = options([qualified('JPG', [photo], {}, { fits: ['COVER'] })]);

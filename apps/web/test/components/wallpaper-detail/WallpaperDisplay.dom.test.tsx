@@ -121,7 +121,9 @@ describe('WallpaperDisplay', componentTests, () => {
 
   it.each([
     [404, 'asset-not-found', 'This image is no longer available.'],
-    [500, 'processing-failed', "This image can't be shown."],
+    [422, 'source-uninspectable', "This image can't be read."],
+    [500, 'processing-failed', 'Processing this image failed.'],
+    [422, 'unsupported-rendition', "This image can't be delivered."],
   ])('offers no retry when an original ends in %s %s', async (status, name, message) => {
     delivery.mockResolvedValue(problem(status, name));
     render(<WallpaperDisplay asset={{ url, capabilities: [original] }} />);

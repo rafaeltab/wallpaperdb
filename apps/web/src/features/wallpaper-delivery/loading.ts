@@ -13,7 +13,7 @@ export interface ImageLoad {
   /** Asset delivered these bytes after the browser had failed to show them. */
   readonly redelivered: boolean;
   /** Stays while a retry runs, so its message doesn't flicker. */
-  readonly trouble?: 'unavailable' | 'missing' | 'undeliverable';
+  readonly trouble?: DeliveryProblem['kind'] | 'undisplayable';
   readonly retryAfterSeconds?: number;
 }
 
@@ -42,20 +42,17 @@ const again = (load: ImageLoad): ImageLoad => ({
 
 function afterCheck(load: ImageLoad, problem: DeliveryProblem | undefined): ImageLoad {
   if (!problem && !load.redelivered) return again({ ...load, redelivered: true });
-  if (problem?.kind === 'missing') return { ...load, phase: 'stopped', trouble: 'missing' };
-  if (
-    problem?.kind === 'unavailable' ||
-    (problem?.kind === 'pending' && load.source === 'original')
-  )
+  const kind = problem?.kind ?? 'undisplayable';
+  if (load.source === 'rendition' && kind !== 'missing' && kind !== 'unavailable')
+    return again({ ...load, source: 'original', redelivered: false });
+  if (problem?.kind === 'pending' || problem?.kind === 'unavailable')
     return {
       ...load,
       phase: 'waiting',
-      trouble: 'unavailable',
+      trouble: problem.kind,
       retryAfterSeconds: problem.retryAfterSeconds,
     };
-  return load.source === 'rendition'
-    ? again({ ...load, source: 'original', redelivered: false })
-    : { ...load, phase: 'stopped', trouble: 'undeliverable' };
+  return { ...load, phase: 'stopped', trouble: kind };
 }
 
 export function nextImageLoad(load: ImageLoad, event: ImageLoadEvent): ImageLoad {

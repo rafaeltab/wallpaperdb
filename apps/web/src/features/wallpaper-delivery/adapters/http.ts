@@ -56,10 +56,15 @@ export async function readOriginalFacts(
   assetId: string,
   signal: AbortSignal
 ): Promise<OriginalFacts> {
-  const response = await fetch(`${assetUrl}/assets/${encodeURIComponent(assetId)}/metadata`, {
-    signal,
-  }).catch(() => undefined);
-  if (!response) throw new OriginalFactsUnavailable(deliveryProblem());
-  if (!response.ok) throw new OriginalFactsUnavailable(await problemOf(response));
-  return response.json();
+  let problem = deliveryProblem();
+  try {
+    const response = await fetch(`${assetUrl}/assets/${encodeURIComponent(assetId)}/metadata`, {
+      signal,
+    });
+    if (response.ok) return await response.json();
+    problem = await problemOf(response);
+  } catch {
+    // A connection that breaks at any point is temporary.
+  }
+  throw new OriginalFactsUnavailable(problem);
 }

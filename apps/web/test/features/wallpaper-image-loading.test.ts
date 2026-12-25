@@ -113,18 +113,19 @@ describe('Wallpaper image loading', capabilityTests, () => {
   it('offers a retry while an original is not deliverable yet', () => {
     expect(failing(startImageLoad(false), { kind: 'pending' })).toMatchObject({
       phase: 'waiting',
-      trouble: 'unavailable',
+      trouble: 'pending',
     });
   });
 
   it.each([
-    ['missing', true, 'missing'],
-    ['missing', false, 'missing'],
-    ['failed', false, 'undeliverable'],
-    ['unsupported', false, 'undeliverable'],
-  ] as const)('ends when a picture is %s (Rendition: %s)', (kind, transformable, trouble) => {
+    ['missing', true],
+    ['missing', false],
+    ['uninspectable', false],
+    ['failed', false],
+    ['unsupported', false],
+  ] as const)('ends when a picture is %s (Rendition: %s)', (kind, transformable) => {
     const load = failing(startImageLoad(transformable), { kind });
-    expect(load).toMatchObject({ phase: 'stopped', trouble });
+    expect(load).toMatchObject({ phase: 'stopped', trouble: kind });
     expect(imageRetryDelay(load)).toBeUndefined();
     expect(apply(load, { kind: 'retry-asked' })).toBe(load);
   });
@@ -136,7 +137,7 @@ describe('Wallpaper image loading', capabilityTests, () => {
     expect(original).toMatchObject({ source: 'original', phase: 'loading', attempt: 2 });
     expect(failing(original, undefined, undefined)).toMatchObject({
       phase: 'stopped',
-      trouble: 'undeliverable',
+      trouble: 'undisplayable',
     });
   });
 

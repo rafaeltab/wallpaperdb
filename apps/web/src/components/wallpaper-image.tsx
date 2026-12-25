@@ -31,10 +31,14 @@ export function WallpaperImage({ delivery, alt, sizes, lazy, className }: Wallpa
   );
 }
 
-const messages = {
+const messages: Record<NonNullable<WallpaperImageDelivery['trouble']>, string> = {
+  pending: 'This image is still being checked.',
   unavailable: 'This image is temporarily unavailable.',
+  uninspectable: "This image can't be read.",
+  failed: 'Processing this image failed.',
+  unsupported: "This image can't be delivered.",
   missing: 'This image is no longer available.',
-  undeliverable: "This image can't be shown.",
+  undisplayable: "This browser can't show this image.",
 };
 
 /** Phrasing content only, because a Biography shows it inside a paragraph. */
@@ -47,7 +51,7 @@ export function WallpaperImageNotice({ delivery }: { delivery: WallpaperImageDel
       className="flex flex-wrap items-center justify-center gap-3 p-4 text-sm text-muted-foreground"
     >
       {messages[trouble]}
-      {trouble === 'unavailable' && (
+      {(trouble === 'pending' || trouble === 'unavailable') && (
         <Button
           type="button"
           variant="outline"

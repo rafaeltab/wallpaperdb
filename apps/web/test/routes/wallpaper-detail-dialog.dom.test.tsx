@@ -230,7 +230,7 @@ describe('Wallpaper detail dialog', uiCompositionTests, () => {
       expect(within(dialog).getByText('user_contributor')).toBeInTheDocument();
       expect(within(dialog).getAllByText('Mar 1, 2026, 12:00 AM')).toHaveLength(2);
       expect(within(dialog).queryByText('Original')).not.toBeInTheDocument();
-      expect(screen.getByText('This image is no longer available.')).toBeInTheDocument();
+      expect(screen.getByText("This image isn't available here.")).toBeInTheDocument();
       expect(screen.queryByText('Download original')).not.toBeInTheDocument();
     } finally {
       view.unmount();

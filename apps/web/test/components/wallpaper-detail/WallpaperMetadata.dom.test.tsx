@@ -148,6 +148,14 @@ describe('WallpaperMetadata original', componentTests, () => {
     expect(metadata).toHaveBeenCalledOnce();
   });
 
+  it('treats facts that break off on the way as temporarily unavailable', async () => {
+    metadata.mockImplementationOnce(async () => new Response('{"width": 19'));
+    show(wallpaper);
+
+    expect(await screen.findByText(/temporarily unavailable/)).toBeInTheDocument();
+    await waitFor(() => expect(fact('Format')).toBe('PNG'), { timeout: 3000 });
+  });
+
   it.each([
     [503, 'metadata-pending', 'still being checked'],
     [503, 'processing-unavailable', 'temporarily unavailable'],

@@ -1,5 +1,19 @@
 import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { build, type BuildOptions } from 'esbuild';
+
+const adapters = 'src/adapters';
+
+/** The image workers in the source, by the name their callers resolve. The build ships these and
+ * the rendition code covers these, so a new worker cannot reach one without the other. */
+export const imageWorkers = (root: string) =>
+  Object.fromEntries(
+    readdirSync(join(root, adapters), { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.mts'))
+      .sort()
+      .map((file) => [basename(file, '.mts'), `${adapters}/${file}`])
+  );
 
 /** Identifies the code that the entry points reach; comments and unreachable code don't count. */
 async function bundledCode(
@@ -40,9 +54,7 @@ export const renditionCode = (root: string) =>
     entryPoints: [
       'src/capabilities/sources/processing-facts.ts',
       'src/adapters/sources/rendition-processor.ts',
-      'src/adapters/sources/rendition-worker.mts',
-      'src/adapters/sources/hdr-webp-worker.mts',
-      'src/adapters/sources/gain-map-base-worker.mts',
+      ...Object.values(imageWorkers(root)),
     ],
     external: ['effect', 'sharp'],
   });

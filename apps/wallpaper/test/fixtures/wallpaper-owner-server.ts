@@ -1,10 +1,11 @@
 import { once } from 'node:events';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, ManagedRuntime } from 'effect';
 import Fastify from 'fastify';
 import { connect } from 'nats';
 import { Pool } from 'pg';
+import { contributorErasureLayer } from '../../src/adapters/contributor-erasure/index.js';
 import { workflowPostgresLayer } from '../../src/adapters/workflow/index.js';
 import {
   Creation,
@@ -12,10 +13,16 @@ import {
   WorkflowDelivery,
   WorkflowHealth,
 } from '../../src/capabilities/creation/index.js';
+import { Deletion, DeletionStore, ErasureHealth } from '../../src/capabilities/deletion/index.js';
 import { registerCreationHttp } from '../../src/http/index.js';
 import { deletionRuntime } from '../contracts/deletion-store.js';
+import {
+  contributorErasureCredential,
+  provisionContributorErasure,
+} from './contributor-erasure-broker.js';
 
-// Runs Wallpaper's capabilities, PostgreSQL and backfill route for another application's tests.
+// Runs Wallpaper's capabilities, PostgreSQL, backfill route and contributor erasure for another
+// application's tests.
 // The fixture plays Asset, and sends the public events from the real outbox itself.
 const databaseUrl = process.env.WALLPAPER_OWNER_DATABASE_URL;
 const natsUrl = process.env.WALLPAPER_OWNER_NATS_URL;
@@ -30,6 +37,26 @@ try {
 const wallpapers = deletionRuntime(
   workflowPostgresLayer({ databaseUrl, maxAttempts: 3, retryDelayMs: 0, leaseMs: 60_000 })
 );
+await provisionContributorErasure(natsUrl);
+const erasure = ManagedRuntime.make(
+  contributorErasureLayer({
+    natsUrl,
+    contributorErasure: { credential: contributorErasureCredential },
+    maxAttempts: 3,
+    retryDelayMs: 10,
+    pollMs: 10,
+    shutdownTimeoutMs: 1000,
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(Deletion, await wallpapers.runtime.runPromise(Deletion)),
+        Layer.succeed(DeletionStore, await wallpapers.runtime.runPromise(DeletionStore)),
+        Layer.succeed(WorkflowDelivery, await wallpapers.runtime.runPromise(WorkflowDelivery))
+      )
+    )
+  )
+);
+await erasure.runPromise(ErasureHealth);
 const broker = await connect({ servers: natsUrl });
 const subjects = new Map([
   ['publication', 'wallpaper.published'],
@@ -75,12 +102,17 @@ try {
     await sendEvents();
     return { outcome };
   });
+  app.post('/test/send-events', async () => {
+    await sendEvents();
+    return {};
+  });
   const url = await app.listen({ host: '127.0.0.1', port: 0 });
   process.stdout.write(`OWNER_FIXTURE ${JSON.stringify({ url })}\n`);
   process.stdin.resume();
   await once(process.stdin, 'end');
 } finally {
   await app.close();
+  await erasure.dispose();
   await wallpapers.close();
   await broker.close();
 }

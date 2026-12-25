@@ -139,7 +139,7 @@ export async function waitForCataloguePage(
           variables: {
             filter:
               color || profileId
-                ? { profileId, variants: { format: "image/png" } }
+                ? { profileId, variants: { aspectRatio: 16 / 9 } }
                 : undefined,
             sort: color
               ? {

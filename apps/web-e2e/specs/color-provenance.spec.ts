@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { withDisposableOwner } from "../src/disposable-owner.ts";
 import { withAnalysisInputs } from "./analysis-inputs.ts";
 import {
+  expectCards,
   plainPicture,
   replaceFirstSource,
   uploadWallpaper,
@@ -53,19 +54,6 @@ async function searchByColor(page: Page, profileId: string, color: string) {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/colors=/);
   return page.url();
-}
-
-async function expectCards(page: Page, wallpaperIds: readonly string[]) {
-  const cards = page.getByRole("button", { name: /^Wallpaper / });
-  await expect(cards).toHaveCount(wallpaperIds.length);
-  for (const [position, id] of wallpaperIds.entries()) {
-    const card = cards.nth(position);
-    await expect(card).toHaveAccessibleName(`Wallpaper ${id}`);
-    // The card fades its picture in once it has loaded.
-    await expect(card.locator("img")).toHaveCSS("opacity", "1", {
-      timeout: 30000,
-    });
-  }
 }
 
 async function deliveredColor(page: Page, assetId: string) {

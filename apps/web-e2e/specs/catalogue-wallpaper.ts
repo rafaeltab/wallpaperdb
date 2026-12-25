@@ -31,6 +31,7 @@ export async function uploadWallpaper(
   page: Page,
   name: string,
   buffer: Buffer,
+  mimeType = name.endsWith(".png") ? "image/png" : "image/jpeg",
 ): Promise<PublishedWallpaper> {
   await page.goto("/web/upload");
   const published = page.waitForResponse(async (response) => {
@@ -42,11 +43,9 @@ export async function uploadWallpaper(
       return false;
     return (await response.json()).state === "published";
   });
-  await page.getByTestId("file-input").setInputFiles({
-    name,
-    mimeType: name.endsWith(".png") ? "image/png" : "image/jpeg",
-    buffer,
-  });
+  await page
+    .getByTestId("file-input")
+    .setInputFiles({ name, mimeType, buffer });
   const { wallpaperId, assetId, sourceId } = await (await published).json();
   return {
     wallpaperId: String(wallpaperId),
@@ -74,4 +73,18 @@ export async function replaceFirstSource(
     { method: "POST", json: intent },
   );
   expect(accepted.body).toMatchObject({ status: "accepted" });
+}
+
+/** The grid shows exactly these Wallpapers, in this order, with their pictures. */
+export async function expectCards(page: Page, wallpaperIds: readonly string[]) {
+  const cards = page.getByRole("button", { name: /^Wallpaper / });
+  await expect(cards).toHaveCount(wallpaperIds.length);
+  for (const [position, id] of wallpaperIds.entries()) {
+    const card = cards.nth(position);
+    await expect(card).toHaveAccessibleName(`Wallpaper ${id}`);
+    // The card fades its picture in once it has loaded.
+    await expect(card.locator("img")).toHaveCSS("opacity", "1", {
+      timeout: 30000,
+    });
+  }
 }

@@ -135,7 +135,6 @@ describe('Migration 0017 retiring old Profile pictures', drivenAdapterIntegratio
       },
     });
 
-    // Verify the migrated outbox row publishes cleanly via eventPublisherLayer and the owner can attach a fresh picture.
     const databaseUrl = database.getConnectionUri();
     const dbLayer = databaseLayer({ databaseUrl });
     const runtime = ManagedRuntime.make(

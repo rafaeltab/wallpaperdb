@@ -1,6 +1,6 @@
 # Replay-safe delivery catalog
 
-Status: historical. The catalog, its consumers and `MEDIA_QUARANTINE` are retired. ADR 0012 governs current delivery.
+Status: historical. The catalog, its consumers and `MEDIA_QUARANTINE` are retired.
 
 Target amendment: [ADR 0012](../../../../docs/adr/0012-own-stable-assets-and-immutable-sources-in-media.md) replaces immutable wallpaper targets with mutable Asset membership containing immutable Sources, and transfers source-byte lifecycle to Media. [ADR 0011](../../../../docs/adr/0011-unlink-profile-pictures-before-asynchronous-media-deletion.md) replaces synchronous User origin authorization. Producer-owned source deletion and read-only source credentials below describe the retired implementation. Preserve durable acceptance, replay safety, outbox and recovery obligations. The clean rebuild requires no legacy-row reconciliation.
 

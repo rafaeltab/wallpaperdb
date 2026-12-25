@@ -419,10 +419,7 @@ export function assetLayer(
               database: database.check,
               s3: storage
                 .check()
-                .pipe(
-                  Effect.timeout('5 seconds'),
-                  Effect.match({ onSuccess: () => true, onFailure: () => false })
-                ),
+                .pipe(Effect.match({ onSuccess: () => true, onFailure: () => false })),
               nats: broker.check(),
               consumer: Effect.all([
                 analysisInputs.check(),

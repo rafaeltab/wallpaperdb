@@ -86,7 +86,8 @@ export function binPackLayout(
  * Returns new free rectangles representing remaining space.
  */
 function subtractRect(freeRects: FreeRect[], used: FreeRect): FreeRect[] {
-  const result: FreeRect[] = [];
+  const untouched: FreeRect[] = [];
+  const pieces: FreeRect[] = [];
 
   for (const rect of freeRects) {
     // Check if rectangles overlap
@@ -97,7 +98,7 @@ function subtractRect(freeRects: FreeRect[], used: FreeRect): FreeRect[] {
       used.y + used.height <= rect.y
     ) {
       // No overlap, keep original rect
-      result.push(rect);
+      untouched.push(rect);
       continue;
     }
 
@@ -105,7 +106,7 @@ function subtractRect(freeRects: FreeRect[], used: FreeRect): FreeRect[] {
 
     // Left piece
     if (used.x > rect.x) {
-      result.push({
+      pieces.push({
         x: rect.x,
         y: rect.y,
         width: used.x - rect.x,
@@ -115,7 +116,7 @@ function subtractRect(freeRects: FreeRect[], used: FreeRect): FreeRect[] {
 
     // Right piece
     if (used.x + used.width < rect.x + rect.width) {
-      result.push({
+      pieces.push({
         x: used.x + used.width,
         y: rect.y,
         width: rect.x + rect.width - (used.x + used.width),
@@ -125,7 +126,7 @@ function subtractRect(freeRects: FreeRect[], used: FreeRect): FreeRect[] {
 
     // Top piece
     if (used.y > rect.y) {
-      result.push({
+      pieces.push({
         x: rect.x,
         y: rect.y,
         width: rect.width,
@@ -135,7 +136,7 @@ function subtractRect(freeRects: FreeRect[], used: FreeRect): FreeRect[] {
 
     // Bottom piece
     if (used.y + used.height < rect.y + rect.height) {
-      result.push({
+      pieces.push({
         x: rect.x,
         y: used.y + used.height,
         width: rect.width,
@@ -145,31 +146,21 @@ function subtractRect(freeRects: FreeRect[], used: FreeRect): FreeRect[] {
   }
 
   // Remove redundant rectangles (fully contained in others)
-  return pruneRects(result);
+  return pruneRects(untouched, pieces);
 }
 
 /**
  * Remove rectangles that are fully contained within other rectangles.
+ * The untouched ones were pruned before, so only pairs with a new piece can be redundant.
  */
-function pruneRects(rects: FreeRect[]): FreeRect[] {
-  const result: FreeRect[] = [];
+function pruneRects(untouched: FreeRect[], pieces: FreeRect[]): FreeRect[] {
+  const isRedundant = (rect: FreeRect, others: FreeRect[]) =>
+    others.some((other) => other !== rect && isRectContained(rect, other));
 
-  for (let i = 0; i < rects.length; i++) {
-    let isContained = false;
-
-    for (let j = 0; j < rects.length; j++) {
-      if (i !== j && isRectContained(rects[i], rects[j])) {
-        isContained = true;
-        break;
-      }
-    }
-
-    if (!isContained) {
-      result.push(rects[i]);
-    }
-  }
-
-  return result;
+  return [
+    ...untouched.filter((rect) => !isRedundant(rect, pieces)),
+    ...pieces.filter((rect) => !isRedundant(rect, untouched) && !isRedundant(rect, pieces)),
+  ];
 }
 
 /**

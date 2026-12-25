@@ -5,6 +5,16 @@ export const capabilityTests = {
   tags: ['scope/capability', 'boundary/unit', 'type/functional', examples],
 };
 
+export const capabilityPropertyTests = {
+  tags: [
+    'scope/capability',
+    'boundary/unit',
+    'type/functional',
+    'purpose/regression',
+    'technique/property-based',
+  ],
+};
+
 export const componentTests = {
   tags: ['scope/component', 'boundary/unit', 'type/functional', examples],
 };

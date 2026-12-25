@@ -181,7 +181,8 @@ test(
         expect(
           await panel.evaluate((element) => element.scrollWidth),
         ).toBeLessThanOrEqual(Math.ceil(width));
-        await expect(size(panel, "1080 × 1920")).toBeDisabled();
+        await expect(size(panel, /Current device/)).toBeDisabled();
+        await expect(size(panel, /^1080 × 1920/)).toBeDisabled();
         await expect(size(panel, /Original/)).toBeChecked();
         await test.info().attach("phone", {
           body: await visited.screenshot(),

@@ -1,9 +1,11 @@
 import { PROFILE_DELETED_SUBJECT, type ProfileDeletedEvent } from '@wallpaperdb/events';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { ulid } from 'ulid';
 import {
   handleClaims,
   outboxEvents,
+  pictureAssetCapabilities,
+  pictureAttachmentIntents,
   profileErasures,
   profilePictureImports,
   profiles,
@@ -48,11 +50,27 @@ export async function eraseProfile(
   if (!fenced.length) return;
   await tx.delete(wallpaperOwnership).where(eq(wallpaperOwnership.profileId, profileId));
   const [profile] = await tx
-    .select({ version: profiles.version })
+    .select({ version: profiles.version, pictureAssetId: profiles.pictureAssetId })
     .from(profiles)
     .where(eq(profiles.id, profileId))
     .for('update');
   if (!profile) return;
+  const attachmentAssets = await tx
+    .select({ assetId: pictureAttachmentIntents.assetId })
+    .from(pictureAttachmentIntents)
+    .where(eq(pictureAttachmentIntents.profileId, profileId));
+  const pictureAssetIds = [
+    ...new Set(
+      [profile.pictureAssetId, ...attachmentAssets.map(({ assetId }) => assetId)].filter(
+        (id): id is string => id !== null
+      )
+    ),
+  ];
+  if (pictureAssetIds.length)
+    await tx
+      .update(pictureAssetCapabilities)
+      .set({ terminal: true, hdrFormat: null, hdrMotion: null, hdrGamut: null })
+      .where(inArray(pictureAssetCapabilities.assetId, pictureAssetIds));
   await endPictureImport(tx, profileId);
   await eraseAttachments(tx, profileId);
   await tx.delete(profilePictureImports).where(eq(profilePictureImports.profileId, profileId));

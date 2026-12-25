@@ -103,13 +103,13 @@ export const eventStoreLayer = () =>
               .onConflictDoUpdate({
                 target: pictureAssetCapabilities.assetId,
                 set: {
-                  revision: sql`excluded.revision`,
+                  revision: sql`greatest(${pictureAssetCapabilities.revision}, excluded.revision)`,
                   terminal: sql`excluded.terminal`,
                   hdrFormat: sql`excluded.hdr_format`,
                   hdrMotion: sql`excluded.hdr_motion`,
                   hdrGamut: sql`excluded.hdr_gamut`,
                 },
-                setWhere: sql`not ${pictureAssetCapabilities.terminal} and excluded.revision > ${pictureAssetCapabilities.revision}`,
+                setWhere: sql`not ${pictureAssetCapabilities.terminal} and (excluded.terminal or excluded.revision > ${pictureAssetCapabilities.revision})`,
               });
           }),
         expiredEvents: (cutoff, after) =>

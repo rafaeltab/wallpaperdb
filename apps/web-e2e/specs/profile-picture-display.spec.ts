@@ -80,29 +80,42 @@ const slots = {
       .locator("img"),
 };
 
-/** Reads which image the browser chose, its decoded pixels, and the pixels its box covers. */
-async function shown(image: Locator) {
-  await expect(image).toHaveCSS("opacity", "1", { timeout: 15000 });
-  return image.evaluate(async (element) => {
-    if (!(element instanceof HTMLImageElement))
-      throw new Error("Expected a Profile picture image");
-    const response = await fetch(element.currentSrc);
-    const bitmap = await createImageBitmap(await response.blob());
-    const { pathname, search } = new URL(element.currentSrc);
-    return {
-      url: pathname + search,
-      pixels: [bitmap.width, bitmap.height],
-      box: Math.round(element.getBoundingClientRect().width * devicePixelRatio),
-    };
-  });
-}
-
-function exactly(assetId: string, pixels: number) {
-  return {
-    url: `/asset/assets/${assetId}?w=${pixels}&h=${pixels}&format=webp&range=sdr&gamut=srgb`,
-    pixels: [pixels, pixels],
-    box: pixels,
-  };
+/** Waits for the slot to show this Asset at exactly `pixels` device pixels. */
+async function expectShown(
+  image: Locator,
+  assetId: string,
+  pixels: number,
+  view: string,
+) {
+  const url = `/asset/assets/${assetId}?w=${pixels}&h=${pixels}&format=webp&range=sdr&gamut=srgb`;
+  // The owner's own Profile can arrive late and replace the element, so read it in one step.
+  await expect
+    .poll(
+      () =>
+        image.evaluateAll((elements) =>
+          elements.map((element) => {
+            if (!(element instanceof HTMLImageElement))
+              throw new Error("Expected a Profile picture image");
+            const { pathname, search } = new URL(
+              element.currentSrc || "about:blank",
+            );
+            return {
+              url: pathname + search,
+              box: Math.round(
+                element.getBoundingClientRect().width * devicePixelRatio,
+              ),
+              visible: getComputedStyle(element).opacity === "1",
+            };
+          }),
+        ),
+      { message: view, timeout: 15000 },
+    )
+    .toEqual([{ url, box: pixels, visible: true }]);
+  const decoded = await image.page().evaluate(async (src) => {
+    const bitmap = await createImageBitmap(await (await fetch(src)).blob());
+    return [bitmap.width, bitmap.height];
+  }, url);
+  expect(decoded, view).toEqual([pixels, pixels]);
 }
 
 async function openViewer(
@@ -155,8 +168,11 @@ test(
             sideRequests.push(pathname);
         });
         const expectSlot = (image: Locator, width: number) =>
-          expect(shown(image), `${view} view at ${density}x`).resolves.toEqual(
-            exactly(assetId, width * density),
+          expectShown(
+            image,
+            assetId,
+            width * density,
+            `${width}px slot in the ${view} view at ${density}x`,
           );
         try {
           await viewer.page.goto(`/web/wallpapers/${wallpaperId}`);
@@ -210,7 +226,7 @@ test(
         { animated: true },
       )
         .resize(512, 512)
-        .webp({ lossless: true, loop: 0 })
+        .webp({ lossless: true, loop: 0, delay: [300, 300, 300, 300] })
         .toBuffer();
       const assetId = await attachProfilePicture(page, owner, picture);
       const handle = await publicHandle(page, owner.id, assetId);
@@ -222,7 +238,7 @@ test(
           [slots.menu(viewer.page), 24],
           [slots.profile(viewer.page), 104],
         ] as const) {
-          expect(await shown(image)).toEqual(exactly(assetId, width * 2));
+          await expectShown(image, assetId, width * 2, `${width}px slot at 2x`);
           const frames = new Set<string>();
           await expect
             .poll(
@@ -245,6 +261,8 @@ test(
               {
                 message: `the ${width}px picture displays distinct frames`,
                 timeout: 15000,
+                // Out of step with the 1200 ms loop, so samples reach every frame.
+                intervals: [170],
               },
             )
             .toEqual(["green", "red"]);

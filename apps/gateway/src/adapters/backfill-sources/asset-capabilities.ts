@@ -1,11 +1,11 @@
 import { AnnouncedAssetCapabilitiesSchema } from '@wallpaperdb/events';
 import type { OwnerCollection } from './owner-collection.js';
 
-/** What Asset last announced about the Asset of each Wallpaper. It includes ended Assets, whose
- * Wallpapers must stay out of the catalogue. */
-export function wallpaperAssetCollection(origin: string): OwnerCollection {
+/** What Asset last announced about each Asset, including Profile pictures. It includes ended Assets,
+ * whose Wallpapers must stay out of the catalogue. */
+export function assetCapabilitiesCollection(origin: string): OwnerCollection {
   return {
-    collection: 'wallpaper-assets',
+    collection: 'asset-capabilities',
     origin,
     toChange: ({ id, revision, snapshot }) => {
       const announced = AnnouncedAssetCapabilitiesSchema.safeParse(snapshot).data;

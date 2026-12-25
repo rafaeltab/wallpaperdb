@@ -71,11 +71,10 @@ export interface AnnouncedSnapshot {
 }
 /** Reads what projections were last told about each Asset. */
 export interface AnnouncedCapabilitiesPort {
-  /** The newest announced snapshot of at most `limit` Assets of one type, in a stable ID order
-   * after the Asset `after`. Each comes from one consistent state. Deleted Assets are included with
+  /** The newest announced snapshot of at most `limit` Assets, in a stable ID order after the Asset
+   * `after`. Each comes from one consistent state. Deleted Assets are included with
    * their terminal snapshot. An Asset that was never announced is left out. */
   readonly list: (page: {
-    readonly assetType: string;
     readonly after: string | undefined;
     readonly limit: number;
   }) => Effect.Effect<readonly AnnouncedSnapshot[], AnnouncementFailure>;

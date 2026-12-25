@@ -38,8 +38,8 @@ export const backfillExecutionOf = ({ backfillServices }: BackfillOptions) =>
         run: () => Promise.reject(new Error('Backfill is not configured')),
       });
 
-/** The Assets of Wallpapers only: a Profile picture never belongs in the Catalogue. */
-export async function registerWallpaperAssetBackfill(
+/** Every type of Asset, like the events: Gateway also reads the capabilities of Profile pictures. */
+export async function registerCapabilitiesBackfill(
   app: FastifyInstance,
   options: BackfillOptions,
   execution: () => Promise<BackfillExecutionPort>
@@ -47,14 +47,12 @@ export async function registerWallpaperAssetBackfill(
   if (!options.backfillServices) return;
   const { run } = await execution();
   registerBackfillRoute(app, {
-    collection: 'wallpaper-assets',
+    collection: 'asset-capabilities',
     token: options.gatewayBackfillServiceToken,
     read: ({ after, limit, signal }) =>
       run(
         // One Asset too many shows whether another page follows.
-        AnnouncedCapabilities.use((announced) =>
-          announced.list({ assetType: 'wallpaper', after, limit: limit + 1 })
-        ).pipe(
+        AnnouncedCapabilities.use((announced) => announced.list({ after, limit: limit + 1 })).pipe(
           Effect.map((found) => {
             const page = found.slice(0, limit);
             return {

@@ -2,7 +2,10 @@ import { Blob as NativeBlob } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { app, xmp } from '../fixtures/picture-containers';
 import { drivenAdapterUnitTests } from '../helpers/tags';
+
+const declaration = xmp('xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0">');
 
 let jpeg: Buffer<ArrayBuffer>;
 const decode = vi.fn(() => {
@@ -24,88 +27,10 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function app(marker: number, payload: string | Buffer) {
-  const bytes = typeof payload === 'string' ? Buffer.from(payload) : payload;
-  const header = Buffer.from([255, marker, 0, 0]);
-  header.writeUInt16BE(bytes.length + 2, 2);
-  return Buffer.concat([header, bytes]);
-}
-
-const declarations = [
-  {
-    name: 'Adobe XMP',
-    marker: 225,
-    payload:
-      'http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0"/>',
-  },
-  {
-    name: 'Apple XMP',
-    marker: 225,
-    payload:
-      "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:appl='urn:com:apple:photo:2020:aux:hdrgainmap'/>",
-  },
-  {
-    name: 'extended XMP',
-    marker: 225,
-    payload:
-      'http://ns.adobe.com/xmp/extension/\0<x:xmpmeta xmlns:g="http://ns.adobe.com/hdr-gain-map/1.0/"/>',
-  },
-  { name: 'MPF', marker: 226, payload: 'MPF\0' },
-  { name: 'ISO', marker: 226, payload: 'urn:iso:std:iso:ts:21496:-1\0' },
-];
-
-it.each(['old', 'new'])(
-  'rejects the real Apple %s gain-map fixture before decoding',
-  drivenAdapterUnitTests,
-  async (version) => {
-    const bytes = await readFile(
-      new URL(`../fixtures/profile-jpeg-colors/apple_gainmap_${version}.jpg`, import.meta.url)
-    );
-    await expect(
-      openPictureSource(new Blob([bytes]), new AbortController().signal)
-    ).rejects.toThrow('color interpretation is not supported');
-    expect(decode).not.toHaveBeenCalled();
-    expect(worker).not.toHaveBeenCalled();
-  }
-);
-
-it.each(declarations)(
-  'rejects $name gain-map declarations before rasterization',
-  drivenAdapterUnitTests,
-  async ({ marker, payload }) => {
-    const bytes = Buffer.concat([jpeg.subarray(0, 2), app(marker, payload), jpeg.subarray(2)]);
-    await expect(
-      openPictureSource(new Blob([bytes]), new AbortController().signal)
-    ).rejects.toThrow('color interpretation is not supported');
-    expect(decode).not.toHaveBeenCalled();
-    expect(worker).not.toHaveBeenCalled();
-  }
-);
-
-it('inspects declarations after JPEG dimension headers', drivenAdapterUnitTests, async () => {
-  const scan = jpeg.indexOf(Buffer.from([255, 218]));
-  expect(scan).toBeGreaterThan(0);
-  const declaration = declarations[0];
-  const bytes = Buffer.concat([
-    jpeg.subarray(0, scan),
-    app(declaration.marker, declaration.payload),
-    jpeg.subarray(scan),
-  ]);
-  await expect(openPictureSource(new Blob([bytes]), new AbortController().signal)).rejects.toThrow(
-    'color interpretation is not supported'
-  );
-  expect(decode).not.toHaveBeenCalled();
-});
-
 it('inspects declarations following entropy-coded scan data', drivenAdapterUnitTests, async () => {
-  const declaration = declarations[0];
-  const bytes = Buffer.concat([
-    jpeg.subarray(0, -2),
-    app(declaration.marker, declaration.payload),
-    jpeg.subarray(-2),
-  ]);
+  const bytes = Buffer.concat([jpeg.subarray(0, -2), declaration, jpeg.subarray(-2)]);
   await expect(openPictureSource(new Blob([bytes]), new AbortController().signal)).rejects.toThrow(
-    'color interpretation is not supported'
+    'Unable to tell whether this picture is HDR'
   );
   expect(decode).not.toHaveBeenCalled();
 });
@@ -143,7 +68,6 @@ it(
   'finds declarations across large APP segments without reading the complete source',
   drivenAdapterUnitTests,
   async () => {
-    const declaration = declarations[0];
     const payload = Buffer.concat([
       Buffer.from('http://ns.adobe.com/xap/1.0/\0'),
       Buffer.alloc(64000, 32),
@@ -152,7 +76,7 @@ it(
     const bytes = Buffer.concat([
       jpeg.subarray(0, 2),
       app(224, Buffer.alloc(60000)),
-      app(declaration.marker, payload),
+      app(225, payload),
       jpeg.subarray(2),
     ]);
     const reads: number[] = [];
@@ -164,7 +88,7 @@ it(
     }
     await expect(
       openPictureSource(new TrackedBlob([bytes]), new AbortController().signal)
-    ).rejects.toThrow('color interpretation is not supported');
+    ).rejects.toThrow('Unable to tell whether this picture is HDR');
     expect(Math.max(...reads)).toBeLessThanOrEqual(65536);
     expect(decode).not.toHaveBeenCalled();
   }

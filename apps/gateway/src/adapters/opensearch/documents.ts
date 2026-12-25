@@ -23,7 +23,7 @@ export const timestamp = Schema.String.check(
     { expected: 'a valid UTC calendar timestamp' }
   )
 );
-const positiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
+export const positiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
 const nonnegativeInteger = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const assetSnapshot = Schema.declare(
   (value): value is AssetSnapshot => AssetCapabilitiesSchema.safeParse(value).success,
@@ -32,6 +32,8 @@ export const assetSnapshot = Schema.declare(
 export function supersedes(candidate: AssetSnapshot, current: AssetSnapshot | undefined): boolean {
   return current === undefined || BigInt(candidate.revision) > BigInt(current.revision);
 }
+/** Facts from before their owner had versions are its first ones, like events that name no version. */
+export const versionOf = (stored: number | undefined) => stored ?? 1;
 const isDeliverable = (snapshot: AssetSnapshot | undefined) =>
   snapshot !== undefined && snapshot.capabilities.length > 0;
 export const wallpaperAsset = Schema.Struct({

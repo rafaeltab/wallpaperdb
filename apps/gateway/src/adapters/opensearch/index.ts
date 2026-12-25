@@ -303,7 +303,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     change: Extract<ProjectionChange, { _tag: 'WallpaperPublished' }>
   ) {
     const { written, asset } = yield* joinAsset(this, this.indices.assetCapabilities, change);
-    const { occurrence, wallpaperId, profileId, assetId } = change;
+    const { occurrence, wallpaperId, version, profileId, assetId } = change;
     if (asset.terminal) {
       const forgotten = yield* removeAssetColors(this, this.indices.assetColors, assetId);
       const ended = yield* this.endWallpaper(wallpaperId, asset.deletedAt, change);
@@ -313,7 +313,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       _tag: 'AssetJoined',
       occurrence,
       wallpaperId,
-      profileId,
+      publication: { version, profileId },
       assetId,
       snapshot: asset.snapshot,
     });

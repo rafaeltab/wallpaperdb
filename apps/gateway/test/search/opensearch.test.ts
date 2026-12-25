@@ -149,11 +149,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       try {
         await Effect.runPromise(
           compatible.project.record({
-            _tag: 'WallpaperPublished',
-            wallpaperId: 'iso-date-projection',
+            ...published('iso-date-projection', timestamp),
             profileId: 'owner',
-            assetId: 'asset-iso-date-projection',
-            sourceId: 'source-iso-date-projection',
             occurrence: occurrence('iso-date-upload'),
           })
         );
@@ -522,11 +519,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       expect(
         await Effect.runPromise(
           strict.project.record({
-            _tag: 'WallpaperPublished',
-            wallpaperId: 'rejected',
+            ...published('rejected', timestamp),
             profileId: 'profile',
-            assetId: 'asset-rejected',
-            sourceId: 'source-rejected',
             occurrence: occurrence('rejected'),
           })
         )
@@ -547,11 +541,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
         await Effect.runPromise(
           Effect.flip(
             missing.project.record({
-              _tag: 'WallpaperPublished',
-              wallpaperId: 'retry',
+              ...published('retry', timestamp),
               profileId: 'profile',
-              assetId: 'asset-retry',
-              sourceId: 'source-retry',
               occurrence: occurrence('retry'),
             })
           )

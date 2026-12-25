@@ -79,7 +79,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     expect(await stored(id)).toMatchObject(snapshot(id));
   });
 
-  it('keeps the first Default colors through later measurements of any origin', async () => {
+  it('keeps colors through a later measurement without a higher revision', async () => {
     const id = 'final';
     await record(reference(id));
     await record(colors(id));

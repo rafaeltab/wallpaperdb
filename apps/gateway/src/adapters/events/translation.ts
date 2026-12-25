@@ -248,6 +248,7 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
         _tag: 'WallpaperPublished',
         occurrence,
         wallpaperId: event.wallpaperId,
+        version: event.version,
         profileId: event.contributorId,
         assetId: event.assetId,
         sourceId: event.initialAnalysisSourceId,
@@ -260,6 +261,7 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
         occurrence,
         assetId: event.assetId,
         sourceId: event.sourceId,
+        revision: event.revision,
         descriptor: event.measurements,
         provenance: event.provenance,
       };

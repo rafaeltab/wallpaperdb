@@ -10,6 +10,11 @@ caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
 for attempt in $(seq 50); do nc -z 127.0.0.1 8080 && break; sleep 0.1; done
 wget -q -O /dev/null http://127.0.0.1:8080/user/erasure-status/token-in-address?page=1
 wget -q -O /dev/null http://127.0.0.1:8080/web/erasure-status/token-in-address/more
+wget -q -O /dev/null http://127.0.0.1:8080/user//Erasure-Status//token-in-other-case
+wget -q -O /dev/null http://127.0.0.1:8080/user/erasure%2Dstatus/token-in-encoded-name
+wget -q -O /dev/null http://127.0.0.1:8080/user/erasure-status%2Ftoken-in-encoded-path
+wget -q -O /dev/null http://127.0.0.1:8080/user/erasure-status/token-in-encoded%2Dtoken
+wget -q -O /dev/null --header "Referer: http://localhost/web/erasure%2Dstatus/token-in-encoded-referrer" http://127.0.0.1:8080/gateway/encoded
 wget -q -O /dev/null --header "Referer: http://localhost/web/erasure-status/token-in-referrer" http://127.0.0.1:8080/gateway/graphql
 kill %1; wait
 `;
@@ -36,7 +41,11 @@ test("the ingress keeps erasure receipt tokens out of its logs", {
 	const logs = stdout + stderr;
 	expect(status, logs).toBe(0);
 	// Caddy still reports each failed request, so a missing token isn't a missing log line.
-	expect(logs).toContain('"uri":"/user/erasure-status/REDACTED?page=1"');
+	expect(logs).toContain('"uri":"/user/erasure-status/REDACTED"');
+	expect(logs).toContain('"uri":"/user//Erasure-Status/REDACTED"');
+	expect(logs).toContain('"uri":"/user/erasure%REDACTED"');
+	expect(logs).toContain('"uri":"/user/erasure-status%REDACTED"');
+	expect(logs).toContain('"Referer":["http://localhost/web/erasure%REDACTED"]');
 	expect(logs).toContain('"uri":"/web/erasure-status/REDACTED"');
 	expect(logs).toContain(
 		'"Referer":["http://localhost/web/erasure-status/REDACTED"]',

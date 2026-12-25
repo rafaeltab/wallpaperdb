@@ -9,9 +9,9 @@ import {
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ProfileRouteError,
-  ProfileRoutePending,
   ProfileQueryStatus,
+  ProfileRouteError,
+  profilePendingOptions,
 } from '@/components/profile/profile-route-state';
 import {
   loadCanonicalProfile,
@@ -60,9 +60,7 @@ describe('Profile route admission states', uiCompositionTests, () => {
     const common = {
       getParentRoute: () => root,
       errorComponent: ProfileRouteError,
-      pendingComponent: ProfileRoutePending,
-      pendingMs: 0,
-      pendingMinMs: 0,
+      ...profilePendingOptions,
     };
     const canonical = createRoute({
       ...common,

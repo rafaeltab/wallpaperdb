@@ -1,7 +1,7 @@
 import {
-  ProfileRouteError,
-  ProfileRoutePending,
   ProfileQueryStatus,
+  ProfileRouteError,
+  profilePendingOptions,
 } from '@/components/profile/profile-route-state';
 import { createFileRoute } from '@tanstack/react-router';
 import { ProfileNotFoundPage } from '@/components/profile/profile-not-found-page';
@@ -13,8 +13,7 @@ export const Route = createFileRoute('/profiles/@{$handle}')({
   component: CanonicalProfileRoute,
   notFoundComponent: ProfileNotFoundPage,
   errorComponent: ProfileRouteError,
-  pendingComponent: ProfileRoutePending,
-  pendingMs: 0,
+  ...profilePendingOptions,
 });
 
 function CanonicalProfileRoute() {

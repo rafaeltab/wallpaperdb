@@ -38,8 +38,11 @@ export function developmentIssuer(environment: Readonly<Record<string, string | 
     throw new Error('Clerk issuer must be an HTTPS origin');
   return issuer.origin;
 }
-/** What pictures accepted before HDR. Any other list is the developer's own choice. */
-const picturesBeforeHdr = ['sdr-webp', 'animated-sdr-webp'];
+/** What pictures accepted by default before. Any other list is the developer's own choice. */
+const formerPictureModels = [
+  ['sdr-webp', 'animated-sdr-webp'],
+  ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'],
+];
 const secret = () => randomBytes(32).toString('hex');
 const credential = (user: string) => ({ user, password: secret(), revision: '1' });
 const contributorErasure = () => ({
@@ -142,7 +145,7 @@ export async function configureDevelopment(
     }
   }
   const pictures = raw.assetTypes?.picture?.admission;
-  if (isDeepStrictEqual(pictures?.sourceModels, picturesBeforeHdr)) {
+  if (formerPictureModels.some((models) => isDeepStrictEqual(pictures?.sourceModels, models))) {
     pictures.sourceModels = [...initialSourcePolicies.picture.admission.sourceModels];
     upgraded = true;
   }

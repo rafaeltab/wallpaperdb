@@ -1,9 +1,14 @@
-import type { FramedPictureSource, LocalPictureSource, PictureDecodedLimits } from '../index';
+import type {
+  FramedPictureSource,
+  LocalPictureSource,
+  PictureDecodedLimits,
+  PictureSelectionPolicy,
+} from '../index';
 import type { PictureJob, PictureJobResult } from './protocol';
 import { gifPictureJob } from './gif';
 import { staticPictureJob } from './static';
 import { pictureBytes } from './recognition/bytes';
-import { avifPixels } from './recognition/heif';
+import { avifExtent } from './recognition/heif';
 import { yieldPictureWork } from './yield';
 import { validateSourceDimensions } from './source';
 import { validateCompleteJpeg } from './jpeg';
@@ -259,11 +264,16 @@ export async function openPictureSource(
 export async function openHdrPictureSource(
   file: Blob,
   signal: AbortSignal,
-  { maxPixels }: { readonly maxPixels: number }
+  { maxPixels, animation }: PictureSelectionPolicy['temporaryInput']
 ): Promise<FramedPictureSource<Blob>> {
-  if ((await avifPixels(pictureBytes(file, signal))) > maxPixels)
+  const { pixels, frames } = await avifExtent(pictureBytes(file, signal));
+  if (pixels > maxPixels)
     throw new Error(
       `This HDR picture has more than ${Math.floor(maxPixels / 1_000_000)} million pixels. Choose a smaller picture.`
+    );
+  if (frames > 1 && (frames > animation.maxFrames || frames * pixels > animation.maxPixels))
+    throw new Error(
+      `This HDR animation is too long or too large: ${frames} frames of ${(pixels / 1_000_000).toFixed(1)} million pixels. Choose a shorter or smaller one.`
     );
   try {
     const { width, height, blob } = await runJob({ action: 'preview', file }, signal);

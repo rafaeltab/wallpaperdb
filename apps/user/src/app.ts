@@ -208,9 +208,11 @@ export function createApp(config: Config, options: AppOptions = {}) {
         ? async (app) => {
             const workflow = config.attachmentWorkflow;
             if (!workflow) return;
-            const persistence = attachmentPostgresLayer({ ...workflow, leaseMs: 30000 }).pipe(
-              Layer.provide(databaseLayer({ databaseUrl: config.databaseUrl }))
-            );
+            const persistence = attachmentPostgresLayer({
+              ...workflow,
+              leaseMs: 30000,
+              profileEvidenceRetentionDays: config.profileEvidenceRetentionDays,
+            }).pipe(Layer.provide(databaseLayer({ databaseUrl: config.databaseUrl })));
             const attachments = pictureAttachmentsLayer.pipe(Layer.provide(persistence));
             const services = attachmentBrokerLayer({ ...workflow, natsUrl: config.natsUrl }).pipe(
               Layer.provideMerge(attachments),

@@ -30,10 +30,19 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
   let sql: ReturnType<typeof postgres>;
   let runtime: ManagedRuntime.ManagedRuntime<PictureAttachments | AttachmentDelivery, unknown>;
   let databaseUrl: string;
+  const operatorOptions = () => ({
+    databaseUrl,
+    maxAttempts: 2,
+    retryDelayMs: 1,
+    profileEvidenceRetentionDays: 30,
+  });
   const layer = () => {
-    const store = attachmentPostgresLayer({ maxAttempts: 2, retryDelayMs: 1, leaseMs: 1000 }).pipe(
-      Layer.provide(databaseLayer({ databaseUrl }))
-    );
+    const store = attachmentPostgresLayer({
+      maxAttempts: 2,
+      retryDelayMs: 1,
+      leaseMs: 1000,
+      profileEvidenceRetentionDays: 30,
+    }).pipe(Layer.provide(databaseLayer({ databaseUrl })));
     return pictureAttachmentsLayer.pipe(Layer.provideMerge(store));
   };
   beforeAll(async () => {
@@ -208,11 +217,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
     const [alert] = await runtime.runPromise(AttachmentDelivery.use((d) => d.alerts()));
     if (!alert) throw new Error('Missing confirmation alert');
     expect(
-      await runAttachmentOperator(['recover-confirmation', alert.id], {
-        databaseUrl,
-        maxAttempts: 2,
-        retryDelayMs: 1,
-      })
+      await runAttachmentOperator(['recover-confirmation', alert.id], operatorOptions())
     ).toEqual({ recovered: true });
     await runtime.runPromise(
       AttachmentDelivery.use((d) => d.alerted(alert.id, alert.scope, alert.quarantineId))
@@ -232,11 +237,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
     await sql`alter table picture_attachment_outbox add constraint reject_recovery check (status != 'pending')`;
     try {
       await expect(
-        runAttachmentOperator(['recover-outbox', i.creationEventId], {
-          databaseUrl,
-          maxAttempts: 2,
-          retryDelayMs: 1,
-        })
+        runAttachmentOperator(['recover-outbox', i.creationEventId], operatorOptions())
       ).rejects.toThrow();
     } finally {
       await sql`alter table picture_attachment_outbox drop constraint reject_recovery`;
@@ -245,11 +246,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
     expect(await runtime.runPromise(AttachmentDelivery.use((d) => d.claim()))).toEqual([]);
     expect(await status(i)).toMatchObject({ attachment: { attentionRequired: true } });
     expect(
-      await runAttachmentOperator(['recover-outbox', i.creationEventId], {
-        databaseUrl,
-        maxAttempts: 2,
-        retryDelayMs: 1,
-      })
+      await runAttachmentOperator(['recover-outbox', i.creationEventId], operatorOptions())
     ).toEqual({ recovered: true });
     const first = await claimPublication(i.creationEventId);
     expect(first.attempts).toBe(0);
@@ -334,7 +331,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
       expect(
         await runAttachmentOperator(
           [duty === 'confirmation' ? 'recover-confirmation' : 'recover-outbox', alert.id],
-          { databaseUrl, maxAttempts: 2, retryDelayMs: 1 }
+          operatorOptions()
         )
       ).toEqual({ recovered: true });
       if (duty !== 'confirmation') {
@@ -735,11 +732,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
     );
     if (!alert) throw new Error('Missing retained confirmation');
     expect(
-      await runAttachmentOperator(['recover-confirmation', alert.id], {
-        databaseUrl,
-        maxAttempts: 2,
-        retryDelayMs: 1,
-      })
+      await runAttachmentOperator(['recover-confirmation', alert.id], operatorOptions())
     ).toEqual({ recovered: true });
     expect(await status(i)).toMatchObject({
       attachment: { deletion: 'pending', attentionRequired: true },
@@ -862,11 +855,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
       if (!alert) throw new Error('Missing exhausted confirmation alert');
       expect(
         await Promise.all([
-          runAttachmentOperator(['recover-confirmation', alert.id], {
-            databaseUrl,
-            maxAttempts: 2,
-            retryDelayMs: 1,
-          }),
+          runAttachmentOperator(['recover-confirmation', alert.id], operatorOptions()),
           quarantine(),
         ]).then(([recovered]) => recovered)
       ).toEqual({ recovered: true });
@@ -881,11 +870,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
       });
       expect(await runtime.runPromise(AttachmentDelivery.use((d) => d.alerts()))).toEqual([]);
       expect(
-        await runAttachmentOperator(['recover-confirmation', alert.id], {
-          databaseUrl,
-          maxAttempts: 2,
-          retryDelayMs: 1,
-        })
+        await runAttachmentOperator(['recover-confirmation', alert.id], operatorOptions())
       ).toEqual({ recovered: false });
       expect(await sql`select picture_asset_id,version from profiles`).toEqual([
         {
@@ -1038,11 +1023,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
         }
       }
       expect(
-        await runAttachmentOperator(['recover-confirmation', alert.id], {
-          databaseUrl,
-          maxAttempts: 2,
-          retryDelayMs: 1,
-        })
+        await runAttachmentOperator(['recover-confirmation', alert.id], operatorOptions())
       ).toEqual({ recovered: true });
       const status = () =>
         runtime.runPromise(PictureAttachments.use((s) => s.get({ profileId: 'owner' }, i.id)));
@@ -1065,11 +1046,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
         );
         if (!other) throw new Error('Missing other unresolved confirmation');
         expect(
-          await runAttachmentOperator(['recover-confirmation', other.id], {
-            databaseUrl,
-            maxAttempts: 2,
-            retryDelayMs: 1,
-          })
+          await runAttachmentOperator(['recover-confirmation', other.id], operatorOptions())
         ).toEqual({ recovered: true });
         expect(await status()).toMatchObject({
           kind: 'attachment',
@@ -1083,11 +1060,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
           quarantineId: expect.any(String),
         });
         expect(
-          await runAttachmentOperator(['recover-outbox', i.creationEventId], {
-            databaseUrl,
-            maxAttempts: 2,
-            retryDelayMs: 1,
-          })
+          await runAttachmentOperator(['recover-outbox', i.creationEventId], operatorOptions())
         ).toEqual({ recovered: true });
         const publication = (
           await runtime.runPromise(AttachmentDelivery.use((d) => d.claim()))
@@ -1177,13 +1150,9 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
         kind: 'attachment',
         attachment: { attentionRequired: true },
       });
-      expect(
-        await runAttachmentOperator(['recover-outbox', first.id], {
-          databaseUrl,
-          maxAttempts: 2,
-          retryDelayMs: 1,
-        })
-      ).toEqual({ recovered: true });
+      expect(await runAttachmentOperator(['recover-outbox', first.id], operatorOptions())).toEqual({
+        recovered: true,
+      });
       const recovered = (await claim())[0];
       if (!recovered) throw new Error('Missing recovered publication');
       expect(recovered.event).toEqual(first.event);
@@ -1218,13 +1187,9 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
         },
       });
       expect(await runtime.runPromise(AttachmentDelivery.use((d) => d.alerts()))).toEqual([]);
-      expect(
-        await runAttachmentOperator(['recover-outbox', first.id], {
-          databaseUrl,
-          maxAttempts: 2,
-          retryDelayMs: 1,
-        })
-      ).toEqual({ recovered: false });
+      expect(await runAttachmentOperator(['recover-outbox', first.id], operatorOptions())).toEqual({
+        recovered: false,
+      });
       expect(await sql`select picture_asset_id,version from profiles`).toEqual([
         {
           picture_asset_id: kind === 'creation' ? 'asset-A' : null,
@@ -1428,11 +1393,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
       quarantineId: expect.any(String),
     });
     expect(
-      await runAttachmentOperator(['recover-outbox', i.creationEventId], {
-        databaseUrl,
-        maxAttempts: 2,
-        retryDelayMs: 1,
-      })
+      await runAttachmentOperator(['recover-outbox', i.creationEventId], operatorOptions())
     ).toEqual({ recovered: true });
     const recovered = (await claim())[0];
     expect(recovered?.event).toEqual(first.event);

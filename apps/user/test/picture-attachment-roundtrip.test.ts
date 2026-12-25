@@ -685,13 +685,13 @@ it(
     if (!recovery) throw new Error('Missing retained confirmation');
     expect(
       await runAttachmentOperator(['recover-confirmation', recovery.id], {
-        databaseUrl: config.databaseUrl,
+        ...config,
         ...descriptor.delivery,
       })
     ).toEqual({ recovered: true });
     expect(
       await runAttachmentOperator(['recover-confirmation', recovery.id], {
-        databaseUrl: config.databaseUrl,
+        ...config,
         ...descriptor.delivery,
       })
     ).toEqual({ recovered: false });
@@ -790,7 +790,7 @@ it(
     });
     expect(
       await runAttachmentOperator(['recover-confirmation', recovery.id], {
-        databaseUrl: config.databaseUrl,
+        ...config,
         ...descriptor.delivery,
       })
     ).toEqual({ recovered: false });
@@ -798,7 +798,7 @@ it(
     await poll(status, (s) => s.deletion === 'complete');
     expect(
       await runAttachmentOperator(['recover-confirmation', recovery.id], {
-        databaseUrl: config.databaseUrl,
+        ...config,
         ...descriptor.delivery,
       })
     ).toEqual({ recovered: true });

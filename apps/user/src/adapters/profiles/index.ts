@@ -34,6 +34,7 @@ import {
   isPendingAttachment,
   type ProfileEventTraceMetadata,
   ProfileInvariant,
+  retireStoredPicture,
   selectedAttachment,
 } from '../database/index.js';
 import { type ProfileReader, recentHistoricalHandles } from './history.js';
@@ -359,20 +360,7 @@ async function applyPictureMutation(
   storedAsset: typeof profilePictureAssets.$inferSelect | null
 ): Promise<Extract<ProfileUpdatedEvent['change'], { type: 'picture-changed' }>> {
   const after = mutation.asset?.id ?? null;
-  if (current.pictureAssetId)
-    await tx
-      .update(profilePictureAssets)
-      .set({
-        state: 'retired',
-        retiredAt: now,
-        expiresAt: new Date(now.getTime() + retentionMs(policy)),
-      })
-      .where(
-        and(
-          eq(profilePictureAssets.id, current.pictureAssetId),
-          eq(profilePictureAssets.profileId, current.id)
-        )
-      );
+  await retireStoredPicture(tx, current, now, policy.profileEvidenceRetentionDays);
   if (mutation.asset)
     await tx
       .update(profilePictureAssets)

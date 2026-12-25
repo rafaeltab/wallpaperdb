@@ -1,8 +1,7 @@
 import { Client } from '@opensearch-project/opensearch';
 import { recordCounter, recordHistogram } from '@wallpaperdb/telemetry';
-import { Clock, Context, DateTime, Effect, Exit, Layer, Schema } from 'effect';
+import { Clock, Context, DateTime, Effect, Exit, Layer, type Schema } from 'effect';
 import {
-  colorUtilityFields,
   CatalogueRead,
   CatalogueUnavailable,
   type ProfileSearchSelection,
@@ -15,7 +14,7 @@ import {
   ProjectionUnavailable,
   type ProjectionWrite,
 } from '../../capabilities/projection/index.js';
-import { StartupDiagnostic } from '../../startup-diagnostics.js';
+import { assetCapabilitiesIndexMapping, assetEnded, joinAsset } from './asset-capabilities.js';
 import { assetColorsIndexMapping, joinAssetColors } from './asset-colors.js';
 import {
   getDocument,
@@ -36,14 +35,17 @@ import {
   wallpaperResponse,
   wallpaperSearchResponse,
 } from './documents.js';
+import { ensureIndex, type OpenSearchStartupError, startupFailure } from './indices.js';
 import { profilesIndexMapping, wallpapersIndexMapping } from './mappings.js';
 import { aliasClaimSearch, profileSearchBody } from './profiles.js';
 import { searchBody } from './query.js';
 import { profileUpdate } from './scripts.js';
 import {
   completeWallpaper,
+  endedWallpaper,
   nextWallpaper,
   storedWallpaperResponse,
+  type StoredWallpaper,
   type WallpaperChange,
 } from './wallpaper-projection.js';
 
@@ -66,6 +68,7 @@ export interface OpenSearchGatewayOptions {
   readonly wallpaperIndex?: string;
   readonly profileIndex?: string;
   readonly assetColorsIndex?: string;
+  readonly assetCapabilitiesIndex?: string;
 }
 export interface OpenSearchGateway {
   readonly read: CatalogueRead;
@@ -75,66 +78,14 @@ export interface OpenSearchGateway {
 export const OpenSearchGateway = Context.Service<OpenSearchGateway>(
   'wallpaperdb.gateway.opensearch.OpenSearchGateway'
 );
-export class OpenSearchStartupError extends Schema.TaggedError<OpenSearchStartupError>()(
-  'OpenSearchStartupError',
-  { diagnostic: StartupDiagnostic, cause: Schema.Defect() }
-) {}
-const startupErrorCode = Schema.decodeUnknownOption(
-  Schema.Struct({
-    name: Schema.Literals([
-      'OpenSearchClientError',
-      'TimeoutError',
-      'ConnectionError',
-      'NoLivingConnectionsError',
-      'SerializationError',
-      'DeserializationError',
-      'ConfigurationError',
-      'ResponseError',
-      'RequestAbortedError',
-      'NotCompatibleError',
-    ]),
-  })
-);
-const startupStatusCode = Schema.decodeUnknownOption(
-  Schema.Struct({
-    meta: Schema.Struct({
-      statusCode: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })),
-    }),
-  })
-);
-
-function startupFailure(
-  operation:
-    | 'initialize-client'
-    | 'inspect-index'
-    | 'create-index'
-    | 'recheck-index'
-    | 'update-index-mapping',
-  cause: unknown,
-  index?: string
-): OpenSearchStartupError {
-  const underlying = cause instanceof SearchRequestError ? cause.cause : cause;
-  const code = startupErrorCode(underlying);
-  const statusCode = startupStatusCode(underlying);
-  return new OpenSearchStartupError({
-    diagnostic: {
-      dependency: 'opensearch',
-      operation,
-      code: code._tag === 'Some' ? code.value.name : 'UnknownError',
-      ...(index === undefined ? {} : { index }),
-      ...(statusCode._tag === 'Some' ? { statusCode: statusCode.value.meta.statusCode } : {}),
-    },
-    cause,
-  });
-}
-
 class SearchProjection implements CatalogueRead, ProjectionStore {
   constructor(
     readonly client: Client,
     private readonly active: Set<{ abort(): void }>,
     private readonly wallpapers: string,
     private readonly profilesIndex: string,
-    private readonly assetColors: string
+    private readonly assetColors: string,
+    private readonly assetCapabilities: string
   ) {}
 
   readonly request = <T>(send: () => Promise<T> & { abort(): void }) =>
@@ -161,8 +112,8 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       Effect.gen({ self: this }, function* () {
         const result = yield* getDocument(this, this.wallpapers, id);
         if (result === null) return null;
-        const partial = yield* partialWallpaperResponse(result);
-        if (partial._source.userId === undefined) return null;
+        const { userId, asset } = (yield* partialWallpaperResponse(result))._source;
+        if (userId === undefined || asset?.deliverable === false) return null;
         return toWallpaper((yield* wallpaperResponse(result))._source);
       })
     )
@@ -310,7 +261,8 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
       WallpaperUploaded: 'upsert',
       VariantAvailable: 'add_variant',
       ColorsMeasured: 'add_color_utilities',
-      WallpaperPublished: 'join_asset_colors',
+      WallpaperPublished: 'publish',
+      AssetCapabilitiesAnnounced: 'join_asset_capabilities',
       AssetColorsMeasured: 'join_asset_colors',
       ProfilePublished: 'profile_project',
     }[change._tag];
@@ -320,9 +272,13 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
         ProjectionWrite,
         SearchRequestError | Schema.SchemaError
       > {
-        if (change._tag === 'WallpaperPublished' || change._tag === 'AssetColorsMeasured')
-          return yield* this.applyAssetColors(change);
-        if (change._tag !== 'ProfilePublished') return yield* this.applyWallpaper(change);
+        if (change._tag === 'WallpaperPublished') return yield* this.applyPublication(change);
+        if (change._tag === 'AssetCapabilitiesAnnounced')
+          return yield* this.applyCapabilities(change);
+        if (change._tag === 'AssetColorsMeasured')
+          return projectionWrite(yield* this.applyAssetColors(change));
+        if (change._tag !== 'ProfilePublished')
+          return projectionWrite(yield* this.applyWallpaper(change));
         const result = yield* this.request(() =>
           this.client.update({
             index: this.profilesIndex,
@@ -349,25 +305,87 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
   private readonly applyWallpaper = Effect.fnUntraced(function* (
     this: SearchProjection,
     change: WallpaperChange
-  ): Effect.fn.Return<ProjectionWrite, SearchRequestError | Schema.SchemaError> {
+  ) {
+    return yield* this.writeWallpaper(change.wallpaperId, (current) =>
+      nextWallpaper(current, change)
+    );
+  });
+  private readonly writeWallpaper = Effect.fnUntraced(function* (
+    this: SearchProjection,
+    wallpaperId: string,
+    next: (current: StoredWallpaper | null) => StoredWallpaper | null
+  ) {
     const { written } = yield* writeConditionally(this, {
       index: this.wallpapers,
-      id: change.wallpaperId,
+      id: wallpaperId,
       decode: storedWallpaperResponse,
-      identifies: (document) => document.wallpaperId === change.wallpaperId,
-      next: (current) => nextWallpaper(current, change),
+      identifies: (document) => document.wallpaperId === wallpaperId,
+      next,
       complete: completeWallpaper,
     });
-    return { _tag: written ? 'Applied' : 'Unchanged' };
+    return written;
+  });
+  /** Only the terminal snapshot itself leaves a tombstone where no document is stored. A replay of
+   * anything earlier is already stopped by the Asset's own record. */
+  private readonly endWallpaper = (
+    wallpaperId: string,
+    deletedAt: string,
+    change: ProjectionChange
+  ) => {
+    const announced = change._tag === 'AssetCapabilitiesAnnounced' && change.snapshot.terminal;
+    return this.writeWallpaper(wallpaperId, (current) =>
+      current === null && !announced ? null : endedWallpaper(current, { wallpaperId, deletedAt })
+    );
+  };
+  private readonly applyPublication = Effect.fnUntraced(function* (
+    this: SearchProjection,
+    change: Extract<ProjectionChange, { _tag: 'WallpaperPublished' }>
+  ) {
+    const { written, asset } = yield* joinAsset(this, this.assetCapabilities, change);
+    const { occurrence, wallpaperId, profileId, assetId } = change;
+    if (asset.terminal)
+      return projectionWrite(yield* this.endWallpaper(wallpaperId, asset.deletedAt, change));
+    const published = yield* this.applyWallpaper({
+      _tag: 'AssetJoined',
+      occurrence,
+      wallpaperId,
+      profileId,
+      assetId,
+      snapshot: asset.snapshot,
+    });
+    const colored = yield* this.applyAssetColors(change);
+    return projectionWrite(written || published || colored);
+  });
+  private readonly applyCapabilities = Effect.fnUntraced(function* (
+    this: SearchProjection,
+    change: Extract<ProjectionChange, { _tag: 'AssetCapabilitiesAnnounced' }>
+  ) {
+    const { written, asset } = yield* joinAsset(this, this.assetCapabilities, change);
+    const { assetId, wallpaperId } = asset;
+    if (wallpaperId === undefined) return projectionWrite(written);
+    const joined = asset.terminal
+      ? yield* this.endWallpaper(wallpaperId, asset.deletedAt, change)
+      : yield* this.applyWallpaper({
+          _tag: 'AssetJoined',
+          occurrence: change.occurrence,
+          wallpaperId,
+          assetId,
+          snapshot: asset.snapshot,
+        });
+    return projectionWrite(written || joined);
   });
   private readonly applyAssetColors = Effect.fnUntraced(function* (
     this: SearchProjection,
     change: Extract<ProjectionChange, { _tag: 'WallpaperPublished' | 'AssetColorsMeasured' }>
-  ): Effect.fn.Return<ProjectionWrite, SearchRequestError | Schema.SchemaError> {
+  ) {
     const { written, joined } = yield* joinAssetColors(this, this.assetColors, change);
-    const projected = joined === null ? null : yield* this.applyWallpaper(joined);
-    return { _tag: written || projected?._tag === 'Applied' ? 'Applied' : 'Unchanged' };
+    if (joined === null || (yield* assetEnded(this, this.assetCapabilities, change.assetId)))
+      return written;
+    return (yield* this.applyWallpaper(joined)) || written;
   });
+}
+function projectionWrite(written: boolean): ProjectionWrite {
+  return { _tag: written ? 'Applied' : 'Unchanged' };
 }
 function read<T, E>(
   operation: string,
@@ -432,10 +450,19 @@ export function openSearchLayer(
       const wallpapers = options.wallpaperIndex ?? 'wallpapers';
       const profiles = options.profileIndex ?? 'profiles';
       const assetColors = options.assetColorsIndex ?? 'asset-colors';
-      const adapter = new SearchProjection(client, active, wallpapers, profiles, assetColors);
-      yield* ensureIndex(adapter, client, wallpapers, wallpapersIndexMapping);
-      yield* ensureIndex(adapter, client, profiles, profilesIndexMapping);
-      yield* ensureIndex(adapter, client, assetColors, assetColorsIndexMapping);
+      const assetCapabilities = options.assetCapabilitiesIndex ?? 'asset-capabilities';
+      const adapter = new SearchProjection(
+        client,
+        active,
+        wallpapers,
+        profiles,
+        assetColors,
+        assetCapabilities
+      );
+      yield* ensureIndex(adapter, wallpapers, wallpapersIndexMapping);
+      yield* ensureIndex(adapter, profiles, profilesIndexMapping);
+      yield* ensureIndex(adapter, assetColors, assetColorsIndexMapping);
+      yield* ensureIndex(adapter, assetCapabilities, assetCapabilitiesIndexMapping);
       const gateway: OpenSearchGateway = {
         read: adapter,
         projectionStore: adapter,
@@ -455,165 +482,3 @@ export function openSearchLayer(
     })
   );
 }
-type IndexMapping = {
-  settings?: Record<string, unknown>;
-  source?: { excludes: string[] };
-  properties: Record<string, unknown>;
-};
-const indexedMappingField = (type: 'keyword' | 'float' | 'integer' | 'long') =>
-  Schema.Struct({
-    type: Schema.Literal(type),
-    index: Schema.optionalKey(Schema.Boolean),
-    doc_values: Schema.optionalKey(Schema.Boolean),
-  }).check(Schema.makeFilter((field) => field.index !== false && field.doc_values !== false));
-// Projection writes ISO timestamps, including those supplied by upstream events.
-const isoDateMappingField = Schema.Struct({
-  type: Schema.Literal('date'),
-  index: Schema.optionalKey(Schema.Boolean),
-  doc_values: Schema.optionalKey(Schema.Boolean),
-  format: Schema.optionalKey(Schema.String),
-}).check(
-  Schema.makeFilter(
-    (field) =>
-      field.index !== false &&
-      field.doc_values !== false &&
-      (field.format === undefined ||
-        field.format
-          .split('||')
-          .some(
-            (format) =>
-              format === 'strict_date_optional_time' ||
-              format === 'strict_date_optional_time_nanos' ||
-              format === 'date_optional_time'
-          ))
-  )
-);
-const disabledMappingObject = Schema.Struct({
-  type: Schema.Literal('object'),
-  enabled: Schema.Literal(false),
-});
-const verifyWallpaperMapping = Effect.fnUntraced(function* (
-  adapter: SearchProjection,
-  client: Client,
-  name: string,
-  mapping: IndexMapping
-) {
-  if (mapping.source === undefined) return;
-
-  const actual = yield* adapter
-    .request(() => client.indices.getMapping({ index: name }))
-    .pipe(Effect.mapError((cause) => startupFailure('inspect-index', cause, name)));
-  const observed = Schema.decodeUnknownOption(
-    Schema.Struct({
-      [name]: Schema.Struct({
-        mappings: Schema.Struct({
-          _source: Schema.Struct({
-            excludes: Schema.Array(Schema.String),
-            includes: Schema.optionalKey(Schema.Array(Schema.String)),
-            enabled: Schema.optionalKey(Schema.Boolean),
-          }),
-          properties: Schema.Struct({
-            wallpaperId: indexedMappingField('keyword'),
-            userId: indexedMappingField('keyword'),
-            variants: Schema.Struct({
-              type: Schema.Literal('nested'),
-              properties: Schema.Struct({
-                width: indexedMappingField('integer'),
-                height: indexedMappingField('integer'),
-                aspectRatio: indexedMappingField('float'),
-                format: indexedMappingField('keyword'),
-                fileSizeBytes: indexedMappingField('long'),
-                createdAt: isoDateMappingField,
-              }),
-            }),
-            colorReady: indexedMappingField('keyword'),
-            colorSnapshot: disabledMappingObject,
-            colorOrder: Schema.Struct({
-              type: Schema.Literal('keyword'),
-              index: Schema.Literal(false),
-            }),
-            variantOrder: disabledMappingObject,
-            uploadedAt: isoDateMappingField,
-            updatedAt: isoDateMappingField,
-            utilities: Schema.Struct({
-              type: Schema.optionalKey(Schema.Literal('object')),
-              enabled: Schema.optionalKey(Schema.Literal(true)),
-              dynamic: Schema.Literal('strict'),
-              properties: Schema.Record(Schema.String, indexedMappingField('float')),
-            }),
-          }),
-        }),
-      }),
-    })
-  )(actual.body);
-  if (
-    observed._tag === 'None' ||
-    observed.value[name].mappings._source.enabled === false ||
-    (observed.value[name].mappings._source.includes?.length ?? 0) !== 0 ||
-    observed.value[name].mappings._source.excludes.length !== 1 ||
-    observed.value[name].mappings._source.excludes[0] !== 'utilities' ||
-    Object.keys(observed.value[name].mappings.properties.utilities.properties).length !==
-      colorUtilityFields.length ||
-    !colorUtilityFields.every(
-      (key) => observed.value[name].mappings.properties.utilities.properties[key] !== undefined
-    )
-  )
-    return yield* new OpenSearchStartupError({
-      diagnostic: {
-        dependency: 'opensearch',
-        operation: 'inspect-index',
-        code: 'IncompatibleWallpaperMapping',
-        index: name,
-        remediation:
-          'Use a fresh OPENSEARCH_INDEX with the current wallpaper mapping. Preserve the old index and review the service upgrade guide before rebuilding catalogue data.',
-      },
-      cause: new SearchProtocolError({
-        message: 'Catalogue wallpaper mapping differs from the required fresh index',
-      }),
-    });
-});
-const ensureIndex = Effect.fn('catalogue.storage.ensure-index')(function* (
-  adapter: SearchProjection,
-  client: Client,
-  name: string,
-  mapping: IndexMapping
-) {
-  const exists = yield* adapter
-    .request(() => client.indices.exists({ index: name }))
-    .pipe(Effect.mapError((cause) => startupFailure('inspect-index', cause, name)));
-  if (exists.body) {
-    if (mapping.source !== undefined) yield* verifyWallpaperMapping(adapter, client, name, mapping);
-    else
-      yield* adapter
-        .request(() =>
-          client.indices.putMapping({ index: name, body: { properties: mapping.properties } })
-        )
-        .pipe(Effect.mapError((cause) => startupFailure('update-index-mapping', cause, name)));
-    return;
-  }
-  yield* adapter
-    .request(() =>
-      client.indices.create({
-        index: name,
-        body: {
-          settings: mapping.settings,
-          mappings: {
-            properties: mapping.properties,
-            ...(mapping.source === undefined ? {} : { _source: mapping.source }),
-          },
-        },
-      })
-    )
-    .pipe(
-      Effect.mapError((cause) => startupFailure('create-index', cause, name)),
-      Effect.catch((error) =>
-        adapter
-          .request(() => client.indices.exists({ index: name }))
-          .pipe(
-            Effect.mapError((cause) => startupFailure('recheck-index', cause, name)),
-            Effect.flatMap((result) => (result.body ? Effect.void : Effect.fail(error)))
-          )
-      )
-    );
-  yield* verifyWallpaperMapping(adapter, client, name, mapping);
-});

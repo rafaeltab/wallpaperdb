@@ -59,6 +59,7 @@ describe('Asset color events', drivingAdapterUnitTests, () => {
         {
           _tag: 'WallpaperPublished',
           wallpaperId: 'wallpaper-1',
+          profileId: 'contributor-1',
           assetId: 'asset-1',
           sourceId: 'source-1',
           occurrence: { source: published.source, id: published.id, occurredAt: time },

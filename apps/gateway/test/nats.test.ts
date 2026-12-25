@@ -126,6 +126,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   const tester = new Tester()
     .withNats((nats) => nats.withJetstream())
     .withStream('WALLPAPER')
+    .withStream('ASSET')
     .withStream('PROFILE');
   const consumers: Array<ManagedRuntime.ManagedRuntime<NatsProjectionConsumer, unknown>> = [];
   beforeAll(async () => {
@@ -141,7 +142,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     try {
       await manager.streams.purge('GATEWAY_QUARANTINE');
     } catch {
-      /* A startup failure may precede quarantine creation. */
+      /* Startup can fail first. */
     }
   });
 

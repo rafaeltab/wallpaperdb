@@ -1,10 +1,13 @@
+import { AssetCapabilitiesSchema } from '@wallpaperdb/events';
 import { DateTime, Option, Schema } from 'effect';
 import { COLOR_UTILITY_VERSION } from '../../capabilities/catalogue/index.js';
 import type {
   ColorRanking,
   CursorValue,
   SearchSelection,
+  Wallpaper,
 } from '../../capabilities/catalogue/index.js';
+import type { AssetSnapshot } from '../../capabilities/projection/index.js';
 
 export const timestamp = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z$/),
@@ -29,9 +32,42 @@ export const variantDocument = Schema.Struct({
   fileSizeBytes: nonnegativeInteger,
   createdAt: timestamp,
 });
+export const assetSnapshot = Schema.declare(
+  (value): value is AssetSnapshot => AssetCapabilitiesSchema.safeParse(value).success,
+  { expected: 'an Asset capability snapshot' }
+);
+export function supersedes(candidate: AssetSnapshot, current: AssetSnapshot | undefined): boolean {
+  return current === undefined || BigInt(candidate.revision) > BigInt(current.revision);
+}
+const isDeliverable = (snapshot: AssetSnapshot | undefined) =>
+  snapshot !== undefined && snapshot.capabilities.length > 0;
+export const wallpaperAsset = Schema.Struct({
+  assetId: Schema.NonEmptyString,
+  /** Only a deliverable Wallpaper is visible. */
+  deliverable: Schema.Boolean,
+  revision: Schema.optionalKey(Schema.String),
+  snapshot: Schema.optionalKey(assetSnapshot),
+}).check(
+  Schema.makeFilter(
+    ({ deliverable, revision, snapshot }) =>
+      deliverable === isDeliverable(snapshot) && revision === snapshot?.revision,
+    { expected: 'delivery facts that agree with the snapshot' }
+  )
+);
+export function wallpaperAssetDocument(
+  assetId: string,
+  snapshot: AssetSnapshot | undefined
+): typeof wallpaperAsset.Type {
+  return {
+    assetId,
+    deliverable: isDeliverable(snapshot),
+    ...(snapshot === undefined ? {} : { revision: snapshot.revision, snapshot }),
+  };
+}
 const wallpaperDocument = Schema.Struct({
   wallpaperId: Schema.NonEmptyString,
   userId: Schema.NonEmptyString,
+  asset: Schema.optionalKey(wallpaperAsset),
   variants: Schema.Array(variantDocument),
   uploadedAt: timestamp,
   updatedAt: timestamp,
@@ -64,7 +100,12 @@ export const profileResponse = Schema.decodeUnknownEffect(
   Schema.Struct({ _source: profileDocument })
 );
 export const partialWallpaperResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ _source: Schema.Struct({ userId: Schema.optional(Schema.Unknown) }) })
+  Schema.Struct({
+    _source: Schema.Struct({
+      userId: Schema.optional(Schema.Unknown),
+      asset: Schema.optional(Schema.Struct({ deliverable: Schema.optional(Schema.Unknown) })),
+    }),
+  })
 );
 export const profileBatchResponse = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -150,6 +191,7 @@ function matchesMetadata(hit: typeof wallpaperHit.Type, selection: SearchSelecti
 function validHit(hit: typeof wallpaperHit.Type, selection: SearchSelection, index: string) {
   const id = hit._source.wallpaperId;
   if (hit._id !== id || hit._index !== index || !matchesMetadata(hit, selection)) return false;
+  if (hit._source.asset?.deliverable === false) return false;
   if (!selection.color) return hit.sort.length === 1 && hit.sort[0] === id;
   return matchesColoredHit(hit, selection.color, id);
 }
@@ -250,10 +292,24 @@ export const storageError = Schema.decodeUnknownOption(
     }),
   })
 );
-export function toWallpaper(document: typeof wallpaperDocument.Type) {
+function toAsset({ assetId, snapshot }: typeof wallpaperAsset.Type): Wallpaper['asset'] {
+  if (snapshot === undefined) return null;
+  return {
+    id: assetId,
+    capabilities: snapshot.capabilities.map(({ coverage, ...facts }) => ({
+      ...facts,
+      coverage: coverage.map(({ nativeIndex, limitsIndex }) => ({
+        ...snapshot.nativeCoverage[nativeIndex],
+        limits: limitsIndex === null ? null : snapshot.limits[limitsIndex],
+      })),
+    })),
+  };
+}
+export function toWallpaper(document: typeof wallpaperDocument.Type): Wallpaper {
   return {
     wallpaperId: document.wallpaperId,
     profileId: document.userId,
+    asset: document.asset === undefined ? null : toAsset(document.asset),
     variants: [...document.variants],
     uploadedAt: document.uploadedAt,
     updatedAt: document.updatedAt,

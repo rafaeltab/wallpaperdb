@@ -77,6 +77,7 @@ export function createSearchFixture() {
         wallpaperIndex: index('wallpapers'),
         profileIndex: index('profiles'),
         assetColorsIndex: index('asset_colors'),
+        assetCapabilitiesIndex: index('asset_capabilities'),
       };
     },
     /** The same connection and indices, as configuration of a Gateway process. */
@@ -88,6 +89,7 @@ export function createSearchFixture() {
         OPENSEARCH_INDEX: this.options.wallpaperIndex,
         OPENSEARCH_PROFILE_INDEX: this.options.profileIndex,
         OPENSEARCH_ASSET_COLORS_INDEX: this.options.assetColorsIndex,
+        OPENSEARCH_ASSET_CAPABILITIES_INDEX: this.options.assetCapabilitiesIndex,
       };
     },
     index,

@@ -11,7 +11,21 @@ import { colorUtilityFields } from '../../capabilities/catalogue/index.js';
  * - aspectRatio is stored for efficient filtering
  * - format enum for easy filtering by image type
  */
+const assetProperties = {
+  asset: {
+    properties: {
+      assetId: { type: 'keyword' },
+      deliverable: { type: 'boolean' },
+      revision: { type: 'long' },
+      snapshot: { type: 'object', enabled: false },
+    },
+  },
+  deleted: { type: 'boolean' },
+  deletedAt: { type: 'date' },
+};
+
 export const wallpapersIndexMapping = {
+  addable: assetProperties,
   settings: { 'index.mapping.total_fields.limit': 10100 },
   source: { excludes: ['utilities'] },
   properties: {
@@ -42,6 +56,8 @@ export const wallpapersIndexMapping = {
     colorSnapshot: { type: 'object', enabled: false },
     colorOrder: { type: 'keyword', index: false },
     variantOrder: { type: 'object', enabled: false },
+
+    ...assetProperties,
 
     // Timestamps
     uploadedAt: { type: 'date' },

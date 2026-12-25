@@ -3,6 +3,7 @@ import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
 import prototype from '../helpers/color-reference.js';
+import { announced, published } from '../helpers/capabilities.js';
 import { measuredAsset, measuredColors } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import {
@@ -30,24 +31,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
   });
 
   const record = (change: ProjectionChange) => Effect.runPromise(fixture.project.record(change));
-  const reference = (id: string): ProjectionChange => ({
-    _tag: 'WallpaperPublished',
-    wallpaperId: id,
-    assetId: `asset-${id}`,
-    sourceId: `source-${id}`,
-    occurrence: {
-      source: 'https://wallpaperdb/wallpaper',
-      id: `published-${id}`,
-      occurredAt: time,
-    },
-  });
-  const uploaded = (id: string): ProjectionChange => ({
-    _tag: 'WallpaperUploaded',
-    wallpaperId: id,
-    profileId: 'owner',
-    uploadedAt: time,
-    occurrence: { source: 'wallpaperdb/ingestor', id: `upload-${id}`, occurredAt: time },
-  });
+  const reference = published;
   const colors = (id: string, name = 'red', occurredAt = time, sourceId = `source-${id}`) =>
     measuredAsset(`asset-${id}`, sourceId, occurredAt, name);
   async function stored(id: string) {
@@ -71,7 +55,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     ['reference-first', [reference('reference-first'), colors('reference-first')]],
   ])('joins one Wallpaper with its colors when they arrive %s', async (id, [first, second]) => {
     expect(await record(first)).toEqual({ _tag: 'Completed' });
-    expect(await stored(id)).toBeUndefined();
+    expect((await stored(id))?.colorReady).toBeUndefined();
     expect(await record(second)).toEqual({ _tag: 'Completed' });
     expect(await stored(id)).toMatchObject(snapshot(id));
     expect(await record(first)).toEqual({ _tag: 'Ignored' });
@@ -88,7 +72,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     const id = 'another-source';
     await record(reference(id));
     await record(colors(id, 'dark-red', time, 'source-replacement'));
-    expect(await stored(id)).toBeUndefined();
+    expect((await stored(id))?.colorReady).toBeUndefined();
     await record(colors(id));
     await record(colors(id, 'dark-red', later, 'source-replacement'));
     expect(await stored(id)).toMatchObject(snapshot(id));
@@ -114,18 +98,19 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
 
   it('keeps a Wallpaper hidden until it is otherwise eligible, then ranks it by its colors', async () => {
     const id = 'hidden';
-    await record(reference(id));
+    const byOneOwner = (wallpaper: string) => ({ ...reference(wallpaper), profileId: 'owner' });
+    await record(byOneOwner(id));
     await record(colors(id));
     expect(await Effect.runPromise(fixture.adapter.read.wallpaper(id))).toBeNull();
-    await record(uploaded(id));
+    await record(announced(`asset-${id}`, '1'));
     expect(await Effect.runPromise(fixture.adapter.read.wallpaper(id))).toMatchObject({
       wallpaperId: id,
       profileId: 'owner',
     });
     const darker = 'hidden-darker';
-    await record(reference(darker));
+    await record(byOneOwner(darker));
     await record(colors(darker, 'dark-red'));
-    await record(uploaded(darker));
+    await record(announced(`asset-${darker}`, '1'));
     const [red, darkRed] = ['red', 'dark-red'].map(
       (name) => prototype.cases.find((value) => value.name === name)?.utilities ?? {}
     );

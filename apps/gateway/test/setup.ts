@@ -19,6 +19,7 @@ export function createGatewayTester(
   const broker = new Tester()
     .withNats((nats) => nats.withJetstream())
     .withStream('WALLPAPER')
+    .withStream('ASSET')
     .withStream('PROFILE');
   const search = createSearchFixture();
   let app: FastifyInstance | undefined;

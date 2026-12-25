@@ -1,5 +1,6 @@
 import { reconcileEventMetadata } from '@wallpaperdb/events/envelope';
 import {
+  AssetCapabilitiesSchema,
   BaseEventSchema,
   ProfileUpdatedEventSchema,
   PublicProfileSnapshotSchema,
@@ -7,6 +8,7 @@ import {
   WallpaperPublishedSchema,
   WallpaperUploadedEventSchema,
   WallpaperVariantAvailableEventSchema,
+  type AssetCapabilities,
   type ProfileUpdatedEvent,
   type PublicProfileSnapshot,
   type WallpaperColorsExtractedEvent,
@@ -68,6 +70,9 @@ const publishedWallpaper = WallpaperPublishedSchema.extend({
   ...BaseEventSchema.shape,
   eventType: z.literal('wallpaper.published'),
 });
+const capabilitiesEvent = BaseEventSchema.extend({
+  eventType: z.literal('asset.capabilities'),
+}).passthrough();
 const historicalProfile = PublicProfileSnapshotSchema.strip();
 type LegacyEvent =
   | WallpaperUploadedEvent
@@ -81,10 +86,24 @@ type LegacyEvent =
     })
   | {
       eventId: string;
+      eventType: 'asset.capabilities';
+      timestamp: string;
+      snapshot: AssetCapabilities;
+    }
+  | {
+      eventId: string;
       eventType: 'profile.created';
       timestamp: string;
       profile: PublicProfileSnapshot;
     };
+
+function parseCapabilities(value: unknown): LegacyEvent | undefined {
+  const event = capabilitiesEvent.safeParse(value);
+  if (!event.success) return undefined;
+  const { eventId, eventType, timestamp, ...data } = event.data;
+  const snapshot = AssetCapabilitiesSchema.safeParse(data);
+  return snapshot.success ? { eventId, eventType, timestamp, snapshot: snapshot.data } : undefined;
+}
 
 // These payload schemas are shared producer contracts owned by @wallpaperdb/events.
 function parseLegacy(value: unknown): LegacyEvent | undefined {
@@ -99,6 +118,8 @@ function parseLegacy(value: unknown): LegacyEvent | undefined {
       return WallpaperColorsExtractedEventSchema.safeParse(value).data;
     case 'wallpaper.published':
       return publishedWallpaper.safeParse(value).data;
+    case 'asset.capabilities':
+      return parseCapabilities(value);
     case 'profile.updated':
       return ProfileUpdatedEventSchema.safeParse(value).data;
     case 'profile.created': {
@@ -153,8 +174,10 @@ export function translate(
   );
   if (!result.valid) return { _tag: 'Invalid' };
   const metadata = result.value;
+  const source = metadata ? metadata.source : legacySource(event.eventType);
+  if (source === undefined) return { _tag: 'Invalid' };
   const occurrence: Occurrence = {
-    source: metadata ? metadata.source : legacySource(event.eventType),
+    source,
     id: event.eventId,
     occurredAt: occurrenceTime(event.timestamp),
   };
@@ -174,8 +197,11 @@ function projectionMetadata(metadata: typeof cloudMetadata.Type | undefined) {
   };
 }
 
-function legacySource(eventType: LegacyEvent['eventType']): string {
+/** The producer of an event from before CloudEvents. Asset has always sent envelopes. */
+function legacySource(eventType: LegacyEvent['eventType']): string | undefined {
   switch (eventType) {
+    case 'asset.capabilities':
+      return undefined;
     case 'wallpaper.uploaded':
       return 'wallpaperdb/ingestor';
     case 'wallpaper.variant.available':
@@ -217,9 +243,12 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
         _tag: 'WallpaperPublished',
         occurrence,
         wallpaperId: event.wallpaperId,
+        profileId: event.contributorId,
         assetId: event.assetId,
         sourceId: event.initialAnalysisSourceId,
       };
+    case 'asset.capabilities':
+      return { _tag: 'AssetCapabilitiesAnnounced', occurrence, snapshot: event.snapshot };
     case 'wallpaper.colors.extracted':
       if (event.schemaVersion === 2)
         return {

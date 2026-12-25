@@ -105,8 +105,16 @@ function projectionAttributes(event: TranslatedEvent) {
 }
 
 function subjectId(change: ProjectionChange): string {
-  if (change._tag === 'ProfilePublished') return change.profile.id;
-  return change._tag === 'AssetColorsMeasured' ? change.assetId : change.wallpaperId;
+  switch (change._tag) {
+    case 'ProfilePublished':
+      return change.profile.id;
+    case 'AssetCapabilitiesAnnounced':
+      return change.snapshot.assetId;
+    case 'AssetColorsMeasured':
+      return change.assetId;
+    default:
+      return change.wallpaperId;
+  }
 }
 
 export interface NatsProjectionOptions {
@@ -182,6 +190,7 @@ const subscriptions = [
     durable: 'gateway-wallpaper-colors-extracted',
   },
   { stream: 'WALLPAPER', subject: 'wallpaper.published', durable: 'gateway-wallpaper-published' },
+  { stream: 'ASSET', subject: 'asset.capabilities', durable: 'gateway-asset-capabilities' },
   { stream: 'PROFILE', subject: 'profile.created', durable: 'gateway-profile-created' },
   { stream: 'PROFILE', subject: 'profile.updated', durable: 'gateway-profile-updated' },
 ];
@@ -463,7 +472,7 @@ export function natsProjectionLayer(
         connection,
         manager,
         connection.info?.max_payload,
-        [options.wallpaperStream ?? 'WALLPAPER', 'PROFILE'],
+        [options.wallpaperStream ?? 'WALLPAPER', 'ASSET', 'PROFILE'],
         options.quarantineStream ?? 'GATEWAY_QUARANTINE'
       );
       const js = connection.jetstream({ timeout: 5000 });

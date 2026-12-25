@@ -95,6 +95,9 @@ export const gatewayConfig = Effect.gen(function* () {
     opensearchAssetColorsIndex: optional(
       Configuration.NonEmptyString('OPENSEARCH_ASSET_COLORS_INDEX')
     ),
+    opensearchAssetCapabilitiesIndex: optional(
+      Configuration.NonEmptyString('OPENSEARCH_ASSET_CAPABILITIES_INDEX')
+    ),
     opensearchUsername: optional(Configuration.String('OPENSEARCH_USERNAME')),
     opensearchPassword: optional(Configuration.Redacted('OPENSEARCH_PASSWORD')),
     natsUrl: Configuration.schema(urlString, 'NATS_URL'),
@@ -120,7 +123,7 @@ export const gatewayConfig = Effect.gen(function* () {
     ),
     graphqlDeadlineMs: positive('GRAPHQL_DEADLINE_MS', 5000),
     graphqlMaxActive: positive('GRAPHQL_MAX_ACTIVE', 32),
-    graphqlMaxDepth: positive('GRAPHQL_MAX_DEPTH', 5),
+    graphqlMaxDepth: positive('GRAPHQL_MAX_DEPTH', 7),
     graphqlMaxComplexity: positive('GRAPHQL_MAX_COMPLEXITY', 2000),
     graphqlMaxUniqueFields: positive('GRAPHQL_MAX_UNIQUE_FIELDS', 50),
     graphqlMaxAliases: positive('GRAPHQL_MAX_ALIASES', 20),

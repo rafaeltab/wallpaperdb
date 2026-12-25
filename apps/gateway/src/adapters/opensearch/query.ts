@@ -15,6 +15,7 @@ export function searchBody(selection: SearchSelection) {
     _source: [
       'wallpaperId',
       'userId',
+      'asset',
       'variants',
       'uploadedAt',
       'updatedAt',
@@ -26,6 +27,7 @@ export function searchBody(selection: SearchSelection) {
           ? [{ constant_score: { filter: { match_all: {} }, boost: 0 } }]
           : [{ match_all: {} }],
         filter,
+        must_not: [{ term: { 'asset.deliverable': false } }],
         ...(color
           ? {
               should: color.utilities.map(({ key, multiplicity }) => ({

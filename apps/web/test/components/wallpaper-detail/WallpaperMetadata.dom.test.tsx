@@ -67,9 +67,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function show(shown: Wallpaper) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+function show(shown: Wallpaper, client = new QueryClient()) {
+  return render(
+    <QueryClientProvider client={client}>
       <WallpaperMetadata wallpaper={shown} />
     </QueryClientProvider>
   );
@@ -179,6 +179,20 @@ describe('WallpaperMetadata original', componentTests, () => {
     await act(async () => respond(Response.json(facts)));
     await waitFor(() => expect(fact('Format')).toBe('PNG'));
     expect(retry).not.toBeInTheDocument();
+  });
+
+  it('keeps known facts when the panel opens again during an outage', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: 60 * 60 * 1000 } } });
+    const panel = show(wallpaper, client);
+    await act(async () => vi.advanceTimersByTimeAsync(6 * 60 * 1000));
+    metadata.mockImplementation(async () => problem(503, 'processing-unavailable'));
+    panel.unmount();
+    show(wallpaper, client);
+
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(fact('Format')).toBe('PNG');
+    expect(screen.queryByText(/temporarily unavailable/)).not.toBeInTheDocument();
   });
 
   it('treats facts that break off on the way as temporarily unavailable', async () => {

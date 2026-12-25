@@ -61,6 +61,7 @@ export interface UploadQueueSnapshot<TFile> {
 }
 
 export interface UploadQueueDependencies<TFile> {
+  readonly maxActiveUploads: number;
   upload: (file: TFile) => { result: Promise<UploadResult>; cancel: () => void };
   clock: {
     now: () => number;

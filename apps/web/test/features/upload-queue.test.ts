@@ -16,7 +16,7 @@ const response = {
 };
 const success: UploadResult = { success: true, isDuplicate: false, response };
 
-function setup() {
+function setup(maxActiveUploads = 1) {
   let now = 0;
   const timers = new Set<{ at: number; callback: () => void }>();
   const clock = {
@@ -42,6 +42,7 @@ function setup() {
     cancelled: boolean;
   }[] = [];
   const queue = createUploadQueue<string>({
+    maxActiveUploads,
     upload(file) {
       let resolve!: (result: UploadResult) => void;
       let reject!: (error: unknown) => void;
@@ -406,5 +407,106 @@ describe('upload queue controls', capabilityTests, () => {
     const count = observations.length;
     queue.addFiles(['b']);
     expect(observations).toHaveLength(count);
+  });
+});
+
+describe('uploading several files at once', capabilityTests, () => {
+  const files = (uploads: ReturnType<typeof setup>['uploads']) => uploads.map(({ file }) => file);
+
+  it('fills every free slot in selection order and never exceeds the limit', async () => {
+    const { queue, uploads } = setup(3);
+    queue.addFiles(['a', 'b', 'c', 'd', 'e']);
+    expect(files(uploads)).toEqual(['a', 'b', 'c']);
+    expect(queue.getSnapshot().counts).toMatchObject({ uploading: 3, pending: 2 });
+    await complete(uploads[1]);
+    expect(files(uploads)).toEqual(['a', 'b', 'c', 'd']);
+    await complete(uploads[0], failed);
+    expect(files(uploads)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    await complete(uploads[2]);
+    expect(queue.getSnapshot().state.isProcessing).toBe(true);
+    await complete(uploads[3]);
+    await complete(uploads[4]);
+    expect(uploads).toHaveLength(5);
+    expect(queue.getSnapshot().state.files.map(({ file, status }) => [file, status])).toEqual([
+      ['a', 'failed'],
+      ['b', 'success'],
+      ['c', 'success'],
+      ['d', 'success'],
+      ['e', 'success'],
+    ]);
+    expect(queue.getSnapshot().state.isProcessing).toBe(false);
+  });
+
+  it('starts nothing during a cooldown while the other active uploads finish', async () => {
+    const { queue, uploads, advance } = setup(3);
+    queue.addFiles(['a', 'b', 'c', 'd']);
+    await complete(uploads[0], rateLimited);
+    await complete(uploads[1]);
+    expect(queue.getSnapshot().state).toMatchObject({ isPaused: true, isProcessing: true });
+    advance(4999);
+    expect(files(uploads)).toEqual(['a', 'b', 'c']);
+    advance(1);
+    expect(files(uploads)).toEqual(['a', 'b', 'c', 'a', 'd']);
+    expect(uploads.some(({ cancelled }) => cancelled)).toBe(false);
+  });
+
+  it('keeps the longest cooldown and retries every file that it rejected', async () => {
+    const { queue, uploads, advance, timers } = setup(2);
+    queue.addFiles(['a', 'b']);
+    await complete(uploads[0], {
+      ...rateLimited,
+      error: { type: 'rate_limit', message: 'Slow down', retryAfter: 9 },
+    });
+    await complete(uploads[1], rateLimited);
+    expect(timers.size).toBe(1);
+    advance(8999);
+    expect(uploads).toHaveLength(2);
+    advance(1);
+    expect(files(uploads)).toEqual(['a', 'b', 'a', 'b']);
+  });
+
+  it('uploads the whole batch when the service admits fewer files than are active', async () => {
+    const { queue, uploads, advance } = setup(4);
+    queue.addFiles(Array.from({ length: 12 }, (_, i) => String(i)));
+    let answered = 0;
+    // Each window admits one file and rejects every other file that starts in it.
+    for (let window = 0; window < 12; window++) {
+      await complete(uploads[answered++]);
+      while (answered < uploads.length) await complete(uploads[answered++], rateLimited);
+      advance(5000);
+    }
+    expect(queue.getSnapshot().counts).toMatchObject({ success: 12, failed: 0 });
+  });
+
+  it('cancels every active upload and ignores their late responses', async () => {
+    const { queue, uploads } = setup(2);
+    queue.addFiles(['a', 'b', 'c']);
+    queue.cancelAll();
+    expect(uploads.map(({ cancelled }) => cancelled)).toEqual([true, true]);
+    const cleared = queue.getSnapshot();
+    await complete(uploads[0]);
+    await complete(uploads[1], rateLimited);
+    expect(queue.getSnapshot()).toBe(cleared);
+    expect(uploads).toHaveLength(2);
+  });
+
+  it('restarts every interrupted upload after React effect cleanup', () => {
+    const { queue, uploads, deactivate } = setup(2);
+    queue.addFiles(['a', 'b', 'c']);
+    deactivate();
+    expect(uploads.map(({ cancelled }) => cancelled)).toEqual([true, true]);
+    expect(queue.getSnapshot().counts).toMatchObject({ uploading: 0, pending: 3 });
+    queue.activate();
+    expect(files(uploads)).toEqual(['a', 'b', 'a', 'b']);
+  });
+
+  it('finishes every active upload before clearing a stopped queue', async () => {
+    const { queue, uploads } = setup(2);
+    queue.addFiles(['a', 'b']);
+    queue.stopQueue();
+    await complete(uploads[0]);
+    expect(queue.getSnapshot().counts.total).toBe(2);
+    await complete(uploads[1]);
+    expect(queue.getSnapshot().counts.total).toBe(0);
   });
 });

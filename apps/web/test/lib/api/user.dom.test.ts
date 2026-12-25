@@ -14,14 +14,6 @@ const profile = {
   updatedAt: '2026-07-12T12:00:00.000Z',
 };
 
-const policy = {
-  output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
-  maxOutputBytes: 123456,
-  acceptedSourceFormats: ['image/png'],
-  animation: { available: false },
-  encoding: { staticQuality: 85, animationQuality: 85 },
-};
-
 describe('User API client', drivenAdapterUnitTests, () => {
   it.each([
     undefined,
@@ -44,30 +36,6 @@ describe('User API client', drivenAdapterUnitTests, () => {
       await expect(client.ensureProfile()).rejects.toMatchObject({ status: 502 });
     }
   );
-  it('retrieves effective picture rules with the current token and cancellable authenticated request', async () => {
-    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(policy)));
-    vi.stubGlobal('fetch', fetch);
-    const tokenProvider = vi.fn().mockResolvedValue('fresh-token');
-    const client = createUserApiClient({ baseUrl: '/user', tokenProvider });
-    const signal = new AbortController().signal;
-    await expect(client.picturePolicy({ signal })).resolves.toEqual(policy);
-    expect(fetch).toHaveBeenCalledWith('/user/profile/me/picture-policy', {
-      headers: { Accept: 'application/json', Authorization: 'Bearer fresh-token' },
-      signal,
-    });
-  });
-  it.each([
-    null,
-    {},
-    { output: null },
-    { output: {}, animation: {}, encoding: {}, maxOutputBytes: 0 },
-    { ...policy, encoding: { ...policy.encoding, animationQuality: 101 } },
-    { ...policy, acceptedSourceFormats: [] },
-  ])('rejects malformed picture rules instead of inventing defaults: %j', async (value) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(value))));
-    const client = createUserApiClient({ baseUrl: '/user', tokenProvider: async () => 'token' });
-    await expect(client.picturePolicy()).rejects.toMatchObject({ status: 502 });
-  });
   afterEach(() => vi.unstubAllGlobals());
 
   it('posts ensure with a fresh Clerk token and returns the authoritative Profile', async () => {
@@ -139,34 +107,6 @@ describe('User API client', drivenAdapterUnitTests, () => {
       },
       body: JSON.stringify({ biographyMarkdown, expectedVersion: 1 }),
     });
-  });
-
-  it('uploads a picture as authenticated multipart data with the confirmed Profile version', async () => {
-    const tokenProvider = vi.fn().mockResolvedValue('fresh-token');
-    const picture = new File(['png-bytes'], 'portrait.png', { type: 'image/png' });
-    const updated = {
-      ...profile,
-      version: 2,
-      pictureAssetId: 'picture_new',
-      pictureImportStatus: 'complete',
-      pictureUploadLimits: { maxBytes: 5242880, maxPixels: 20000000, maxDecodedBytes: 80000000 },
-    };
-    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(updated)));
-    vi.stubGlobal('fetch', fetch);
-    const client = createUserApiClient({ baseUrl: '/user/', tokenProvider });
-
-    await expect(
-      client.uploadPicture({ picture, expectedVersion: 1, expectedProfileId: profile.id })
-    ).resolves.toEqual(updated);
-    expect(tokenProvider).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledWith('/user/profile/me/picture', {
-      method: 'PUT',
-      headers: { Accept: 'application/json', Authorization: 'Bearer fresh-token' },
-      body: expect.any(FormData),
-    });
-    const body = fetch.mock.calls[0]?.[1].body;
-    expect(body.get('picture')).toBe(picture);
-    expect(body.get('expectedVersion')).toBe('1');
   });
 
   it('removes a picture with a fresh token and the captured Profile version', async () => {

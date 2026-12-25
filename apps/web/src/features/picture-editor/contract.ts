@@ -27,6 +27,18 @@ export interface PictureCrop {
   lowResolution: boolean;
 }
 
+/** Asset's current limits, combined with what the local editor can read and write. */
+export interface PicturePolicy extends PictureEncodingPolicy {
+  acceptedSourceFormats: string[];
+  maxTemporaryInputBytes: number;
+}
+
+/** The saved Asset an edit replaces. The revision tells whether another save came first. */
+export interface PictureAsset {
+  readonly assetId: string;
+  readonly sourceSetRevision: string;
+}
+
 export interface PictureEncodingPolicy {
   output: PictureDimensions & { mimeType: 'image/webp'; colorSpace: 'srgb' };
   maxOutputBytes: number;
@@ -48,6 +60,7 @@ export interface PictureSource<Bytes> extends PictureDimensions {
 export interface PictureSelection<Input, Bytes> {
   file: Input;
   expectedVersion: number | null;
+  asset: PictureAsset | null;
   source: PictureSource<Bytes> | null;
   crop: PictureCrop | null;
   previewUrl: string | null;
@@ -55,6 +68,8 @@ export interface PictureSelection<Input, Bytes> {
 
 export interface PictureEditorProfile {
   version: number;
+  /** Null when a save has to attach a new Asset. */
+  asset: PictureAsset | null;
   limits: PictureDecodedLimits;
 }
 
@@ -62,8 +77,12 @@ export interface PictureEditorDependencies<Input, Bytes> {
   createOperation: () => { signal: AbortSignal; abort: () => void };
   ownership: ProfileQueryOwnership;
   availability: ProfileCommandAvailability;
-  save: (command: PictureCommand<Bytes>) => Promise<PictureSaveResult>;
-  refresh: () => Promise<{ version: number }>;
+  /** Abandons the save when aborted, until it calls `onCommit`. */
+  save: (
+    command: PictureCommand<Bytes>,
+    options: { signal: AbortSignal; onCommit: () => void }
+  ) => Promise<PictureSaveResult>;
+  refresh: () => Promise<Pick<PictureEditorProfile, 'version' | 'asset'>>;
   notify: (message: string) => void;
   openSource: (
     file: Input,
@@ -74,11 +93,12 @@ export interface PictureEditorDependencies<Input, Bytes> {
 }
 
 export type PictureCommand<Bytes> =
-  | { action: 'upload'; picture: Bytes; expectedVersion: number }
+  | { action: 'upload'; picture: Bytes; expectedVersion: number; asset: PictureAsset | null }
   | { action: 'remove'; expectedVersion: number };
 
 export type PictureSaveResult =
   | { success: true }
+  | { success: false; cancelled: true }
   | { success: false; error: { message: string; versionConflict?: boolean } };
 
 export interface PictureEditorSnapshot<Input, Bytes> {
@@ -86,6 +106,8 @@ export interface PictureEditorSnapshot<Input, Bytes> {
   removeVersion: number | null;
   selection: PictureSelection<Input, Bytes> | null;
   processing: boolean;
+  /** Whether `cancel` still stops the save in progress. */
+  saveCancellable: boolean;
   error: string | null;
   recovery: 'required' | 'review' | null;
 }

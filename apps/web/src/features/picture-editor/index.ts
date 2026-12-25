@@ -3,12 +3,16 @@ export type {
   PictureDimensions,
   PictureDecodedLimits,
   PictureEncodingPolicy,
+  PicturePolicy,
+  PictureAsset,
   PictureSource,
   PictureEditorSnapshot,
   PictureCommand,
   PictureSaveResult,
 } from './contract';
 export { createPictureEditor } from './workflow';
+export { PictureSaveError, savePicture } from './saving';
+export type { PictureAttachment, PictureCandidate, PictureSavingApi } from './saving';
 export {
   pictureCropNeedsEnlargement,
   initialPictureCrop,

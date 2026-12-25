@@ -1,12 +1,12 @@
 import { pictureSelection } from '@/features/profile-management';
 import type {
-  PictureCrop,
-  PictureFile,
   PictureCommand,
+  PictureCrop,
   PictureEditorDependencies,
   PictureEditorProfile,
   PictureEditorSnapshot,
   PictureEncodingPolicy,
+  PictureFile,
   PictureSelection,
 } from './contract';
 import { initialPictureCrop } from './crop';
@@ -18,13 +18,15 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
   let active = false;
   let session = 0;
   let owner: object | undefined;
-  let operation: ReturnType<PictureEditorDependencies<Input, Bytes>['createOperation']> | null =
-    null;
+  type Operation = ReturnType<PictureEditorDependencies<Input, Bytes>['createOperation']>;
+  let operation: Operation | null = null;
+  let saving: Operation | null = null;
   let state: PictureEditorSnapshot<Input, Bytes> = {
     open: false,
     removeVersion: null,
     selection: null,
     processing: false,
+    saveCancellable: false,
     error: null,
     recovery: null,
   };
@@ -33,19 +35,25 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
   }
-  function cancel() {
+  function cancelProcessing() {
     operation?.abort();
     operation = null;
     update({ processing: false });
   }
+  function endSaving() {
+    saving = null;
+    update({ saveCancellable: false });
+  }
   function clear() {
-    cancel();
+    cancelProcessing();
     state.selection?.source?.dispose();
     if (state.selection?.previewUrl) dependencies.previews.release(state.selection.previewUrl);
     update({ selection: null, error: null });
   }
   function close() {
     session++;
+    // A save already in progress outlives its editor.
+    endSaving();
     clear();
     update({ open: false, recovery: null, removeVersion: null });
   }
@@ -60,7 +68,13 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       const updated = await dependencies.refresh();
       if (!current(originatingSession)) return;
       if (state.selection)
-        update({ selection: { ...state.selection, expectedVersion: updated.version } });
+        update({
+          selection: {
+            ...state.selection,
+            expectedVersion: updated.version,
+            asset: updated.asset,
+          },
+        });
       update({
         recovery: 'review',
         error: 'Your Profile changed elsewhere. Review the latest saved picture before retrying.',
@@ -74,8 +88,19 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     }
   }
   async function save(command: PictureCommand<Bytes>, originatingSession: number) {
-    const result = await dependencies.save(command);
+    const controller = dependencies.createOperation();
+    saving = controller;
+    update({ saveCancellable: command.action === 'upload' });
+    const committed = () => {
+      if (saving === controller) endSaving();
+    };
+    const result = await dependencies.save(command, {
+      signal: controller.signal,
+      onCommit: committed,
+    });
+    committed();
     if (!current(originatingSession)) return;
+    if ('cancelled' in result) return;
     if (result.success) {
       close();
       dependencies.notify(
@@ -90,10 +115,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       await refresh(originatingSession);
     } else update({ error: result.error.message });
   }
-  async function decode(
-    selected: PictureSelection<Input, Bytes>,
-    controller: NonNullable<typeof operation>
-  ) {
+  async function decode(selected: PictureSelection<Input, Bytes>, controller: Operation) {
     const source = await dependencies.openSource(selected.file, controller.signal, profile.limits);
     if (controller.signal.aborted || state.selection !== selected) {
       source.dispose();
@@ -190,7 +212,11 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       }
     },
     close,
-    cancel,
+    cancel() {
+      cancelProcessing();
+      saving?.abort();
+      endSaving();
+    },
     returnToSelection() {
       if (!current(session) || operation || dependencies.availability.isBusy()) return false;
       clear();
@@ -248,6 +274,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
             action: 'upload',
             picture: blob,
             expectedVersion: selected.expectedVersion,
+            asset: selected.asset,
           },
           originatingSession
         );
@@ -275,6 +302,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       const selected: PictureSelection<Input, Bytes> = {
         file: result.selected,
         expectedVersion: state.recovery === 'required' ? null : profile.version,
+        asset: profile.asset,
         source: null,
         crop: null,
         previewUrl: null,

@@ -1,7 +1,7 @@
 {
   "version": "0.0.1",
   "metrics": ["characters"],
-  "count": 125,
+  "count": 123,
   "baseline": {
     "apps/asset/src/adapters/native/encoding.ts": [25421],
     "apps/asset/src/adapters/sources/postgres.ts": [25990],
@@ -65,12 +65,10 @@
     "apps/web-e2e/specs/profile-picture-journey.spec.ts": [21145],
     "apps/web-e2e/test/playwright-config.test.ts": [21300],
     "apps/web/src/components/profile/profile-inline-field.tsx": [20113],
-    "apps/web/src/components/profile/profile-picture-settings.tsx": [20729],
-    "apps/web/test/browser/profile-picture-editor.spec.tsx": [28482],
+    "apps/web/test/browser/profile-picture-editor.spec.tsx": [28299],
     "apps/web/test/components/profile/profile-inline-field.dom.test.tsx": [21062],
-    "apps/web/test/components/profile/profile-picture-settings.dom.test.tsx": [53312],
+    "apps/web/test/components/profile/profile-picture-settings.dom.test.tsx": [52957],
     "apps/web/test/components/profile/profile-settings-page.dom.test.tsx": [48614],
-    "apps/web/test/features/picture-editor-workflow.test.ts": [22740],
     "apps/web/test/features/wallpaper-sources.test.ts": [34629],
     "docs/factory-interface-v2.md": [39058],
     "docs/research/color-querying/METHOD.md": [22416],

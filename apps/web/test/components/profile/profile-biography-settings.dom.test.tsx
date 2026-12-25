@@ -4,16 +4,21 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { profileQueryKey } from '@/components/profile-bootstrap';
 import { ProfileSettingsPage } from '@/components/profile/profile-settings-page';
-import { userApi, UserApiError, type Profile } from '@/lib/api/user';
+import { profileQueryKey } from '@/components/profile-bootstrap';
+import { pictureStorage } from '@/features/picture-editor/adapters/storage';
+import { type Profile, UserApiError, userApi } from '@/lib/api/user';
 import { request } from '@/lib/graphql/client';
+import { picturePolicy } from '../../fixtures/picture-policy';
 import { componentTests } from '../../helpers/tags';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@clerk/react', () => ({ useAuth: vi.fn() }));
 vi.mock('@/lib/graphql/client', () => ({
   request: vi.fn().mockResolvedValue({ getWallpaper: null }),
+}));
+vi.mock('@/features/picture-editor/adapters/storage', () => ({
+  pictureStorage: { policy: vi.fn(), asset: vi.fn(), save: vi.fn() },
 }));
 vi.mock('@/lib/api/user', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/api/user')>();
@@ -23,7 +28,6 @@ vi.mock('@/lib/api/user', async (importOriginal) => {
       ...original.userApi,
       ensureProfile: vi.fn(),
       updateProfile: vi.fn(),
-      picturePolicy: vi.fn(),
       removePicture: vi.fn(),
     },
   };
@@ -73,15 +77,7 @@ describe('Biography settings', componentTests, () => {
     vi.mocked(userApi.ensureProfile).mockReset();
     vi.mocked(userApi.updateProfile).mockReset();
     vi.mocked(userApi.removePicture).mockReset();
-    vi.mocked(userApi.picturePolicy)
-      .mockReset()
-      .mockResolvedValue({
-        output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
-        maxOutputBytes: 5242880,
-        acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp'],
-        animation: { available: false },
-        encoding: { staticQuality: 85, animationQuality: 85 },
-      });
+    vi.mocked(pictureStorage.policy).mockReset().mockResolvedValue(picturePolicy);
   });
 
   it('refreshes an exhausted same-Markdown wallpaper embed when the owner returns to the Biography preview', async () => {

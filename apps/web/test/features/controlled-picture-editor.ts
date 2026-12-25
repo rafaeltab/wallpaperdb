@@ -1,0 +1,169 @@
+import {
+  createPictureEditor,
+  type PictureCommand,
+  type PictureCrop,
+  type PictureSaveResult,
+  type PictureSource,
+} from '@/features/picture-editor';
+
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+export const policy = {
+  acceptedSourceFormats: ['image/png', 'image/gif'],
+  output: { width: 512, height: 512, mimeType: 'image/webp' as const, colorSpace: 'srgb' as const },
+  maxOutputBytes: 5242880,
+  animation: { available: true },
+  encoding: { staticQuality: 85, animationQuality: 85 },
+};
+export const asset = { assetId: 'asset_picture', sourceSetRevision: '3' };
+export const profile = {
+  version: 1,
+  asset,
+  limits: { maxPixels: 20000000, maxDecodedBytes: 80000000 },
+};
+
+export function setup() {
+  const decodes: {
+    file: File;
+    signal: AbortSignal;
+    result: ReturnType<typeof deferred<PictureSource<Blob>>>;
+  }[] = [];
+  const previews = new Set<string>();
+  let previewId = 0;
+  let busy = false;
+  const availabilityListeners = new Set<() => void>();
+  const requests: {
+    command: PictureCommand<Blob>;
+    signal: AbortSignal;
+    onCommit: () => void;
+    result: ReturnType<typeof deferred<PictureSaveResult>>;
+  }[] = [];
+  const notices: string[] = [];
+  const refreshes: ReturnType<typeof deferred<Pick<typeof profile, 'version' | 'asset'>>>[] = [];
+  let owner = {};
+  const ownerListeners = new Set<() => void>();
+  function setBusy(next: boolean, notify = true) {
+    busy = next;
+    if (notify) for (const listener of availabilityListeners) listener();
+  }
+  const editor = createPictureEditor<File, Blob>(profile, {
+    createOperation: () => new AbortController(),
+    ownership: {
+      getIdentity: () => owner,
+      subscribe(listener) {
+        ownerListeners.add(listener);
+        return () => {
+          ownerListeners.delete(listener);
+        };
+      },
+    },
+    availability: {
+      isBusy: () => busy,
+      subscribe(listener) {
+        availabilityListeners.add(listener);
+        return () => {
+          availabilityListeners.delete(listener);
+        };
+      },
+    },
+    save(command, { signal, onCommit }) {
+      if (busy) throw new Error('Profile is busy');
+      setBusy(true);
+      const result = deferred<PictureSaveResult>();
+      requests.push({ command, signal, onCommit, result });
+      return result.promise.finally(() => setBusy(false));
+    },
+    notify(message) {
+      notices.push(message);
+    },
+    refresh() {
+      if (busy) throw new Error('Profile is busy');
+      setBusy(true);
+      const result = deferred<Pick<typeof profile, 'version' | 'asset'>>();
+      refreshes.push(result);
+      return result.promise.finally(() => setBusy(false));
+    },
+    openSource(file, signal) {
+      const result = deferred<PictureSource<Blob>>();
+      decodes.push({ file, signal, result });
+      return result.promise;
+    },
+    previews: {
+      create() {
+        const url = `preview:${++previewId}`;
+        previews.add(url);
+        return url;
+      },
+      release(url) {
+        previews.delete(url);
+      },
+    },
+  });
+  const deactivate = editor.activate();
+  editor.open();
+  return {
+    editor,
+    decodes,
+    previews,
+    deactivate,
+    requests,
+    notices,
+    setBusy,
+    availabilityListeners,
+    refreshes,
+    ownerListeners,
+    replaceOwner(notify = true) {
+      owner = {};
+      if (notify) for (const listener of ownerListeners) listener();
+    },
+  };
+}
+
+export function source() {
+  let disposed = false;
+  const encodes: {
+    crop: PictureCrop;
+    signal: AbortSignal;
+    result: ReturnType<typeof deferred<Blob>>;
+  }[] = [];
+  const picture: PictureSource<Blob> = {
+    width: 800,
+    height: 400,
+    preview: new Blob(['preview']),
+    process(crop, _policy, signal) {
+      const result = deferred<Blob>();
+      encodes.push({ crop, signal, result });
+      return result.promise;
+    },
+    dispose() {
+      disposed = true;
+    },
+  };
+  return { picture, encodes, isDisposed: () => disposed };
+}
+
+export async function selectReady(context: ReturnType<typeof setup>) {
+  const selected = context.editor.select(
+    new File(['source'], 'portrait.png', { type: 'image/png' }),
+    policy
+  );
+  const decoded = source();
+  required(context.decodes.at(-1)).result.resolve(decoded.picture);
+  await selected;
+  return decoded;
+}
+
+export const canonical = new Blob(['processed'], { type: 'image/webp' });
+
+export function required<T>(value: T): NonNullable<T> {
+  if (value === null || value === undefined) throw new Error('Expected a required test value');
+  return value;
+}

@@ -5,9 +5,12 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import type {} from '@vitest/browser-playwright';
 import { ProfilePictureSettings } from '../../src/components/profile/profile-picture-settings';
 import { profileQueryKey } from '../../src/features/profile-management/adapters/query';
-import { userApi, UserApiError, type Profile } from '../../src/lib/api/user';
+import { PictureSaveError } from '../../src/features/picture-editor';
+import { pictureStorage } from '../../src/features/picture-editor/adapters/storage';
+import { userApi, type Profile } from '../../src/lib/api/user';
 import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
 import '../../src/index.css';
+import { picturePolicy } from '../fixtures/picture-policy';
 import { uiCompositionTests } from '../helpers/tags';
 
 vi.mock(import('../../src/features/picture-editor/adapters/browser'), async (importOriginal) => {
@@ -31,13 +34,7 @@ const clients: QueryClient[] = [];
 
 beforeEach(() => {
   vi.mocked(openPictureSource).mockReset();
-  vi.spyOn(userApi, 'picturePolicy').mockResolvedValue({
-    output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
-    maxOutputBytes: 5242880,
-    acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
-    animation: { available: true },
-    encoding: { staticQuality: 85, animationQuality: 85 },
-  });
+  vi.spyOn(pictureStorage, 'policy').mockResolvedValue(picturePolicy);
 });
 afterEach(async () => {
   cleanup();
@@ -107,7 +104,7 @@ it.each(['corrupt', 'over-budget'])(
       pictureUploadLimits: { ...profile.pictureUploadLimits, maxDecodedBytes: 4 * 1024 * 1024 },
     };
     const upload = vi
-      .spyOn(userApi, 'uploadPicture')
+      .spyOn(pictureStorage, 'save')
       .mockResolvedValue({ ...owner, version: 2, pictureAssetId: 'replacement' });
     const bytes =
       failure === 'corrupt'
@@ -337,18 +334,14 @@ it.each([1280, 360])(
       dispose: () => URL.revokeObjectURL(url),
     });
     const upload = vi
-      .spyOn(userApi, 'uploadPicture')
+      .spyOn(pictureStorage, 'save')
       .mockImplementationOnce(
         () =>
           new Promise((_resolve, reject) => {
             failUpload = reject;
           })
       )
-      .mockRejectedValueOnce(
-        new UserApiError('Conflict', 409, {
-          type: 'https://wallpaperdb.test/problems/profile-version-conflict',
-        })
-      );
+      .mockRejectedValueOnce(new PictureSaveError('conflict', 'Conflict'));
     vi.spyOn(userApi, 'ensureProfile')
       .mockRejectedValueOnce(new Error('Offline'))
       .mockResolvedValueOnce({ ...profile, version: 7, pictureAssetId: 'latest' });

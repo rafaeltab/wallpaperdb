@@ -12,6 +12,8 @@ const slotWidths: Record<
 };
 const screenDensities = [1, 2, 3];
 
+export const isPictureAsset = (pictureId: string) => pictureId.startsWith('asset_');
+
 /** Asset's picture policy lists exactly these requests, so static ones are ready ahead of time. */
 const renditionUrl = (assetUrl: string, assetId: string, width: number) =>
   `${assetUrl}/assets/${encodeURIComponent(assetId)}?w=${width}&h=${width}&format=webp&range=sdr&gamut=srgb`;
@@ -19,25 +21,27 @@ const renditionUrl = (assetUrl: string, assetId: string, width: number) =>
 export function profilePictureImage(
   pictureId: string,
   slot: ProfilePictureSlot,
-  assetBaseUrl: string
+  assetBaseUrl: string,
+  /** Another number keeps the browser from reusing an image it loaded before for this URL. */
+  generation = 0
 ): { src: string; srcSet?: string; sizes?: string } {
   const assetUrl = assetBaseUrl.replace(/\/+$/, '');
   // Pictures in User's old storage keep their single-file URL until #1465 removes it.
-  if (!pictureId.startsWith('asset_'))
+  if (!isPictureAsset(pictureId))
     return { src: `${assetUrl}/profile-pictures/${encodeURIComponent(pictureId)}` };
   const displayed = slotWidths[slot];
+  const url = (width: number) =>
+    renditionUrl(assetUrl, pictureId, width) + (generation ? `#${generation}` : '');
   const widths = displayed
     .flatMap(({ width }) => screenDensities.map((density) => width * density))
     .sort((a, b) => a - b);
   return {
-    srcSet: widths
-      .map((width) => `${renditionUrl(assetUrl, pictureId, width)} ${width}w`)
-      .join(', '),
+    srcSet: widths.map((width) => `${url(width)} ${width}w`).join(', '),
     sizes: displayed
       .map(({ width, minViewport }) =>
         minViewport ? `(min-width: ${minViewport}) ${width}px` : `${width}px`
       )
       .join(', '),
-    src: renditionUrl(assetUrl, pictureId, widths[0]),
+    src: url(widths[0]),
   };
 }

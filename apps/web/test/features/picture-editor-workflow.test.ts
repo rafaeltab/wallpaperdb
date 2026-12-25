@@ -1,162 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import {
-  createPictureEditor,
-  type PictureSource,
-  type PictureCommand,
-  type PictureSaveResult,
-  type PictureCrop,
-} from '@/features/picture-editor';
 import { capabilityTests } from '../helpers/tags';
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (cause: Error) => void;
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
-const policy = {
-  acceptedSourceFormats: ['image/png', 'image/gif'],
-  output: { width: 512, height: 512, mimeType: 'image/webp' as const, colorSpace: 'srgb' as const },
-  maxOutputBytes: 5242880,
-  animation: { available: true },
-  encoding: { staticQuality: 85, animationQuality: 85 },
-};
-const profile = { version: 1, limits: { maxPixels: 20000000, maxDecodedBytes: 80000000 } };
-
-function setup() {
-  const decodes: {
-    file: File;
-    signal: AbortSignal;
-    result: ReturnType<typeof deferred<PictureSource<Blob>>>;
-  }[] = [];
-  const previews = new Set<string>();
-  let previewId = 0;
-  let busy = false;
-  const availabilityListeners = new Set<() => void>();
-  const requests: {
-    command: PictureCommand<Blob>;
-    result: ReturnType<typeof deferred<PictureSaveResult>>;
-  }[] = [];
-  const notices: string[] = [];
-  const refreshes: ReturnType<typeof deferred<{ version: number }>>[] = [];
-  let owner = {};
-  const ownerListeners = new Set<() => void>();
-  function setBusy(next: boolean, notify = true) {
-    busy = next;
-    if (notify) for (const listener of availabilityListeners) listener();
-  }
-  const editor = createPictureEditor<File, Blob>(profile, {
-    createOperation: () => new AbortController(),
-    ownership: {
-      getIdentity: () => owner,
-      subscribe(listener) {
-        ownerListeners.add(listener);
-        return () => {
-          ownerListeners.delete(listener);
-        };
-      },
-    },
-    availability: {
-      isBusy: () => busy,
-      subscribe(listener) {
-        availabilityListeners.add(listener);
-        return () => {
-          availabilityListeners.delete(listener);
-        };
-      },
-    },
-    save(command) {
-      if (busy) throw new Error('Profile is busy');
-      setBusy(true);
-      const result = deferred<PictureSaveResult>();
-      requests.push({ command, result });
-      return result.promise.finally(() => setBusy(false));
-    },
-    notify(message) {
-      notices.push(message);
-    },
-    refresh() {
-      if (busy) throw new Error('Profile is busy');
-      setBusy(true);
-      const result = deferred<{ version: number }>();
-      refreshes.push(result);
-      return result.promise.finally(() => setBusy(false));
-    },
-    openSource(file, signal) {
-      const result = deferred<PictureSource<Blob>>();
-      decodes.push({ file, signal, result });
-      return result.promise;
-    },
-    previews: {
-      create() {
-        const url = `preview:${++previewId}`;
-        previews.add(url);
-        return url;
-      },
-      release(url) {
-        previews.delete(url);
-      },
-    },
-  });
-  const deactivate = editor.activate();
-  editor.open();
-  return {
-    editor,
-    decodes,
-    previews,
-    deactivate,
-    requests,
-    notices,
-    setBusy,
-    availabilityListeners,
-    refreshes,
-    ownerListeners,
-    replaceOwner(notify = true) {
-      owner = {};
-      if (notify) for (const listener of ownerListeners) listener();
-    },
-  };
-}
-
-function source() {
-  let disposed = false;
-  const encodes: {
-    crop: PictureCrop;
-    signal: AbortSignal;
-    result: ReturnType<typeof deferred<Blob>>;
-  }[] = [];
-  const picture: PictureSource<Blob> = {
-    width: 800,
-    height: 400,
-    preview: new Blob(['preview']),
-    process(crop, _policy, signal) {
-      const result = deferred<Blob>();
-      encodes.push({ crop, signal, result });
-      return result.promise;
-    },
-    dispose() {
-      disposed = true;
-    },
-  };
-  return { picture, encodes, isDisposed: () => disposed };
-}
-
-async function selectReady(context: ReturnType<typeof setup>) {
-  const selected = context.editor.select(
-    new File(['source'], 'portrait.png', { type: 'image/png' }),
-    policy
-  );
-  const decoded = source();
-  required(context.decodes.at(-1)).result.resolve(decoded.picture);
-  await selected;
-  return decoded;
-}
-
-const canonical = new Blob(['processed'], { type: 'image/webp' });
+import {
+  asset,
+  canonical,
+  policy,
+  profile,
+  selectReady,
+  setup,
+  source,
+} from './controlled-picture-editor';
 
 describe('picture workflow recovery and lifetimes', capabilityTests, () => {
   it('retains a failed decode for retry and releases a cancelled late decode', async () => {
@@ -304,7 +156,7 @@ describe('picture workflow recovery and lifetimes', capabilityTests, () => {
     expect(replacement.encodes).toEqual([]);
     expect(context.editor.getSnapshot().selection?.expectedVersion).toBeNull();
     const refreshing = context.editor.refresh();
-    context.refreshes[1].resolve({ version: 9 });
+    context.refreshes[1].resolve({ version: 9, asset: { ...asset, sourceSetRevision: '9' } });
     await refreshing;
     expect(context.requests).toHaveLength(1);
     expect(context.editor.getSnapshot()).toMatchObject({
@@ -387,7 +239,8 @@ describe('picture workflow recovery and lifetimes', capabilityTests, () => {
       context.editor.close();
       context.editor.open();
       const current = context.editor.getSnapshot();
-      if (outcome === 'success') context.refreshes[0].resolve({ version: 7 });
+      if (outcome === 'success')
+        context.refreshes[0].resolve({ version: 7, asset: { ...asset, sourceSetRevision: '7' } });
       else context.refreshes[0].reject(new Error('Offline'));
       await applying;
       expect(context.editor.getSnapshot()).toBe(current);
@@ -463,7 +316,8 @@ describe('picture editing session', capabilityTests, () => {
       });
       await expect.poll(() => context.refreshes.length).toBe(1);
       if (recovery === 'required') context.refreshes[0].reject(new Error('Offline'));
-      else context.refreshes[0].resolve({ version: 7 });
+      else
+        context.refreshes[0].resolve({ version: 7, asset: { ...asset, sourceSetRevision: '7' } });
       await applying;
       expect(context.editor.returnToSelection()).toBe(true);
       expect(context.editor.getSnapshot()).toMatchObject({
@@ -532,7 +386,7 @@ describe('picture editing session', capabilityTests, () => {
       recovery: 'required',
       selection: { crop, expectedVersion: null },
     });
-    context.refreshes[0].resolve({ version: 7 });
+    context.refreshes[0].resolve({ version: 7, asset: { ...asset, sourceSetRevision: '7' } });
     await applying;
     expect(context.editor.getSnapshot()).toMatchObject({
       recovery: 'review',
@@ -594,8 +448,3 @@ describe('picture editing session', capabilityTests, () => {
     expect(previews.size).toBe(0);
   });
 });
-
-function required<T>(value: T): NonNullable<T> {
-  if (value === null || value === undefined) throw new Error('Expected a required test value');
-  return value;
-}

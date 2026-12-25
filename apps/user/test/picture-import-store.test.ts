@@ -38,8 +38,8 @@ describe('Picture import persistence', drivenAdapterIntegrationTests, () => {
     runtime.runPromise(PictureImportStore.use(operation));
   const attachments = <A>(use: (service: PictureAttachments) => Effect.Effect<A, unknown>) =>
     runtime.runPromise(PictureAttachments.use(use));
-  const adopt = (assetId: string | null, version: number) =>
-    runtime.runPromise(Profiles.use((service) => service.adoptPicture(owner, assetId, version)));
+  const removePicture = (version: number) =>
+    runtime.runPromise(Profiles.use((service) => service.removePicture(owner, version)));
 
   beforeAll(async () => {
     container = await new PostgreSqlContainer('postgres:16-alpine').start();
@@ -58,7 +58,6 @@ describe('Picture import persistence', drivenAdapterIntegrationTests, () => {
               maxAttempts: 2,
               retryDelayMs: 1,
               leaseMs: 1000,
-              profileEvidenceRetentionDays: 7,
             })
           )
         ),
@@ -217,7 +216,6 @@ describe('Picture import persistence', drivenAdapterIntegrationTests, () => {
     expect(await confirmed()).toBe('ignored');
     expect(await attachments((service) => service.beginImport(job))).toEqual({ kind: 'conflict' });
     expect(await sql`select id from picture_attachment_intents`).toHaveLength(1);
-    expect(await sql`select id from profile_picture_assets`).toEqual([]);
   });
 
   it("continues the worker's trace in the command to Asset", async () => {
@@ -256,17 +254,6 @@ describe('Picture import persistence', drivenAdapterIntegrationTests, () => {
     expect(await importRow()).toEqual(ended);
   });
 
-  it('never replaces a picture in the old storage', async () => {
-    const job = await claimed();
-    await sql`insert into profile_picture_assets
-      (id, profile_id, storage_bucket, storage_key, mime_type, width, height, file_size_bytes, state)
-      values ('pic_old', 'owner', 'profile-pictures', 'owner/pic_old.webp', 'image/webp', 512, 512, 9, 'active')`;
-    await sql`update profiles set picture_asset_id = 'pic_old'`;
-    expect(await attachments((service) => service.beginImport(job))).toEqual({ kind: 'conflict' });
-    expect(await sql`select id from picture_attachment_intents`).toEqual([]);
-    expect(await sql`select state from profile_picture_assets`).toEqual([{ state: 'active' }]);
-  });
-
   it('never starts while an attachment of the owner is unfinished', async () => {
     const own = await attachments((service) => service.begin(owner, 'own', 1));
     if (own.kind !== 'attachment') throw new Error(own.kind);
@@ -294,16 +281,7 @@ describe('Picture import persistence', drivenAdapterIntegrationTests, () => {
 
   describe.each([
     { name: 'the import gives up', end: (job: PictureImport) => run((store) => store.end(job)) },
-    { name: 'the owner removes the picture', end: () => adopt(null, 1) },
-    {
-      name: 'the owner uploads to the old storage',
-      end: async () => {
-        await sql`insert into profile_picture_assets
-          (id, profile_id, storage_bucket, storage_key, mime_type, width, height, file_size_bytes, state, expires_at)
-          values ('pic_new', 'owner', 'profile-pictures', 'owner/pic_new.webp', 'image/webp', 512, 512, 9, 'staged', now() + interval '1 day')`;
-        await adopt('pic_new', 1);
-      },
-    },
+    { name: 'the owner removes the picture', end: () => removePicture(1) },
     {
       name: 'the owner starts an attachment',
       end: () => attachments((service) => service.begin(owner, 'own', 1)),

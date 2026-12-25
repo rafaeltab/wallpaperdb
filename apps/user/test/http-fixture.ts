@@ -1,5 +1,4 @@
 import { Effect, Layer } from 'effect';
-import { Pictures } from '../src/capabilities/pictures/index.js';
 import { Availability, type Health } from '../src/capabilities/availability/index.js';
 import { Profiles, type OwnerProfile } from '../src/capabilities/profile/index.js';
 export const profile: OwnerProfile = {
@@ -39,14 +38,6 @@ export function services(
   const unexpected = () => Effect.die('Unexpected profile operation');
   return Layer.mergeAll(
     availability,
-    Layer.succeed(Pictures, {
-      policy: unexpected,
-      stage: unexpected,
-      upload: unexpected,
-      pictureAvailable: () => Effect.succeed(false),
-      canonicalize: unexpected,
-      cleanupExpired: unexpected,
-    }),
     Layer.succeed(Profiles, {
       ensure,
       updateDetails,
@@ -55,7 +46,7 @@ export function services(
       scheduleAliasExpiry: unexpected,
       expireAliasImmediately: unexpected,
       expireDueAlias: unexpected,
-      adoptPicture: unexpected,
+      removePicture: unexpected,
       ...overrides,
     })
   );

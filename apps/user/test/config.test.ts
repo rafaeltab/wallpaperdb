@@ -74,9 +74,8 @@ describe('User service configuration', functionalDetailTests, () => {
     expect(() => loadConfig()).toThrow();
   });
 
-  it('configures private picture storage and bounded image/import limits', () => {
+  it('configures bounded picture import and decode limits', () => {
     for (const name of [
-      'PROFILE_PICTURE_BUCKET',
       'PROFILE_PICTURE_MAX_BYTES',
       'PROFILE_PICTURE_MAX_PIXELS',
       'PROFILE_PICTURE_MAX_DECODED_BYTES',
@@ -85,7 +84,6 @@ describe('User service configuration', functionalDetailTests, () => {
     ])
       delete process.env[name];
     expect(loadConfig()).toMatchObject({
-      profilePictureBucket: 'profile-pictures',
       profilePictureMaxBytes: 5 * 1024 * 1024,
       profilePictureMaxPixels: 16_000_000,
       profilePictureMaxDecodedBytes: 512 * 1024 * 1024,

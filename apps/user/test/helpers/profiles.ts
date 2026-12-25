@@ -51,7 +51,6 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
   const identities = new Map<string, ExternalIdentity>();
   const wallpaperOwners = new Map<string, string>();
   const imports = new Map<string, NonNullable<ProfileSnapshot['importJob']>>();
-  const assets = new Map<string, NonNullable<ProfileSnapshot['asset']>>();
   const pendingAttachments = new Set<string>();
   const transitions: RecordedTransition[] = [];
   const creations: CreateProfile[] = [];
@@ -158,18 +157,7 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
         claims.delete(mutation.handle);
         break;
       case 'picture': {
-        if (profile.pictureAssetId) {
-          const previous = assets.get(profile.pictureAssetId);
-          if (previous)
-            assets.set(previous.id, {
-              ...previous,
-              state: 'retired',
-              expiresAt: new Date(now.getTime() + policy.profileEvidenceRetentionDays * 86400000),
-            });
-        }
-        if (mutation.asset)
-          assets.set(mutation.asset.id, { ...mutation.asset, state: 'active', expiresAt: null });
-        profile.pictureAssetId = mutation.asset?.id ?? null;
+        profile.pictureAssetId = null;
         if (imports.has(profile.id)) imports.set(profile.id, { status: 'complete' });
         break;
       }
@@ -234,7 +222,6 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
             const profileId = wallpaperOwners.get(wallpaperId);
             return profileId ? [{ wallpaperId, profileId }] : [];
           }),
-          asset: query.assetId ? (assets.get(query.assetId) ?? null) : null,
           importJob: imports.get(current.id) ?? null,
           pendingAttachment: pendingAttachments.has(current.id),
         });
@@ -307,9 +294,10 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
     setPolicy: (changes: Partial<ProfilePolicy>) => {
       policy = { ...policy, ...changes };
     },
-    stagePicture: (asset: { id: string; profileId: string; expiresAt: Date }) => {
-      if (assets.has(asset.id)) throw new Error('Picture is already staged');
-      assets.set(asset.id, structuredClone({ ...asset, state: 'staged' }));
+    setPicture: (profileId: string, assetId: string | null) => {
+      const profile = profiles.get(profileId);
+      if (!profile) throw new Error(`Missing Profile ${profileId}`);
+      profile.pictureAssetId = assetId;
     },
     beginAttachment: (profileId: string) => pendingAttachments.add(profileId),
     publishWallpaper: (wallpaperId: string, profileId: string) => {

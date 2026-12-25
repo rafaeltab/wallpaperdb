@@ -34,14 +34,12 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
     databaseUrl,
     maxAttempts: 2,
     retryDelayMs: 1,
-    profileEvidenceRetentionDays: 30,
   });
   const layer = () => {
     const store = attachmentPostgresLayer({
       maxAttempts: 2,
       retryDelayMs: 1,
       leaseMs: 1000,
-      profileEvidenceRetentionDays: 30,
     }).pipe(Layer.provide(databaseLayer({ databaseUrl })));
     return pictureAttachmentsLayer.pipe(Layer.provideMerge(store));
   };
@@ -123,7 +121,7 @@ describe('PostgreSQL picture attachment contract', drivenAdapterIntegrationTests
     );
     try {
       return await owner.runPromise(
-        Profiles.use((p) => p.adoptPicture({ profileId: 'owner' }, null, expectedVersion))
+        Profiles.use((p) => p.removePicture({ profileId: 'owner' }, expectedVersion))
       );
     } finally {
       await owner.dispose();

@@ -15,7 +15,6 @@ export const biographyWallpaperNotOwned =
   'Biography images must be published wallpapers owned by this Profile.';
 export const biographyWallpaperNotAvailable =
   'A referenced wallpaper is not available yet. Check the ID or wait for publication and try again.';
-export const stagedPictureUnavailable = 'The staged Profile picture is unavailable';
 export const handleLengthOutOfRange = (minimum: number, maximum: number) =>
   `Handle must contain ${minimum}–${maximum} letters, numbers, or single hyphens after normalization`;
 export const handleReserved = 'This Handle is reserved; choose another name';

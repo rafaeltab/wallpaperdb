@@ -20,7 +20,6 @@ import {
 import {
   handleClaims,
   pictureAssetCapabilities,
-  profilePictureAssets,
   profilePictureImports,
   profiles,
   wallpaperOwnership,
@@ -37,7 +36,6 @@ import {
   isPendingAttachment,
   type ProfileEventTraceMetadata,
   ProfileInvariant,
-  retireStoredPicture,
   selectedAttachment,
 } from '../database/index.js';
 import { type ProfileReader, recentHistoricalHandles } from './history.js';
@@ -227,12 +225,7 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
                   .where(eq(profiles.id, query.profileId))
                   .for('update');
                 if (!current) return { outcome: versionConflict(), changed: false };
-                const { snapshot, storedAsset } = await loadMutationSnapshot(
-                  tx,
-                  current,
-                  query,
-                  policy
-                );
+                const snapshot = await loadMutationSnapshot(tx, current, query, policy);
                 const { profile, observedAt } = snapshot;
                 let decision: ProfileDecision;
                 try {
@@ -250,9 +243,7 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
                   tx,
                   current,
                   decision.mutation,
-                  observedAt,
-                  policy,
-                  storedAsset
+                  observedAt
                 );
                 await fencePendingAttachment(
                   tx,
@@ -306,37 +297,21 @@ async function loadMutationSnapshot(
     .from(profilePictureImports)
     .where(eq(profilePictureImports.profileId, query.profileId))
     .for('update');
-  const [asset] = query.assetId
-    ? await tx
-        .select()
-        .from(profilePictureAssets)
-        .where(eq(profilePictureAssets.id, query.assetId))
-        .for('update')
-    : [];
   const attachment = await selectedAttachment(tx, current.id);
   const observedAt = new Date(Math.max(query.now.getTime(), Date.now()));
   const profile = await ownerProfile(tx, current, policy, observedAt);
   const eligibleHandles = (
     await recentHistoricalHandles(tx, current.id, observedAt, retentionMs(policy))
   ).map((entry) => entry.handle);
-  const snapshot: ProfileSnapshot = {
+  return {
     profile,
     pendingAttachment: isPendingAttachment(attachment),
     observedAt,
     eligibleHandles,
     targetClaim: targetClaim ?? null,
     wallpaperOwners,
-    asset: asset
-      ? {
-          id: asset.id,
-          profileId: asset.profileId,
-          state: asset.state,
-          expiresAt: asset.expiresAt,
-        }
-      : null,
     importJob: importJob ?? null,
-  };
-  return { snapshot, storedAsset: asset ?? null };
+  } satisfies ProfileSnapshot;
 }
 
 class ClaimConflict extends Error {}
@@ -373,43 +348,15 @@ function detailsChange(
 async function applyPictureMutation(
   tx: DatabaseTransaction,
   current: Profile,
-  mutation: Extract<ProfileMutation, { type: 'picture' }>,
-  now: Date,
-  policy: ProfilePolicy,
-  storedAsset: typeof profilePictureAssets.$inferSelect | null
+  mutation: Extract<ProfileMutation, { type: 'picture' }>
 ): Promise<Extract<ProfileUpdatedEvent['change'], { type: 'picture-changed' }>> {
-  const after = mutation.asset?.id ?? null;
-  await retireStoredPicture(tx, current, now, policy.profileEvidenceRetentionDays);
-  if (mutation.asset)
-    await tx
-      .update(profilePictureAssets)
-      .set({ state: 'active', expiresAt: null })
-      .where(
-        and(
-          eq(profilePictureAssets.id, mutation.asset.id),
-          eq(profilePictureAssets.profileId, current.id)
-        )
-      );
   await endPictureImport(tx, current.id);
-  const asset = mutation.asset ? storedAsset : null;
-  if (mutation.asset && asset?.id !== mutation.asset.id)
-    throw new ProfileInvariant('Picture decision does not reference its locked asset');
   return {
     type: 'picture-changed',
     before: current.pictureAssetId,
-    after,
+    after: null,
     source: mutation.source,
-    asset: asset
-      ? {
-          id: asset.id,
-          storageBucket: asset.storageBucket,
-          storageKey: asset.storageKey,
-          mimeType: asset.mimeType,
-          width: asset.width,
-          height: asset.height,
-          fileSizeBytes: asset.fileSizeBytes,
-        }
-      : null,
+    asset: null,
   };
 }
 
@@ -417,9 +364,7 @@ async function applyMutation(
   tx: DatabaseTransaction,
   current: Profile,
   mutation: ProfileMutation,
-  now: Date,
-  policy: ProfilePolicy,
-  storedAsset: typeof profilePictureAssets.$inferSelect | null
+  now: Date
 ): Promise<{ updated: Profile; change: ProfileUpdatedEvent['change'] }> {
   const changes: Partial<Profile> = { version: current.version + 1, updatedAt: now };
   let change: ProfileUpdatedEvent['change'];
@@ -525,7 +470,7 @@ async function applyMutation(
       };
       break;
     case 'picture':
-      change = await applyPictureMutation(tx, current, mutation, now, policy, storedAsset);
+      change = await applyPictureMutation(tx, current, mutation);
       changes.pictureAssetId = change.after;
       break;
   }

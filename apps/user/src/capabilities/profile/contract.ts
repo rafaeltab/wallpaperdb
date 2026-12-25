@@ -74,8 +74,7 @@ export type RejectionReason =
   | 'alias-not-scheduled'
   | 'handle-unavailable'
   | 'handle-cooldown'
-  | 'version-conflict'
-  | 'picture-unavailable';
+  | 'version-conflict';
 
 export interface ProfileRejection {
   readonly _tag: 'Rejected';
@@ -115,13 +114,6 @@ export interface CreateProfile {
   now: Date;
 }
 
-export interface PictureAsset {
-  readonly id: string;
-  readonly profileId: string;
-  readonly state: string;
-  readonly expiresAt: Date | null;
-}
-
 export interface ProfileSnapshot {
   readonly profile: OwnerProfile;
   readonly pendingAttachment: boolean;
@@ -134,7 +126,6 @@ export interface ProfileSnapshot {
   } | null;
   readonly eligibleHandles: readonly string[];
   readonly wallpaperOwners: readonly { wallpaperId: string; profileId: string }[];
-  readonly asset: PictureAsset | null;
   readonly importJob: {
     status: 'pending' | 'retrying' | 'complete';
   } | null;
@@ -156,7 +147,7 @@ export type ProfileMutation =
       before: string;
       reason: 'scheduled' | 'immediate';
     }
-  | { type: 'picture'; asset: PictureAsset | null; source: 'upload' | 'remove' };
+  | { type: 'picture'; source: 'remove' };
 
 export type ProfileDecision =
   | ProfileRejection
@@ -168,7 +159,6 @@ export interface ProfileQuery {
   readonly now: Date;
   readonly handle?: string;
   readonly wallpaperIds?: readonly string[];
-  readonly assetId?: string | null;
 }
 
 /**
@@ -197,9 +187,8 @@ export const ProfileStore = Context.Service<ProfileStore>('wallpaperdb.user.prof
 
 export interface Profiles {
   ensure(principal: ProfilePrincipal): Effect.Effect<ProfileOutcome, ProfileUnavailable>;
-  adoptPicture(
+  removePicture(
     principal: ProfilePrincipal,
-    assetId: string | null,
     expectedVersion: number
   ): Effect.Effect<ProfileOutcome, ProfileUnavailable>;
   changeHandle(

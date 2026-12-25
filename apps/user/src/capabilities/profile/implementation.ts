@@ -3,7 +3,6 @@ import { Clock, Data, Effect, Layer, Random } from 'effect';
 import type {
   ExternalIdentity,
   OwnerProfile,
-  PictureAsset,
   Profile,
   ProfileDecision,
   ProfilePictureHdr,
@@ -92,20 +91,6 @@ function collisionHandle(
   return `${stem}-${random}`;
 }
 
-function isUnavailableStagedPicture(
-  asset: PictureAsset | null,
-  profileId: string,
-  now: Date
-): boolean {
-  return (
-    !asset ||
-    asset.profileId !== profileId ||
-    asset.state !== 'staged' ||
-    !asset.expiresAt ||
-    asset.expiresAt <= now
-  );
-}
-
 function displayNameRejection(
   displayName: string | undefined,
   limit: number
@@ -147,32 +132,25 @@ export const profilesLayer = (policy: ProfilePolicy) =>
     Effect.gen(function* () {
       const store = yield* ProfileStore;
       const identities = yield* Identities;
-      const adoptPicture = Effect.fn('profiles.adopt-picture')(function* (
+      const removePicture = Effect.fn('profiles.remove-picture')(function* (
         principal: ProfilePrincipal,
-        assetId: string | null,
         expectedVersion: number
       ) {
         if (!principal.profileId) return reject('unauthorized', messages.authenticationRequired);
         const now = new Date(yield* Clock.currentTimeMillis);
         const result = yield* store.transact(
-          { profileId: principal.profileId, assetId, now },
-          ({ profile, importJob, asset, pendingAttachment, observedAt: now }) => {
+          { profileId: principal.profileId, now },
+          ({ profile, importJob, pendingAttachment }) => {
             if (profile.version !== expectedVersion) return versionConflict();
             if (
-              profile.pictureAssetId === assetId &&
-              !(assetId === null && pendingAttachment) &&
+              profile.pictureAssetId === null &&
+              !pendingAttachment &&
               (!importJob || importJob.status === 'complete')
             )
               return { _tag: 'Unchanged' };
-            if (assetId && isUnavailableStagedPicture(asset, principal.profileId, now))
-              return reject('picture-unavailable', messages.stagedPictureUnavailable);
             return {
               _tag: 'Change',
-              mutation: {
-                type: 'picture',
-                asset,
-                source: assetId ? 'upload' : 'remove',
-              },
+              mutation: { type: 'picture', source: 'remove' },
             };
           }
         );
@@ -326,7 +304,7 @@ export const profilesLayer = (policy: ProfilePolicy) =>
       });
       return Profiles.of({
         updateDetails,
-        adoptPicture,
+        removePicture,
         changeHandle,
         reactivateAlias: (principal, handle, version) =>
           mutateAlias(principal, handle, version, 'reactivate'),

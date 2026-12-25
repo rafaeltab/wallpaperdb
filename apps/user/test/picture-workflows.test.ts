@@ -1,25 +1,12 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GetObjectCommand, type S3Client } from '@aws-sdk/client-s3';
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  S3TesterBuilder,
-} from '@wallpaperdb/test-utils';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import postgres from 'postgres';
-import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { Pictures, picturesLayer } from '../src/capabilities/pictures/index.js';
 import { databaseLayer } from '../src/adapters/database/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
-import {
-  pictureStoreLayer,
-  pictureStorageLayer,
-  pictureCodecLayer,
-} from '../src/adapters/pictures/index.js';
 import {
   Profiles,
   profilesLayer,
@@ -33,13 +20,7 @@ const migrations = join(dirname(fileURLToPath(import.meta.url)), '../drizzle');
 
 describe('Profile picture transactions and recovery', serviceCompositionTests, () => {
   let postgresContainer: StartedPostgreSqlContainer;
-  const StorageTester = createDefaultTesterBuilder()
-    .with(DockerTesterBuilder)
-    .with(S3TesterBuilder)
-    .build();
-  const storageTester = new StorageTester().withS3().withS3Bucket('profile-pictures');
   let sql: ReturnType<typeof postgres>;
-  let storage: S3Client;
   let config: Config;
   let initialImageUrl: string | undefined;
   let runtime: ReturnType<typeof makeRuntime>;
@@ -61,35 +42,10 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
         )
       )
     );
-    const pictures = picturesLayer(config).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          profile,
-          pictureStoreLayer({ bucket: config.profilePictureBucket }).pipe(Layer.provide(database)),
-          pictureStorageLayer({
-            endpoint: config.s3Endpoint,
-            region: config.s3Region,
-            accessKeyId: config.s3AccessKeyId,
-            secretAccessKey: config.s3SecretAccessKey,
-          }).pipe(Layer.provide(database)),
-          pictureCodecLayer({
-            maxBytes: config.profilePictureMaxBytes,
-            maxPixels: config.profilePictureMaxPixels,
-            maxDecodedBytes: config.profilePictureMaxDecodedBytes,
-          })
-        )
-      )
-    );
-    return ManagedRuntime.make(Layer.merge(profile, pictures));
-  }
-  async function restart() {
-    await runtime?.dispose();
-    runtime = makeRuntime();
+    return ManagedRuntime.make(profile);
   }
 
   beforeAll(async () => {
-    await storageTester.setup();
-    const s3 = storageTester.s3.config;
     postgresContainer = await new PostgreSqlContainer('postgres:16-alpine').start();
     sql = postgres(postgresContainer.getConnectionUri(), { max: 10 });
     for (const path of readdirSync(migrations)
@@ -110,20 +66,13 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
       profileBiographyMaxLength: 5000,
       profileRetainedAliasLimit: 3,
       profileEvidenceRetentionDays: 30,
-      s3Endpoint: s3.endpoints.fromHost,
-      s3AccessKeyId: s3.options.accessKey,
-      s3SecretAccessKey: s3.options.secretKey,
-      s3Region: 'us-east-1',
-      profilePictureBucket: 'profile-pictures',
       profilePictureMaxBytes: 5 * 1024 * 1024,
       profilePictureMaxPixels: 16_000_000,
       profilePictureMaxDecodedBytes: 64 * 1024 * 1024,
       profilePictureImportTimeoutMs: 10_000,
       profilePictureImportHosts: ['img.clerk.com', 'images.clerk.dev'],
-      userAssetServiceToken: 'test-media-token',
     };
-    storage = storageTester.s3.getS3Client();
-    await restart();
+    runtime = makeRuntime();
   });
 
   beforeEach(async () => {
@@ -133,8 +82,7 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
   afterAll(async () => {
     await runtime?.dispose();
     await sql?.end();
-    storage?.destroy();
-    await Promise.all([postgresContainer?.stop(), storageTester.destroy()]);
+    await postgresContainer?.stop();
   });
 
   const profileResult = (result: ProfileOutcome) => {
@@ -145,37 +93,20 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
     runtime
       .runPromise(Effect.flatMap(Profiles, (profiles) => profiles.ensure({ profileId })))
       .then(profileResult);
-  const uploadOutcome = (bytes: Buffer, version: number, profileId = 'user_picture') =>
-    runtime.runPromise(
-      Effect.flatMap(Pictures, (pictures) => pictures.upload({ profileId }, bytes, version))
-    );
-  const upload = (bytes: Buffer, version: number, profileId = 'user_picture') =>
-    uploadOutcome(bytes, version, profileId).then((result) => {
-      if (result._tag === 'Rejected') throw new Error(result.message);
-      if (!result.profile.pictureAssetId) throw new Error('Expected an uploaded picture');
-      return { ...result.profile, pictureAssetId: result.profile.pictureAssetId };
-    });
   const removeOutcome = (version: number, profileId = 'user_picture') =>
     runtime.runPromise(
-      Effect.flatMap(Profiles, (profiles) => profiles.adoptPicture({ profileId }, null, version))
+      Effect.flatMap(Profiles, (profiles) => profiles.removePicture({ profileId }, version))
     );
   const remove = (version: number, profileId = 'user_picture') =>
     removeOutcome(version, profileId).then(profileResult);
-  const available = (id: string) =>
-    runtime.runPromise(Effect.flatMap(Pictures, (pictures) => pictures.pictureAvailable(id)));
 
-  it('keeps manual picture commands scoped to the authenticated Profile', async () => {
+  it('keeps manual picture removal scoped to the authenticated Profile', async () => {
     const first = await ensure();
     const second = await ensure('other_owner');
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const uploaded = await upload(image, first.version);
+    await sql`update profiles set picture_asset_id = 'asset_first', version = 2 where id = ${first.id}`;
     const otherCommand = await remove(second.version, second.id);
     expect(otherCommand.id).toBe(second.id);
-    expect(await ensure()).toEqual(uploaded);
+    expect(await ensure()).toMatchObject({ pictureAssetId: 'asset_first', version: 2 });
   });
 
   it('keeps the initial import when the event of a manual removal fails', async () => {
@@ -199,46 +130,35 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
     }
   });
 
-  it.each(['upload', 'remove'])(
-    'ends Clerk picture ownership atomically on manual %s, including null removal',
-    async (command) => {
-      initialImageUrl = 'https://img.clerk.com/initial-picture';
-      const pending = await ensure();
-      const image = await sharp({
-        create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-      })
-        .png()
-        .toBuffer();
-      const response = await (command === 'upload'
-        ? upload(image, pending.version)
-        : remove(pending.version));
-      const manual = response;
-      expect(manual).toMatchObject({
-        version: pending.version + 1,
-        pictureImportStatus: 'complete',
-        pictureAssetId: command === 'upload' ? expect.stringMatching(/^pic_/) : null,
-      });
-      const [job] =
-        await sql`select * from profile_picture_imports where profile_id = ${pending.id}`;
-      expect(job).toMatchObject({
-        status: 'complete',
-        source_url: null,
-        lease_token: null,
-        lease_until: null,
-      });
-      const [event] =
-        await sql`select payload from outbox_events where payload->'change'->>'type' = 'picture-changed'`;
-      expect(event.payload).toMatchObject({
-        change: {
-          type: 'picture-changed',
-          before: null,
-          after: manual.pictureAssetId,
-          source: command,
-        },
-        profile: { version: manual.version },
-      });
-    }
-  );
+  it('ends Clerk picture ownership atomically on manual removal', async () => {
+    initialImageUrl = 'https://img.clerk.com/initial-picture';
+    const pending = await ensure();
+    const manual = await remove(pending.version);
+    expect(manual).toMatchObject({
+      version: pending.version + 1,
+      pictureImportStatus: 'complete',
+      pictureAssetId: null,
+    });
+    const [job] = await sql`select * from profile_picture_imports where profile_id = ${pending.id}`;
+    expect(job).toMatchObject({
+      status: 'complete',
+      source_url: null,
+      lease_token: null,
+      lease_until: null,
+    });
+    const [event] =
+      await sql`select payload from outbox_events where payload->'change'->>'type' = 'picture-changed'`;
+    expect(event.payload).toMatchObject({
+      change: {
+        type: 'picture-changed',
+        before: null,
+        after: null,
+        source: 'remove',
+        asset: null,
+      },
+      profile: { version: manual.version },
+    });
+  });
 
   it('captures the initial Clerk picture privately without downloading or blocking Profile creation', async () => {
     initialImageUrl = 'https://img.clerk.com/initial-picture?private=initial-secret';
@@ -246,8 +166,7 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
       .spyOn(globalThis, 'fetch')
       .mockRejectedValue(new Error('Image service unavailable'));
     try {
-      const response = await ensure();
-      const profile = response;
+      const profile = await ensure();
       expect(profile).toMatchObject({
         pictureAssetId: null,
         pictureImportStatus: 'pending',
@@ -273,227 +192,32 @@ describe('Profile picture transactions and recovery', serviceCompositionTests, (
     }
   });
 
-  it('serializes competing picture uploads so only one command activates at a Profile version', async () => {
+  it('rejects stale picture removal with a version conflict and publishes null on current removal', async () => {
     const original = await ensure();
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const results = await Promise.all([
-      uploadOutcome(image, original.version),
-      uploadOutcome(image, original.version),
-    ]);
-    expect(results.map((result) => result._tag).sort()).toEqual(['Rejected', 'Success']);
-    expect(results.find((result) => result._tag === 'Rejected')).toMatchObject({
+    await sql`update profiles set picture_asset_id = 'asset_current', version = 2 where id = ${original.id}`;
+    expect(await removeOutcome(original.version)).toMatchObject({
+      _tag: 'Rejected',
       reason: 'version-conflict',
     });
-    const winningResponse = results.find((result) => result._tag === 'Success');
-    if (winningResponse?._tag !== 'Success')
-      throw new Error('Expected one successful picture upload');
-    const winner = winningResponse.profile;
-    expect(await ensure()).toEqual(winner);
-    const assets = await sql`select * from profile_picture_assets`;
-    expect(assets.filter((asset) => asset.state === 'active').map((asset) => asset.id)).toEqual([
-      winner.pictureAssetId,
-    ]);
-    expect(assets.filter((asset) => asset.state === 'staged')).toHaveLength(1);
-    expect(
-      await sql`select id from outbox_events where payload->'change'->>'type' = 'picture-changed'`
-    ).toHaveLength(1);
-  });
-
-  it('rolls back picture activation and retirement when the event cannot commit', async () => {
-    const original = await ensure();
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const uploaded = await upload(image, original.version);
-    await sql.unsafe(
-      `create function reject_picture_event() returns trigger language plpgsql as $$ begin if NEW.payload->'change'->>'type' = 'picture-changed' then raise exception 'picture event rejected'; end if; return NEW; end $$`
-    );
-    await sql.unsafe(
-      `create trigger reject_picture_event before insert on outbox_events for each row execute function reject_picture_event()`
-    );
-    try {
-      await expect(upload(image, uploaded.version)).rejects.toMatchObject({
-        _tag: 'ProfileUnavailable',
-      });
-      await expect(remove(uploaded.version)).rejects.toMatchObject({ _tag: 'ProfileUnavailable' });
-      expect(await ensure()).toEqual(uploaded);
-      const rows = await sql`select * from profile_picture_assets order by created_at`;
-      expect(rows.map((row) => row.state)).toEqual(['active', 'staged']);
-      expect(rows[0].retired_at).toBeNull();
-      expect(rows[0].expires_at).toBeNull();
-      for (const asset of rows)
-        expect(
-          (
-            await storage.send(
-              new GetObjectCommand({ Bucket: asset.storage_bucket, Key: asset.storage_key })
-            )
-          ).ContentLength
-        ).toBeGreaterThan(0);
-      expect(
-        await sql`select id from outbox_events where payload->'change'->>'type' = 'picture-changed'`
-      ).toHaveLength(1);
-    } finally {
-      await sql.unsafe('drop trigger reject_picture_event on outbox_events');
-      await sql.unsafe('drop function reject_picture_event()');
-    }
-  });
-
-  it('leaves a known private candidate on storage failure and keeps the current picture authoritative', async () => {
-    const original = await ensure();
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const uploaded = await upload(image, original.version);
-    const bucket = config.profilePictureBucket;
-    config.profilePictureBucket = 'missing-picture-bucket';
-    await restart();
-    try {
-      await expect(upload(image, uploaded.version)).rejects.toMatchObject({
-        _tag: 'PictureUnavailable',
-        operation: 'put-picture',
-      });
-      expect(await ensure()).toEqual(uploaded);
-      const [staged] = await sql`select * from profile_picture_assets where state = 'uploading'`;
-      expect(staged.expires_at.getTime() - staged.created_at.getTime()).toBe(
-        30 * 24 * 60 * 60 * 1000
-      );
-      expect(await available(staged.id)).toBe(false);
-      expect(
-        await sql`select id from outbox_events where payload->'change'->>'type' = 'picture-changed'`
-      ).toHaveLength(1);
-    } finally {
-      config.profilePictureBucket = bucket;
-      await restart();
-    }
-  });
-
-  it('reports invalid and oversized uploads without publishing or staging them', async () => {
-    const original = await ensure();
-    const invalid = await uploadOutcome(
-      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
-      original.version
-    );
-    expect(invalid).toMatchObject({ _tag: 'Rejected', reason: 'invalid-picture' });
-    const tooLarge = await uploadOutcome(
-      Buffer.alloc(config.profilePictureMaxBytes + 1),
-      original.version
-    );
-    expect(tooLarge).toMatchObject({ _tag: 'Rejected', reason: 'picture-too-large' });
-    expect(await ensure()).toEqual(original);
-    expect(await sql`select id from profile_picture_assets`).toHaveLength(0);
-    expect(
-      await sql`select id from outbox_events where payload->'change'->>'type' = 'picture-changed'`
-    ).toHaveLength(0);
-  });
-
-  it('rejects stale picture commands with version conflicts without changing public state', async () => {
-    const original = await ensure();
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const uploaded = await upload(image, original.version);
-    const staleUpload = await uploadOutcome(image, original.version);
-    expect(staleUpload).toMatchObject({ _tag: 'Rejected', reason: 'version-conflict' });
-    const staleDelete = await removeOutcome(original.version);
-    expect(staleDelete).toMatchObject({ _tag: 'Rejected', reason: 'version-conflict' });
-    expect(await ensure()).toEqual(uploaded);
-    expect(
-      await sql`select id from outbox_events where payload->'change'->>'type' = 'picture-changed'`
-    ).toHaveLength(1);
-  });
-
-  it('removes the picture with an authoritative null snapshot and preserves its private bytes', async () => {
-    const original = await ensure();
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const uploaded = await upload(image, original.version);
-    const response = await remove(uploaded.version);
-    const removed = response;
+    const removed = await remove(2);
     expect(removed).toMatchObject({
       pictureAssetId: null,
       pictureImportStatus: 'complete',
-      version: uploaded.version + 1,
+      version: 3,
     });
     expect(await ensure()).toEqual(removed);
-    const check = await available(uploaded.pictureAssetId);
-    expect(check).toBe(false);
-    const [old] =
-      await sql`select * from profile_picture_assets where id = ${uploaded.pictureAssetId}`;
-    expect(old.state).toBe('retired');
-    expect(old.expires_at.getTime() - old.retired_at.getTime()).toBe(30 * 24 * 60 * 60 * 1000);
-    expect(
-      (
-        await storage.send(
-          new GetObjectCommand({ Bucket: old.storage_bucket, Key: old.storage_key })
-        )
-      ).ContentLength
-    ).toBeGreaterThan(0);
     const [event] =
       await sql`select payload from outbox_events where payload->'change'->>'source' = 'remove'`;
     expect(event.payload).toMatchObject({
       change: {
         type: 'picture-changed',
         source: 'remove',
-        before: uploaded.pictureAssetId,
+        before: 'asset_current',
         after: null,
         asset: null,
       },
-      profile: { pictureAssetId: null, version: removed.version, aliases: removed.aliases },
+      profile: { pictureAssetId: null, version: 3, aliases: removed.aliases },
     });
     expect(await remove(removed.version)).toEqual(removed);
-  });
-
-  it('replaces a picture with a new immutable ID and immediately retires old public delivery for thirty days', async () => {
-    const original = await ensure();
-    const image = await sharp({
-      create: { width: 2, height: 2, channels: 3, background: '#475b83' },
-    })
-      .png()
-      .toBuffer();
-    const first = await upload(image, original.version);
-    const secondResponse = await upload(image, first.version);
-    const second = secondResponse;
-    expect(second.pictureAssetId).not.toBe(first.pictureAssetId);
-    expect(second.version).toBe(first.version + 1);
-    const [old] =
-      await sql`select * from profile_picture_assets where id = ${first.pictureAssetId}`;
-    expect(old.state).toBe('retired');
-    expect(old.retired_at).toEqual(second.updatedAt);
-    expect(old.expires_at.getTime() - old.retired_at.getTime()).toBe(30 * 24 * 60 * 60 * 1000);
-    expect(await available(first.pictureAssetId)).toBe(false);
-    expect(await available(second.pictureAssetId)).toBe(true);
-    expect(
-      (
-        await storage.send(
-          new GetObjectCommand({ Bucket: old.storage_bucket, Key: old.storage_key })
-        )
-      ).ContentLength
-    ).toBeGreaterThan(0);
-    expect(
-      (await fetch(`${config.s3Endpoint}/${old.storage_bucket}/${old.storage_key}`)).status
-    ).toBe(403);
-    const [event] =
-      await sql`select payload from outbox_events where payload->'change'->>'after' = ${second.pictureAssetId}`;
-    expect(event.payload).toMatchObject({
-      change: {
-        type: 'picture-changed',
-        before: first.pictureAssetId,
-        after: second.pictureAssetId,
-      },
-      profile: { pictureAssetId: second.pictureAssetId, version: second.version },
-    });
   });
 });

@@ -14,8 +14,6 @@ export interface HttpConfig {
   readonly nodeEnv: 'development' | 'test' | 'production';
   readonly port: number;
   readonly clerkSecretKey?: string;
-  readonly profilePictureMaxBytes?: number;
-  readonly userAssetServiceToken?: string;
 }
 export interface ConnectionsState {
   isShuttingDown: boolean;
@@ -114,18 +112,9 @@ export async function createHttpApp<E>(
       .object({ statusCode: z.number().int().min(400).max(499), code: z.string() })
       .safeParse(error);
     const status =
-      transport.success &&
-      (Object.hasOwn(Fastify.errorCodes, transport.data.code) ||
-        [
-          'FST_REQ_FILE_TOO_LARGE',
-          'FST_FILES_LIMIT',
-          'FST_FIELDS_LIMIT',
-          'FST_PARTS_LIMIT',
-          'FST_INVALID_MULTIPART_CONTENT_TYPE',
-        ].includes(transport.data.code))
+      transport.success && Object.hasOwn(Fastify.errorCodes, transport.data.code)
         ? transport.data.statusCode
         : 500;
-    const oversized = transport.success && transport.data.code === 'FST_REQ_FILE_TOO_LARGE';
     if (status === 500) request.log.error({ err: error }, 'User request failed');
     return reply
       .code(status)
@@ -133,13 +122,8 @@ export async function createHttpApp<E>(
       .send(
         problem(
           status,
-          oversized ? 'picture-too-large' : status === 500 ? 'generic-server' : 'invalid-request',
-          oversized
-            ? 'Picture too large'
-            : status === 500
-              ? 'Internal server error'
-              : 'Invalid request',
-          oversized ? 'Picture exceeds the upload byte limit' : undefined
+          status === 500 ? 'generic-server' : 'invalid-request',
+          status === 500 ? 'Internal server error' : 'Invalid request'
         )
       );
   });
@@ -156,10 +140,10 @@ export async function createHttpApp<E>(
     await registerOpenAPI(app, {
       title: 'WallpaperDB User API',
       version: '1.0.0',
-      description: 'Profile commands and current picture availability.',
+      description: 'Profile commands.',
     });
     registerProfileRoutes(app, execution);
-    await registerPictureRoutes(app, execution, config);
+    registerPictureRoutes(app, execution);
     await options.configure?.(app);
     app.get('/health', { config: { skipAuth: true } }, (request, reply) =>
       execution.run(

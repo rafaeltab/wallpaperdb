@@ -1,5 +1,4 @@
 import { ProfileCreatedEventSchema, ProfileUpdatedEventSchema } from '@wallpaperdb/events/schemas';
-import { resolveProfilePictureAsset } from '@wallpaperdb/asset-core/assets';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
 import { eq } from 'drizzle-orm';
@@ -14,8 +13,20 @@ class ProfileEventEncodingError extends Data.TaggedError('ProfileEventEncodingEr
   readonly message: string;
 }> {}
 
-export interface ProfilePublisherOptions {
-  readonly pictureBucket: string;
+function normalizeStoredPayload(payload: unknown): unknown {
+  if (
+    typeof payload === 'object' &&
+    payload !== null &&
+    'change' in payload &&
+    typeof payload.change === 'object' &&
+    payload.change !== null &&
+    'type' in payload.change &&
+    payload.change.type === 'picture-changed' &&
+    'asset' in payload.change &&
+    payload.change.asset !== null
+  )
+    return { ...payload, change: { ...payload.change, asset: null } };
+  return payload;
 }
 
 function decodeRecordedProfileEvent(
@@ -28,7 +39,7 @@ function decodeRecordedProfileEvent(
           ...stored.payload,
           change: stored.payload.change ?? { type: 'created' },
         })
-      : ProfileUpdatedEventSchema.safeParse(stored?.payload);
+      : ProfileUpdatedEventSchema.safeParse(normalizeStoredPayload(stored?.payload));
   if (
     !parsed.success ||
     parsed.data.eventId !== eventId ||
@@ -39,7 +50,7 @@ function decodeRecordedProfileEvent(
   return { event: parsed.data, stored };
 }
 
-export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
+export const eventPublisherLayer = () =>
   Layer.effect(
     ProfileEvents,
     Effect.gen(function* () {
@@ -81,56 +92,7 @@ export const eventPublisherLayer = (options: ProfilePublisherOptions) =>
                 })
               )
             );
-          const { stored } = decoded;
-          let { event } = decoded;
-          if (
-            event.eventType === 'profile.updated' &&
-            event.change.type === 'picture-changed' &&
-            event.change.asset
-          ) {
-            const asset = event.change.asset;
-            const reference = { owner: 'user' as const, id: asset.id };
-            yield* Effect.try({
-              try: () => {
-                const location = resolveProfilePictureAsset(
-                  reference,
-                  event.profile.id,
-                  options.pictureBucket
-                );
-                if (
-                  'storageBucket' in asset &&
-                  (asset.storageBucket !== location.bucket || asset.storageKey !== location.key)
-                )
-                  throw new ProfileEventEncodingError({
-                    message: 'Picture asset does not match its recorded storage location',
-                  });
-              },
-              catch: (cause) =>
-                new MaintenanceFailure({ operation: 'validate-picture-asset', cause }),
-            }).pipe(
-              Effect.tapError((failure) =>
-                Effect.logError('Profile picture address validation failed', {
-                  operation: failure.operation,
-                  cause: failure.cause,
-                  'event.id': eventId,
-                })
-              )
-            );
-            event = {
-              ...event,
-              change: {
-                ...event.change,
-                asset: {
-                  id: asset.id,
-                  reference,
-                  mimeType: asset.mimeType,
-                  width: asset.width,
-                  height: asset.height,
-                  fileSizeBytes: asset.fileSizeBytes,
-                },
-              },
-            };
-          }
+          const { stored, event } = decoded;
           const metadata = headers();
           for (const [key, value] of Object.entries({
             'content-type': 'application/json',

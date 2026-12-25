@@ -24,7 +24,6 @@ describe('User HTTP adapter', drivingAdapterUnitTests, () => {
     ['handle-unavailable', 409, 'handle-unavailable'],
     ['handle-cooldown', 429, 'handle-cooldown'],
     ['version-conflict', 409, 'profile-version-conflict'],
-    ['picture-unavailable', 400, 'picture-unavailable'],
   ] as const)(
     'translates the %s decision into its public Problem Details contract',
     async (reason, status, type) => {
@@ -207,27 +206,6 @@ describe('User HTTP adapter', drivingAdapterUnitTests, () => {
         headers: { authorization },
       });
       expect(response.statusCode).toBe(401);
-    } finally {
-      await app.close();
-    }
-  });
-  it('protects picture availability with the service token and avoids cached authorization decisions', async () => {
-    const app = await createHttpApp(
-      { nodeEnv: 'test', port: 3009, userAssetServiceToken: 'test-token' },
-      services(() => Effect.die('Must not run'))
-    );
-    try {
-      const denied = await app.inject({
-        url: '/internal/profile-pictures/pic_missing/availability',
-      });
-      expect(denied.statusCode).toBe(401);
-      expect(denied.headers['cache-control']).toBe('no-store');
-      const missing = await app.inject({
-        url: '/internal/profile-pictures/pic_missing/availability',
-        headers: { authorization: 'Bearer test-token' },
-      });
-      expect(missing.statusCode).toBe(404);
-      expect(missing.headers['cache-control']).toBe('no-store');
     } finally {
       await app.close();
     }

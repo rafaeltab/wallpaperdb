@@ -1,8 +1,3 @@
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  S3TesterBuilder,
-} from '@wallpaperdb/test-utils';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,8 +81,6 @@ describe('Profile production composition', serviceCompositionTests, () => {
       profileBiographyMaxLength: 5000,
       profileRetainedAliasLimit: 3,
       profileEvidenceRetentionDays: 30,
-      s3Region: 'us-east-1',
-      profilePictureBucket: 'profile-pictures',
       profilePictureMaxBytes: 5 * 1024 * 1024,
       profilePictureMaxPixels: 16_000_000,
       profilePictureMaxDecodedBytes: 64 * 1024 * 1024,
@@ -121,32 +114,11 @@ describe('Profile production composition', serviceCompositionTests, () => {
     });
   }
 
-  it('remains healthy with picture storage and no descriptor bucket', async () => {
-    const StorageTester = createDefaultTesterBuilder()
-      .with(DockerTesterBuilder)
-      .with(S3TesterBuilder)
-      .build();
-    const storage = new StorageTester().withS3().withS3Bucket('profile-pictures');
-    await storage.setup();
-    const previous = config;
-    const s3 = storage.getS3();
-    config = {
-      ...config,
-      s3Endpoint: s3.endpoints.fromHost,
-      s3AccessKeyId: s3.options.accessKey,
-      s3SecretAccessKey: s3.options.secretKey,
-    };
-    try {
-      await reconfigure();
-      expect((await app.inject('/health')).json()).toMatchObject({
-        status: 'healthy',
-        checks: { database: true, nats: true, workers: true },
-      });
-    } finally {
-      config = previous;
-      await reconfigure();
-      await storage.destroy();
-    }
+  it('reports healthy with required dependencies configured', async () => {
+    expect((await app.inject('/health')).json()).toMatchObject({
+      status: 'healthy',
+      checks: { database: true, nats: true, workers: true },
+    });
   });
 
   const maintenance = <A, E>(use: (maintenance: Maintenance) => Effect.Effect<A, E>) =>

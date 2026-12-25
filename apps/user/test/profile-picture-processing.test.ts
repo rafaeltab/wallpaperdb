@@ -42,15 +42,15 @@ const limits = {
 };
 
 describe('Profile picture processing', drivenAdapterIntegrationTests, () => {
-  it('accepts 132 full-screen animation frames within a 512 MiB decoded budget', async () => {
+  it('accepts animation at the exact decoded byte budget', async () => {
     const input = Buffer.concat([
       Buffer.from('47494638396100020002800000000000ffffff', 'hex'),
-      ...Array.from({ length: 132 }, () => Buffer.from('2c0000000001000100000202440100', 'hex')),
+      ...Array.from({ length: 8 }, () => Buffer.from('2c0000000001000100000202440100', 'hex')),
       Buffer.from([0x3b]),
     ]);
     const picture = await processProfilePicture(
       input,
-      { ...limits, maxDecodedBytes: 512 * 1024 * 1024 },
+      { ...limits, maxDecodedBytes: 8 * 512 * 512 * 4 },
       {
         ...policy,
         acceptedSourceFormats: [...policy.acceptedSourceFormats, 'image/gif'],
@@ -60,7 +60,7 @@ describe('Profile picture processing', drivenAdapterIntegrationTests, () => {
     expect(await sharp(picture.bytes, { animated: true }).metadata()).toMatchObject({
       width: 512,
       pageHeight: 512,
-      pages: 132,
+      pages: 8,
     });
   });
 

@@ -93,9 +93,10 @@ afterEach(async () => {
 async function publish(
   outbox: Layer.Layer<AnnouncementOutbox> = announcementPostgresLayer({
     databaseUrl: postgres.getConnectionUri(),
-  })
+  }),
+  outboxPollMs = 10
 ) {
-  const options = { url, stream: 'ASSET', serviceName: 'capability-test', outboxPollMs: 10 };
+  const options = { url, stream: 'ASSET', serviceName: 'capability-test', outboxPollMs };
   const runtime = ManagedRuntime.make(
     capabilityPublisherLayer(options).pipe(
       Layer.provide(Layer.merge(natsEventsLayer(options), outbox))
@@ -363,5 +364,28 @@ it(
     await expect(
       legacy.jetstream().publish(subject, new Uint8Array(ASSET_CAPABILITIES_MAX_BYTES + 1))
     ).rejects.toMatchObject({ api_error: { err_code: 10054 } });
+  }
+);
+
+it(
+  'publishes a long queue without pausing between full batches',
+  drivenAdapterIntegrationTests,
+  async () => {
+    const queue = Array.from({ length: 40 }, (_, index) => ({
+      ...announcement,
+      id: `capabilities_${index}`,
+    }));
+    const outbox = held(announcement, {
+      pending: (limit) => Effect.sync(() => queue.slice(0, limit)),
+      published: (id) =>
+        Effect.sync(() => {
+          queue.splice(
+            queue.findIndex((queued) => queued.id === id),
+            1
+          );
+        }),
+    });
+    await publish(outbox, 60000);
+    await expect.poll(async () => (await messages()).length, { timeout: 5000 }).toBe(40);
   }
 );

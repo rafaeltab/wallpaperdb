@@ -26,6 +26,9 @@ interface Options extends AnnouncedSupport {
   readonly configuration: string;
   /** How long the announced support outlives the last process that has it. */
   readonly leaseMs: number;
+  /** The unpublished announcements at which the pass waits. They are published in order, so a
+   * longer queue would hold up every new change. */
+  readonly maxPending: number;
 }
 type Database = ReturnType<typeof drizzle>;
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -129,6 +132,17 @@ async function changedSnapshots(tx: Transaction, page: Page, { describe }: Descr
       ? []
       : [{ snapshot, content, applicationId: record.state.asset.applicationId }];
   });
+}
+
+async function queueFull(db: Database, maxPending: number) {
+  const [last] = await db
+    .select({ id: capabilityAnnouncements.id })
+    .from(capabilityAnnouncements)
+    .where(eq(capabilityAnnouncements.status, 'pending'))
+    .orderBy(asc(capabilityAnnouncements.position))
+    .limit(1)
+    .offset(maxPending - 1);
+  return last !== undefined;
 }
 
 const advance = (db: Database, support: DescribedSupport, limit: number) =>
@@ -248,7 +262,10 @@ export function reannouncementPostgresLayer(options: Options) {
         ),
         advance: (limit) =>
           run('reannounce', async (db) =>
-            (await holdSupport(db, support.revision, options)) ? advance(db, support, limit) : 0
+            (await holdSupport(db, support.revision, options)) &&
+            !(await queueFull(db, options.maxPending))
+              ? advance(db, support, limit)
+              : 0
           ),
       });
     })

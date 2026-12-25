@@ -15,6 +15,8 @@ export const outboxWorker = Effect.fnUntraced(function* <Row>(
   options: Pick<NatsEventsOptions, 'outboxPollMs' | 'shutdownTimeoutMs'>,
   outbox: {
     readonly pending: () => Effect.Effect<readonly Row[], OutboxError>;
+    /** The size of a full batch, after which the next one follows at once. */
+    readonly batch?: number;
     readonly publish: (row: Row) => Effect.Effect<void, OutboxError>;
     readonly describe: (row: Row) => Readonly<Record<string, string>>;
   }
@@ -25,7 +27,7 @@ export const outboxWorker = Effect.fnUntraced(function* <Row>(
     const rows = yield* outbox.pending();
     let succeeded = true;
     for (const row of rows) {
-      if (!(yield* Ref.get(accepting))) return false;
+      if (!(yield* Ref.get(accepting))) return { succeeded: false, full: false };
       const published = yield* outbox.publish(row).pipe(
         Effect.as(true),
         Effect.catch((error) =>
@@ -38,26 +40,27 @@ export const outboxWorker = Effect.fnUntraced(function* <Row>(
       );
       succeeded = succeeded && published;
     }
-    return succeeded;
+    return { succeeded, full: rows.length === outbox.batch };
   });
   const poll = Effect.gen(function* () {
-    const succeeded = yield* dispatch.pipe(
+    const { succeeded, full } = yield* dispatch.pipe(
       Effect.catch((error) =>
         Effect.logError('Asset outbox unavailable', {
           operation: error.operation,
           cause: error.cause,
-        }).pipe(Effect.as(false))
+        }).pipe(Effect.as({ succeeded: false, full: false }))
       )
     );
     yield* Ref.set(healthy, succeeded);
+    return succeeded && full;
   });
   // Resolve the first bounded batch before exposing readiness. Failures leave
   // the service degraded; normal periodic polling owns recovery.
-  yield* poll;
+  let more = yield* poll;
   const worker = yield* Effect.gen(function* () {
     while (yield* Ref.get(accepting)) {
-      yield* Effect.sleep(options.outboxPollMs ?? 1000);
-      if (yield* Ref.get(accepting)) yield* poll;
+      if (!more) yield* Effect.sleep(options.outboxPollMs ?? 1000);
+      if (yield* Ref.get(accepting)) more = yield* poll;
     }
   }).pipe(
     Effect.catchCause((cause) =>

@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 export async function capabilityCode(root: string) {
   const { outputFiles } = await build({
     stdin: {
-      contents: `export { describeCapabilities } from './src/capabilities/inspection/snapshot.js';`,
+      contents: `export { describeCapabilities } from './src/capabilities/inspection/index.js';`,
       resolveDir: root,
     },
     absWorkingDir: root,
@@ -15,7 +15,6 @@ export async function capabilityCode(root: string) {
     format: 'esm',
     bundle: true,
     minify: true,
-    // Everything else is part of the code, workspace packages included.
     external: ['effect'],
     write: false,
   });

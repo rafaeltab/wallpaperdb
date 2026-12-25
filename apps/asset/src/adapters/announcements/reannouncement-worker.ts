@@ -11,8 +11,6 @@ interface Options {
 }
 const pageSize = 100;
 
-/** Startup makes this process's support the announced one; the worker then brings existing Assets
- * up to date page by page. */
 export function reannouncementWorkerLayer(options: Options) {
   return Layer.effect(
     ReannouncementHealth,

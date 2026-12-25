@@ -17,11 +17,11 @@ async function population(pool: Pool, databaseUrl: string, releases: (() => Prom
   /** Starts a process, which makes its support the announced one. */
   const start = async (
     support: Support = {},
-    { configuration = 'revision-1', leaseMs = 60000 } = {}
+    { configuration = 'revision-1', leaseMs = 60000, maxPending = 1000 } = {}
   ) => {
     const process = await announcingAssets(pool, databaseUrl, support, configuration);
     const runtime = ManagedRuntime.make(
-      reannouncementPostgresLayer({ databaseUrl, configuration, leaseMs, ...support })
+      reannouncementPostgresLayer({ databaseUrl, configuration, leaseMs, maxPending, ...support })
     );
     releases.push(async () => {
       await runtime.dispose();

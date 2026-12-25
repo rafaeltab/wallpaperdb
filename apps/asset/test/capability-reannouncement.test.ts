@@ -251,6 +251,22 @@ describe('while existing Assets are announced again', drivenAdapterIntegrationTe
       }
     }));
 
+  it('waits while many announcements are unpublished, so new changes are not held up', () =>
+    databases.use(async ({ start, pool }) => {
+      const before = await start();
+      const ids = await inspectedAssets(before, 5);
+      const publishAll = () =>
+        pool.query("UPDATE capability_announcements SET status = 'published'");
+      await publishAll();
+      const after = await start(narrow, { maxPending: 3 });
+      expect(await after.advance(2)).toBe(2);
+      expect(await after.advance(2)).toBe(2);
+      expect(await after.advance(2)).toBe(0);
+      await publishAll();
+      expect(await after.advance(2)).toBe(1);
+      for (const id of ids) expect(widths(await after.announced(id)).at(-1)).toBe(1111);
+    }));
+
   it('does not wait for an Asset that is changing', () =>
     databases.use(async ({ start, pool }) => {
       const before = await start();

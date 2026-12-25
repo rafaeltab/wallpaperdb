@@ -215,9 +215,10 @@ export function activateLifecycle(databaseUrl: string, configuration: ActivatedC
               .insert(assetConfiguration)
               .values({ id: 1, ...row })
               .onConflictDoUpdate({ target: assetConfiguration.id, set: row });
-            // Processes of the prior configuration stop announcing until one of this one starts.
-            await tx.update(capabilitySupport).set({ revision: '' });
             await replanRuns(tx, row.materializationRevision);
+            // Processes of the prior configuration stop announcing until one of this one starts.
+            // Last, because a transaction may wait for this row while it holds any other.
+            await tx.update(capabilitySupport).set({ revision: '' });
           })
         )
       );

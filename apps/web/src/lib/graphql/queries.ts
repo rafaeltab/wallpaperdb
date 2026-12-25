@@ -12,8 +12,6 @@ export const SEARCH_WALLPAPERS = gql`
         node {
           wallpaperId
           profileId
-          uploadedAt
-          updatedAt
           asset {
             url
             capabilities {

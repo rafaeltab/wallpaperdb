@@ -35,7 +35,7 @@ export interface WallpaperAsset {
 }
 
 /** A Wallpaper as search results list it. It has either an Asset or variants. */
-export interface ListedWallpaper extends Omit<Wallpaper, 'profile' | 'variants'> {
+export interface ListedWallpaper extends Pick<Wallpaper, 'wallpaperId' | 'profileId'> {
   asset?: WallpaperAsset | null;
   variants: Array<Pick<Variant, 'width' | 'height' | 'format' | 'url'>>;
 }

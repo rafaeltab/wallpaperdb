@@ -325,12 +325,10 @@ test(
             }
           };
           try {
-            await viewer.page.goto(`/web/wallpapers/${wallpaperId}`);
-            await expectHdrSlot(
-              slots.contributor(viewer.page, profileHandle),
-              48,
-            );
-
+            // Visit slots from smallest to largest width so Chromium's srcset
+            // MemoryCache never holds a larger candidate (e.g. 48px before 24px
+            // menu, or 104px wide profile before 88px narrow profile) that Blink
+            // may reuse in place of the smaller slot width.
             await viewer.page.goto(
               `/web/?profileId=${encodeURIComponent(owner.id)}`,
             );
@@ -338,16 +336,23 @@ test(
             if (view === "owner")
               await expectHdrSlot(slots.menu(viewer.page), 24);
 
+            await viewer.page.goto(`/web/wallpapers/${wallpaperId}`);
+            await expectHdrSlot(
+              slots.contributor(viewer.page, profileHandle),
+              48,
+            );
+
+            await viewer.page.setViewportSize(narrow);
+            await viewer.page.goto(`/web/profiles/@${profileHandle}`);
+            await expectHdrSlot(slots.profile(viewer.page), 88);
+
+            await viewer.page.setViewportSize(wide);
             await viewer.page.goto(`/web/profiles/@${profileHandle}`);
             await expectHdrSlot(slots.profile(viewer.page), 104);
             if (view === "owner") {
               await viewer.page.goto("/web/settings/profile");
               await expectHdrSlot(slots.profile(viewer.page), 104);
             }
-
-            await viewer.page.setViewportSize(narrow);
-            await viewer.page.goto(`/web/profiles/@${profileHandle}`);
-            await expectHdrSlot(slots.profile(viewer.page), 88);
           } finally {
             await viewer.context.close();
           }

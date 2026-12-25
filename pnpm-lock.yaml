@@ -611,6 +611,9 @@ importers:
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../../packages/vitest-config
+      '@wallpaperdb/wallpaper':
+        specifier: workspace:*
+        version: link:../wallpaper
       esbuild:
         specifier: ^0.25.12
         version: 0.25.12

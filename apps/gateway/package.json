@@ -75,6 +75,7 @@
     "@wallpaperdb/testcontainers": "workspace:*",
     "@wallpaperdb/test-logger": "workspace:*",
     "@wallpaperdb/user": "workspace:*",
+    "@wallpaperdb/wallpaper": "workspace:*",
     "@wallpaperdb/vitest-config": "workspace:*",
     "esbuild": "^0.25.12",
     "pino-pretty": "^13.0.0",

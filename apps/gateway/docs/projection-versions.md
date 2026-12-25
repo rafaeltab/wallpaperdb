@@ -11,6 +11,6 @@ Operator calls use `http://<gateway>:3004/internal/backfills` from the private n
 5. If something is wrong, move traffic back to the old version. Nothing else is needed.
 6. After the 24 hours, stop the old version. Then delete its consumers and its indices. The new version logs the consumers it doesn't use when it starts.
 
-Wallpapers have no backfill until [#1371](https://github.com/rafaeltab/wallpaperdb/issues/1371). A new version misses every Wallpaper whose events the WALLPAPER and ASSET streams no longer hold.
+Wallpapers uploaded through the Ingestor have no backfill, and neither have Asset capabilities until [#1372](https://github.com/rafaeltab/wallpaperdb/issues/1372) and colors until [#1370](https://github.com/rafaeltab/wallpaperdb/issues/1370). A new version finds them only in the events that the WALLPAPER and ASSET streams still hold.
 
 Don't start a version again after it was stopped for longer than events are kept. It can have missed deletions. Deploy a new version instead.

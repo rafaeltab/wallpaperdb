@@ -71,7 +71,8 @@
 			"entry": [
 				"test/**/*.test.ts",
 				"vitest.mutation.config.ts",
-				"test/fixtures/ownership-publication-server.ts"
+				"test/fixtures/ownership-publication-server.ts",
+				"test/fixtures/wallpaper-owner-server.ts"
 			]
 		},
 		"apps/web": {

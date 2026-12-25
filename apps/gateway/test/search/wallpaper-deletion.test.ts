@@ -91,6 +91,22 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
         expect(yield* retention.sweep()).toBe(0);
       })
     );
+
+  effectIt.effect('keeps a Wallpaper out when a stale backfill page follows its deletion', () =>
+    Effect.gen(function* () {
+      const { project, retention, read } = yield* acquire;
+      const id = 'stale';
+      yield* project.record(announced(`asset-${id}`, '1'));
+      yield* project.record(deleted(id));
+      yield* TestClock.adjust('5 minutes');
+      yield* project.record(published(id));
+      expect(yield* read(id)).toBeNull();
+      yield* TestClock.adjust('14 days');
+      expect(yield* retention.sweep()).toBe(1);
+      yield* project.record(announced(`asset-${id}`, '2'));
+      expect(yield* read(id)).toBeNull();
+    })
+  );
 });
 
 describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () => {

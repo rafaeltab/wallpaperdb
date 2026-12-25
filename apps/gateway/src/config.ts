@@ -126,6 +126,7 @@ export const gatewayConfig = Effect.gen(function* () {
     ),
     assetServiceUrl: Configuration.schema(urlString, 'ASSET_SERVICE_URL'),
     userServiceUrl: Configuration.schema(urlString, 'USER_SERVICE_URL'),
+    wallpaperServiceUrl: Configuration.schema(urlString, 'WALLPAPER_SERVICE_URL'),
     assetPublicBaseUrl: optional(
       Configuration.schema(Schema.Union([Schema.Literal(''), urlString]), 'ASSET_PUBLIC_BASE_URL')
     ).pipe(Configuration.map((value) => value || undefined)),

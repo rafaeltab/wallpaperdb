@@ -73,6 +73,7 @@ describe('startup configuration', functionalDetailTests, () => {
     expect(loadConfig(environment)).toMatchObject({
       assetServiceUrl: 'http://127.0.0.1:3003',
       userServiceUrl: 'http://127.0.0.1:3009',
+      wallpaperServiceUrl: 'http://127.0.0.1:3010',
       assetPublicPath: '/asset',
       port: 3004,
       opensearchIndex: 'wallpapers',
@@ -187,6 +188,8 @@ describe('startup configuration', functionalDetailTests, () => {
     { CURSOR_SECRET: 'short' },
     { USER_SERVICE_URL: undefined },
     { USER_SERVICE_URL: 'user' },
+    { WALLPAPER_SERVICE_URL: undefined },
+    { WALLPAPER_SERVICE_URL: 'wallpaper' },
     { GATEWAY_OPERATOR_TOKEN: 'short' },
     { GATEWAY_BACKFILL_SERVICE_TOKEN: 'short' },
     { RATE_LIMIT_ENABLED: 'yes' },

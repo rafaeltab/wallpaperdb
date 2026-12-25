@@ -71,10 +71,12 @@ export function durationsToDelaysMs(
     if (!Number.isSafeInteger(ticks) || ticks <= 0) return undefined;
     acc += ticks;
     const nextMs = Math.round((acc * 1000) / timescale);
-    const delay = Math.max(1, nextMs - prevMs);
-    if (delay > maxWebpDelayMs) return undefined;
+    const delay = nextMs - prevMs;
+    // A frame that ends within the same millisecond as the one before has no whole delay, and
+    // giving it one would slow the animation down.
+    if (delay < 1 || delay > maxWebpDelayMs) return undefined;
     delays.push(delay);
-    prevMs += delay;
+    prevMs = nextMs;
   }
   return delays.length > 0 ? delays : undefined;
 }

@@ -195,6 +195,10 @@ describe('animated PQ AVIF sequence header and timing parser', drivenAdapterUnit
       )
     ).toBeUndefined();
     expect(durationsToDelaysMs([16777216], 1000)).toBeUndefined();
+    // Two frames inside one millisecond cannot keep the Source's speed in whole milliseconds.
+    expect(durationsToDelaysMs([1, 1], 2000)).toBeUndefined();
+    expect(durationsToDelaysMs([1, 1, 1], 1500)).toBeUndefined();
+    expect(durationsToDelaysMs([3, 3], 2000)).toEqual([2, 1]);
   });
 });
 

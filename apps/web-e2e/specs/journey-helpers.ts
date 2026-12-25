@@ -1,6 +1,5 @@
 import { expect, type Page } from "@playwright/test";
 
-/** Waits until Asset has inspected the upload and the public catalogue knows what it can deliver. */
 export async function waitForWallpaper(page: Page, wallpaperId: string) {
   await expect
     .poll(

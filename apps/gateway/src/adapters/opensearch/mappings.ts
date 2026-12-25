@@ -19,9 +19,6 @@ const assetProperties = {
   deletedAt: { type: 'date' },
 };
 
-/**
- * Mapping for the wallpapers index
- */
 export const wallpapersIndexMapping = {
   addable: assetProperties,
   settings: { 'index.mapping.total_fields.limit': 10100 },

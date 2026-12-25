@@ -14,28 +14,39 @@
 			"gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
 			"id": 1,
 			"panels": [],
-			"title": "Retrieval Metrics",
+			"title": "Service Dependencies",
 			"type": "row"
 		},
 		{
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"fieldConfig": {
 				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"mappings": [],
+					"color": { "mode": "thresholds" },
+					"mappings": [
+						{
+							"options": {
+								"0": { "color": "red", "index": 0, "text": "Unhealthy" },
+								"1": { "color": "green", "index": 1, "text": "Healthy" }
+							},
+							"type": "value"
+						}
+					],
 					"thresholds": {
 						"mode": "absolute",
-						"steps": [{ "color": "green", "value": null }]
+						"steps": [
+							{ "color": "red", "value": null },
+							{ "color": "green", "value": 1 }
+						]
 					},
-					"unit": "reqps"
+					"unit": "short"
 				},
 				"overrides": []
 			},
-			"gridPos": { "h": 8, "w": 6, "x": 0, "y": 1 },
+			"gridPos": { "h": 8, "w": 16, "x": 0, "y": 1 },
 			"id": 2,
 			"options": {
 				"colorMode": "value",
-				"graphMode": "area",
+				"graphMode": "none",
 				"justifyMode": "auto",
 				"orientation": "auto",
 				"reduceOptions": {
@@ -49,29 +60,33 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(http_wallpaper_retrievals_total[$__rate_interval]))",
-					"legendFormat": "Total Requests",
+					"expr": "min by (dependency) (asset_dependency_healthy)",
+					"legendFormat": "{{dependency}}",
 					"refId": "A"
 				}
 			],
-			"title": "Total Requests (Rate)",
+			"title": "Dependency Health",
 			"type": "stat"
 		},
 		{
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"fieldConfig": {
 				"defaults": {
-					"color": { "mode": "palette-classic" },
+					"color": { "mode": "thresholds" },
 					"mappings": [],
 					"thresholds": {
 						"mode": "absolute",
-						"steps": [{ "color": "green", "value": null }]
+						"steps": [
+							{ "color": "green", "value": null },
+							{ "color": "yellow", "value": 60 },
+							{ "color": "red", "value": 120 }
+						]
 					},
-					"unit": "reqps"
+					"unit": "s"
 				},
 				"overrides": []
 			},
-			"gridPos": { "h": 8, "w": 6, "x": 6, "y": 1 },
+			"gridPos": { "h": 8, "w": 8, "x": 16, "y": 1 },
 			"id": 3,
 			"options": {
 				"colorMode": "value",
@@ -89,397 +104,18 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(http_wallpaper_retrievals_total{status=\"success\"}[$__rate_interval]))",
-					"legendFormat": "Successful Retrievals",
+					"expr": "max(time() - asset_dependency_observed_at_seconds)",
+					"legendFormat": "Observation Age",
 					"refId": "A"
 				}
 			],
-			"title": "Successful Retrievals (Rate)",
-			"type": "stat"
-		},
-		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [
-							{ "color": "green", "value": null },
-							{ "color": "yellow", "value": 0.1 },
-							{ "color": "red", "value": 1 }
-						]
-					},
-					"unit": "reqps"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 6, "x": 12, "y": 1 },
-			"id": 4,
-			"options": {
-				"colorMode": "value",
-				"graphMode": "area",
-				"justifyMode": "auto",
-				"orientation": "auto",
-				"reduceOptions": {
-					"calcs": ["lastNotNull"],
-					"fields": "",
-					"values": false
-				},
-				"textMode": "auto"
-			},
-			"pluginVersion": "10.0.0",
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(http_requests_not_found{route=\"/wallpapers/:id\"}[$__rate_interval]))",
-					"legendFormat": "Not Found Errors",
-					"refId": "A"
-				}
-			],
-			"title": "Not Found Errors (Rate)",
-			"type": "stat"
-		},
-		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [
-							{ "color": "green", "value": null },
-							{ "color": "yellow", "value": 0.1 },
-							{ "color": "red", "value": 1 }
-						]
-					},
-					"unit": "reqps"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 6, "x": 18, "y": 1 },
-			"id": 5,
-			"options": {
-				"colorMode": "value",
-				"graphMode": "area",
-				"justifyMode": "auto",
-				"orientation": "auto",
-				"reduceOptions": {
-					"calcs": ["lastNotNull"],
-					"fields": "",
-					"values": false
-				},
-				"textMode": "auto"
-			},
-			"pluginVersion": "10.0.0",
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(http_requests_validation_errors{route=\"/wallpapers/:id\"}[$__rate_interval]))",
-					"legendFormat": "Validation Errors",
-					"refId": "A"
-				}
-			],
-			"title": "Validation Errors (Rate)",
+			"title": "Dependency Probe Age",
 			"type": "stat"
 		},
 		{
 			"collapsed": false,
 			"gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
-			"id": 6,
-			"panels": [],
-			"title": "Performance",
-			"type": "row"
-		},
-		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"custom": {
-						"axisCenteredZero": false,
-						"axisColorMode": "text",
-						"axisLabel": "",
-						"axisPlacement": "auto",
-						"barAlignment": 0,
-						"drawStyle": "line",
-						"fillOpacity": 10,
-						"gradientMode": "none",
-						"hideFrom": { "legend": false, "tooltip": false, "viz": false },
-						"lineInterpolation": "linear",
-						"lineWidth": 1,
-						"pointSize": 5,
-						"scaleDistribution": { "type": "linear" },
-						"showPoints": "auto",
-						"spanNulls": false,
-						"stacking": { "group": "A", "mode": "none" },
-						"thresholdsStyle": { "mode": "off" }
-					},
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [{ "color": "green", "value": null }]
-					},
-					"unit": "ms"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
-			"id": 7,
-			"options": {
-				"legend": {
-					"calcs": ["mean", "max"],
-					"displayMode": "list",
-					"placement": "bottom",
-					"showLegend": true
-				},
-				"tooltip": { "mode": "single", "sort": "none" }
-			},
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.50, sum(rate(http_wallpaper_retrieval_duration_ms_bucket[$__rate_interval])) by (le, resize))",
-					"legendFormat": "p50 (resize={{resize}})",
-					"refId": "A"
-				},
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.95, sum(rate(http_wallpaper_retrieval_duration_ms_bucket[$__rate_interval])) by (le, resize))",
-					"legendFormat": "p95 (resize={{resize}})",
-					"refId": "B"
-				},
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.99, sum(rate(http_wallpaper_retrieval_duration_ms_bucket[$__rate_interval])) by (le, resize))",
-					"legendFormat": "p99 (resize={{resize}})",
-					"refId": "C"
-				}
-			],
-			"title": "Retrieval Duration (by resize status)",
-			"type": "timeseries"
-		},
-		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"custom": {
-						"axisCenteredZero": false,
-						"axisColorMode": "text",
-						"axisLabel": "",
-						"axisPlacement": "auto",
-						"barAlignment": 0,
-						"drawStyle": "line",
-						"fillOpacity": 10,
-						"gradientMode": "none",
-						"hideFrom": { "legend": false, "tooltip": false, "viz": false },
-						"lineInterpolation": "linear",
-						"lineWidth": 1,
-						"pointSize": 5,
-						"scaleDistribution": { "type": "linear" },
-						"showPoints": "auto",
-						"spanNulls": false,
-						"stacking": { "group": "A", "mode": "none" },
-						"thresholdsStyle": { "mode": "off" }
-					},
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [{ "color": "green", "value": null }]
-					},
-					"unit": "reqps"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
-			"id": 8,
-			"options": {
-				"legend": {
-					"calcs": [],
-					"displayMode": "list",
-					"placement": "bottom",
-					"showLegend": true
-				},
-				"tooltip": { "mode": "single", "sort": "none" }
-			},
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(http_wallpaper_retrievals_total[$__rate_interval])) by (resize)",
-					"legendFormat": "resize={{resize}}",
-					"refId": "A"
-				}
-			],
-			"title": "Request Rate by Resize Status",
-			"type": "timeseries"
-		},
-		{
-			"collapsed": false,
-			"gridPos": { "h": 1, "w": 24, "x": 0, "y": 35 },
-			"id": 17,
-			"panels": [],
-			"title": "Image Resizing",
-			"type": "row"
-		},
-		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"custom": {
-						"axisCenteredZero": false,
-						"axisColorMode": "text",
-						"axisLabel": "",
-						"axisPlacement": "auto",
-						"barAlignment": 0,
-						"drawStyle": "line",
-						"fillOpacity": 10,
-						"gradientMode": "none",
-						"hideFrom": { "legend": false, "tooltip": false, "viz": false },
-						"lineInterpolation": "linear",
-						"lineWidth": 1,
-						"pointSize": 5,
-						"scaleDistribution": { "type": "linear" },
-						"showPoints": "auto",
-						"spanNulls": false,
-						"stacking": { "group": "A", "mode": "none" },
-						"thresholdsStyle": { "mode": "off" }
-					},
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [{ "color": "green", "value": null }]
-					},
-					"unit": "ms"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 12, "x": 0, "y": 36 },
-			"id": 18,
-			"options": {
-				"legend": {
-					"calcs": ["mean", "max"],
-					"displayMode": "list",
-					"placement": "bottom",
-					"showLegend": true
-				},
-				"tooltip": { "mode": "single", "sort": "none" }
-			},
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.95, sum(rate(asset_resize_setup_duration_ms_bucket[$__rate_interval])) by (le, fit_mode))",
-					"legendFormat": "{{fit_mode}} p95",
-					"refId": "A"
-				}
-			],
-			"title": "Resize Setup Duration (p95)",
-			"type": "timeseries"
-		},
-		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"custom": {
-						"axisCenteredZero": false,
-						"axisColorMode": "text",
-						"axisLabel": "",
-						"axisPlacement": "auto",
-						"barAlignment": 0,
-						"drawStyle": "line",
-						"fillOpacity": 10,
-						"gradientMode": "none",
-						"hideFrom": { "legend": false, "tooltip": false, "viz": false },
-						"lineInterpolation": "linear",
-						"lineWidth": 1,
-						"pointSize": 5,
-						"scaleDistribution": { "type": "linear" },
-						"showPoints": "auto",
-						"spanNulls": false,
-						"stacking": { "group": "A", "mode": "none" },
-						"thresholdsStyle": { "mode": "off" }
-					},
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [{ "color": "green", "value": null }]
-					},
-					"unit": "reqps"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 8, "x": 12, "y": 36 },
-			"id": 19,
-			"options": {
-				"legend": {
-					"calcs": [],
-					"displayMode": "list",
-					"placement": "bottom",
-					"showLegend": true
-				},
-				"tooltip": { "mode": "single", "sort": "none" }
-			},
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(http_wallpaper_retrievals_total{resize=\"true\"}[$__rate_interval])) by (fit_mode)",
-					"legendFormat": "{{fit_mode}}",
-					"refId": "A"
-				}
-			],
-			"title": "Resize Operations by Fit Mode",
-			"type": "timeseries"
-		},
-		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [
-							{ "color": "green", "value": null },
-							{ "color": "red", "value": 1 }
-						]
-					},
-					"unit": "short"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 4, "x": 20, "y": 36 },
-			"id": 20,
-			"options": {
-				"colorMode": "value",
-				"graphMode": "area",
-				"justifyMode": "auto",
-				"orientation": "auto",
-				"reduceOptions": {
-					"calcs": ["lastNotNull"],
-					"fields": "",
-					"values": false
-				},
-				"textMode": "auto"
-			},
-			"pluginVersion": "10.0.0",
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(increase(asset_resize_pipeline_errors[$__rate_interval]))",
-					"legendFormat": "Pipeline Errors",
-					"refId": "A"
-				}
-			],
-			"title": "Resize Pipeline Errors",
-			"type": "stat"
-		},
-		{
-			"collapsed": false,
-			"gridPos": { "h": 1, "w": 24, "x": 0, "y": 44 },
-			"id": 21,
+			"id": 4,
 			"panels": [],
 			"title": "Storage Operations (S3)",
 			"type": "row"
@@ -517,8 +153,8 @@
 				},
 				"overrides": []
 			},
-			"gridPos": { "h": 8, "w": 12, "x": 0, "y": 45 },
-			"id": 22,
+			"gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
+			"id": 5,
 			"options": {
 				"legend": {
 					"calcs": ["mean", "max"],
@@ -531,12 +167,12 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.95, sum(rate(asset_s3_get_duration_ms_bucket[$__rate_interval])) by (le, source))",
-					"legendFormat": "{{source}} p95",
+					"expr": "histogram_quantile(0.95, sum(rate(asset_s3_get_duration_ms_bucket[$__rate_interval])) by (le))",
+					"legendFormat": "p95",
 					"refId": "A"
 				}
 			],
-			"title": "S3 Get Duration (p95 by source)",
+			"title": "S3 Get Duration (p95)",
 			"type": "timeseries"
 		},
 		{
@@ -572,8 +208,8 @@
 				},
 				"overrides": []
 			},
-			"gridPos": { "h": 8, "w": 8, "x": 12, "y": 45 },
-			"id": 23,
+			"gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
+			"id": 6,
 			"options": {
 				"legend": {
 					"calcs": [],
@@ -586,8 +222,8 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(asset_s3_operations_total[$__rate_interval])) by (operation_success, source)",
-					"legendFormat": "{{source}} (success={{operation_success}})",
+					"expr": "sum(rate(asset_s3_operations_total[$__rate_interval])) by (operation_success)",
+					"legendFormat": "success={{operation_success}}",
 					"refId": "A"
 				}
 			],
@@ -596,10 +232,10 @@
 		},
 		{
 			"collapsed": false,
-			"gridPos": { "h": 1, "w": 24, "x": 0, "y": 53 },
-			"id": 25,
+			"gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+			"id": 7,
 			"panels": [],
-			"title": "Database Operations",
+			"title": "Event Consumption",
 			"type": "row"
 		},
 		{
@@ -631,67 +267,12 @@
 						"mode": "absolute",
 						"steps": [{ "color": "green", "value": null }]
 					},
-					"unit": "ms"
-				},
-				"overrides": []
-			},
-			"gridPos": { "h": 8, "w": 12, "x": 0, "y": 54 },
-			"id": 26,
-			"options": {
-				"legend": {
-					"calcs": ["mean", "max"],
-					"displayMode": "list",
-					"placement": "bottom",
-					"showLegend": true
-				},
-				"tooltip": { "mode": "single", "sort": "none" }
-			},
-			"targets": [
-				{
-					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.95, sum(rate(db_query_duration_ms_bucket[$__rate_interval])) by (le, operation, table))",
-					"legendFormat": "{{table}}.{{operation}} p95",
-					"refId": "A"
-				}
-			],
-			"title": "DB Query Duration (p95)",
-			"type": "timeseries"
-		},
-		{
-			"datasource": { "type": "prometheus", "uid": "prometheus" },
-			"fieldConfig": {
-				"defaults": {
-					"color": { "mode": "palette-classic" },
-					"custom": {
-						"axisCenteredZero": false,
-						"axisColorMode": "text",
-						"axisLabel": "",
-						"axisPlacement": "auto",
-						"barAlignment": 0,
-						"drawStyle": "line",
-						"fillOpacity": 10,
-						"gradientMode": "none",
-						"hideFrom": { "legend": false, "tooltip": false, "viz": false },
-						"lineInterpolation": "linear",
-						"lineWidth": 1,
-						"pointSize": 5,
-						"scaleDistribution": { "type": "linear" },
-						"showPoints": "auto",
-						"spanNulls": false,
-						"stacking": { "group": "A", "mode": "none" },
-						"thresholdsStyle": { "mode": "off" }
-					},
-					"mappings": [],
-					"thresholds": {
-						"mode": "absolute",
-						"steps": [{ "color": "green", "value": null }]
-					},
 					"unit": "reqps"
 				},
 				"overrides": []
 			},
-			"gridPos": { "h": 8, "w": 12, "x": 12, "y": 54 },
-			"id": 27,
+			"gridPos": { "h": 8, "w": 12, "x": 0, "y": 19 },
+			"id": 8,
 			"options": {
 				"legend": {
 					"calcs": [],
@@ -704,12 +285,12 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(db_queries_total[$__rate_interval])) by (operation, table)",
-					"legendFormat": "{{table}}.{{operation}}",
+					"expr": "sum(rate(events_consumed_total{service_name=\"asset\"}[$__rate_interval])) by (event_type, status)",
+					"legendFormat": "{{event_type}} ({{status}})",
 					"refId": "A"
 				}
 			],
-			"title": "DB Query Rate",
+			"title": "Event Consumption Rate",
 			"type": "timeseries"
 		},
 		{
@@ -745,8 +326,8 @@
 				},
 				"overrides": []
 			},
-			"gridPos": { "h": 8, "w": 24, "x": 0, "y": 62 },
-			"id": 28,
+			"gridPos": { "h": 8, "w": 12, "x": 12, "y": 19 },
+			"id": 9,
 			"options": {
 				"legend": {
 					"calcs": ["mean", "max"],
@@ -759,12 +340,12 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.95, sum(rate(asset_consumer_upsert_duration_ms_bucket[$__rate_interval])) by (le))",
-					"legendFormat": "Event Consumer Upsert p95",
+					"expr": "histogram_quantile(0.95, sum(rate(events_consume_duration_ms_bucket{service_name=\"asset\"}[$__rate_interval])) by (le, event_type))",
+					"legendFormat": "{{event_type}} p95",
 					"refId": "A"
 				}
 			],
-			"title": "Event Consumer Processing Duration",
+			"title": "Event Consume Duration (p95)",
 			"type": "timeseries"
 		}
 	],

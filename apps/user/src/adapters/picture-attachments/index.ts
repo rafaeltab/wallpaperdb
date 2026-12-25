@@ -11,7 +11,7 @@ import { type ErasureFailure, ErasureResults } from '../../capabilities/erasure/
 import { CONTRIBUTOR_ERASED_SUBJECT } from '@wallpaperdb/events/schemas';
 import type { AttachmentConfig } from '../../attachment-config.js';
 import { decodeConfirmation, type Confirmation } from './translation.js';
-import { observeWorkflow } from '../observations/index.js';
+import { observeWorkflow, recordDependencyHealth } from '../observations/index.js';
 class OperatorNotificationRejectedError extends Data.TaggedError(
   'OperatorNotificationRejectedError'
 )<{
@@ -53,7 +53,10 @@ function commandResultOperation(
           outcome === 'applied'
             ? Effect.logError('Asset refused an erasure command; check its erase-owner grant', {
                 cause: { commandId: result.commandId },
-              }).pipe(Effect.as('erasure-refused'))
+              }).pipe(
+                Effect.andThen(recordDependencyHealth('erasure-assets', false)),
+                Effect.as('erasure-refused')
+              )
             : attachment
         )
       )

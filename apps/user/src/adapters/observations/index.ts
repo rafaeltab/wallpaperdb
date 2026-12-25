@@ -1,8 +1,10 @@
 import { Effect, Metric } from 'effect';
+import type { ErasureTarget } from '../../capabilities/erasure/index.js';
 
 type ObservedDependency =
   | 'identity'
   | 'identity-deletion'
+  | `erasure-${ErasureTarget}`
   | 'picture-source'
   | 'wallpaper'
   | 'asset';

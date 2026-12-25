@@ -16,6 +16,7 @@ import {
   erasureBrokerLayer,
   erasureStoreLayer,
   receiptTokensLayer,
+  unconfiguredErasureCommandsLayer,
 } from './adapters/erasure/index.js';
 import { ownedRecordsLayer, profileRecordStoreLayer } from './adapters/access-export/index.js';
 import { profileStoreLayer, clerkIdentitiesLayer } from './adapters/profiles/index.js';
@@ -28,10 +29,8 @@ import {
 import { accessExportsLayer } from './capabilities/access-export/index.js';
 import { Identities, profilesLayer } from './capabilities/profile/index.js';
 import {
-  ErasureCommands,
   ErasureDispatch,
   erasureDispatchLayer,
-  ErasureFailure,
   erasureResultsLayer,
   Erasures,
   erasuresLayer,
@@ -72,21 +71,8 @@ const idleErasureLayer = Layer.merge(
   Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) })
 );
 
-/** The workflow file holds the logins for Wallpaper and Asset. An erasure that waits for it makes
- * the service unhealthy, like any other command that cannot be delivered. */
 const unconfiguredErasureLayer = erasureDispatchLayer.pipe(
-  Layer.provide(
-    Layer.succeed(ErasureCommands, {
-      send: () =>
-        Effect.logError('User erasure waits: USER_ASSET_WORKFLOW_FILE is not set', {
-          cause: { category: 'configuration' },
-        }).pipe(
-          Effect.andThen(
-            Effect.fail(new ErasureFailure({ operation: 'send-command', cause: 'unconfigured' }))
-          )
-        ),
-    })
-  ),
+  Layer.provide(unconfiguredErasureCommandsLayer),
   Layer.merge(Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) }))
 );
 
@@ -278,7 +264,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                 {
                   name: 'deleted-wallpaper-retention',
                   intervalMs: 60_000,
-                  run: () => jobs.forgetDeletedWallpapers(new Date()).pipe(Effect.as(true)),
+                  run: () => jobs.forgetDeletedWallpapers().pipe(Effect.as(true)),
                 },
                 {
                   name: 'erasure-retention',

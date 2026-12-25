@@ -2,6 +2,7 @@ import {
   COLOR_ANCHORS,
   COLOR_CUTOFFS,
   COLOR_FEATURE_NAMES,
+  type ColorFeatureName,
 } from '@wallpaperdb/events/color-vocabulary';
 import { Data } from 'effect';
 import { colorAlgorithmRevision, type ColorMeasurements } from './contract.js';
@@ -12,14 +13,23 @@ class InvalidPixelSampleError extends Data.TaggedError('InvalidPixelSampleError'
 
 type Lab = readonly [number, number, number];
 type Hsv = readonly [hue: number, saturation: number, value: number];
+type Rgb = readonly [red: number, green: number, blue: number];
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const smoothstep = (value: number) => {
   const x = clamp(value);
   return x * x * (3 - 2 * x);
 };
 
-function rgbToLab(rgb: readonly number[]): Lab {
-  const [r, g, b] = rgb.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+const linearChannels = Float64Array.from({ length: 256 }, (_, channel) => {
+  const c = channel / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+const unpackRgb = (rgb: number): Rgb => [rgb >>> 16, (rgb >>> 8) & 255, rgb & 255];
+
+function rgbToLab([red, green, blue]: Rgb): Lab {
+  const r = linearChannels[red],
+    g = linearChannels[green],
+    b = linearChannels[blue];
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -29,7 +39,10 @@ function rgbToLab(rgb: readonly number[]): Lab {
     0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
   ];
 }
-function hsv([r, g, b]: readonly number[]): Hsv {
+function hsv([red, green, blue]: Rgb): Hsv {
+  const r = red / 255,
+    g = green / 255,
+    b = blue / 255;
   const max = Math.max(r, g, b),
     min = Math.min(r, g, b),
     d = max - min;
@@ -57,14 +70,44 @@ function coordinates([l, a, b]: Lab) {
   };
 }
 const anchors = COLOR_ANCHORS.map((anchor) =>
-  coordinates(
-    rgbToLab(
-      [1, 3, 5].map((offset) => Number.parseInt(anchor.hex.slice(offset, offset + 2), 16) / 255)
-    )
-  )
+  coordinates(rgbToLab(unpackRgb(Number.parseInt(anchor.hex.slice(1), 16))))
 );
 
-function hueQuality(pixel: ReturnType<typeof coordinates>, anchor: ReturnType<typeof coordinates>) {
+const hueSectors = 72;
+const labHue = ({ a, b }: { a: number; b: number }) => (Math.atan2(b, a) * 180) / Math.PI + 180;
+const hueSector = (hue: number) => Math.floor((hue / 360) * hueSectors) % hueSectors;
+// The anchors that can match a color in each hue sector. A full-strength anchor matches only within
+// 30 degrees of its own hue, so 31 leaves room for rounding. Weaker anchors can match any hue.
+const sectorAnchors = Array.from({ length: hueSectors }, (_, sector) => {
+  const sectorWidth = 360 / hueSectors;
+  const center = (sector + 0.5) * sectorWidth;
+  return [...anchors.entries()].filter(([, anchor]) => {
+    const hueDistance = Math.abs(((labHue(anchor) - center + 540) % 360) - 180);
+    return anchor.strength < 1 || hueDistance <= 31 + sectorWidth / 2;
+  });
+});
+
+function hueGate(cosine: number) {
+  // Just outside cos(30°) and cos(10°), so borderline colors still take the exact calculation.
+  if (cosine < 0.866) return 0;
+  if (cosine > 0.985) return 1;
+  const angle = (Math.acos(cosine) * 180) / Math.PI;
+  return angle >= 30 - 1e-12 ? 0 : smoothstep((30 - angle) / 20);
+}
+
+/** Match quality, or -1 outside the anchor's support. */
+function hueQuality(
+  pixel: ReturnType<typeof coordinates>,
+  anchor: ReturnType<typeof coordinates>
+): number {
+  let gate = 1;
+  if (anchor.strength !== 0) {
+    const product = pixel.chroma * anchor.chroma;
+    const weight =
+      product > 1e-14 ? hueGate((pixel.a * anchor.a + pixel.b * anchor.b) / product) : 0;
+    gate = 1 - anchor.strength + anchor.strength * weight;
+    if (gate <= 0) return -1;
+  }
   const dl = pixel.l - anchor.l,
     da = pixel.a - anchor.a,
     db = pixel.b - anchor.b;
@@ -79,44 +122,31 @@ function hueQuality(pixel: ReturnType<typeof coordinates>, anchor: ReturnType<ty
         anchor.beta * (relativeA * relativeA + relativeB * relativeB)
     );
   }
+  if (distance / 0.24 > 1 + 1e-12) return -1;
   const relativeVisibility =
     anchor.visibility > 0 ? Math.min(1, pixel.visibility / anchor.visibility) : 1;
   const visibility = 1 - anchor.strength + anchor.strength * relativeVisibility;
-  let gate = 1;
-  if (anchor.strength !== 0) {
-    const product = pixel.chroma * anchor.chroma;
-    const cosine =
-      product > 1e-14
-        ? Math.max(-1, Math.min(1, (pixel.a * anchor.a + pixel.b * anchor.b) / product))
-        : null;
-    const angle = cosine === null ? null : (Math.acos(cosine) * 180) / Math.PI;
-    const weight = angle === null || angle >= 30 - 1e-12 ? 0 : smoothstep((30 - angle) / 20);
-    gate = 1 - anchor.strength + anchor.strength * weight;
-  }
-  return {
-    support: distance / 0.24 <= 1 + 1e-12 && visibility > 0 && gate > 0,
-    quality: visibility * Math.max(0, 1 - distance / 0.24) * gate,
-  };
+  return visibility > 0 ? visibility * Math.max(0, 1 - distance / 0.24) * gate : -1;
 }
-const hueRegions: Readonly<Record<string, readonly [number, number]>> = {
-  red: [4, 46],
-  orange: [29, 25],
-  yellow: [58, 24],
-  green: [127, 61],
-  teal: [172, 29],
-  cyan: [191, 32],
-  blue: [234, 47],
-  purple: [282, 38],
-  pink: [334, 44],
-  brown: [29, 28],
-};
+const hueRegions: readonly (readonly [name: ColorFeatureName, center: number, width: number])[] = [
+  ['red', 4, 46],
+  ['orange', 29, 25],
+  ['yellow', 58, 24],
+  ['green', 127, 61],
+  ['teal', 172, 29],
+  ['cyan', 191, 32],
+  ['blue', 234, 47],
+  ['purple', 282, 38],
+  ['pink', 334, 44],
+  ['brown', 29, 28],
+];
 function assignHueMemberships(
   [h, s, v]: Hsv,
   lightness: number,
   chroma: number,
-  assign: (name: string, inside: boolean, core: number) => void
+  assign: (name: ColorFeatureName, inside: boolean, core: number) => void
 ): void {
-  for (const [name, [center, width]] of Object.entries(hueRegions)) {
+  for (const [name, center, width] of hueRegions) {
     const hueDistance = Math.abs(((h - center + 540) % 360) - 180);
     let inside = hueDistance <= width && s >= 0.18 && v >= 0.09 && chroma >= 0.018;
     if (name === 'pink') inside = inside && lightness >= 0.56;
@@ -128,14 +158,17 @@ function assignHueMemberships(
   }
 }
 
-function namedMembership(rgb: readonly number[]) {
+const featureCount = COLOR_FEATURE_NAMES.length;
+
+/** Quality per feature: at least 0.5 for each feature the color belongs to, otherwise 0. */
+function memberQualities(rgb: Rgb): Float64Array {
+  const qualities = new Float64Array(featureCount);
   const hsvColor = hsv(rgb);
   const [, s, v] = hsvColor;
   const [l, a, b] = rgbToLab(rgb),
     chroma = Math.hypot(a, b);
-  const result: Record<string, { area: number; quality: number }> = {};
-  const assign = (name: string, inside: boolean, core: number) => {
-    result[name] = { area: inside ? 1 : 0, quality: inside ? 0.5 + 0.5 * clamp(core) : 0 };
+  const assign = (name: ColorFeatureName, inside: boolean, core: number) => {
+    if (inside) qualities[COLOR_FEATURE_NAMES.indexOf(name)] = 0.5 + 0.5 * clamp(core);
   };
   assignHueMemberships(hsvColor, l, chroma, assign);
   assign('strict_grayscale', chroma <= 0.005, 1 - chroma / 0.005);
@@ -153,7 +186,7 @@ function namedMembership(rgb: readonly number[]) {
   assign('bright', v >= 0.72 && l >= 0.55, (v - 0.72) / 0.28);
   assign('vivid', s >= 0.55 && v >= 0.5, (((s - 0.55) / 0.45) * (v - 0.5)) / 0.5);
   assign('muted', s <= 0.4 && chroma <= 0.085, 1 - chroma / 0.085);
-  return result;
+  return qualities;
 }
 
 function measureHueLayers(
@@ -163,18 +196,16 @@ function measureHueLayers(
   const masses = new Float64Array(5 * 256),
     qualityMasses = new Float64Array(5 * 256);
   for (const [rgb, count] of colors) {
-    const pixel = coordinates(
-      rgbToLab([(rgb >>> 16) / 255, ((rgb >>> 8) & 255) / 255, (rgb & 255) / 255])
-    );
-    for (let index = 0; index < anchors.length; index++) {
-      const match = hueQuality(pixel, anchors[index]);
-      if (!match.support) continue;
+    const pixel = coordinates(rgbToLab(unpackRgb(rgb)));
+    for (const [index, anchor] of sectorAnchors[hueSector(labHue(pixel))]) {
+      const quality = hueQuality(pixel, anchor);
+      if (quality < 0) continue;
       for (let level = 0; level < COLOR_CUTOFFS.length; level++) {
         const cutoff = COLOR_CUTOFFS[level];
-        if (match.quality + 1e-12 < cutoff) break;
+        if (quality + 1e-12 < cutoff) break;
         const offset = level * 256 + index;
         masses[offset] += count;
-        qualityMasses[offset] += count * Math.max(cutoff, match.quality);
+        qualityMasses[offset] += count * Math.max(cutoff, quality);
       }
     }
   }
@@ -197,26 +228,37 @@ export function measurePixels(rgba: Uint8Array): ColorMeasurements {
       message: 'Expected the complete 128 by 128 RGBA sample',
     });
   const total = rgba.length / 4,
-    colors = new Map<number, number>();
-  const sums: Record<string, { area: number; qualityMass: number }> = Object.fromEntries(
-    COLOR_FEATURE_NAMES.map((name) => [name, { area: 0, qualityMass: 0 }])
-  );
-  const hueCounts = Array<number>(12).fill(0);
-  let chromatic = 0;
+    colors = new Map<number, number>(),
+    memberships = new Map<number, Float64Array>();
+  const areas = new Float64Array(featureCount),
+    qualityMasses = new Float64Array(featureCount);
+  // Equal colors share one classification, but qualities are still added pixel by pixel:
+  // grouping the sums by color would change their floating-point rounding.
   for (let offset = 0; offset < rgba.length; offset += 4) {
     const alpha = rgba[offset + 3] / 255;
-    const channels = [0, 1, 2].map((c) => Math.round(rgba[offset + c] * alpha));
-    const rgb = channels.map((c) => c / 255);
-    const key = (channels[0] << 16) | (channels[1] << 8) | channels[2];
-    colors.set(key, (colors.get(key) ?? 0) + 1);
-    for (const [name, match] of Object.entries(namedMembership(rgb))) {
-      sums[name].area += match.area;
-      sums[name].qualityMass += match.area * match.quality;
+    const rgb =
+      (Math.round(rgba[offset] * alpha) << 16) |
+      (Math.round(rgba[offset + 1] * alpha) << 8) |
+      Math.round(rgba[offset + 2] * alpha);
+    colors.set(rgb, (colors.get(rgb) ?? 0) + 1);
+    let qualities = memberships.get(rgb);
+    if (!qualities) {
+      qualities = memberQualities(unpackRgb(rgb));
+      memberships.set(rgb, qualities);
     }
-    const [h, s, v] = hsv(rgb);
+    for (let feature = 0; feature < featureCount; feature++) {
+      if (qualities[feature] === 0) continue;
+      areas[feature]++;
+      qualityMasses[feature] += qualities[feature];
+    }
+  }
+  const hueCounts = Array<number>(12).fill(0);
+  let chromatic = 0;
+  for (const [rgb, count] of colors) {
+    const [h, s, v] = hsv(unpackRgb(rgb));
     if (s >= 0.2 && v >= 0.15) {
-      hueCounts[Math.min(11, Math.floor(h / 30))]++;
-      chromatic++;
+      hueCounts[Math.min(11, Math.floor(h / 30))] += count;
+      chromatic += count;
     }
   }
   const entropy = chromatic
@@ -228,18 +270,23 @@ export function measurePixels(rgba: Uint8Array): ColorMeasurements {
   const monochromatic = 1 - entropy;
   const rainbow =
     (hueCounts.filter((count) => count / total >= 0.01).length / 12) * (chromatic / total);
-  sums.monochromatic = { area: monochromatic * total, qualityMass: monochromatic * total };
-  sums.rainbow = { area: rainbow * total, qualityMass: rainbow * total };
+  const setFeature = (name: ColorFeatureName, area: number) => {
+    const feature = COLOR_FEATURE_NAMES.indexOf(name);
+    areas[feature] = area;
+    qualityMasses[feature] = area;
+  };
+  setFeature('monochromatic', monochromatic * total);
+  setFeature('rainbow', rainbow * total);
   return {
     version: colorAlgorithmRevision,
     sampleCount: 16384,
     layers: measureHueLayers(colors, total),
     named: Object.fromEntries(
-      Object.entries(sums).map(([name, sum]) => [
+      COLOR_FEATURE_NAMES.map((name, index) => [
         name,
         {
-          coverage: Math.round((sum.area / total) * 10000),
-          quality: sum.area ? Math.fround(sum.qualityMass / sum.area) : 0,
+          coverage: Math.round((areas[index] / total) * 10000),
+          quality: areas[index] ? Math.fround(qualityMasses[index] / areas[index]) : 0,
         },
       ])
     ),

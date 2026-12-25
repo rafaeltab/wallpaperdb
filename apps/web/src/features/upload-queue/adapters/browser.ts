@@ -8,7 +8,7 @@ const MAX_ACTIVE_UPLOADS = 12;
 /** Asset lets an unused creation expire after a day. */
 const UNUSED_LIFETIME_MS = 60 * 60 * 1000;
 /** Asset can give up on a Wallpaper without reporting it. This is just longer than the queue keeps
- * retrying by itself, so only a later retry replaces the Wallpapers that are still not ready. */
+ * retrying by itself, so usually only a later retry replaces Wallpapers that are still not ready. */
 const LONGEST_PREPARATION_MS = 5 * 60 * 1000;
 
 interface Creation {

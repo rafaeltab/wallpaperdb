@@ -4,6 +4,7 @@ import { AnalysisInputs } from './capabilities/analysis-inputs/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import { BulkGeneration } from './capabilities/bulk-generation/index.js';
 import { AssetDelivery } from './capabilities/delivery/index.js';
+import { FirstSources } from './capabilities/first-sources/index.js';
 import { Inspection } from './capabilities/inspection/index.js';
 import { Sources } from './capabilities/sources/index.js';
 import { createHttpApp } from './http/index.js';
@@ -55,6 +56,10 @@ const bulkGenerationServices = Layer.succeed(BulkGeneration, {
   run: () => Effect.die('Documentation only'),
   execute: () => Effect.die('Documentation only'),
 });
+const firstSourceServices = Layer.succeed(FirstSources, {
+  submit: () => Effect.die('Documentation only'),
+  accept: () => Effect.die('Documentation only'),
+});
 const analysisInputServices = Layer.succeed(AnalysisInputs, {
   inspect: () => Effect.die('Documentation only'),
   open: () => Effect.die('Documentation only'),
@@ -66,6 +71,7 @@ export async function openApiDocument() {
     inspectionServices,
     bulkGenerationServices,
     analysisInputServices,
+    firstSourceServices,
   });
   try {
     return app.swagger();

@@ -12,20 +12,22 @@ import {
   RenditionProcessor,
   type RenditionQualification,
   type SourceBytesPort,
+  type SourceFacts,
   type SourceStorePort,
 } from '../../src/capabilities/sources/index.js';
 import { unusedMaterializedBytesLayer } from './controlled-sources.js';
 
 export const sourceOwner = { namespace: 'clerk', subject: 'owner' };
 
-/** Drives real Source decisions over the given ports; inspection trusts every upload, and
- * renditions are planned but never processed. */
+/** Drives real Source decisions over the given ports; inspection trusts every upload and reports
+ * `animation` for each, and renditions are planned but never processed. */
 export function sourcesHarness(
   store: SourceStorePort,
   bytes: SourceBytesPort,
   support: {
     readonly renditionLimits?: Partial<RenditionLimits>;
     readonly qualification?: RenditionQualification;
+    readonly animation?: SourceFacts['animation'];
   } = {}
 ) {
   const digests = new Map<string, { byteLength: number; digest: string }>();
@@ -61,6 +63,7 @@ export function sourcesHarness(
                   mimeType: square ? 'image/webp' : 'image/png',
                   width: square ?? 1920,
                   height: square ?? 1080,
+                  ...(support.animation ? { animation: support.animation } : {}),
                   ...(digests.get(id) ?? { byteLength: 0, digest: '' }),
                 },
               });

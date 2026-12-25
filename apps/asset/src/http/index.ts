@@ -25,6 +25,12 @@ import {
   analysisInputExecutionLayer,
   registerAnalysisInputRoutes,
 } from './analysis-inputs.js';
+import type { FirstSources } from '../capabilities/first-sources/index.js';
+import {
+  FirstSourceExecution,
+  firstSourceExecutionLayer,
+  registerFirstSourceRoutes,
+} from './first-sources.js';
 import { registerRenditionRoutes } from './renditions.js';
 import { BulkGeneration } from '../capabilities/bulk-generation/index.js';
 import {
@@ -176,7 +182,8 @@ const bulkGenerationExecutionLayer = Layer.effect(
     };
   })
 );
-interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis> {
+interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst> {
+  readonly firstSourceServices?: Layer.Layer<FirstSources, EFirst>;
   readonly analysisInputServices?: Layer.Layer<AnalysisInputs, EAnalysis>;
   readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
   readonly sourceServices?: Layer.Layer<AuthorAuthentication | Sources, ESource>;
@@ -184,9 +191,14 @@ interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis> {
   readonly bulkGenerationServices?: Layer.Layer<BulkGeneration, EBulk>;
 }
 /** Route executions; one whose services are absent refuses every call. */
-function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis>(
-  options: ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis>
+function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst>(
+  options: ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst>
 ) {
+  const firstSourceExecution = options.firstSourceServices
+    ? firstSourceExecutionLayer.pipe(Layer.provide(options.firstSourceServices))
+    : Layer.succeed(FirstSourceExecution, {
+        run: () => Promise.reject(new Error('First Sources are not configured')),
+      });
   const analysisInputExecution = options.analysisInputServices
     ? analysisInputExecutionLayer.pipe(Layer.provide(options.analysisInputServices))
     : Layer.succeed(AnalysisInputExecution, {
@@ -217,7 +229,8 @@ function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis>(
     sourceExecution,
     inspectionExecution,
     bulkGenerationExecution,
-    analysisInputExecution
+    analysisInputExecution,
+    firstSourceExecution
   );
 }
 export async function createHttpApp<
@@ -227,6 +240,7 @@ export async function createHttpApp<
   EInspection = never,
   EBulk = never,
   EAnalysis = never,
+  EFirst = never,
 >(
   config: HttpConfig,
   services: Layer.Layer<Availability | AssetDelivery, E>,
@@ -236,7 +250,9 @@ export async function createHttpApp<
     readonly shutdownTimeoutMs?: number;
     /** Credential of the one analysis caller; without it every analysis read is refused. */
     readonly analysisServiceToken?: string;
-  } & ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis> = {}
+    /** User's credential; without it every first Source is refused. */
+    readonly firstSourceServiceToken?: string;
+  } & ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst> = {}
 ): Promise<FastifyInstance> {
   const graph = Layer.mergeAll(
     executionLayer.pipe(Layer.provide(services)),
@@ -319,6 +335,7 @@ export async function createHttpApp<
       securitySchemes: {
         ownerSession: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
         analysisService: { type: 'http', scheme: 'bearer' },
+        firstSourceService: { type: 'http', scheme: 'bearer' },
       },
       version: '1.0.0',
       description: 'Delivers original and resized wallpapers and current Profile pictures.',
@@ -443,6 +460,12 @@ export async function createHttpApp<
       const execution = await runtime.runPromise(SourceExecution);
       registerSourceRoutes(app, execution);
       registerRenditionRoutes(app, execution);
+      if (options.firstSourceServices)
+        registerFirstSourceRoutes(
+          app,
+          await runtime.runPromise(FirstSourceExecution),
+          options.firstSourceServiceToken
+        );
     } else
       registerAuthorRoutes(
         app,

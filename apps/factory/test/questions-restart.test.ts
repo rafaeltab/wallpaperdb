@@ -8,11 +8,7 @@ import { sqliteObservations } from '@wallpaperdb/factory-adapter-store';
 import { expect, it, vi } from 'vitest';
 import { protocol } from '@wallpaperdb/factory-test-fixtures';
 import { factoryClient } from './fixtures/v2-client.js';
-import {
-  fasterObservationIntervals,
-  stopOwnedProcesses,
-  stopProcess as stop,
-} from '@wallpaperdb/factory-test-fixtures';
+import { stopOwnedProcesses, stopProcess as stop } from '@wallpaperdb/factory-test-fixtures';
 import { serviceCompositionTests } from '@wallpaperdb/factory-test-fixtures';
 it(
   'retains a parked job across process loss and never repeats an uncertain resume delivery',
@@ -44,16 +40,12 @@ it(
       FACTORY_T3_MCP_AUTHORIZATION_FILE: authorization,
     };
     const children: ChildProcess[] = [];
-    const launch = (...nodeOptions: string[]) => {
-      const child = spawn(
-        process.execPath,
-        [...nodeOptions, resolve('dist/compiled/src/main.js')],
-        {
-          env,
-          stdio: 'ignore',
-          detached: true,
-        }
-      );
+    const launch = () => {
+      const child = spawn(process.execPath, [resolve('dist/compiled/src/main.js')], {
+        env,
+        stdio: 'ignore',
+        detached: true,
+      });
       children.push(child);
       return child;
     };
@@ -65,7 +57,7 @@ it(
     const client = factoryClient(origin);
     const status = async () =>
       (await Effect.runPromise(sqliteObservations(env.FACTORY_STATE).read())).jobs?.[0];
-    let child = launch('--import', fasterObservationIntervals);
+    let child = launch();
     try {
       await ready();
       await host.save({ manualIssues: [579] });
@@ -104,7 +96,7 @@ it(
         { timeout: 10000, interval: 30 }
       );
       await stop(child);
-      child = launch('--import', fasterObservationIntervals);
+      child = launch();
       await ready();
       expect(await status()).toMatchObject({
         intent: initial.intent,

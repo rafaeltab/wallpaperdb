@@ -154,36 +154,61 @@ describe('temporary picture routes', drivingAdapterUnitTests, () => {
   );
 
   it.each([
-    { bound: 'capacity', reason: 'processing-busy', retryAfter: '5' },
-    { bound: 'deadline', reason: 'processing-timeout', retryAfter: undefined },
-    { bound: 'shutdown', reason: 'service-unavailable', retryAfter: undefined },
-    { bound: undefined, reason: 'service-unavailable', retryAfter: undefined },
-  ] as const)('answers a $bound failure with $reason', async ({ bound, reason, retryAfter }) => {
-    const app = await http({
-      crop: () =>
-        Effect.fail(
-          new SourceFailure({
-            operation: 'crop-picture',
-            cause: 'secret cause',
-            ...(bound ? { bound } : {}),
-          })
-        ),
-    });
-    try {
-      const response = await app.inject({
-        method: 'POST',
-        url: `${path}/crop`,
-        headers,
-        payload: region,
+    { operation: 'crop-picture', bound: 'capacity', reason: 'processing-busy', retryAfter: '5' },
+    {
+      operation: 'crop-picture',
+      bound: 'deadline',
+      reason: 'processing-timeout',
+      retryAfter: undefined,
+    },
+    {
+      operation: 'crop-picture',
+      bound: 'shutdown',
+      reason: 'service-unavailable',
+      retryAfter: undefined,
+    },
+    {
+      operation: 'crop-picture',
+      bound: undefined,
+      reason: 'service-unavailable',
+      retryAfter: undefined,
+    },
+    {
+      operation: 'inspect-mandatory',
+      bound: 'deadline',
+      reason: 'processing-timeout',
+      retryAfter: undefined,
+    },
+    { operation: 'put-crop', bound: 'deadline', reason: 'processing-busy', retryAfter: '5' },
+  ] as const)(
+    'answers a $bound failure of $operation with $reason',
+    async ({ operation, bound, reason, retryAfter }) => {
+      const app = await http({
+        crop: () =>
+          Effect.fail(
+            new SourceFailure({
+              operation,
+              cause: 'secret cause',
+              ...(bound ? { bound } : {}),
+            })
+          ),
       });
-      expect(response.statusCode).toBe(503);
-      expect(response.json().type).toMatch(new RegExp(`/${reason}\\.md$`));
-      expect(response.headers['retry-after']).toBe(retryAfter);
-      expect(response.body).not.toContain('secret cause');
-    } finally {
-      await app.close();
+      try {
+        const response = await app.inject({
+          method: 'POST',
+          url: `${path}/crop`,
+          headers,
+          payload: region,
+        });
+        expect(response.statusCode).toBe(503);
+        expect(response.json().type).toMatch(new RegExp(`/${reason}\\.md$`));
+        expect(response.headers['retry-after']).toBe(retryAfter);
+        expect(response.body).not.toContain('secret cause');
+      } finally {
+        await app.close();
+      }
     }
-  });
+  );
 
   it('refuses anonymous and malformed requests before Asset sees them', async () => {
     const app = await http({});

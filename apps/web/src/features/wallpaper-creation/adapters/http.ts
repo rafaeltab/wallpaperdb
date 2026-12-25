@@ -60,17 +60,21 @@ function candidate(input: unknown): CandidateStatus {
   return { candidateId: v.candidateId, status: v.status };
 }
 async function request(url: string, init: RequestInit = {}, sourceManagement = false) {
-  const token = await getAuthToken();
+  const unreachable = (error: unknown) => {
+    if (init.signal?.aborted) throw error;
+    throw new ServiceUnavailableError(
+      'The upload service could not be reached. Check your connection and try again with the same file.'
+    );
+  };
+  // Without a connection the session cannot refresh its token. A missing token means signed out.
+  const token = await getAuthToken().catch(unreachable);
   if (!token)
     throw new Error(
       sourceManagement ? 'Sign in to manage Wallpaper Sources.' : 'Sign in to create a Wallpaper.'
     );
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(url, { ...init, headers }).catch((error: unknown) => {
-    if (init.signal?.aborted) throw error;
-    throw new ServiceUnavailableError(error instanceof Error ? error.message : 'Network error');
-  });
+  const response = await fetch(url, { ...init, headers }).catch(unreachable);
   if (!response.ok) throw responseError(response, sourceManagement);
   return response;
 }

@@ -1,15 +1,15 @@
 import { feedPresentation } from '@/features/browse';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ImageOff, Upload } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useBrowseFilterPanel } from '@/components/browse-filter-panel-context';
 import { ColorFilter } from '@/components/color-filter';
-import { FilterChoice } from '@/components/filter-choice';
 import { GraphQLError } from '@/components/graphql-error';
 import { WallpaperGridSkeleton } from '@/components/grid';
 import { LoadMoreTrigger } from '@/components/LoadMoreTrigger';
 import { ProfileFilter } from '@/components/profile/profile-filter';
 import { RenditionFilter } from '@/components/rendition-filter';
+import { SizeAndShapeFilter } from '@/components/size-and-shape-filter';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -17,19 +17,14 @@ import { WallpaperGrid } from '@/components/WallpaperGrid';
 import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
 import type { ListedWallpaper } from '@/lib/graphql/types';
 import {
-  BROWSE_ASPECT_RATIO_OPTIONS,
-  type BrowseAspectRatioPresetValue,
   type BrowseSearchState,
   buildWallpaperFilter,
   buildWallpaperSort,
-  getAspectRatioBadgeLabel,
-  getAspectRatioFilterValue,
-  getAspectRatioLabel,
   hasBrowseFilters,
   parseBrowseSearch,
   renditionBadgeLabels,
+  sizeAndShapeLabel,
   updateBrowseSearch,
-  resolveClosestAspectRatioPreset,
 } from '@/features/browse';
 import {
   type ColorPreference,
@@ -46,10 +41,9 @@ type BrowseFilterChanges = Parameters<typeof updateBrowseSearch>[1];
 
 export function HomePage() {
   const search = Route.useSearch();
-  const { after, color, colors, aspectRatio } = search;
+  const { after, color, colors } = search;
   const navigate = useNavigate();
   const { isOpen, homeNavigationVersion } = useBrowseFilterPanel();
-  const deviceAspectRatioPreset = useDeviceAspectRatioPreset();
   const preferences = useMemo<readonly ColorPreference[]>(
     () => colors ?? (color ? [{ color: color.toUpperCase(), quality: 'FAVORITE' }] : []),
     [colors, color]
@@ -68,10 +62,7 @@ export function HomePage() {
     fetchNextPage,
   } = useWallpaperInfiniteQuery({
     initialCursor: after ?? null,
-    filter: buildWallpaperFilter(
-      search,
-      getAspectRatioFilterValue(aspectRatio, deviceAspectRatioPreset)
-    ),
+    filter: buildWallpaperFilter(search),
     sort: buildWallpaperSort(colors ?? color),
   });
 
@@ -107,7 +98,6 @@ export function HomePage() {
         isOpen={isOpen}
         search={search}
         preferences={preferences}
-        deviceAspectRatioPreset={deviceAspectRatioPreset}
         onChange={handleFilterChange}
         onClear={handleClearFilters}
       />
@@ -193,18 +183,17 @@ function BrowseFilterPanel({
   isOpen,
   search,
   preferences,
-  deviceAspectRatioPreset,
   onChange,
   onClear,
 }: {
   isOpen: boolean;
   search: BrowseSearchState;
   preferences: readonly ColorPreference[];
-  deviceAspectRatioPreset: BrowseAspectRatioPresetValue;
   onChange: (changes: BrowseFilterChanges) => void;
   onClear: () => void;
 }) {
-  const { aspectRatio, profileId } = search;
+  const { sizeAndShape, profileId } = search;
+  const activeSizeAndShape = sizeAndShapeLabel(sizeAndShape);
   return (
     <section className="border-b bg-muted/20 px-4 py-3">
       <div className="mx-auto flex max-w-6xl flex-col gap-3">
@@ -219,14 +208,9 @@ function BrowseFilterPanel({
           <div className="flex flex-col gap-4">
             <ColorFilter value={preferences} onChange={(colors) => onChange({ colors })} />
             <RenditionFilter value={search} onChange={onChange} />
-            <FilterChoice
-              label="Aspect ratio"
-              options={BROWSE_ASPECT_RATIO_OPTIONS.map(({ value }) => ({
-                value,
-                label: getAspectRatioLabel(value, deviceAspectRatioPreset),
-              }))}
-              value={aspectRatio}
-              onChange={(next) => onChange({ aspectRatio: next })}
+            <SizeAndShapeFilter
+              value={sizeAndShape}
+              onChange={(next) => onChange({ sizeAndShape: next })}
             />
           </div>
         ) : null}
@@ -250,10 +234,8 @@ function BrowseFilterPanel({
                 {label}
               </Badge>
             ))}
-            {aspectRatio ? (
-              <Badge variant="outline">
-                {getAspectRatioBadgeLabel(aspectRatio, deviceAspectRatioPreset)}
-              </Badge>
+            {activeSizeAndShape ? (
+              <Badge variant="outline">Size and shape: {activeSizeAndShape}</Badge>
             ) : null}
           </div>
         )}
@@ -265,42 +247,6 @@ function BrowseFilterPanel({
       </div>
     </section>
   );
-}
-
-function useDeviceAspectRatioPreset(): BrowseAspectRatioPresetValue {
-  const [deviceAspectRatioPreset, setDeviceAspectRatioPreset] =
-    useState<BrowseAspectRatioPresetValue>(() => getDeviceAspectRatioPreset());
-
-  useEffect(() => {
-    const syncDeviceAspectRatioPreset = () => {
-      setDeviceAspectRatioPreset(getDeviceAspectRatioPreset());
-    };
-
-    syncDeviceAspectRatioPreset();
-
-    const intervalId = window.setInterval(syncDeviceAspectRatioPreset, 1000);
-    window.addEventListener('resize', syncDeviceAspectRatioPreset);
-    window.addEventListener('orientationchange', syncDeviceAspectRatioPreset);
-
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener('resize', syncDeviceAspectRatioPreset);
-      window.removeEventListener('orientationchange', syncDeviceAspectRatioPreset);
-    };
-  }, []);
-
-  return deviceAspectRatioPreset;
-}
-
-function getDeviceAspectRatioPreset(): BrowseAspectRatioPresetValue {
-  const width = window.screen?.width;
-  const height = window.screen?.height;
-
-  if (typeof width !== 'number' || typeof height !== 'number' || width <= 0 || height <= 0) {
-    return '16-9';
-  }
-
-  return resolveClosestAspectRatioPreset(width / height);
 }
 
 function LoadingState() {

@@ -54,8 +54,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
     const requests: GraphQLRequest[] = [];
     const filter = {
       profileId: 'user_Ada',
-      rendition: { format: 'PNG' },
-      variants: { aspectRatio: 16 / 9 },
+      rendition: { format: 'PNG', coverage: { aspectRatio: { width: 16, height: 9 } } },
     };
     const sort = {
       color: { targets: [{ color: '#FF0000', mode: 'VIBE', quality: 'FAVORITE' }] },
@@ -118,7 +117,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
     );
     const user = userEvent.setup();
     const { router, close } = renderBrowse(
-      '/?profileId=user_Ada&format=png&aspectRatio=16-9&after=old_cursor'
+      '/?profileId=user_Ada&format=png&sizeAndShape=16-9&after=old_cursor'
     );
     try {
       expect(await screen.findByRole('button', { name: 'Wallpaper ordinary' })).toBeInTheDocument();
@@ -133,7 +132,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
         expect(router.state.location.search).toEqual({
           profileId: 'user_Ada',
           format: 'png',
-          aspectRatio: '16-9',
+          sizeAndShape: '16-9',
           colors: [{ color: '#FF0000', quality: 'FAVORITE' }],
         })
       );
@@ -167,7 +166,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
         expect(router.state.location.search).toEqual({
           profileId: 'user_Ada',
           format: 'png',
-          aspectRatio: '16-9',
+          sizeAndShape: '16-9',
         })
       );
       await waitFor(() =>

@@ -1,15 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildAspectRatioFilter,
   buildWallpaperFilter,
-  getAspectRatioBadgeLabel,
-  getDeviceAspectRatioOptionLabel,
   buildWallpaperSort,
   getColorBadgeLabel,
   hasBrowseFilters,
   parseBrowseSearch,
   renditionBadgeLabels,
-  resolveClosestAspectRatioPreset,
+  SIZE_AND_SHAPE_OPTIONS,
+  sizeAndShapeLabel,
 } from '@/features/browse';
 import { capabilityTests } from '../helpers/tags';
 
@@ -21,10 +19,11 @@ describe('browse filters', capabilityTests, () => {
     expect(buildWallpaperFilter({ profileId: state.profileId })).toEqual({
       profileId: 'user_Ada',
     });
-    expect(buildWallpaperFilter({ format: 'png', profileId: state.profileId }, 16 / 9)).toEqual({
+    expect(
+      buildWallpaperFilter({ format: 'png', sizeAndShape: '16-9', profileId: state.profileId })
+    ).toEqual({
       profileId: 'user_Ada',
-      rendition: { format: 'PNG' },
-      variants: { aspectRatio: 16 / 9 },
+      rendition: { format: 'PNG', coverage: { aspectRatio: { width: 16, height: 9 } } },
     });
     expect(parseBrowseSearch({ profileId: '' }).profileId).toBeUndefined();
     expect(parseBrowseSearch({ profileId: ['user_Ada'] }).profileId).toBeUndefined();
@@ -36,22 +35,22 @@ describe('browse filters', capabilityTests, () => {
         after: 'cursor_123',
         color: '#ff0000',
         format: 'png',
-        aspectRatio: '16-9',
+        sizeAndShape: '16-9',
       })
     ).toEqual({
       after: 'cursor_123',
       color: '#FF0000',
       format: 'png',
-      aspectRatio: '16-9',
+      sizeAndShape: '16-9',
     });
 
     expect(
-      parseBrowseSearch({ after: 'cursor_123', color: 'red', format: 'tiff', aspectRatio: '3-1' })
+      parseBrowseSearch({ after: 'cursor_123', color: 'red', format: 'tiff', sizeAndShape: '3-1' })
     ).toEqual({
       after: 'cursor_123',
       color: undefined,
       format: undefined,
-      aspectRatio: undefined,
+      sizeAndShape: undefined,
     });
   });
 
@@ -91,24 +90,49 @@ describe('browse filters', capabilityTests, () => {
     { color: '#FF0000' },
     { colors: [{ color: '#FF0000' }] },
     { range: 'hdr' },
-    { aspectRatio: '16-9' },
+    { sizeAndShape: '16-9' },
   ])('counts %j as a filter, unlike the position in the results', (search) => {
     expect(hasBrowseFilters(parseBrowseSearch(search))).toBe(true);
     expect(hasBrowseFilters(parseBrowseSearch({ after: 'cursor' }))).toBe(false);
   });
 
-  it('maps preset and device aspect ratios to the wallpaper query filter', () => {
-    expect(buildAspectRatioFilter(undefined, '16-9')).toBeUndefined();
-    expect(buildAspectRatioFilter('21-9', '16-9')).toEqual({ variants: { aspectRatio: 21 / 9 } });
-    expect(buildAspectRatioFilter('device', '16-10')).toEqual({
-      variants: { aspectRatio: 16 / 10 },
-    });
+  it('offers each device its presets and ratios', () => {
+    expect(
+      SIZE_AND_SHAPE_OPTIONS.map(({ device, presets, ratios }) => [
+        device,
+        presets.map(({ label }) => label),
+        ratios.map(({ label }) => label),
+      ])
+    ).toEqual([
+      [
+        'Desktop',
+        ['1920 × 1080', '2560 × 1440', '3840 × 2160'],
+        ['16:9', '16:10', '4:3', '1:1'],
+      ],
+      [
+        'Ultrawide',
+        ['2560 × 1080', '3440 × 1440', '5120 × 1440'],
+        ['21:9', '43:18', '64:27', '32:9'],
+      ],
+      ['Phone', ['1080 × 1920', '1080 × 2400', '1440 × 3200'], ['9:16', '9:20']],
+    ]);
   });
 
-  it('resolves the nearest supported aspect-ratio preset for a device ratio', () => {
-    expect(resolveClosestAspectRatioPreset(1920 / 1080)).toBe('16-9');
-    expect(resolveClosestAspectRatioPreset(1512 / 982)).toBe('16-10');
-    expect(resolveClosestAspectRatioPreset(1080 / 1920)).toBe('9-16');
+  it('asks for the minimum size and shape of a preset, and only the shape of a ratio', () => {
+    const coverage = (sizeAndShape: string) =>
+      buildWallpaperFilter(parseBrowseSearch({ sizeAndShape }));
+    expect(coverage('3440x1440')).toEqual({
+      rendition: {
+        coverage: {
+          minWidth: 3440,
+          minHeight: 1440,
+          aspectRatio: { width: 3440, height: 1440 },
+        },
+      },
+    });
+    expect(coverage('9-20')).toEqual({
+      rendition: { coverage: { aspectRatio: { width: 9, height: 20 } } },
+    });
   });
 
   it('maps the selected hex color to one favorite vibe target without a requested proportion', () => {
@@ -134,13 +158,9 @@ describe('browse filters', capabilityTests, () => {
         transparency: 'opaque',
       })
     ).toEqual(['Format: WebP', 'Dynamic range: HDR', 'Motion: Static', 'Transparency: Opaque']);
-    expect(getAspectRatioBadgeLabel('16-10', '16-10')).toBe('Aspect ratio: 16:10');
-    expect(getAspectRatioBadgeLabel('device', '16-9')).toBe('Aspect ratio: Device 16:9');
-  });
-
-  it('formats the live device option label using the resolved preset', () => {
-    expect(getDeviceAspectRatioOptionLabel('16-9')).toBe('Device 16:9');
-    expect(getDeviceAspectRatioOptionLabel('21-9')).toBe('Device 21:9');
+    expect(sizeAndShapeLabel('1080x2400')).toBe('1080 × 2400 or larger');
+    expect(sizeAndShapeLabel('16-10')).toBe('16:10, any size');
+    expect(sizeAndShapeLabel(undefined)).toBeUndefined();
   });
 });
 

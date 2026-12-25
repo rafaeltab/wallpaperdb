@@ -12,10 +12,10 @@ it(
       format: 'png' as const,
       color: '#FF0000',
     };
-    expect(updateBrowseSearch(previous, { aspectRatio: '16-9' })).toEqual({
+    expect(updateBrowseSearch(previous, { sizeAndShape: '16-9' })).toEqual({
       ...previous,
       after: undefined,
-      aspectRatio: '16-9',
+      sizeAndShape: '16-9',
     });
     expect(updateBrowseSearch(previous, { profileId: undefined })).toEqual({
       ...previous,

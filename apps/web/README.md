@@ -4,7 +4,7 @@ The browser application lets people discover wallpapers, upload their own, and m
 
 ## Core capabilities
 
-- Browse an infinite-scroll masonry gallery, filter by contributor, format, and aspect ratio, and rank results by color preference.
+- Browse an infinite-scroll masonry gallery, filter by contributor, what can be delivered, and size and shape, and rank results by color preference.
 - View wallpapers with contributor attribution and metadata, compare available renditions, download a selected size, and share links.
 - Upload multiple files with per-file progress and results, retry failures, and pause or resume the queue when an upload quota applies.
 - Visit public contributor Profiles and browse their wallpapers through current Handles and active aliases.

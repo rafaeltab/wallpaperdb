@@ -73,8 +73,8 @@ function next(current: AssetRecord, change: AssetChange, now: string): AssetReco
       ? { ...current, wallpaperId: change.wallpaperId }
       : null;
   const { snapshot } = change;
-  if (!supersedes(snapshot, current.snapshot)) return null;
-  if (!snapshot.terminal) return { ...current, snapshot };
+  if (!snapshot.terminal)
+    return supersedes(snapshot, current.snapshot) ? { ...current, snapshot } : null;
   const { snapshot: _removed, ...identity } = current;
   return { ...identity, terminal: true, revision: snapshot.revision, deletedAt: now };
 }

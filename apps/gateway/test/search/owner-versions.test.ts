@@ -3,6 +3,7 @@ import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
 import { announced, originalOnly, published, qualified } from '../helpers/capabilities.js';
+import prototype from '../helpers/color-reference.js';
 import { measuredAsset } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import {
@@ -102,6 +103,52 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     expect(await document(id)).toEqual({ ...measured, userId: 'owner-2', wpVer: 2 });
   });
 
+  it('ranks a Wallpaper by its newest colors', async () => {
+    const [changed, steady] = ['ranked-changed', 'ranked-steady'];
+    for (const id of [changed, steady]) {
+      await record(publication(id, 1, 'ranked-owner'));
+      await record(delivery(id, '1'));
+      await record(colors(id, 1, 'red'));
+    }
+    const [red, darkRed] = ['red', 'dark-red'].map(
+      (name) => prototype.cases.find((value) => value.name === name)?.utilities ?? {}
+    );
+    const key = Object.keys(red).find((name) => red[name] > darkRed[name] && darkRed[name] > 0);
+    if (!key) throw new Error('Expected a utility that ranks red first');
+    const ranked = async () => {
+      const { entries } = await Effect.runPromise(
+        fixture.adapter.read.search({
+          size: 10,
+          sortOrder: 'desc',
+          profileId: 'ranked-owner',
+          color: { targetCount: 1, utilities: [{ key, multiplicity: 1 }] },
+        })
+      );
+      return entries.map(({ wallpaper }) => wallpaper.wallpaperId);
+    };
+    expect(await ranked()).toEqual([changed, steady]);
+    await record(colors(changed, 2, 'dark-red'));
+    expect(await ranked()).toEqual([steady, changed]);
+  });
+
+  it('completes an interrupted join with the newest colors when older ones are redelivered', async () => {
+    const id = 'interrupted';
+    for (const change of history(id).older) await record(change);
+    const before = await document(id);
+    await record(colors(id, 2));
+    await client.index({
+      index: search.options.wallpaperIndex,
+      id,
+      body: before ?? {},
+      refresh: true,
+    });
+    expect(await record(colors(id, 1))).toEqual({ _tag: 'Completed' });
+    expect(await document(id)).toMatchObject({
+      colorVer: 2,
+      colorSnapshot: newest(id).colorSnapshot,
+    });
+  });
+
   it('ignores other facts under a version that is already stored', async () => {
     const id = 'equal';
     for (const change of history(id).newer) await record(change);
@@ -157,6 +204,8 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
       }),
     ],
     ['ended-asset', (id) => announced(`asset-${id}`, '11', 'terminal')],
+    ['ended-asset-at-the-same-revision', (id) => announced(`asset-${id}`, '9', 'terminal')],
+    ['ended-asset-at-an-older-revision', (id) => announced(`asset-${id}`, '8', 'terminal')],
   ])('restores no slice after a %s, whatever its version', async (id, end) => {
     for (const change of history(id).older) await record(change);
     await record(end(id));

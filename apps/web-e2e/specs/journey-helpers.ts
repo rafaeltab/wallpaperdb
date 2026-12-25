@@ -1,117 +1,30 @@
-import { randomUUID } from "node:crypto";
-
 import { expect, type Page } from "@playwright/test";
 
-/** Unique pixels force a new immutable target on every run, including retries. */
-export async function uniquePng(page: Page, width = 1280, height = 720) {
-  const marker = randomUUID();
-  const base64 = await page.evaluate(
-    ({ width, height, marker }) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const pixels = canvas.getContext("2d");
-      if (!pixels) throw new Error("Canvas pixels are unavailable");
-      pixels.fillStyle = "#336699";
-      pixels.fillRect(0, 0, width, height);
-      for (let index = 0; index < marker.length; index += 1) {
-        pixels.fillStyle = `rgb(${marker.charCodeAt(index)},${index},0)`;
-        pixels.fillRect(index, height - 1, 1, 1);
-      }
-      return canvas.toDataURL("image/png").split(",")[1];
-    },
-    { width, height, marker },
-  );
-  return {
-    name: `browser-contract-${marker}.png`,
-    mimeType: "image/png",
-    buffer: Buffer.from(base64, "base64"),
-  };
-}
-
-/** Arrange public catalogue pixels through the retained legacy pipeline. New
- * Wallpaper creation and Owner Source acceptance have their own upload journey. */
-export async function arrangeLegacyCatalogueWallpaper(
-  page: Page,
-  picture: { name: string; mimeType: string; buffer: Buffer },
-) {
-  return page.evaluate(
-    async ({ name, mimeType, base64 }) => {
-      const clerk: unknown = Reflect.get(window, "Clerk");
-      if (typeof clerk !== "object" || clerk === null || !("session" in clerk))
-        throw new Error("Catalogue fixture requires the signed-in Owner");
-      const session = clerk.session;
-      if (
-        typeof session !== "object" ||
-        session === null ||
-        !("getToken" in session) ||
-        typeof session.getToken !== "function"
-      )
-        throw new Error("Catalogue fixture requires an active Owner session");
-      const token: unknown = await session.getToken();
-      if (typeof token !== "string" || !token)
-        throw new Error("Catalogue fixture authentication is unavailable");
-      const bytes = Uint8Array.from(atob(base64), (value) =>
-        value.charCodeAt(0),
-      );
-      const form = new FormData();
-      form.append("file", new Blob([bytes], { type: mimeType }), name);
-      const response = await fetch("/ingestor/upload", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-        signal: AbortSignal.timeout(30000),
-      });
-      if (!response.ok)
-        throw new Error(
-          `Legacy catalogue fixture failed (HTTP ${response.status})`,
-        );
-      const receipt: unknown = await response.json();
-      if (
-        typeof receipt !== "object" ||
-        receipt === null ||
-        !("id" in receipt) ||
-        typeof receipt.id !== "string" ||
-        !receipt.id.startsWith("wlpr_")
-      )
-        throw new Error(
-          "Legacy catalogue fixture returned no Wallpaper identity",
-        );
-      return receipt.id;
-    },
-    {
-      name: picture.name,
-      mimeType: picture.mimeType,
-      base64: picture.buffer.toString("base64"),
-    },
-  );
-}
-
+/** Waits until Asset has inspected the upload and the public catalogue knows what it can deliver. */
 export async function waitForWallpaper(page: Page, wallpaperId: string) {
-  // Poll the public projection before opening the cached details query. This
-  // waits for the real ingestion -> variants -> Asset -> Gateway delivery chain.
   await expect
     .poll(
       async () => {
         const response = await page.request.post("/gateway/graphql", {
           data: {
             query:
-              "query($id:ID!){getWallpaper(wallpaperId:$id){variants{width height}}}",
+              "query($id:ID!){getWallpaper(wallpaperId:$id){asset{capabilities{kind}}}}",
             variables: { id: wallpaperId },
           },
         });
         expect(response.ok()).toBe(true);
         const body = await response.json();
         expect(body.errors).toBeUndefined();
-        return body.data.getWallpaper?.variants.length ?? 0;
+        return body.data.getWallpaper?.asset.capabilities.map(
+          ({ kind }: { kind: string }) => kind,
+        );
       },
       {
-        message:
-          "original and both smaller variants reach the public catalogue",
-        timeout: 60000,
+        message: "the upload and its Renditions reach the public catalogue",
+        timeout: 90000,
       },
     )
-    .toBe(3);
+    .toContain("QUALIFIED");
 }
 
 interface CatalogueQuery {

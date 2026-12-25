@@ -1,17 +1,13 @@
 import { readFile } from "node:fs/promises";
 
-import {
-  expect,
-  type Locator,
-  type Page,
-  type Request,
-  test,
-} from "@playwright/test";
+import { expect, type Page, type Request, test } from "@playwright/test";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
 import {
+  near,
   plainPicture,
   replaceFirstSource,
+  shown,
   uploadWallpaper,
 } from "./catalogue-wallpaper.ts";
 import { signIn } from "./owner-asset.ts";
@@ -26,38 +22,6 @@ test.use({
 const red = [204, 34, 34];
 const blue = [34, 68, 204];
 const hex = (color: number[]) => `#${Buffer.from(color).toString("hex")}`;
-
-/** What the card shows once its picture has loaded. */
-async function shown(card: Locator) {
-  await expect(card.locator("img")).toHaveCSS("opacity", "1", {
-    timeout: 5000,
-  });
-  return card.locator("img").evaluate((image: HTMLImageElement) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Missing canvas");
-    context.drawImage(image, 0, 0);
-    const url = new URL(image.currentSrc);
-    const [r, g, b] = context.getImageData(
-      canvas.width / 2,
-      canvas.height / 2,
-      1,
-      1,
-    ).data;
-    return {
-      path: url.pathname,
-      selectors: Object.fromEntries(url.searchParams),
-      url: url.href,
-      color: [r, g, b],
-      ratio: image.clientWidth / image.clientHeight,
-    };
-  });
-}
-
-const near = (color: number[], expected: number[]) =>
-  color.every((value, channel) => Math.abs(value - expected[channel]) <= 6);
 
 /** The paths a new load of the grid requests by these IDs until it is quiet. */
 async function loadGrid(page: Page, address: string, ids: string[]) {

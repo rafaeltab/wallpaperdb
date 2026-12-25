@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
 
 import {
-  arrangeLegacyCatalogueWallpaper,
-  uniquePng,
-  waitForCataloguePage,
-  waitForWallpaper,
-} from "./journey-helpers.ts";
+  near,
+  plainPicture,
+  shown,
+  uploadWallpaper,
+} from "./catalogue-wallpaper.ts";
+import { waitForCataloguePage, waitForWallpaper } from "./journey-helpers.ts";
 import { journeyTests } from "./tags.ts";
 
 test.use({ actionTimeout: 15000 });
@@ -18,10 +19,11 @@ test(
     test.setTimeout(360000);
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
-    await page.goto("/web/upload");
-    await expect(page.getByTestId("upload-page")).toBeVisible();
-    const picture = await uniquePng(page);
-    const wallpaperId = await arrangeLegacyCatalogueWallpaper(page, picture);
+    const { wallpaperId, assetId } = await uploadWallpaper(
+      page,
+      "catalogue.png",
+      await plainPicture("#336699"),
+    );
     await test.info().attach("uploaded-wallpaper", {
       body: wallpaperId,
       contentType: "text/plain",
@@ -39,8 +41,12 @@ test(
     await page.goto(
       `/web/${catalogueCursor ? `?after=${encodeURIComponent(catalogueCursor)}` : ""}`,
     );
-    await expect(card).toBeVisible();
-    await expect(card.getByRole("img")).toBeVisible();
+    const cardShowsPixels = async () => {
+      const image = await shown(card);
+      expect(image.path).toBe(`/asset/assets/${assetId}`);
+      expect(near(image.color, [51, 102, 153])).toBe(true);
+    };
+    await cardShowsPixels();
     const colorCursor = await waitForCataloguePage(
       page,
       wallpaperId,
@@ -280,6 +286,46 @@ test(
       await page.goto(selectedPage.toString());
     }
     await expect(card).toBeVisible();
+    await showFilters();
+    const converted = page.waitForResponse((response) => {
+      if (
+        !response.url().endsWith("/gateway/graphql") ||
+        response.request().method() !== "POST"
+      )
+        return false;
+      return (
+        response.request().postDataJSON().variables?.filter?.rendition
+          ?.format === "AVIF"
+      );
+    });
+    await page
+      .getByRole("group", { name: "Format", exact: true })
+      .getByRole("button", { name: "AVIF", exact: true })
+      .click();
+    const convertedCursor = await waitForCataloguePage(
+      page,
+      wallpaperId,
+      (await converted).request().postDataJSON(),
+    );
+    if (convertedCursor) {
+      const selectedPage = new URL(page.url());
+      selectedPage.searchParams.set("after", convertedCursor);
+      await page.goto(selectedPage.toString());
+    }
+    await cardShowsPixels();
+    await card.click();
+    const opened = page.waitForEvent("popup");
+    await page.getByRole("link", { name: "View details", exact: true }).click();
+    const details = (await opened).getByRole("dialog", {
+      name: "Wallpaper Details",
+      exact: true,
+    });
+    // The new tab loads the whole application first.
+    await expect(details).toContainText("1280×720", { timeout: 15000 });
+    await expect(details).toContainText("PNG");
+    await expect(
+      details.getByRole("link", { name: new RegExp(`@${owner.handle}`) }),
+    ).toBeVisible();
     expect(pageErrors).toEqual([]);
   },
 );

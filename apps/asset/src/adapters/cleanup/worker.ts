@@ -37,7 +37,7 @@ const remainsDurable = (error: CleanupFailure) =>
     cause: error.cause,
   }).pipe(Effect.as(false));
 
-export function cleanupWorkerLayer(options: Options) {
+export function cleanupWorkerLayer(options: Options, connectToBroker = connect) {
   return Layer.effect(
     CleanupHealth,
     Effect.gen(function* () {
@@ -47,7 +47,7 @@ export function cleanupWorkerLayer(options: Options) {
       for (const application of Object.values(options.applications)) {
         const connection = yield* Effect.acquireRelease(
           broker('connect', () =>
-            connect({
+            connectToBroker({
               ...assetBrokerTransport(options.url),
               user: application.serviceUser,
               pass: options.credential.password,
@@ -70,8 +70,10 @@ export function cleanupWorkerLayer(options: Options) {
         healthy = yield* Ref.make(true);
       const worker = yield* Effect.gen(function* () {
         while (yield* Ref.get(accepting)) {
+          let completed = 0;
           const successful = yield* Effect.gen(function* () {
             const progress = yield* cleanup.run(1);
+            completed = progress.completed;
             for (const alert of yield* store.pendingAlerts()) {
               const connection = connections.get(alert.applicationId);
               if (!connection) return false;
@@ -104,8 +106,9 @@ export function cleanupWorkerLayer(options: Options) {
             [cleanup.expireCommands(), cleanup.expireOwnerFences()],
             (expiry) => expiry.pipe(Effect.as(true), Effect.catch(remainsDurable))
           );
-          yield* Ref.set(healthy, successful && expiries.every(Boolean));
-          yield* Effect.sleep(options.pollMs);
+          const settled = successful && expiries.every(Boolean);
+          yield* Ref.set(healthy, settled);
+          if (!settled || completed === 0) yield* Effect.sleep(options.pollMs);
         }
       }).pipe(
         Effect.catchCause((cause) =>

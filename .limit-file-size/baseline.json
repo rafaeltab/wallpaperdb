@@ -1,7 +1,7 @@
 {
   "version": "0.0.1",
   "metrics": ["characters"],
-  "count": 111,
+  "count": 110,
   "baseline": {
     "apps/asset/src/adapters/native/encoding.ts": [25156],
     "apps/asset/src/adapters/sources/postgres.ts": [24861],
@@ -31,7 +31,6 @@
     "apps/factory/src/composition/implementation.ts": [38187],
     "apps/factory/test/composition.test.ts": [28389],
     "apps/factory/test/restack-reconciliation.test.ts": [66701],
-    "apps/factory/test/sqlite.test.ts": [20001],
     "apps/factory/test/v2-commands-composition.test.ts": [73991],
     "apps/factory/test/v2-live.test.ts": [270499],
     "apps/factory/test/v2-refresh-composition.test.ts": [27691],

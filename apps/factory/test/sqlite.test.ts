@@ -172,12 +172,9 @@ it(
       const writer = new Database(join(root, 'factory.sqlite'));
       try {
         writer.exec('BEGIN IMMEDIATE');
-        const result = await promisify(execFile)(
-          process.execPath,
-          [sqliteProcessPath, root, 'read'],
-          { timeout: 3000 }
-        );
-        expect(result.stdout.trim()).toBe('read complete');
+        // The lock outlives the reads, so a read that needs it fails with SQLITE_BUSY.
+        for (let index = 0; index < 200; index++)
+          expect(await readRecord(root, 'launch-claimed.json')).toBeNull();
         writer.exec('ROLLBACK');
       } finally {
         writer.close();

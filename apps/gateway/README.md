@@ -4,10 +4,10 @@ Gateway lets visitors discover wallpapers and contributor Profiles through a cat
 
 ## Core capabilities
 
-- Search wallpapers by contributor, the outputs that can be delivered, and variant dimensions, with [color query ranking](src/graphql/schema.ts) and pagination.
+- Search wallpapers by contributor and the outputs that can be delivered, with [color query ranking](src/graphql/schema.ts) and pagination.
 - Retrieve wallpapers with their contributor Profiles and asset URLs.
 - Find Profiles by Handle, active alias, or Display name, and resolve earlier Handles to the current Profile address.
-- Keep the catalogue up to date as wallpapers, variants, colors, and Profiles are published, without allowing replayed events to undo newer state.
+- Keep the catalogue up to date as wallpapers, Asset capabilities, colors, and Profiles are published, without allowing replayed events to undo newer state.
 - Limit query complexity, visitor cost budgets, and active GraphQL work to protect public discovery.
 
 ## Technology choices

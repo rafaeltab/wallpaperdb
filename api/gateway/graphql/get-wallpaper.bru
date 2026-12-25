@@ -17,14 +17,17 @@ body:graphql {
       userId
       uploadedAt
       updatedAt
-      variants {
-        width
-        height
-        aspectRatio
-        format
-        fileSizeBytes
-        createdAt
+      asset {
+        id
         url
+        capabilities {
+          kind
+          format
+          coverage {
+            width
+            height
+          }
+        }
       }
     }
   }
@@ -62,17 +65,22 @@ docs {
         "userId": "user_123",
         "uploadedAt": "2024-01-15T10:30:00.000Z",
         "updatedAt": "2024-01-15T10:30:00.000Z",
-        "variants": [
-          {
-            "width": 1920,
-            "height": 1080,
-            "aspectRatio": 1.7777777777777777,
-            "format": "image/jpeg",
-            "fileSizeBytes": 500000,
-            "createdAt": "2024-01-15T10:30:15.000Z",
-            "url": "http://localhost:3003/wallpapers/wlpr_01234567890123456789012345?w=1920&h=1080&format=image/jpeg"
-          }
-        ]
+        "asset": {
+          "id": "ast_01234567890123456789012345",
+          "url": "http://localhost:8000/asset/assets/ast_01234567890123456789012345",
+          "capabilities": [
+            {
+              "kind": "QUALIFIED",
+              "format": "JPG",
+              "coverage": [
+                {
+                  "width": 1920,
+                  "height": 1080
+                }
+              ]
+            }
+          ]
+        }
       }
     }
   }

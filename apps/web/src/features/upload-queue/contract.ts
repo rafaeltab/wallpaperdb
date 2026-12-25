@@ -7,7 +7,7 @@ export type FileStatus =
   | 'success'
   | 'failed'
   | 'duplicate';
-export type UploadErrorType = 'rate_limit' | 'validation' | 'server' | 'network';
+export type UploadErrorType = 'rate_limit' | 'unavailable' | 'validation' | 'server' | 'network';
 
 export interface UploadError {
   type: UploadErrorType;

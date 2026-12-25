@@ -94,4 +94,34 @@ describe('browser upload queue requests', drivenAdapterUnitTests, () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(queue.getSnapshot().counts).toMatchObject({ total: 3, success: 3 });
   });
+
+  it.each([
+    ['a dropped connection', () => Promise.reject(new TypeError('Failed to fetch')), 2000],
+    ['a restarting service', async () => new Response(null, { status: 502 }), 2000],
+    [
+      'a rate limit',
+      async () => new Response(null, { status: 429, headers: { 'Retry-After': '7' } }),
+      7000,
+    ],
+  ])('resumes the same Wallpapers after %s', async (_name, interruption, pauseMs) => {
+    const { keys, held } = services();
+    const respond = fetch;
+    const queue = createBrowserUploadQueue();
+    queue.activate();
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const response = await respond(url, init);
+      return url === '/wallpaper/wallpapers' ? interruption() : response;
+    });
+    queue.addFiles(images(2));
+    await vi.advanceTimersByTimeAsync(pauseMs - 1);
+    expect(keys).toHaveLength(2);
+    vi.stubGlobal('fetch', respond);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(keys.slice(2)).toEqual(keys.slice(0, 2));
+    held[0].release();
+    await vi.advanceTimersByTimeAsync(0);
+    held[1].release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(queue.getSnapshot().counts).toMatchObject({ total: 2, success: 2 });
+  });
 });

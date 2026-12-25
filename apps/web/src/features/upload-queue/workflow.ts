@@ -7,7 +7,7 @@ import {
   type UploadResult,
 } from './contract';
 
-const MAX_AUTOMATIC_RATE_LIMIT_RETRIES = 2;
+const MAX_AUTOMATIC_RETRIES = 2;
 
 interface Attempt {
   readonly id: string;
@@ -38,9 +38,14 @@ function snapshot<TFile>(state: UploadQueueState<TFile>): UploadQueueSnapshot<TF
   };
 }
 
-function retryDelay(retryAfter: number | undefined) {
+/** Seconds to pause when the response does not say how long. */
+const DEFAULT_COOLDOWN = { rate_limit: 60, unavailable: 2 };
+
+function retryDelay(retryAfter: number | undefined, fallback: number) {
   const seconds =
-    retryAfter !== undefined && Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 60;
+    retryAfter !== undefined && Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter
+      : fallback;
   return Math.min(seconds * 1000, 2_147_483_647);
 }
 
@@ -51,9 +56,9 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
   let enabled = false;
   const active = new Map<string, Attempt>();
   let cancelTimer: (() => void) | undefined;
-  const rateLimitedIds = new Set<string>();
+  const interruptedIds = new Set<string>();
   let cooldownCharged = false;
-  const rateLimitRetries = new Map<string, number>();
+  const automaticRetries = new Map<string, number>();
   const listeners = new Set<() => void>();
 
   function publish() {
@@ -73,14 +78,14 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     cancelTimer = undefined;
   }
 
-  function forgetRateLimitedFiles() {
-    rateLimitedIds.clear();
+  function forgetInterruptedFiles() {
+    interruptedIds.clear();
     cooldownCharged = false;
   }
 
-  function retryRateLimitedFiles() {
-    for (const id of rateLimitedIds) updateFile(id, { status: 'pending', error: undefined });
-    forgetRateLimitedFiles();
+  function retryInterruptedFiles() {
+    for (const id of interruptedIds) updateFile(id, { error: undefined });
+    forgetInterruptedFiles();
   }
 
   function resumeQueue() {
@@ -91,27 +96,28 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
       if (enabled) cancelTimer = dependencies.clock.schedule(remaining, resumeQueue);
     } else {
       state = { ...state, pausedUntil: null };
-      retryRateLimitedFiles();
+      retryInterruptedFiles();
     }
     publish();
     processNext();
   }
 
-  function pauseAfterRateLimit(id: string, retryAfter: number | undefined) {
-    const retries = rateLimitRetries.get(id) ?? 0;
-    // Files rejected together share one cooldown. Only the first spends a retry, so a limit
-    // smaller than the number of active files still lets the whole batch through.
-    if (cooldownCharged) rateLimitedIds.add(id);
+  function pauseAndRetry(id: string, delayMs: number) {
+    const retries = automaticRetries.get(id) ?? 0;
+    // Files interrupted together share one cooldown. Only the first spends a retry, so a rate
+    // limit smaller than the number of active files still lets the whole batch through.
+    if (cooldownCharged) interruptedIds.add(id);
     else {
       cooldownCharged = true;
-      if (retries < MAX_AUTOMATIC_RATE_LIMIT_RETRIES) {
-        rateLimitedIds.add(id);
-        rateLimitRetries.set(id, retries + 1);
+      if (retries < MAX_AUTOMATIC_RETRIES) {
+        interruptedIds.add(id);
+        automaticRetries.set(id, retries + 1);
       }
     }
+    if (interruptedIds.has(id)) updateFile(id, { status: 'pending' });
     // The cooldown also protects later files when this file exhausts its retries.
     const now = dependencies.clock.now();
-    const pausedUntil = Math.max(state.pausedUntil ?? 0, now + retryDelay(retryAfter));
+    const pausedUntil = Math.max(state.pausedUntil ?? 0, now + delayMs);
     const delay = pausedUntil - now;
     state = { ...state, isPaused: !state.isStopped, pausedUntil };
     clearTimer();
@@ -122,7 +128,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     if (result.pending && result.response) {
       updateFile(id, { status: 'confirming', response: result.response, error: undefined });
     } else if (result.success && result.response) {
-      rateLimitRetries.delete(id);
+      automaticRetries.delete(id);
       updateFile(id, {
         status: result.isDuplicate ? 'duplicate' : 'success',
         response: result.response,
@@ -131,17 +137,17 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     } else {
       const error = result.error ?? { type: 'server', message: 'Upload returned no result' };
       updateFile(id, { status: 'failed', error });
-      if (error.type === 'rate_limit') pauseAfterRateLimit(id, error.retryAfter);
+      if (error.type === 'rate_limit' || error.type === 'unavailable')
+        pauseAndRetry(id, retryDelay(error.retryAfter, DEFAULT_COOLDOWN[error.type]));
     }
     state = { ...state, isProcessing: active.size > 0 };
     if (
       state.isStopped &&
-      rateLimitedIds.size === 0 &&
       !state.files.some((file) => file.status === 'pending' || file.status === 'uploading')
     ) {
       state = initialState<TFile>();
-      forgetRateLimitedFiles();
-      rateLimitRetries.clear();
+      forgetInterruptedFiles();
+      automaticRetries.clear();
     }
     publish();
     processNext();
@@ -251,7 +257,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
       };
       if (!state.files.length) {
         clearTimer();
-        forgetRateLimitedFiles();
+        forgetInterruptedFiles();
         state = initialState<TFile>();
       }
       publish();
@@ -268,7 +274,7 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     },
     retryFailed() {
       for (const file of state.files) {
-        if (file.status === 'failed') rateLimitRetries.delete(file.id);
+        if (file.status === 'failed') automaticRetries.delete(file.id);
       }
       state = {
         ...state,
@@ -282,8 +288,8 @@ export function createUploadQueue<TFile>(dependencies: UploadQueueDependencies<T
     cancelAll() {
       clearTimer();
       cancelAttempts([...active.values()]);
-      forgetRateLimitedFiles();
-      rateLimitRetries.clear();
+      forgetInterruptedFiles();
+      automaticRetries.clear();
       state = initialState<TFile>();
       publish();
     },

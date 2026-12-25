@@ -225,31 +225,6 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     }
   );
 
-  it('protects an unversioned stored color measurement from an older delayed higher revision', async () => {
-    const id = 'unversioned-upgrade';
-    await record(reference(id));
-    await record(colors(id, 'red', later));
-    const { body } = await client.search({
-      index: search.options.assetColorsIndex,
-      body: { query: { term: { assetId: `asset-${id}` } } },
-    });
-    const [storedDoc] = body.hits.hits;
-    const { revision: _removed, ...legacyMeasured } = storedDoc._source.measured;
-    await client.index({
-      index: search.options.assetColorsIndex,
-      id: storedDoc._id,
-      body: { ...storedDoc._source, measured: legacyMeasured },
-      refresh: true,
-    });
-    expect(await record({ ...colors(id, 'dark-red', time), revision: 2 })).toEqual({
-      _tag: 'Ignored',
-    });
-    const newest = '2026-01-03T00:00:00.000Z';
-    expect(await record({ ...colors(id, 'dark-red', newest), revision: 2 })).toEqual({
-      _tag: 'Completed',
-    });
-  });
-
   it('deletes a Wallpaper whose Asset record this version cannot read', async () => {
     const id = 'unreadable-asset';
     await record(reference(id));

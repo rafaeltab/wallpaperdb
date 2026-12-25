@@ -1,5 +1,4 @@
-import type { PictureBytes } from './bytes';
-import { text } from './bytes';
+import { type PictureBytes, text, UnclearRange } from './bytes';
 
 export type HdrTransfer = 'pq' | 'hlg';
 
@@ -20,8 +19,10 @@ export async function profileTransfer(
   for (let index = 0; index < count && 144 + index * 12 <= size; index++) {
     const tag = await bytes.read(start + 132 + index * 12, 12);
     if (text(tag, 0, 4) !== 'cicp') continue;
+    const offset = tag.getUint32(4);
+    if (offset + 10 > size) throw new UnclearRange();
     // Type, reserved, primaries, transfer.
-    return hdrTransfer((await bytes.read(start + tag.getUint32(4), 10)).getUint8(9));
+    return hdrTransfer((await bytes.read(start + offset, 10)).getUint8(9));
   }
   return null;
 }

@@ -137,20 +137,36 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     expect(context.decodes).toEqual([]);
   });
 
-  it('keeps an edit whose save started while the next file was being read', async () => {
+  it('withdraws a choice when the open edit is applied before it is recognized', async () => {
     const context = setup();
     const decoded = await selectReady(context);
     const held = context.holdRecognition('sdr');
     const selecting = context.editor.select(file('sdr'), policy);
     const applying = context.editor.apply(policy);
+    expect(held.signal?.aborted).toBe(true);
+    held.result.resolve({ kind: 'sdr' });
+    await selecting;
     decoded.encodes[0].result.resolve(canonical);
     await expect.poll(() => context.requests.length).toBe(1);
+    context.requests[0].result.resolve({ success: true });
+    await applying;
+    expect(context.notices).toEqual(['Profile picture saved']);
+    expect(context.decodes).toHaveLength(1);
+  });
+
+  it('says so when the Profile became busy before a choice could replace the edit', async () => {
+    const context = setup();
+    const decoded = await selectReady(context);
+    const held = context.holdRecognition('sdr');
+    const selecting = context.editor.select(file('sdr'), policy);
+    context.setBusy(true);
     held.result.resolve({ kind: 'sdr' });
     await selecting;
     expect(context.decodes).toHaveLength(1);
-    expect(context.editor.getSnapshot().selection?.source).toBe(decoded.picture);
-    context.requests[0].result.resolve({ success: true });
-    await applying;
+    expect(context.editor.getSnapshot()).toMatchObject({
+      selection: { source: decoded.picture },
+      refusal: expect.stringContaining('Your Profile is busy'),
+    });
   });
 
   it('replaces an open edit with the next SDR picture', async () => {

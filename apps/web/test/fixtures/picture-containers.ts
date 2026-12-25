@@ -89,11 +89,8 @@ export function profile(transfer?: number) {
 }
 
 /** A minimal AVIF still whose primary picture has the given property boxes. */
-export function avif(
-  properties: Buffer[],
-  options: { wide?: boolean; itemType?: string; after?: Buffer[] } = {}
-) {
-  const { wide = false, itemType = 'av01', after = [] } = options;
+export function avif(properties: Buffer[], options: { wide?: boolean; itemType?: string } = {}) {
+  const { wide = false, itemType = 'av01' } = options;
   const id = (value: number) => (wide ? uint32(value) : Buffer.from([0, value]));
   const indexes = properties.flatMap((_, index) => (wide ? [128, index + 1] : [128 | (index + 1)]));
   const item = (value: number, type: string) =>
@@ -126,7 +123,6 @@ export function avif(
         )
       )
     ),
-    ...after,
   ]);
 }
 

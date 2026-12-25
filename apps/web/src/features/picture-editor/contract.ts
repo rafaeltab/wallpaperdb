@@ -67,12 +67,10 @@ export type HdrPictureModel =
   | 'old-apple-gain-map-jpeg'
   | 'new-apple-gain-map-jpeg';
 
-/** What a chosen file says about itself, read without decoding it. */
+/** What a chosen file's own metadata says, read without decoding it. */
 export type RecognizedPicture =
-  /** Nothing in the file signals HDR. */
   | { readonly kind: 'sdr' }
   | { readonly kind: 'hdr'; readonly model: HdrPictureModel }
-  /** `unclear` means that its HDR signals are damaged or contradict each other. */
   | { readonly kind: 'refused'; readonly reason: 'unsupported-hdr' | 'heic' | 'unclear' };
 
 export interface PictureSelection<Input, Bytes> {

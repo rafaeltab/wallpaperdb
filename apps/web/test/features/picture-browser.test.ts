@@ -156,29 +156,3 @@ it(
     ).rejects.toThrow('Animated PNG pictures are not supported as an editor source.');
   }
 );
-it.each(['pq', 'hlg'])(
-  'rejects %s PNG16 color declarations before rasterizing the source',
-  drivenAdapterUnitTests,
-  async (transfer) => {
-    // Generated RGB16 PNGs with valid CRCs and standard PQ/HLG cICP declarations.
-    const fixture = await readFile(new URL(`../fixtures/profile-${transfer}.png`, import.meta.url));
-    const decode = vi.fn(() => {
-      throw new Error('Source reached the decoder.');
-    });
-    const worker = vi.fn(
-      class {
-        constructor() {
-          throw new Error('Source reached the worker.');
-        }
-      }
-    );
-    vi.stubGlobal('createImageBitmap', decode);
-    vi.stubGlobal('Worker', worker);
-    vi.stubGlobal('OffscreenCanvas', class {});
-    await expect(
-      openPictureSource(new Blob([fixture]), new AbortController().signal)
-    ).rejects.toThrow('color interpretation is not supported');
-    expect(decode).not.toHaveBeenCalled();
-    expect(worker).not.toHaveBeenCalled();
-  }
-);

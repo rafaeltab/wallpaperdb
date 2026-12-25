@@ -1,13 +1,9 @@
-import { unclearPictureMessage } from '../index';
-import { declaredGainMap } from './recognition/jpeg';
-
 function isStandaloneJpegMarker(marker: number, entropy: boolean): boolean {
   return (marker === 0 && entropy) || marker === 1 || (marker >= 208 && marker <= 215);
 }
 
-/** Checks that a JPEG is complete, and that no gain map is declared after the metadata that
- * recognition reads. Uses one bounded byte window. */
-export async function validateJpegColor(file: Blob, signal: AbortSignal): Promise<void> {
+/** Refuses an incomplete JPEG, which browsers would fill with gray. Uses one bounded byte window. */
+export async function validateCompleteJpeg(file: Blob, signal: AbortSignal): Promise<void> {
   const windowSize = 65536;
   let window = new Uint8Array();
   let windowOffset = 0;
@@ -36,11 +32,6 @@ export async function validateJpegColor(file: Blob, signal: AbortSignal): Promis
     const lengthBytes = await read(offset, 2);
     const length = lengthBytes[0] * 256 + lengthBytes[1];
     if (length < 2 || offset + length > file.size) throw invalid();
-    if (marker === 225 || marker === 226) {
-      const payload = await read(offset + 2, length - 2);
-      const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-      if (declaredGainMap(marker, view)) throw new Error(unclearPictureMessage);
-    }
     return offset + length;
   }
   let offset = 2;

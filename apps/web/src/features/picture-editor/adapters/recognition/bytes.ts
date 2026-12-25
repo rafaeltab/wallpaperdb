@@ -1,6 +1,9 @@
 /** The file ends early or a length in it points outside its container. */
 export class DamagedPicture extends Error {}
 
+/** The file states a range, but not one that can be understood. */
+export class UnclearRange extends Error {}
+
 export interface PictureBytes {
   readonly size: number;
   /** Fails with `DamagedPicture` when the range is not completely inside the file. */

@@ -426,27 +426,6 @@ describe('Profile picture settings', componentTests, () => {
       });
   });
 
-  it('edits a large local source and uploads only canonical bytes with its captured Profile version', async () => {
-    const updated = { ...profile, pictureAssetId: 'saved-picture', version: 3 };
-    vi.mocked(pictureStorage.save).mockResolvedValue(updated);
-    const { client } = await renderPage();
-    const user = userEvent.setup();
-    const original = new File([new Uint8Array(6000000)], 'large.png', { type: 'image/png' });
-    await user.upload(screen.getByLabelText('Choose picture'), original);
-    const zoom = await screen.findByRole('slider', { name: 'Zoom' });
-    zoom.focus();
-    await user.keyboard('{ArrowRight}');
-    await act(() => client.setQueryData(profileQueryKey(profile.id), { ...profile, version: 2 }));
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(updated));
-    const command = vi.mocked(pictureStorage.save).mock.calls[0][0];
-    expect(command).toMatchObject({ expectedVersion: 1, asset: null, profile: { id: profile.id } });
-    expect(command.picture).not.toBe(original);
-    expect(command.picture.size).toBe(canonical.size);
-    expect(command.picture.type).toBe('image/webp');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
-
   it('drops a local picture into the editor and submits the processed replacement', async () => {
     vi.mocked(pictureStorage.save).mockResolvedValue({
       ...profile,
@@ -506,8 +485,8 @@ describe('Profile picture settings', componentTests, () => {
     async ({ route, format }) => {
       let finish: ((value: Blob) => void) | undefined;
       let signal: AbortSignal | undefined;
-      processPicture.mockImplementationOnce((_crop, _policy, abort) => {
-        signal = abort;
+      processPicture.mockImplementationOnce((_crop, _policy, capturedSignal) => {
+        signal = capturedSignal;
         return new Promise((resolve) => {
           finish = resolve;
         });

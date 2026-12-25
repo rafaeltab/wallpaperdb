@@ -177,15 +177,13 @@ function matchesMetadata(hit: typeof wallpaperHit.Type, selection: SearchSelecti
   const filters = selection.variantFilters;
   if (
     !filters ||
-    [filters.width, filters.height, filters.aspectRatio].every((value) => value === undefined)
+    [filters.width, filters.height].every((value) => value === undefined)
   )
     return true;
   return hit._source.variants.some(
     (variant) =>
       (filters.width === undefined || variant.width === filters.width) &&
-      (filters.height === undefined || variant.height === filters.height) &&
-      (filters.aspectRatio === undefined ||
-        Math.fround(variant.aspectRatio) === Math.fround(filters.aspectRatio))
+      (filters.height === undefined || variant.height === filters.height)
   );
 }
 function validHit(hit: typeof wallpaperHit.Type, selection: SearchSelection, index: string) {

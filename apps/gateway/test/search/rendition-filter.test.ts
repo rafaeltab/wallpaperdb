@@ -6,6 +6,7 @@ import {
   CatalogueRead,
   catalogueLayer,
   type RenditionFilter,
+  type RenditionSelection,
   type SearchWallpapers,
 } from '../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
@@ -26,6 +27,29 @@ const converted = qualified.capabilities[0];
 const delivering = (...outputs: Array<Partial<Output>>): Delivery => ({
   ...qualified,
   capabilities: outputs.map((facts) => ({ ...converted, ...facts })),
+});
+type Size = readonly [width: number, height: number];
+/** Each output can only be made from its own native sizes. */
+const madeFrom = (...outputs: Array<Partial<Output> & { sizes: Size[] }>): Delivery => {
+  const nativeCoverage = outputs.flatMap(({ sizes }) =>
+    sizes.map(([width, height]) => ({ width, height }))
+  );
+  let nativeIndex = 0;
+  return {
+    ...qualified,
+    nativeCoverage,
+    capabilities: outputs.map(({ sizes, ...facts }) => ({
+      ...converted,
+      ...facts,
+      coverage: sizes.map(() => ({ nativeIndex: nativeIndex++, limitsIndex: 0 })),
+    })),
+  };
+};
+const shape = (width: number, height: number): RenditionFilter => ({
+  coverage: { aspectRatio: { width, height } },
+});
+const preset = (width: number, height: number): RenditionFilter => ({
+  coverage: { minWidth: width, minHeight: height, aspectRatio: { width, height } },
 });
 /** Only unchanged delivery can have unknown characteristics. */
 const unknown = (facts: Partial<Output>): Delivery => ({
@@ -111,6 +135,7 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     expect(await matching(owner, { format: 'webp' })).toEqual([owner]);
     expect(await matching(owner)).toEqual([owner]);
     expect(await matching(owner, {})).toEqual([owner]);
+    expect(await matching(owner, { coverage: {} })).toEqual([owner]);
   });
 
   it('finds binary and fractional alpha as transparent', async () => {
@@ -135,6 +160,111 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     expect(await matching(owner, { range: 'hdr' })).toEqual(['both-ranges']);
     expect(await matching(owner, { range: 'sdr' })).toEqual(['both-ranges', 'sdr-only']);
     expect(await matching(owner, { range: 'hdr', format: 'webp' })).toEqual([]);
+  });
+
+  async function matchingSizes(owner: string, filter: RenditionFilter, sizes: Size[]) {
+    for (const [width, height] of sizes)
+      await list(`${owner}-${width}x${height}`, owner, madeFrom({ sizes: [[width, height]] }));
+    return (await matching(owner, filter)).map((id) => id.slice(owner.length + 1)).sort();
+  }
+
+  it.each<[string, Size, Size[], Size[]]>([
+    [
+      '16:9',
+      [16, 9],
+      [
+        [5040, 2700],
+        [4800, 2835],
+      ],
+      [
+        [5041, 2700],
+        [4799, 2835],
+      ],
+    ],
+    [
+      '43:18',
+      [43, 18],
+      [
+        [9030, 3600],
+        [8600, 3780],
+      ],
+      [
+        [9031, 3600],
+        [8599, 3780],
+      ],
+    ],
+    [
+      '9:20',
+      [9, 20],
+      [
+        [945, 2000],
+        [900, 2100],
+      ],
+      [
+        [946, 2000],
+        [899, 2100],
+      ],
+    ],
+  ])(
+    'includes a shape that is exactly 5%% wider or narrower than %s and nothing beyond',
+    async (name, [width, height], included, excluded) => {
+      const sizes = [...excluded, ...included];
+      expect(
+        await matchingSizes(`shape-${name.replace(':', '-')}`, shape(width, height), sizes)
+      ).toEqual(included.map((size) => size.join('x')).sort());
+    }
+  );
+
+  it('requires the minimum width, the minimum height and the shape', async () => {
+    const sizes: Size[] = [
+      [3840, 2160],
+      [1920, 1080],
+      [1919, 1080],
+      [1920, 1079],
+      [4320, 7680],
+    ];
+    expect(await matchingSizes('minimum', preset(1920, 1080), sizes)).toEqual([
+      '1920x1080',
+      '3840x2160',
+    ]);
+  });
+
+  it('finds a small original by its shape alone', async () => {
+    const owner = 'small-phone';
+    await list(owner, owner, madeFrom({ sizes: [[540, 960]] }));
+    expect(await matching(owner, shape(9, 16))).toEqual([owner]);
+    expect(await matching(owner, preset(1080, 1920))).toEqual([]);
+  });
+
+  it('never takes the native size of one output for another', async () => {
+    const owner = 'lent-size';
+    const large = preset(1920, 1080);
+    await list(
+      owner,
+      owner,
+      madeFrom({ format: 'jpg', sizes: [[3840, 2160]] }, { format: 'avif', sizes: [[960, 540]] })
+    );
+    expect(await matching(owner, large)).toEqual([owner]);
+    expect(await matching(owner, { format: 'jpg', ...large })).toEqual([owner]);
+    expect(await matching(owner, { format: 'avif', ...large })).toEqual([]);
+    expect(await matching(owner, { format: 'avif', ...shape(16, 9) })).toEqual([owner]);
+  });
+
+  it('never combines the native sizes of one output', async () => {
+    const owner = 'combined-size';
+    const sizes: Size[] = [
+      [2000, 500],
+      [1000, 2000],
+    ];
+    await list(owner, owner, madeFrom({ sizes }));
+    expect(await matching(owner, { coverage: { minWidth: 1920 } })).toEqual([owner]);
+    expect(await matching(owner, { coverage: { minHeight: 1080 } })).toEqual([owner]);
+    expect(await matching(owner, { coverage: { minWidth: 1920, minHeight: 1080 } })).toEqual([]);
+    expect(
+      await matching(owner, {
+        coverage: { minHeight: 1080, aspectRatio: { width: 4, height: 1 } },
+      })
+    ).toEqual([]);
   });
 
   it('follows the newest snapshot', async () => {
@@ -213,7 +343,7 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
       try {
         const { body: added } = await client.indices.getMapping({ index: earlierIndex });
         expect(added[earlierIndex].mappings.properties.asset.properties.outputs).toEqual(outputs);
-        const found = async (rendition?: RenditionFilter) =>
+        const found = async (rendition?: RenditionSelection) =>
           (
             await Effect.runPromise(
               upgraded.adapter.read.search({ size: 10, sortOrder: 'asc', rendition })

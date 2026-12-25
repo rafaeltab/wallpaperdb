@@ -243,6 +243,25 @@ export const schema = `#graphql
 		motion: AssetMotion
 		range: AssetRange
 		transparency: AssetTransparency
+		coverage: CoverageFilter
+	}
+
+	"""
+	What one native Source size of that same output must satisfy
+	"""
+	input CoverageFilter {
+		minWidth: Int
+		minHeight: Int
+
+		"""
+		The shape, up to and including 5% wider or narrower
+		"""
+		aspectRatio: AspectRatio
+	}
+
+	input AspectRatio {
+		width: Int!
+		height: Int!
 	}
 
 	enum AssetTransparency {
@@ -266,11 +285,6 @@ export const schema = `#graphql
 		Filter by exact height
 		"""
 		height: Int
-
-		"""
-		Filter by aspect ratio
-		"""
-		aspectRatio: Float
 	}
 
 	"""

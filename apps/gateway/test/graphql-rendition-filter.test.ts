@@ -20,6 +20,12 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
     ['format:PNG,range:null', { format: 'png' }],
     ['format:WEBP', { format: 'webp' }],
     ['format:GIF', { format: 'gif' }],
+    [
+      'coverage:{minWidth:1920,minHeight:1080,aspectRatio:{width:16,height:9}}',
+      { coverage: { minWidth: 1920, minHeight: 1080, aspectRatio: { width: 16, height: 9 } } },
+    ],
+    ['coverage:{minWidth:null,minHeight:1080,aspectRatio:null}', { coverage: { minHeight: 1080 } }],
+    ['coverage:null', {}],
     ['', {}],
   ])('translates {%s} into the inbound query', async (filter, rendition) => {
     const { query, inbound } = await setup();
@@ -65,8 +71,12 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
               range: 'HDR',
               motion: 'ANIMATED',
               transparency: 'TRANSPARENT',
+              coverage: {
+                minWidth: 3440,
+                minHeight: 1440,
+                aspectRatio: { width: 3440, height: 1440 },
+              },
             },
-            variants: { aspectRatio: 16 / 9 },
           },
           sort: { color: { targets: Array.from({ length: 10 }, () => ({ color: '#FF0000' })) } },
         },
@@ -82,8 +92,8 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
           range: 'hdr',
           motion: 'animated',
           transparency: 'transparent',
+          coverage: { minWidth: 3440, minHeight: 1440 },
         },
-        variantFilters: { aspectRatio: 16 / 9 },
         color: { targetCount: 10 },
       },
     ]);

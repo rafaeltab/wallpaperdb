@@ -54,7 +54,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('translates filters, legacy identity, pagination and color targets into the inbound query', async () => {
     const { query, inbound } = await setup();
     const response = await query(
-      `{ searchWallpapers(filter:{profileId:"profile_a",userId:"ignored",variants:{width:1920,height:1080,aspectRatio:1.77}},sort:{color:{mode:PROPORTIONS,quality:STRICT,targets:[{color:"#FF0000",percent:20},{name:NEAR_NEUTRAL,percent:0}]}},first:2,after:"cursor") {edges{node{wallpaperId}}pageInfo{hasNextPage hasPreviousPage startCursor endCursor}} }`
+      `{ searchWallpapers(filter:{profileId:"profile_a",userId:"ignored",variants:{width:1920,height:1080}},sort:{color:{mode:PROPORTIONS,quality:STRICT,targets:[{color:"#FF0000",percent:20},{name:NEAR_NEUTRAL,percent:0}]}},first:2,after:"cursor") {edges{node{wallpaperId}}pageInfo{hasNextPage hasPreviousPage startCursor endCursor}} }`
     );
     expect(response.status).toBe(200);
     expect(response.body.errors).toBeUndefined();
@@ -63,7 +63,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
         operation: 'search',
         input: {
           profileId: 'profile_a',
-          variants: { width: 1920, height: 1080, aspectRatio: 1.77 },
+          variants: { width: 1920, height: 1080 },
           color: {
             mode: 'proportions',
             quality: 'strict',

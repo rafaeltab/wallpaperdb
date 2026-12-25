@@ -12,3 +12,6 @@ export const pageSizeOutOfRange = 'Page size must be an integer between 1 and 10
 export const profilePageSizeOutOfRange = 'Profile search first must be between 1 and 50';
 export const profileQueryLengthOutOfRange = 'Profile search query must contain 1 to 100 characters';
 export const profileQueryExpectation = 'at most 100 Unicode characters';
+export const minimumSizeOutOfRange = 'Minimum width and height must be positive integers';
+export const aspectRatioOutOfRange =
+  'An aspect ratio requires a positive integer width and a positive integer height';

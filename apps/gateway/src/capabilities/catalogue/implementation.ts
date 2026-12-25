@@ -6,6 +6,7 @@ import type {
   InvalidSearch,
   ProfileSearchOutcome,
   SearchOutcome,
+  RenditionSelection,
   SearchProfiles,
   SearchBatch,
   SearchSelection,
@@ -18,6 +19,7 @@ import {
   type CatalogueUnavailable,
 } from './contract.js';
 import * as messages from './messages.js';
+import { resolveRendition } from './renditions.js';
 
 const pageSizeSchema = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(100));
 
@@ -76,14 +78,14 @@ function wallpaperSelection(
   query: SearchWallpapers,
   limit: number,
   backward: boolean,
-  color: ColorRanking | undefined,
+  { rendition, color }: { rendition?: RenditionSelection; color?: ColorRanking },
   searchAfter: CursorValue[] | undefined
 ): SearchSelection {
   return {
     size: limit + 1,
     sortOrder: color ? (backward ? 'asc' : 'desc') : backward ? 'desc' : 'asc',
     ...(query.profileId !== undefined ? { profileId: query.profileId } : {}),
-    ...(query.rendition !== undefined ? { rendition: query.rendition } : {}),
+    ...(rendition !== undefined ? { rendition } : {}),
     ...(query.variants !== undefined ? { variantFilters: query.variants } : {}),
     ...(color ? { color } : {}),
     ...(searchAfter ? { searchAfter } : {}),
@@ -150,6 +152,9 @@ export function catalogueLayer(): Layer.Layer<Catalogue, never, CatalogueRead | 
         if (typeof limit !== 'number') return limit;
         const color = query.color === undefined ? undefined : resolveColorRanking(query.color);
         if (color !== undefined && '_tag' in color) return color;
+        const rendition =
+          query.rendition === undefined ? undefined : resolveRendition(query.rendition);
+        if (rendition !== undefined && '_tag' in rendition) return rendition;
         const position = yield* decodePosition(
           query.after || query.before,
           color ? validColorWallpaperCursor : validWallpaperCursor
@@ -157,7 +162,7 @@ export function catalogueLayer(): Layer.Layer<Catalogue, never, CatalogueRead | 
         if (position?._tag === 'InvalidCursor') return position;
         const backward = query.last !== undefined && query.before !== undefined;
         const result = yield* read.search(
-          wallpaperSelection(query, limit, backward, color, position?.values)
+          wallpaperSelection(query, limit, backward, { rendition, color }, position?.values)
         );
         return yield* wallpaperPage(result, limit, backward, query);
       });

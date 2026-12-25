@@ -421,7 +421,6 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       variantFilters: {
         width: 2560,
         height: 1440,
-        aspectRatio: variant.aspectRatio,
       },
     });
     expect(result.entries.map((entry) => entry.wallpaper.wallpaperId)).toEqual(['nested-match']);

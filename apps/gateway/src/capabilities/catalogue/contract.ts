@@ -116,7 +116,6 @@ export interface ColorRanking {
 export interface VariantSelection {
   width?: number;
   height?: number;
-  aspectRatio?: number;
 }
 
 /** Characteristics that one deliverable output must have together. Unknown ones never match. */
@@ -126,6 +125,15 @@ export interface RenditionFilter {
   readonly range?: NonNullable<AssetCapability['range']>;
   /** Transparent accepts binary and fractional alpha. */
   readonly transparency?: 'opaque' | 'transparent';
+  readonly coverage?: CoverageFilter;
+}
+
+/** What one native size of that output must satisfy. */
+export interface CoverageFilter {
+  readonly minWidth?: number;
+  readonly minHeight?: number;
+  /** Shapes up to and including 5% wider or narrower match. */
+  readonly aspectRatio?: { readonly width: number; readonly height: number };
 }
 
 export interface SearchWallpapers {
@@ -184,9 +192,16 @@ export type ProfileSearchOutcome =
   | InvalidSearch
   | InvalidCursor;
 
+/** A Rendition filter with its shape as an inclusive range of `width / height`. */
+export interface RenditionSelection extends Omit<RenditionFilter, 'coverage'> {
+  readonly coverage?: Omit<CoverageFilter, 'aspectRatio'> & {
+    readonly aspectRatio?: { readonly from: number; readonly to: number };
+  };
+}
+
 export interface SearchSelection {
   profileId?: string;
-  rendition?: RenditionFilter;
+  rendition?: RenditionSelection;
   variantFilters?: VariantSelection;
   color?: ColorRanking;
   searchAfter?: CursorValue[];

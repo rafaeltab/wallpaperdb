@@ -1,4 +1,4 @@
-import { downloadAsset, downloadVariant } from '@/features/wallpaper-details/adapters/download';
+import { downloadAsset } from '@/features/wallpaper-details/adapters/download';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
@@ -14,7 +14,6 @@ import { componentTests } from '../../helpers/tags';
 // Mock dependencies
 vi.mock('@/features/wallpaper-details/adapters/download', () => ({
   downloadAsset: vi.fn(),
-  downloadVariant: vi.fn(),
 }));
 
 vi.mock('@/features/wallpaper-details/adapters/share', () => ({
@@ -59,22 +58,28 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 describe('WallpaperCard', componentTests, () => {
-  const mockWallpaper: ListedWallpaper = {
-    wallpaperId: 'wlpr_test123',
-    profileId: 'user_456',
-    variants: [
+  const mockAsset = {
+    url: 'https://example.com/assets/asset_123',
+    capabilities: [
       {
-        width: 1920,
-        height: 1080,
-        format: 'image/jpeg',
-        url: 'https://example.com/wallpaper.jpg',
+        kind: 'ORIGINAL_ONLY' as const,
+        format: 'JPG' as const,
+        range: 'SDR' as const,
+        gamut: 'SRGB' as const,
+        coverage: [{ width: 1920, height: 1080 }],
       },
     ],
   };
 
+  const mockWallpaper: ListedWallpaper = {
+    wallpaperId: 'wlpr_test123',
+    profileId: 'user_456',
+    asset: mockAsset,
+  };
+
   const mockGridItem: GridItem = {
     id: 'wlpr_test123',
-    src: 'https://example.com/wallpaper.jpg',
+    src: mockAsset.url,
     width: 1920,
     height: 1080,
     aspectRatio: 1.78,
@@ -154,7 +159,7 @@ describe('WallpaperCard', componentTests, () => {
       src: `${asset.url}?w=480`,
       srcSet: `${asset.url}?w=480 480w, ${asset.url}?w=960 960w`,
       fallbackSrc: asset.url,
-      metadata: { wallpaper: { ...mockWallpaper, variants: [], asset } },
+      metadata: { wallpaper: { ...mockWallpaper, asset } },
     };
 
     it('lets the browser choose an image for the displayed width', () => {
@@ -171,7 +176,6 @@ describe('WallpaperCard', componentTests, () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Download original' }));
       expect(downloadAsset).toHaveBeenCalledExactlyOnceWith(asset);
-      expect(downloadVariant).not.toHaveBeenCalled();
     });
   });
 
@@ -257,7 +261,7 @@ describe('WallpaperCard', componentTests, () => {
       await user.tab();
       expect(screen.getByRole('button', { name: 'Download original' })).toHaveFocus();
       await user.keyboard(' ');
-      expect(downloadVariant).toHaveBeenCalledWith(mockWallpaper.variants[0]);
+      expect(downloadAsset).toHaveBeenCalledWith(mockAsset);
       await user.tab();
       expect(screen.getByRole('button', { name: 'Share' })).toHaveFocus();
       await user.keyboard('{Enter}');
@@ -311,7 +315,7 @@ describe('WallpaperCard', componentTests, () => {
   });
 
   describe('Download Icon', () => {
-    it('calls downloadVariant with original variant on click', async () => {
+    it('calls downloadAsset with wallpaper asset on click', async () => {
       render(<WallpaperCard {...defaultProps} isExpanded={true} />);
 
       // Find download button - it's the second button (after card, before share)
@@ -328,7 +332,7 @@ describe('WallpaperCard', componentTests, () => {
       fireEvent.click(downloadButton);
 
       await waitFor(() => {
-        expect(downloadVariant).toHaveBeenCalledWith(mockWallpaper.variants[0]);
+        expect(downloadAsset).toHaveBeenCalledWith(mockAsset);
       });
     });
 
@@ -348,35 +352,8 @@ describe('WallpaperCard', componentTests, () => {
       }
     });
 
-    it('shows error toast when wallpaper has no variants', async () => {
-      const itemWithoutVariants = {
-        ...mockGridItem,
-        metadata: {
-          wallpaper: {
-            ...mockWallpaper,
-            variants: [],
-          },
-        },
-      };
-
-      render(<WallpaperCard {...defaultProps} item={itemWithoutVariants} isExpanded={true} />);
-
-      const buttons = screen.getAllByRole('button');
-      const actionButton = buttons.find(
-        (btn) => !btn.getAttribute('aria-label')?.includes('Wallpaper wlpr_')
-      );
-
-      if (actionButton) {
-        fireEvent.click(actionButton);
-
-        await waitFor(() => {
-          expect(toast.error).toHaveBeenCalledWith('No wallpaper available to download');
-        });
-      }
-    });
-
     it('shows error toast when download fails', async () => {
-      vi.mocked(downloadVariant).mockRejectedValueOnce(new Error('Download failed'));
+      vi.mocked(downloadAsset).mockRejectedValueOnce(new Error('Download failed'));
 
       render(<WallpaperCard {...defaultProps} isExpanded={true} />);
 

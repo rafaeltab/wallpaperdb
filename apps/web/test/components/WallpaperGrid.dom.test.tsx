@@ -7,14 +7,18 @@ import { componentTests } from '../helpers/tags';
 const wallpaper: ListedWallpaper = {
   wallpaperId: 'landscape',
   profileId: 'owner',
-  variants: [
-    {
-      width: 1920,
-      height: 1080,
-      format: 'image/jpeg',
-      url: 'https://example.com/landscape.jpg',
-    },
-  ],
+  asset: {
+    url: 'https://example.com/assets/landscape',
+    capabilities: [
+      {
+        kind: 'ORIGINAL_ONLY',
+        format: 'JPG',
+        range: 'SDR',
+        gamut: 'SRGB',
+        coverage: [{ width: 1920, height: 1080 }],
+      },
+    ],
+  },
 };
 
 afterEach(cleanup);

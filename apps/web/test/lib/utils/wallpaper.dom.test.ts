@@ -1,7 +1,6 @@
-import { downloadAsset, downloadVariant } from '@/features/wallpaper-details/adapters/download';
+import { downloadAsset } from '@/features/wallpaper-details/adapters/download';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { formatAspectRatio, formatDate, truncateId } from '@/lib/utils/wallpaper';
-import type { Variant } from '@/lib/graphql/types';
 import { drivenAdapterUnitTests, functionalDetailTests } from '../../helpers/tags';
 
 describe('wallpaper utilities', () => {
@@ -115,11 +114,7 @@ describe('wallpaper utilities', () => {
     });
   });
 
-  describe('downloadVariant', drivenAdapterUnitTests, () => {
-    let mockCache: {
-      match: ReturnType<typeof vi.fn>;
-      put: ReturnType<typeof vi.fn>;
-    };
+  describe('downloadAsset', drivenAdapterUnitTests, () => {
     let mockFetch: ReturnType<typeof vi.fn<typeof fetch>>;
     let mockCreateElement: ReturnType<typeof vi.fn<typeof document.createElement>>;
     let mockLink: {
@@ -128,31 +123,14 @@ describe('wallpaper utilities', () => {
       click: ReturnType<typeof vi.fn>;
       remove: ReturnType<typeof vi.fn>;
     };
-
-    const mockVariant: Variant = {
-      width: 1920,
-      height: 1080,
-      aspectRatio: 1.7778,
-      format: 'image/jpeg',
-      fileSizeBytes: 500000,
-      createdAt: '2024-01-15T10:30:00Z',
-      url: 'https://example.com/wallpaper.jpg',
-    };
+    const asset = { url: 'https://asset.example/assets/asset_1' };
 
     beforeEach(() => {
-      // Mock cache
-      mockCache = {
-        match: vi.fn(() => Promise.resolve(undefined)),
-        put: vi.fn(() => Promise.resolve()),
-      };
+      vi.spyOn(globalThis.caches, 'open').mockResolvedValue({} as unknown as Cache);
 
-      vi.spyOn(globalThis.caches, 'open').mockResolvedValue(mockCache as unknown as Cache);
-
-      // Mock fetch
       mockFetch = vi.fn();
       globalThis.fetch = mockFetch;
 
-      // Mock createElement for download link
       mockLink = {
         href: '',
         download: '',
@@ -175,213 +153,33 @@ describe('wallpaper utilities', () => {
       vi.restoreAllMocks();
     });
 
-    describe('Asset originals', () => {
-      const asset = { url: 'https://asset.example/assets/asset_1' };
+    it('saves what the Asset delivers now, never a stored copy', async () => {
+      mockFetch.mockResolvedValueOnce(
+        new Response(new Blob(['original']), {
+          headers: {
+            'Content-Type': 'image/png',
+            'Content-Disposition': 'inline; filename="asset_1.png"',
+          },
+        })
+      );
 
-      it('saves what the Asset delivers now, never a stored copy', async () => {
-        mockFetch.mockResolvedValueOnce(
-          new Response(new Blob(['original']), {
-            headers: {
-              'Content-Type': 'image/png',
-              'Content-Disposition': 'inline; filename="asset_1.png"',
-            },
-          })
-        );
+      await downloadAsset(asset);
 
-        await downloadAsset(asset);
-
-        expect(mockFetch).toHaveBeenCalledExactlyOnceWith(asset.url);
-        expect(caches.open).not.toHaveBeenCalled();
-        expect(mockLink.download).toBe('asset_1.png');
-        expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ type: 'image/png' })
-        );
-        expect(mockLink.click).toHaveBeenCalledOnce();
-      });
-
-      it('saves nothing when the Asset is unavailable', async () => {
-        mockFetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
-
-        await expect(downloadAsset(asset)).rejects.toThrow('503');
-        expect(mockLink.click).not.toHaveBeenCalled();
-      });
+      expect(mockFetch).toHaveBeenCalledExactlyOnceWith(asset.url);
+      expect(caches.open).not.toHaveBeenCalled();
+      expect(mockLink.download).toBe('asset_1.png');
+      expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: 'image/png' })
+      );
+      expect(mockLink.click).toHaveBeenCalledOnce();
+      expect(mockLink.remove).toHaveBeenCalledOnce();
     });
 
-    describe('Cache Hit', () => {
-      it('uses cached blob if variant exists in cache', async () => {
-        const cachedBlob = new Blob(['cached data'], { type: 'image/jpeg' });
-        const cachedResponse = new Response(cachedBlob);
+    it('saves nothing when the Asset is unavailable', async () => {
+      mockFetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
 
-        mockCache.match.mockResolvedValueOnce(cachedResponse);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockCache.match).toHaveBeenCalledWith(mockVariant.url);
-        expect(mockFetch).not.toHaveBeenCalled();
-      });
-
-      it('does not fetch from network if cached', async () => {
-        const cachedBlob = new Blob(['cached data'], { type: 'image/jpeg' });
-        const cachedResponse = new Response(cachedBlob);
-
-        mockCache.match.mockResolvedValueOnce(cachedResponse);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockFetch).not.toHaveBeenCalled();
-      });
-
-      it('triggers browser download with cached blob', async () => {
-        const cachedBlob = new Blob(['cached data'], { type: 'image/jpeg' });
-        const cachedResponse = new Response(cachedBlob);
-
-        mockCache.match.mockResolvedValueOnce(cachedResponse);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockLink.click).toHaveBeenCalled();
-        expect(mockLink.href).toContain('blob:');
-      });
-    });
-
-    describe('Cache Miss', () => {
-      it('fetches from network if not cached', async () => {
-        mockCache.match.mockResolvedValueOnce(undefined);
-
-        const blob = new Blob(['network data'], { type: 'image/jpeg' });
-        const response = new Response(blob);
-        mockFetch.mockResolvedValueOnce(response);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockFetch).toHaveBeenCalledWith(mockVariant.url);
-      });
-
-      it('stores fetched blob in cache', async () => {
-        mockCache.match.mockResolvedValueOnce(undefined);
-
-        const blob = new Blob(['network data'], { type: 'image/jpeg' });
-        const response = new Response(blob);
-        mockFetch.mockResolvedValueOnce(response);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockCache.put).toHaveBeenCalledWith(mockVariant.url, expect.any(Response));
-      });
-
-      it('triggers browser download with fetched blob', async () => {
-        mockCache.match.mockResolvedValueOnce(undefined);
-
-        const blob = new Blob(['network data'], { type: 'image/jpeg' });
-        const response = new Response(blob);
-        mockFetch.mockResolvedValueOnce(response);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockLink.click).toHaveBeenCalled();
-        expect(mockLink.href).toContain('blob:');
-      });
-    });
-
-    describe('Download Trigger', () => {
-      beforeEach(async () => {
-        const blob = new Blob(['data'], { type: 'image/jpeg' });
-        const response = new Response(blob);
-        mockFetch.mockResolvedValueOnce(response);
-        mockCache.match.mockResolvedValueOnce(undefined);
-      });
-
-      it('creates download link with correct filename', async () => {
-        await downloadVariant(mockVariant);
-
-        expect(mockLink.download).toBe('wallpaper-1920x1080.jpg');
-      });
-
-      it('uses format: wallpaper-{width}x{height}.{ext}', async () => {
-        await downloadVariant(mockVariant);
-
-        expect(mockLink.download).toMatch(/^wallpaper-\d+x\d+\.\w+$/);
-      });
-
-      it('handles different formats correctly', async () => {
-        const webpVariant = { ...mockVariant, format: 'image/webp' };
-        const blob = new Blob(['data'], { type: 'image/webp' });
-        const response = new Response(blob);
-        mockFetch.mockResolvedValueOnce(response);
-
-        await downloadVariant(webpVariant);
-
-        expect(mockLink.download).toBe('wallpaper-1920x1080.webp');
-      });
-
-      it('clicks link programmatically', async () => {
-        await downloadVariant(mockVariant);
-
-        expect(mockLink.click).toHaveBeenCalled();
-      });
-
-      it('cleans up created link element', async () => {
-        await downloadVariant(mockVariant);
-
-        expect(mockLink.remove).toHaveBeenCalled();
-      });
-    });
-
-    describe('Cache API Unavailable', () => {
-      beforeEach(() => {
-        vi.spyOn(globalThis.caches, 'open').mockRejectedValueOnce(
-          new Error('Cache API not available')
-        );
-      });
-
-      it('fetches from network when Cache API not available', async () => {
-        const blob = new Blob(['data'], { type: 'image/jpeg' });
-        const response = new Response(blob);
-        mockFetch.mockResolvedValueOnce(response);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockFetch).toHaveBeenCalledWith(mockVariant.url);
-      });
-
-      it('does not attempt to cache when Cache API unavailable', async () => {
-        const blob = new Blob(['data'], { type: 'image/jpeg' });
-        const response = new Response(blob);
-        mockFetch.mockResolvedValueOnce(response);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockCache.put).not.toHaveBeenCalled();
-      });
-
-      it('still triggers download successfully', async () => {
-        const blob = new Blob(['data'], { type: 'image/jpeg' });
-        const response = new Response(blob);
-        mockFetch.mockResolvedValueOnce(response);
-
-        await downloadVariant(mockVariant);
-
-        expect(mockLink.click).toHaveBeenCalled();
-      });
-    });
-
-    describe('Error Handling', () => {
-      it('handles network failure gracefully', async () => {
-        mockCache.match.mockResolvedValueOnce(undefined);
-        mockFetch.mockRejectedValueOnce(new Error('Network error'));
-
-        // Should not throw
-        await expect(downloadVariant(mockVariant)).rejects.toThrow('Network error');
-      });
-
-      it('handles fetch returning non-ok response', async () => {
-        mockCache.match.mockResolvedValueOnce(undefined);
-        mockFetch.mockResolvedValueOnce(
-          new Response(null, { status: 404, statusText: 'Not Found' })
-        );
-
-        await expect(downloadVariant(mockVariant)).rejects.toThrow();
-      });
+      await expect(downloadAsset(asset)).rejects.toThrow('503');
+      expect(mockLink.click).not.toHaveBeenCalled();
     });
   });
 });

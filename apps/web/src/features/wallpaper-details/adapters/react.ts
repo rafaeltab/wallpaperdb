@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { toast } from 'sonner';
-import type { ListedWallpaper, WallpaperAsset } from '@/lib/graphql/types';
-import { downloadAsset, downloadVariant } from './download';
+import type { WallpaperAsset } from '@/lib/graphql/types';
+import { downloadAsset } from './download';
 import { shareWallpaper } from './share';
 
 export function useWallpaperActions(wallpaperId: string | undefined) {
@@ -26,10 +26,10 @@ export function useWallpaperActions(wallpaperId: string | undefined) {
   }, [lifetime]);
 
   const download = useCallback(
-    async (original: WallpaperAsset | ListedWallpaper['variants'][number]) => {
+    async (original: WallpaperAsset) => {
       const generation = lifetime.generation;
       try {
-        await ('capabilities' in original ? downloadAsset(original) : downloadVariant(original));
+        await downloadAsset(original);
       } catch {
         if (lifetime.active && lifetime.generation === generation)
           toast.error('Failed to download wallpaper');

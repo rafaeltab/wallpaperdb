@@ -25,12 +25,6 @@ export const SEARCH_WALLPAPERS = gql`
               }
             }
           }
-          variants {
-            width
-            height
-            format
-            url
-          }
         }
       }
       pageInfo {

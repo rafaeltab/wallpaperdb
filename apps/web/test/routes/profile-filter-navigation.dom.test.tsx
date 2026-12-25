@@ -70,19 +70,18 @@ describe('Profile filter navigation', uiCompositionTests, () => {
     const wallpaper = (wallpaperId: string) => ({
       wallpaperId,
       profileId: profile.id,
-      uploadedAt: '2026-09-30T00:00:00.000Z',
-      updatedAt: '2026-09-30T00:00:00.000Z',
-      variants: [
-        {
-          width: 1920,
-          height: 1080,
-          aspectRatio: 16 / 9,
-          format: 'image/png',
-          fileSizeBytes: 100,
-          createdAt: '2026-09-30T00:00:00.000Z',
-          url: 'https://example.com/wallpaper.png',
-        },
-      ],
+      asset: {
+        url: `https://example.com/assets/${wallpaperId}`,
+        capabilities: [
+          {
+            kind: 'ORIGINAL_ONLY',
+            format: 'PNG',
+            range: 'SDR',
+            gamut: 'SRGB',
+            coverage: [{ width: 1920, height: 1080 }],
+          },
+        ],
+      },
     });
     vi.stubGlobal(
       'fetch',

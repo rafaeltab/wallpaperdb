@@ -78,11 +78,10 @@ it.each([
   expect(image(capability)).toEqual({ src: url, ...native });
 });
 
-const listed = (wallpaperId: string, facts: Partial<ListedWallpaper>): ListedWallpaper => ({
+const listed = (wallpaperId: string, asset: ListedWallpaper['asset']): ListedWallpaper => ({
   wallpaperId,
   profileId: 'owner',
-  variants: [],
-  ...facts,
+  asset,
 });
 
 it.each([
@@ -107,13 +106,11 @@ it.each([
     const [item] = wallpapersToGridItems([
       listed('several', {
         // Only the smaller Source can be transformed here.
-        asset: {
-          url,
-          capabilities: [
-            { ...webp, coverage: [{ width: 1290, height: 540 }] },
-            { ...original, coverage },
-          ],
-        },
+        url,
+        capabilities: [
+          { ...webp, coverage: [{ width: 1290, height: 540 }] },
+          { ...original, coverage },
+        ],
       }),
     ]);
     expect(item).toMatchObject({ width: 3440, height: 1440, fallbackSrc: url });
@@ -122,14 +119,3 @@ it.each([
     expect(getDefaultSpan(item)).toEqual({ cols: 2, rows: 1 });
   }
 );
-
-it('keeps showing Wallpapers that have variants, and skips empty ones', capabilityTests, () => {
-  const variants = [{ url: '/legacy', width: 1200, height: 800, format: 'image/jpeg' }];
-  const items = wallpapersToGridItems([
-    listed('legacy', { asset: null, variants }),
-    listed('empty', { asset: null }),
-  ]);
-  expect(items).toHaveLength(1);
-  expect(items[0]).toMatchObject({ id: 'legacy', src: '/legacy', aspectRatio: 1.5 });
-  expect(items[0].srcSet).toBeUndefined();
-});

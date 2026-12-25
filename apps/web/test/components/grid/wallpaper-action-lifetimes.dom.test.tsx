@@ -24,14 +24,18 @@ function deferred<T>() {
 const wallpaper: ListedWallpaper = {
   wallpaperId: 'a',
   profileId: 'contributor',
-  variants: [
-    {
-      width: 1920,
-      height: 1080,
-      format: 'image/jpeg',
-      url: 'https://asset.example/a.jpg',
-    },
-  ],
+  asset: {
+    url: 'https://asset.example/assets/a',
+    capabilities: [
+      {
+        kind: 'ORIGINAL_ONLY',
+        format: 'JPG',
+        range: 'SDR',
+        gamut: 'SRGB',
+        coverage: [{ width: 1920, height: 1080 }],
+      },
+    ],
+  },
 };
 
 function card(id = 'a') {
@@ -40,7 +44,7 @@ function card(id = 'a') {
       <WallpaperCard
         item={{
           id,
-          src: wallpaper.variants[0].url,
+          src: wallpaper.asset.url,
           width: 1920,
           height: 1080,
           aspectRatio: 16 / 9,
@@ -131,7 +135,7 @@ describe('Wallpaper action feedback lifetime', componentTests, () => {
       const view = render(card());
       fireEvent.click(screen.getByRole('button', { name: 'Download original' }));
       await act(async () => {});
-      expect(fetch).toHaveBeenCalledWith(wallpaper.variants[0].url);
+      expect(fetch).toHaveBeenCalledWith(wallpaper.asset.url);
       if (state === 'unmounted') view.unmount();
       if (state === 'replaced') view.rerender(card('b'));
       await act(async () => {

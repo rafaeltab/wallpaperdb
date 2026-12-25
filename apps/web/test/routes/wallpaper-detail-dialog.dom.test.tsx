@@ -6,7 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
@@ -210,25 +210,6 @@ describe('Wallpaper detail dialog', uiCompositionTests, () => {
       fireEvent.keyDown(button, { key: 'd' });
       expect(await screen.findByRole('dialog', { name: 'Download' })).toBeInTheDocument();
       expect(screen.queryByRole('dialog', { name: 'Wallpaper Details' })).not.toBeInTheDocument();
-    } finally {
-      view.unmount();
-      client.clear();
-    }
-  });
-
-  it('keeps the contributor and dates of a Wallpaper without an Asset', async () => {
-    stubPage();
-    localStorage.setItem('wallpaper-detail-panel-open', 'true');
-    const client = new QueryClient();
-    client.setQueryData(['wallpaper', 'old'], { ...wallpaper, wallpaperId: 'old', asset: null });
-    const { view } = openDetails(client, 'old');
-    try {
-      const dialog = await screen.findByRole('dialog', { name: 'Wallpaper Details' });
-      expect(within(dialog).getByText('user_contributor')).toBeInTheDocument();
-      expect(within(dialog).getAllByText('Mar 1, 2026, 12:00 AM')).toHaveLength(2);
-      expect(within(dialog).queryByText('Original')).not.toBeInTheDocument();
-      expect(screen.getByText("This image isn't available here.")).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
     } finally {
       view.unmount();
       client.clear();

@@ -86,25 +86,18 @@ export function getExpandedSpan(baseSpan: ItemSpan): ItemSpan {
   };
 }
 
-function wallpaperToGridItem(wallpaper: ListedWallpaper): GridItem | null {
-  const { asset } = wallpaper;
-  const variant = wallpaper.variants[0];
-  const image = asset
-    ? { ...wallpaperImage(asset), fallbackSrc: asset.url }
-    : variant && { src: variant.url, width: variant.width, height: variant.height };
-  return image
-    ? {
-        id: wallpaper.wallpaperId,
-        ...image,
-        aspectRatio: image.width / image.height,
-        metadata: { wallpaper },
-      }
-    : null;
+function wallpaperToGridItem(wallpaper: ListedWallpaper): GridItem {
+  const image = { ...wallpaperImage(wallpaper.asset), fallbackSrc: wallpaper.asset.url };
+  return {
+    id: wallpaper.wallpaperId,
+    ...image,
+    aspectRatio: image.width / image.height,
+    metadata: { wallpaper },
+  };
 }
 
-/** Leaves out Wallpapers that have neither an Asset nor variants. */
 export function wallpapersToGridItems(wallpapers: ListedWallpaper[]): GridItem[] {
-  return wallpapers.map(wallpaperToGridItem).filter((item): item is GridItem => item !== null);
+  return wallpapers.map(wallpaperToGridItem);
 }
 
 /**

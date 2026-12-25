@@ -84,19 +84,18 @@ describe('HomePage browse filters', componentTests, () => {
                 node: {
                   wallpaperId: 'wlpr_123',
                   profileId: 'user_1',
-                  variants: [
-                    {
-                      width: 1920,
-                      height: 1080,
-                      aspectRatio: 1.78,
-                      format: 'image/png',
-                      fileSizeBytes: 100,
-                      createdAt: '2025-01-01T00:00:00.000Z',
-                      url: 'https://example.com/wallpaper.png',
-                    },
-                  ],
-                  uploadedAt: '2025-01-01T00:00:00.000Z',
-                  updatedAt: '2025-01-01T00:00:00.000Z',
+                  asset: {
+                    url: 'https://example.com/assets/asset_123',
+                    capabilities: [
+                      {
+                        kind: 'ORIGINAL_ONLY',
+                        format: 'PNG',
+                        range: 'SDR',
+                        gamut: 'SRGB',
+                        coverage: [{ width: 1920, height: 1080 }],
+                      },
+                    ],
+                  },
                 },
               },
             ],

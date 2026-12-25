@@ -41,7 +41,7 @@ export function WallpaperCard({
   const handleDownload = async (e: React.MouseEvent) => {
     e.stopPropagation();
 
-    const original = wallpaper?.asset ?? wallpaper?.variants[0];
+    const original = wallpaper?.asset;
     if (!original) {
       toast.error('No wallpaper available to download');
       return;

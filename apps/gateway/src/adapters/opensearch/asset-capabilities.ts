@@ -36,8 +36,9 @@ const liveAsset = Schema.Struct({
   /** When Asset announced the snapshot. Records from before this field existed lack it. */
   announcedAt: Schema.optionalKey(timestamp),
 });
-/** Outlasts the Wallpaper document, so replayed events never restore an ended Asset's Wallpaper or
- * colors. It has no revision when the Wallpaper's deletion came before the terminal snapshot. */
+/** Outlasts the Wallpaper's tombstone and every older event, so that none restores an ended Asset's
+ * Wallpaper or colors. It has no revision when the Wallpaper's deletion came before the terminal
+ * snapshot. */
 const endedAsset = Schema.Struct({
   assetId: Schema.NonEmptyString,
   wallpaperId: Schema.optionalKey(Schema.NonEmptyString),

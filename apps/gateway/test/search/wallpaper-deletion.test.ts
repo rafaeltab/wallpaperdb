@@ -53,14 +53,13 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
       Effect.sync(() => new Client({ node: indices.options.url })),
       (client) => Effect.promise(() => client.close())
     );
+    const count = (index: string) =>
+      Effect.promise(async () => (await client.count({ index })).body.count);
     return {
       ...catalogue,
       read: (id: string) => catalogue.adapter.read.wallpaper(id),
-      colorRecords: () =>
-        Effect.promise(async () => {
-          const { body } = await client.count({ index: indices.options.assetColorsIndex });
-          return body.count;
-        }),
+      colorRecords: () => count(indices.options.assetColorsIndex),
+      assetRecords: () => count(indices.options.assetCapabilitiesIndex),
     };
   });
   wallpaperTombstoneContract(acquire);
@@ -71,7 +70,7 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
   ] as const)
     effectIt.effect(`keeps a Wallpaper and its colors out after the sweep when ${name}`, () =>
       Effect.gen(function* () {
-        const { project, retention, read, colorRecords } = yield* acquire;
+        const { project, retention, read, colorRecords, assetRecords } = yield* acquire;
         const id = 'ended';
         const live = [
           published(id),
@@ -88,9 +87,33 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
           expect(yield* project.record(change)).toEqual({ _tag: 'Ignored' });
         expect(yield* read(id)).toBeNull();
         expect(yield* colorRecords()).toBe(0);
+        // No event from before the end can arrive any more: 7 days in the stream, 14 in quarantine
+        // and 7 in the stream again.
+        yield* TestClock.adjust('335 hours');
         expect(yield* retention.sweep()).toBe(0);
+        yield* TestClock.adjust('1 hour');
+        expect(yield* retention.sweep()).toBe(1);
+        expect(yield* assetRecords()).toBe(0);
       })
     );
+
+  effectIt.effect('counts the age of an ended Asset from when a backfill stored it', () =>
+    Effect.gen(function* () {
+      const { project, retention, read, assetRecords } = yield* acquire;
+      const id = 'long-ended';
+      // It ended long ago, but this index only learns about it now.
+      yield* TestClock.adjust('365 days');
+      yield* project.record(announced(`asset-${id}`, '2', 'terminal'));
+      yield* project.record(announced('asset-other', '1'));
+      expect(yield* retention.sweep()).toBe(0);
+      yield* project.record(published(id));
+      expect(yield* read(id)).toBeNull();
+      yield* TestClock.adjust('28 days');
+      // Only the ended Asset: the late publication stored nothing, and live Assets stay.
+      expect(yield* retention.sweep()).toBe(1);
+      expect(yield* assetRecords()).toBe(1);
+    })
+  );
 
   effectIt.effect(
     'keeps a Wallpaper and its colors out when a stale page follows its deletion',

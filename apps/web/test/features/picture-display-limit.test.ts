@@ -13,10 +13,7 @@ function animation(delays: number[]) {
       Buffer.from('21ff0b4e45545343415045322e300301000000', 'hex'),
       ...delays.map((delay) => {
         const centiseconds = (delay / 10).toString(16).padStart(2, '0');
-        return Buffer.from(
-          `21f90404${centiseconds}0000002c0000000001000100000202440100`,
-          'hex'
-        );
+        return Buffer.from(`21f90404${centiseconds}0000002c0000000001000100000202440100`, 'hex');
       }),
       Buffer.from('3b', 'hex'),
     ]),

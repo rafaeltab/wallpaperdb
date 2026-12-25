@@ -1,3 +1,4 @@
+import { backfillPageSchema } from '@wallpaperdb/backfill';
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
@@ -143,7 +144,6 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
           source: string;
           state?: string;
           startedAt?: string;
-          pages?: number;
         }> = (await operate('GET')).backfills;
         return states.find((state) => state.source === source);
       },
@@ -182,9 +182,12 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
     const old = await start(1, []);
     await expect.poll(old.status, waiting).toBe(200);
     const contributed = await contribute(105);
-    const [erased, removed, assetOnly, ...kept] = contributed.sort((left, right) =>
-      left.wallpaperId < right.wallpaperId ? -1 : 1
-    );
+    contributed.sort((left, right) => (left.wallpaperId < right.wallpaperId ? -1 : 1));
+    // Every owner has this Wallpaper or its Asset on its first page of 100.
+    const [removed] = contributed
+      .slice(0, 50)
+      .sort((left, right) => (left.assetId < right.assetId ? -1 : 1));
+    const [erased, assetOnly, ...kept] = contributed.filter((wallpaper) => wallpaper !== removed);
     if (!erased || !removed || !assetOnly) throw new Error('Expected the Wallpapers');
     // Long before the new versions: one deletion, and one Asset whose Wallpaper still exists.
     await wallpapers.delete(erased.wallpaperId);
@@ -218,7 +221,15 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
           gateway.networks[source].deliver();
           await expect
             .poll(() => gateway.run(source), waiting)
-            .toMatchObject({ state: 'completed', pages: 2 });
+            .toMatchObject({ state: 'completed' });
+          const stale = backfillPageSchema.parse(
+            JSON.parse(gateway.networks[source].late() ?? 'null')
+          );
+          expect(
+            stale.entities.map(({ id }) => id),
+            `the ${source} page read before the deletion`
+          ).toContain(source === 'wallpapers' ? removed.wallpaperId : removed.assetId);
+          expect(stale.nextCursor, 'another page follows').toBeDefined();
         }
         await expect.poll(gateway.status, waiting).toBe(200);
       })

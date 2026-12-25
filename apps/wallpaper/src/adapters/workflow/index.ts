@@ -20,7 +20,7 @@ import {
   sourceIntents,
 } from '../../db/schema.js';
 import { DeletionStore } from '../../capabilities/deletion/index.js';
-import { confirmationTarget } from '../confirmations/index.js';
+import { confirmationReferences } from '../confirmations/index.js';
 import { contributorErased, deletionStore, lockContributor } from './deletion.js';
 import {
   decide,
@@ -294,8 +294,12 @@ export function workflowPostgresLayer(options: Options) {
                 .from(workflowQuarantine)
                 .where(eq(workflowQuarantine.id, id));
               if (!confirmation) return;
-              const target = confirmationTarget(confirmation.payload);
-              const record = target ? await lockWallpaper(tx, target) : undefined;
+              const { applicationReference, assetId } = confirmation;
+              const record = applicationReference
+                ? await lockWallpaper(tx, { kind: 'wallpaper', id: applicationReference })
+                : assetId
+                  ? await lockWallpaper(tx, { kind: 'asset', id: assetId })
+                  : undefined;
               const recovered = await tx
                 .update(workflowQuarantine)
                 .set({ recoveredAt: new Date() })
@@ -434,19 +438,17 @@ export function workflowPostgresLayer(options: Options) {
         quarantine: (id, payload, reason, target) =>
           query('quarantine', (db) =>
             db.transaction(async (tx) => {
-              const retainedTarget = confirmationTarget(payload.slice(0, 16384));
+              const references = confirmationReferences(payload.slice(0, 16384));
               const record = target && (await lockWallpaper(tx, target));
               // Its Wallpaper no longer needs a Source confirmation, which holds Source IDs.
-              if (record?.state.state === 'deleted' && retainedTarget?.kind === 'asset') return;
+              if (record?.state.state === 'deleted' && references.assetId) return;
               const key = createHash('sha256').update(id).digest('hex');
               await tx
                 .insert(workflowQuarantine)
                 .values({
                   id: key,
                   payload: payload.slice(0, 16384),
-                  applicationReference:
-                    retainedTarget?.kind === 'wallpaper' ? retainedTarget.id : null,
-                  assetId: retainedTarget?.kind === 'asset' ? retainedTarget.id : null,
+                  ...references,
                   reason,
                 })
                 .onConflictDoNothing();

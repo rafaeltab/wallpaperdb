@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { decodeConfirmation } from '../src/adapters/confirmations/index.js';
+import { confirmationReferences } from '../src/adapters/confirmations/index.js';
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error('DATABASE_URL is required');
@@ -19,12 +19,10 @@ try {
     );
     if (!rows.length) break;
     for (const row of rows) {
-      const decoded = decodeConfirmation(new TextEncoder().encode(row.payload));
-      const reference = decoded.kind === 'result' ? decoded.result.wallpaperId : null;
-      const asset = decoded.kind === 'source' ? decoded.confirmation.assetId : null;
+      const { applicationReference, assetId } = confirmationReferences(row.payload);
       await pool.query(
         'UPDATE wallpaper_workflow_quarantine SET application_reference=$2,asset_id=$3 WHERE id=$1',
-        [row.id, reference, asset]
+        [row.id, applicationReference, assetId]
       );
       after = row.id;
     }

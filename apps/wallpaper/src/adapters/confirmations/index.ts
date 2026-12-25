@@ -49,14 +49,13 @@ export function decodeConfirmation(bytes: Uint8Array): Confirmation {
     : decodeSourceAcceptance(event, context);
 }
 
-/** What a retained confirmation is about, if it is valid. */
-export function confirmationTarget(payload: string) {
+/** The Wallpaper or Asset that a retained confirmation is about. Both are null if it is invalid. */
+export function confirmationReferences(payload: string) {
   const decoded = decodeConfirmation(new TextEncoder().encode(payload));
-  if (decoded.kind === 'result')
-    return { kind: 'wallpaper' as const, id: decoded.result.wallpaperId };
-  if (decoded.kind === 'source')
-    return { kind: 'asset' as const, id: decoded.confirmation.assetId };
-  return undefined;
+  return {
+    applicationReference: decoded.kind === 'result' ? decoded.result.wallpaperId : null,
+    assetId: decoded.kind === 'source' ? decoded.confirmation.assetId : null,
+  };
 }
 
 function decodeCommandResult(event: ConfirmationEvent, context: ConfirmationContext): Confirmation {

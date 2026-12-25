@@ -31,7 +31,7 @@
     "apps/factory/src/composition/implementation.ts": [38187],
     "apps/factory/test/composition.test.ts": [28593],
     "apps/factory/test/restack-reconciliation.test.ts": [66701],
-    "apps/factory/test/v2-commands-composition.test.ts": [73991],
+    "apps/factory/test/v2-commands-composition.test.ts": [72420],
     "apps/factory/test/v2-live.test.ts": [270499],
     "apps/factory/test/v2-refresh-composition.test.ts": [27691],
     "apps/gateway/test/graphql-security.test.ts": [39988],

@@ -198,18 +198,8 @@ it(
 it(
   'retains fresh retry availability when capability preflight fails before sending',
   serviceCompositionTests,
-  ({ onTestFinished }) => {
-    const setInterval = globalThis.setInterval;
-    // Let the composed scheduler and board observe the retry state sooner.
-    const intervals = vi
-      .spyOn(globalThis, 'setInterval')
-      .mockImplementation((handler, ms, ...args) =>
-        setInterval(handler, ms === 1000 ? 100 : ms, ...args)
-      );
-    onTestFinished(() => {
-      intervals.mockRestore();
-    });
-    return composed(
+  () =>
+    composed(
       async ({ running, host, save }) => {
         await start(running);
         const launch = (await host.calls()).find(
@@ -284,8 +274,7 @@ it(
         paused: false,
         execution: { model: 'gpt-6.2-sol', effort: 'high', mode: 'fast', permissionLevel: 'auto' },
       }
-    );
-  }
+    )
 );
 it(
   'reads saved ignored CI checks immediately and after a Factory restart',
@@ -620,20 +609,9 @@ it(
 it(
   'retains manual repair across restart and rejects incompatible follow-up state',
   quarantinedTests,
-  ({ onTestFinished }) => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    // Advance the composed observation loops while real provider I/O settles.
+  () => {
     const waitForObservation = (check: () => Promise<void>, timeout = 8000) =>
-      vi.waitFor(
-        async () => {
-          await vi.advanceTimersByTimeAsync(1000);
-          await check();
-        },
-        { timeout, interval: 40 }
-      );
+      vi.waitFor(check, { timeout, interval: 40 });
     return composed(async ({ running, host, save, reopen }) => {
       await start(running);
       const resourcePath = `${host.directory}/resource.json`;
@@ -1151,18 +1129,8 @@ it.each(['adopted-run ordering', 'predecessor-run identity'])(
 it(
   'manually retries incomplete implementation in a fresh original-base worktree without another admission',
   serviceCompositionTests,
-  ({ onTestFinished }) => {
-    const setInterval = globalThis.setInterval;
-    // Poll the composed scheduler and board more often while keeping real providers and deadlines.
-    const intervals = vi
-      .spyOn(globalThis, 'setInterval')
-      .mockImplementation((handler, ms, ...args) =>
-        setInterval(handler, ms === 1000 ? 100 : ms, ...args)
-      );
-    onTestFinished(() => {
-      intervals.mockRestore();
-    });
-    return composed(
+  () =>
+    composed(
       async ({ running, host, save }) => {
         await start(running);
         const launches = async () =>
@@ -1393,8 +1361,7 @@ it(
         ).toBe(1);
       },
       { parallel: true }
-    );
-  }
+    )
 );
 
 it(
@@ -1857,15 +1824,8 @@ it(
 it(
   'resumes the exact failed review run through v2 without starting another owning job',
   serviceCompositionTests,
-  () => {
-    const setInterval = globalThis.setInterval;
-    // Let the scheduler and board observe the failed and resumed runs sooner.
-    const intervals = vi
-      .spyOn(globalThis, 'setInterval')
-      .mockImplementation((handler, ms, ...args) =>
-        setInterval(handler, ms === 1000 ? 100 : ms, ...args)
-      );
-    return composed(
+  () =>
+    composed(
       async ({ running, host }) => {
         await start(running);
         await vi.waitFor(
@@ -1964,8 +1924,5 @@ it(
         ).toHaveLength(1);
       },
       { complete: true, holdReview: true, deferObservationOfRun: 'run-3' }
-    ).finally(() => {
-      intervals.mockRestore();
-    });
-  }
+    )
 );

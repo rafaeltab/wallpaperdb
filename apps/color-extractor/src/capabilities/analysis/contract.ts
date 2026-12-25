@@ -15,7 +15,7 @@ export interface AnalysisRequest {
   readonly correlationId?: string;
   readonly causationId?: string;
 }
-/** `Denied` ends the analysis of a deleted Asset and forgets its measurements. `InputUnavailable` is a terminal failure: the
+/** `Denied` ends the analysis of a deleted Asset. `InputUnavailable` is a terminal failure: the
  * bytes are gone and nothing may replace them. */
 export type AnalysisOutcome = {
   readonly _tag: 'Analyzed' | 'Denied' | 'InputUnavailable';
@@ -70,7 +70,6 @@ export interface MeasurementRecords {
   /** Removes every measurement of these Assets and refuses new ones, in one transaction. Assets
    * without measurements are refused too. Returns how many Assets had measurements. */
   forget(assetIds: readonly string[], now: Date): Effect.Effect<number, ExtractionUnavailable>;
-  /** The Assets that have measurements. */
   assets(): Effect.Effect<readonly string[], ExtractionUnavailable>;
 }
 export const MeasurementRecords = Context.Service<MeasurementRecords>(

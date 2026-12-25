@@ -76,7 +76,6 @@ export interface DeletionStorePort {
   ) => Effect.Effect<ErasureResult | null, DeletionFailure>;
   /** Keeps the result queued when a repeated command asked for it again after the claim. */
   readonly resultSent: (result: ErasureResult) => Effect.Effect<void, DeletionFailure>;
-  /** The Assets of every deleted Wallpaper. */
   readonly deletedAssets: () => Effect.Effect<readonly string[], DeletionFailure>;
   /** Removes the fences that expired at or before now. An unfinished erasure has no expiry. */
   readonly removeExpired: (now: Date) => Effect.Effect<void, DeletionFailure>;

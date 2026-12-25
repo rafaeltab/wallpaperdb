@@ -15,7 +15,7 @@ See the [domain context](GLOSSARY.md) and the decisions on [decoding isolation](
 ## Recover a quarantined Source or deletion
 
 1. Take `sequence` from the `color-analysis-quarantine` notification.
-2. Fix the cause. Recovery never measures another Source. Until a deletion is recovered, the deleted Asset may keep its measurements.
+2. Fix the cause. Recovery never measures another Source.
 3. Run `NATS_URL=<broker address from this machine> make run PACKAGE=color-extractor SCRIPT=operator ARGS='recover --sequence <sequence>'`.
 
 ## Test isolation

@@ -19,7 +19,6 @@ export const colorMeasurements = pgTable(
     algorithmRevision: text('algorithm_revision').notNull(),
     originalSha256: text('original_sha256').notNull(),
     measurements: jsonb('measurements').notNull(),
-    /** The place of this measurement among those of its Asset. */
     revision: integer('revision').notNull(),
     measuredAt: timestamp('measured_at', { withTimezone: true }).notNull().defaultNow(),
   },

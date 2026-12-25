@@ -27,7 +27,7 @@ export const deletedAssetsLayer = Layer.effect(
         }
         return forgotten;
       }),
-      measured: () => records.assets(),
+      measured: Effect.fn('color-analysis.measured')(() => records.assets()),
     });
   })
 );

@@ -62,7 +62,7 @@ export function deletionLayer(ownerNamespace: string) {
           );
           return 'erased';
         }),
-        deletedAssets: () => store.deletedAssets(),
+        deletedAssets: Effect.fn('wallpaper.deletion.deleted-assets')(() => store.deletedAssets()),
         removeExpiredErasures: Effect.fn('wallpaper.deletion.remove-expired-erasures')(() =>
           now.pipe(Effect.flatMap((at) => store.removeExpired(at)))
         ),

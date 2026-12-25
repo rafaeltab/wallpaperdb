@@ -104,8 +104,9 @@ export type ProjectionWrite =
  * snapshot also meet in either order, and only a higher revision advances the snapshot.
  * A terminal snapshot removes the Wallpaper with its contributor, and no later change
  * restores it. A Wallpaper deletion and a terminal snapshot each end the Asset: they remove
- * its stored colors, and no later or concurrent change stores them again. Reads see completed writes. Independent target documents and the broker
- * acknowledgement do not share a transaction. */
+ * its stored colors, and no later or concurrent change stores them again. Reads see completed
+ * writes. Independent target documents and the broker acknowledgement do not share a
+ * transaction. */
 export interface ProjectionStore {
   apply(change: ProjectionChange): Effect.Effect<ProjectionWrite, ProjectionUnavailable>;
 }

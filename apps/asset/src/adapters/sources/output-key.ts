@@ -1,0 +1,86 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import sharp from 'sharp';
+import { canonicalJson, type PlannedRenditionJob } from '../../capabilities/sources/index.js';
+import type { HdrToolchain } from '../native/index.js';
+
+type OutputKind =
+  `${PlannedRenditionJob['path']}/${PlannedRenditionJob['format']}/${PlannedRenditionJob['motion']}`;
+
+/** Outputs that repeat byte for byte when an equal job runs again, as
+ * test/repeatable-output.test.ts checks for each. Other outputs get no key: an animated AVIF, for
+ * one, records when it was written. */
+const repeatableOutputs: ReadonlySet<OutputKind> = new Set([
+  'sdr-resize/jpg/static',
+  'sdr-resize/png/static',
+  'sdr-resize/webp/static',
+  'sdr-resize/webp/animated',
+  'convert/jpg/static',
+  'convert/png/static',
+  'convert/webp/static',
+  'convert/webp/animated',
+  'convert/avif/static',
+  'convert/gif/static',
+  'convert/gif/animated',
+  'embedded-sdr-base/webp/static',
+  'hdr-resize/avif/static',
+  'hdr-to-sdr/avif/static',
+  'hdr-to-sdr/webp/static',
+  'hdr-to-sdr/webp/animated',
+  'hdr-to-sdr/jpg/static',
+  'hdr-to-sdr/png/static',
+]);
+
+/** The native libraries this process has loaded, which its workers load too. */
+function loadedLibraries(): readonly string[] {
+  const { report } = process;
+  const excludeNetwork: unknown = Reflect.get(report, 'excludeNetwork');
+  // Otherwise the report looks up the host of every open connection.
+  Reflect.set(report, 'excludeNetwork', true);
+  const libraries: unknown = Reflect.get(report.getReport(), 'sharedObjects');
+  Reflect.set(report, 'excludeNetwork', excludeNetwork);
+  return Array.isArray(libraries) ? libraries.filter((path) => typeof path === 'string') : [];
+}
+
+/** Digests files by content, so equal files in different places are equal. */
+async function digests(paths: readonly string[]) {
+  const read = await Promise.all(
+    paths.map((path) =>
+      readFile(path).then(
+        (bytes) => createHash('sha256').update(bytes).digest('hex'),
+        // The kernel provides some libraries without a file.
+        () => path
+      )
+    )
+  );
+  return [...new Set(read)].sort();
+}
+
+/** Keys a job by itself and by the code, libraries, tools and settings that decide what it
+ * encodes to. */
+export async function outputKeys(options: {
+  /** Identifies the code of this build. Without it, no other process shares the keys. */
+  readonly renditionCode?: string;
+  readonly toolchain?: HdrToolchain;
+  readonly hdrThreads: number;
+}) {
+  const { toolchain } = options;
+  const processor = {
+    code: options.renditionCode ?? randomUUID(),
+    sharp: { ...sharp.versions },
+    node: { ...process.versions },
+    machine: `${process.platform}-${process.arch}`,
+    // The workers inherit both, and an encoder may split its work by them.
+    threads: sharp.concurrency(),
+    simd: sharp.simd(),
+    libraries: await digests(loadedLibraries()),
+    hdrTools: toolchain
+      ? await digests([toolchain.avifdec, toolchain.avifenc, toolchain.ffmpeg])
+      : [],
+    hdrThreads: options.hdrThreads,
+  };
+  return (job: PlannedRenditionJob) =>
+    repeatableOutputs.has(`${job.path}/${job.format}/${job.motion}`)
+      ? createHash('sha256').update(canonicalJson({ processor, job })).digest('hex')
+      : undefined;
+}

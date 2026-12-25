@@ -61,6 +61,7 @@ class ControlledStore implements ProjectionStore, TombstoneStore {
       return expired.length;
     });
   }
+  removeEndedAssetsUntil = () => Effect.succeed(0);
   read(id: string): Effect.Effect<Wallpaper | null> {
     return Effect.sync(() => {
       const document = this.documents.get(id);

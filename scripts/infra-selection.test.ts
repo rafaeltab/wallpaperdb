@@ -67,6 +67,7 @@ const required = [
 	"postgres",
 	"redis",
 	"seaweedfs",
+	"seaweedfs-maintenance",
 ];
 
 for (const ambientProfiles of ["", "admin", "*"]) {

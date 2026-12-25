@@ -54,3 +54,6 @@ apps/user/.workflow.json
 
 # boat.dev sandbox ids per worktree (make boat-start)
 .boat/
+
+# Reports of make restore-replay
+.restore/

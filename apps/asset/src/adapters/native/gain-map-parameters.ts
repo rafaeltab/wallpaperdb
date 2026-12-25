@@ -28,6 +28,7 @@ interface LogGain {
   readonly gamma: Triple;
   readonly offsetSdr: Triple;
   readonly offsetHdr: Triple;
+  readonly baseHeadroom: number;
   readonly headroomStops: number;
 }
 
@@ -73,7 +74,7 @@ function readIsoChannel(data: Buffer, at: number): IsoChannel | undefined {
 function readIsoChannels(
   data: Buffer,
   channels: 1 | 3
-): Omit<LogGain, 'headroomStops'> | undefined {
+): Omit<LogGain, 'baseHeadroom' | 'headroomStops'> | undefined {
   const read: IsoChannel[] = [];
   for (let channel = 0; channel < channels; channel++) {
     const parsed = readIsoChannel(data, 21 + 40 * channel);
@@ -121,7 +122,7 @@ function isoGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
   // The base must be the SDR rendition, with the alternate above it.
   if (baseHeadroom !== 0 || !usable(headroomStops) || headroomStops <= 0) return 'unusable';
   const parsed = readIsoChannels(data, channels);
-  return parsed ? { ...parsed, headroomStops } : 'unusable';
+  return parsed ? { ...parsed, baseHeadroom, headroomStops } : 'unusable';
 }
 
 const xmpPackets = (segments: readonly Segment[]) =>
@@ -147,7 +148,9 @@ function validChannelRanges(min: Triple, max: Triple, gamma: Triple): boolean {
   return [0, 1, 2].every((i) => (max[i] ?? 0) >= (min[i] ?? 0) && (gamma[i] ?? 0) > 0);
 }
 
-function readUltraHdrChannels(xmp: string): Omit<LogGain, 'headroomStops'> | undefined {
+function readUltraHdrChannels(
+  xmp: string
+): Omit<LogGain, 'baseHeadroom' | 'headroomStops'> | undefined {
   const max = toTriple(
     property(xmp, 'hdrgm:GainMapMax') ? numbers(xmp, 'hdrgm:GainMapMax', 0) : []
   );
@@ -162,12 +165,16 @@ function readUltraHdrChannels(xmp: string): Omit<LogGain, 'headroomStops'> | und
     : undefined;
 }
 
-function readUltraHdrHeadroom(xmp: string): number | undefined {
+function readUltraHdrHeadroom(
+  xmp: string
+): { readonly baseHeadroom: number; readonly headroomStops: number } | undefined {
   const [low] = numbers(xmp, 'hdrgm:HDRCapacityMin', 0);
   const [high] = property(xmp, 'hdrgm:HDRCapacityMax')
     ? numbers(xmp, 'hdrgm:HDRCapacityMax', 0)
     : [];
-  return usable(low) && usable(high) && low >= 0 && high > low ? high : undefined;
+  return usable(low) && usable(high) && low >= 0 && high > low
+    ? { baseHeadroom: low, headroomStops: high }
+    : undefined;
 }
 
 function ultraHdrBaseIsSdr(xmp: string): boolean {
@@ -184,9 +191,9 @@ function ultraHdrGain(map: readonly Segment[]): LogGain | 'unusable' | undefined
     return 'unusable';
   if (!ultraHdrBaseIsSdr(xmp)) return 'unusable';
   const channels = readUltraHdrChannels(xmp);
-  const headroomStops = readUltraHdrHeadroom(xmp);
-  return channels !== undefined && headroomStops !== undefined
-    ? { ...channels, headroomStops }
+  const headroom = readUltraHdrHeadroom(xmp);
+  return channels !== undefined && headroom !== undefined
+    ? { ...channels, ...headroom }
     : 'unusable';
 }
 
@@ -304,6 +311,7 @@ const triplesAgree = (a: Triple, b: Triple) =>
 
 /** Two declarations of one gain must describe the same gain. */
 const agree = (a: LogGain, b: LogGain) =>
+  Math.abs(a.baseHeadroom - b.baseHeadroom) <= 0.01 &&
   Math.abs(a.headroomStops - b.headroomStops) <= 0.01 &&
   triplesAgree(a.min, b.min) &&
   triplesAgree(a.max, b.max) &&

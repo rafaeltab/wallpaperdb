@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  RenditionProcessor,
   type RenditionProcessingJob,
+  RenditionProcessor,
 } from '../src/capabilities/sources/index.js';
 import { baseSrgbSignal, codes, splitJpegs } from './fixtures/gain-map.js';
 import {
@@ -157,6 +157,14 @@ describe('authored SDR base of a gain-map JPEG as WebP', drivenAdapterIntegratio
     const [base] = splitJpegs(bytesOf(file));
 
     expect((await codes(bytes)).data).toEqual((await codes(base ?? Buffer.alloc(0))).data);
+  });
+
+  it('runs a materialized sdr-hq-1 job for the authored base', async () => {
+    const file = files[0];
+    const geometry = { width: 192, height: 256, framing: 'proportional' } as const;
+    const { facts } = await processed({ ...baseJob(file, geometry), storedProfile: 'sdr-hq-1' });
+
+    expect(facts).toMatchObject({ width: 192, height: 256, format: 'webp', range: 'sdr' });
   });
 
   it('applies a stored orientation once', async () => {

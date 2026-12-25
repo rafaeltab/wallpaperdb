@@ -153,6 +153,8 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
     expect(await jobFor({ w: '192' }, 'p3', true)).toEqual({ kind: 'unsupported', job: undefined });
     const valid = (await jobFor(display, 'p3')).job;
     expect(valid && qualifiedGainMapBaseJob(valid)).toBe(true);
+    expect(valid && qualifiedGainMapBaseJob({ ...valid, storedProfile: 'sdr-hq-1' })).toBe(true);
+    expect(valid && qualifiedGainMapBaseJob({ ...valid, storedProfile: 'sdr-hq-2' })).toBe(false);
     expect(valid && qualifiedGainMapBaseJob({ ...valid, width: 385, contentWidth: 385 })).toBe(
       false
     );

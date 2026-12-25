@@ -31,6 +31,9 @@ test.use({ actionTimeout: 15000, storageState: { cookies: [], origins: [] } });
 const bytes = /\/source-candidates\/[^/]+\/bytes$/;
 const isPut = (route: Route) => route.request().method() === "PUT";
 
+/** Creating an Asset and confirming its first Source each wait for messages between services. */
+const firstSave = { timeout: 15000 };
+
 test(
   "A first picture is reported as saved only once the Profile has it",
   journeyTests,
@@ -255,7 +258,7 @@ test(
       expect(await oldStatus()).toBe(200);
 
       await applyPicture(editor);
-      await expect(editor).not.toBeVisible();
+      await expect(editor).not.toBeVisible(firstSave);
       const { pictureAssetId } = await ownerProfile(page);
       expect(pictureAssetId).toMatch(/^asset_/);
       await expectShown(page, pictureAssetId, "blue");
@@ -317,7 +320,7 @@ test(
       ).toMatchObject({ state: "cancelled" });
       expect((await ownerProfile(page)).pictureAssetId).toBeNull();
       await applyPicture(editor);
-      await expect(editor).not.toBeVisible();
+      await expect(editor).not.toBeVisible(firstSave);
       const { pictureAssetId } = await ownerProfile(page);
       await expectShown(page, pictureAssetId, "green");
 
@@ -402,7 +405,7 @@ test(
       editor = await openPictureEditor(page);
       await choosePicture(editor, noise);
       await applyPicture(editor);
-      await expect(editor).not.toBeVisible();
+      await expect(editor).not.toBeVisible(firstSave);
       expect(uploads[0].length).toBeGreaterThan(40000);
     });
   },

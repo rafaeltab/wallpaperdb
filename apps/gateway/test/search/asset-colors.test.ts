@@ -158,6 +158,16 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     expect(await colorRecords(`${id}-neighbor`)).toBe(1);
   });
 
+  it('removes color records that no search could find yet when their Wallpaper is deleted', async () => {
+    const ids = Array.from({ length: 10 }, (_, index) => `unsearchable-${index}`);
+    for (const id of ids) {
+      await record(reference(id));
+      await record(colors(id));
+      expect(await record(deleted(id))).toEqual({ _tag: 'Completed' });
+    }
+    for (const id of ids) expect(await colorRecords(id)).toBe(0);
+  });
+
   it.each([
     ['colors, then the publication', (id: string) => [colors(id), reference(id)]],
     ['the publication, then colors', (id: string) => [reference(id), colors(id)]],

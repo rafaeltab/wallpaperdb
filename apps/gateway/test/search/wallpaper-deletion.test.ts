@@ -225,6 +225,30 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     expect(await get(id)).toBeNull();
   });
 
+  it('completes a deletion only once no search finds the wallpaper, while it is still being published', async () => {
+    const ids = Array.from({ length: 24 }, (_, index) => `deleted-while-published-${index}`);
+    await Promise.all(ids.map((id) => publish(id)));
+    const found = async (id: string) => (await search({ profileId: id })).total;
+    expect(await Promise.all(ids.map(found))).toEqual(ids.map(() => 1));
+    const publications = ids.flatMap((id) =>
+      [2, 3, 4].flatMap((version) => [
+        record({ ...published(id, timestamp, version), profileId: id }),
+        record(announced(`asset-${id}`, `${version}`, originalOnly)),
+      ])
+    );
+    const foundOnCompletion = await Promise.all(
+      ids.map(async (id) => {
+        await remove(id);
+        return found(id);
+      })
+    );
+    expect(foundOnCompletion).toEqual(ids.map(() => 0));
+    await Promise.all(publications);
+    await client.indices.refresh({ index: searchFixture.options.wallpaperIndex });
+    expect(await Promise.all(ids.map(found))).toEqual(ids.map(() => 0));
+    expect(await Promise.all(ids.map(stored))).toEqual(ids.map(tombstone));
+  });
+
   it('excludes deleted wallpapers from results, totals, filters and pages', async () => {
     const profileId = 'deletion-reads';
     for (const suffix of ['a', 'b', 'c', 'd']) {

@@ -85,6 +85,35 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
     }
   );
 
+  it('completes a deletion only after a refresh that started once its tombstone was stored', async () => {
+    await withSearchServer(async (server, gateway) => {
+      const id = 'republished';
+      expect(await apply(gateway, published(id))).toMatchObject(applied);
+      const releaseOther = server.hold('write-refresh wallpapers/other');
+      const other = apply(gateway, published('other'));
+      await expect.poll(() => server.count('write-refresh wallpapers/other')).toBe(1);
+      const release = server.hold('refresh wallpapers');
+      const publication = apply(gateway, published(id, undefined, 2));
+      await expect.poll(() => server.count('refresh wallpapers')).toBe(1);
+      let reported = false;
+      const deletion = apply(gateway, deleted(id)).finally(() => {
+        reported = true;
+      });
+      await expect.poll(() => server.count(`write wallpapers/${id}`)).toBe(2);
+      const releaseLater = server.hold('refresh wallpapers');
+      release();
+      expect(await publication).toMatchObject(applied);
+      await expect.poll(() => server.count('refresh wallpapers')).toBe(2);
+      expect(reported).toBe(false);
+      expect(server.count('write asset-capabilities/asset-republished')).toBe(1);
+      releaseLater();
+      expect(await deletion).toMatchObject(applied);
+      releaseOther();
+      expect(await other).toMatchObject(applied);
+      expect(await Effect.runPromise(gateway.read.wallpaper(id))).toBeNull();
+    });
+  });
+
   it('makes the color records of an Asset searchable before a deletion looks for them', async () => {
     await withSearchServer(async (server, gateway) => {
       await apply(gateway, colors('colored'));

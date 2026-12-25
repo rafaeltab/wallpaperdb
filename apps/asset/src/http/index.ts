@@ -34,11 +34,10 @@ import {
   analysisInputExecutionLayer,
   registerAnalysisInputRoutes,
 } from './analysis-inputs.js';
-import type { AnnouncedCapabilities } from '../capabilities/announcements/index.js';
 import {
   BackfillExecution,
-  backfillExecutionLayer,
-  type BackfillExecutionPort,
+  type BackfillOptions,
+  backfillExecutionOf,
   registerWallpaperAssetBackfill,
 } from './backfill.js';
 import type { FirstSources } from '../capabilities/first-sources/index.js';
@@ -197,10 +196,10 @@ const bulkGenerationExecutionLayer = Layer.effect(
     };
   })
 );
-interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary> {
+interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary>
+  extends BackfillOptions {
   readonly firstSourceServices?: Layer.Layer<FirstSources, EFirst>;
   readonly analysisInputServices?: Layer.Layer<AnalysisInputs, EAnalysis>;
-  readonly backfillServices?: Layer.Layer<AnnouncedCapabilities, unknown>;
   readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
   readonly sourceServices?: Layer.Layer<AuthorAuthentication | Sources, ESource>;
   readonly temporaryPictureServices?: Layer.Layer<
@@ -249,13 +248,8 @@ function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst
     : Layer.succeed(BulkGenerationExecution, {
         run: () => Promise.reject(new Error('Bulk generation is not configured')),
       });
-  const backfillExecution = options.backfillServices
-    ? backfillExecutionLayer.pipe(Layer.provide(options.backfillServices))
-    : Layer.succeed(BackfillExecution, {
-        run: () => Promise.reject(new Error('Backfill is not configured')),
-      });
   return Layer.mergeAll(
-    backfillExecution,
+    backfillExecutionOf(options),
     authorExecution,
     sourceExecution,
     temporaryPictureExecution,
@@ -280,15 +274,6 @@ async function registerOwnerReads(
   if (options.authorServices && options.authenticateService)
     registerOwnerReadRoutes(app, await execution(), options.authenticateService);
 }
-async function registerBackfill(
-  app: FastifyInstance,
-  options: { readonly backfillServices?: unknown; readonly gatewayBackfillServiceToken?: string },
-  execution: () => Promise<BackfillExecutionPort>
-) {
-  if (options.backfillServices)
-    registerWallpaperAssetBackfill(app, await execution(), options.gatewayBackfillServiceToken);
-}
-
 export async function createHttpApp<
   E,
   EAuthor = never,
@@ -309,8 +294,6 @@ export async function createHttpApp<
     readonly analysisServiceToken?: string;
     /** User's credential; without it every first Source is refused. */
     readonly firstSourceServiceToken?: string;
-    /** Gateway's credential; without it every backfill read is refused. */
-    readonly gatewayBackfillServiceToken?: string;
     readonly authenticateService?: ServiceAuthenticator<'user'>;
   } & ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary> = {}
 ): Promise<FastifyInstance> {
@@ -514,7 +497,7 @@ export async function createHttpApp<
         await runtime.runPromise(AnalysisInputExecution),
         options.analysisServiceToken
       );
-    await registerBackfill(app, options, () => runtime.runPromise(BackfillExecution));
+    await registerWallpaperAssetBackfill(app, options, () => runtime.runPromise(BackfillExecution));
     if (options.sourceServices) {
       const execution = await runtime.runPromise(SourceExecution);
       registerSourceRoutes(app, execution);

@@ -128,12 +128,13 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
     for (const assetId of measuredAssets) await measure(assetId);
 
     const network = await slowNetwork(owner.url);
-    const user = await serveEmptyOwners();
+    const others = await serveEmptyOwners();
     const gateway = await createApp(
       {
         ...tester.getGatewayConfig(),
         projectionVersion: 2,
-        userServiceUrl: user.origin,
+        userServiceUrl: others.origin,
+        colorExtractorServiceUrl: others.origin,
         wallpaperServiceUrl: network.origin,
         backfillServiceToken: Redacted.make(token),
       },
@@ -185,7 +186,7 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
     } finally {
       network.deliver();
       await gateway.close();
-      await Promise.all([network.close(), user.close()]);
+      await Promise.all([network.close(), others.close()]);
     }
   });
 });

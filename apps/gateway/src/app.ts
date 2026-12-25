@@ -12,6 +12,7 @@ import { tombstoneSweepLayer } from './adapters/tombstone-sweep/index.js';
 import { admissionLayer } from './capabilities/admission/index.js';
 import { backfillSupervisorLayer } from './adapters/backfill-supervisor/index.js';
 import {
+  assetColorsCollection,
   httpBackfillSource,
   type OwnerCollection,
   profileCollection,
@@ -37,6 +38,7 @@ function catalogueBackfills(config: Config): readonly CatalogueBackfill[] {
   return [
     { index: 'profiles', ...profileCollection(config.userServiceUrl) },
     { index: 'wallpapers', ...wallpaperCollection(config.wallpaperServiceUrl) },
+    { index: 'wallpapers', ...assetColorsCollection(config.colorExtractorServiceUrl) },
   ];
 }
 

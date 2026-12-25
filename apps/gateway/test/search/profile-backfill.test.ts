@@ -60,13 +60,14 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
     await manager.streams.purge('PROFILE');
 
     const network = await slowNetwork(user.url);
-    const wallpaper = await serveEmptyOwners();
+    const others = await serveEmptyOwners();
     const gateway = await createApp(
       {
         ...tester.getGatewayConfig(),
         projectionVersion: 2,
         userServiceUrl: network.origin,
-        wallpaperServiceUrl: wallpaper.origin,
+        wallpaperServiceUrl: others.origin,
+        colorExtractorServiceUrl: others.origin,
         backfillServiceToken: Redacted.make(token),
       },
       { logger: false, enableOtel: false }
@@ -112,7 +113,7 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
     } finally {
       network.deliver();
       await gateway.close();
-      await Promise.all([network.close(), wallpaper.close()]);
+      await Promise.all([network.close(), others.close()]);
     }
   });
 });

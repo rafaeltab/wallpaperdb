@@ -9,6 +9,7 @@ import {
 import type { ProjectionChange } from '../../capabilities/projection/index.js';
 import type { OwnerCollection } from './owner-collection.js';
 
+export { assetColorsCollection } from './asset-colors.js';
 export type { OwnerCollection } from './owner-collection.js';
 export { profileCollection } from './profiles.js';
 export { wallpaperCollection } from './wallpapers.js';

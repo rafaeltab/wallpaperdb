@@ -27,7 +27,7 @@ import {
   storedFilesLayer,
 } from '../src/adapters/reconciliation/index.js';
 import { Reconciliation, reconciliationLayer } from '../src/capabilities/reconciliation/index.js';
-import { reconciliationReport } from './reconciliation-report.js';
+import { measuredAssets, reconciliationReport } from './reconciliation-report.js';
 import { SourceAcceptanceOutbox } from '../src/capabilities/sources/index.js';
 import { ResultOutbox } from '../src/capabilities/lifecycle/index.js';
 import { cleanupLayer, CleanupStore } from '../src/capabilities/cleanup/index.js';
@@ -113,6 +113,7 @@ export async function runOperator(args: readonly string[]) {
       'authority-file': { type: 'string' },
       invalidate: { type: 'boolean' },
       report: { type: 'string' },
+      measured: { type: 'string' },
     },
   });
   const mode = positionals[0];
@@ -132,10 +133,11 @@ export async function runOperator(args: readonly string[]) {
       'recover-capabilities',
       'reconcile',
       'purge-unowned',
+      'ended-assets',
     ].includes(mode ?? '')
   )
     throw new Error(
-      'Select bootstrap, provision, activate, create, quarantine, recover, recover-result, recover-source-confirmation, recover-cleanup, recover-inspection, recover-capabilities, reconcile or purge-unowned'
+      'Select bootstrap, provision, activate, create, quarantine, recover, recover-result, recover-source-confirmation, recover-cleanup, recover-inspection, recover-capabilities, reconcile, purge-unowned or ended-assets'
     );
   const authority = readAuthority(
     values['authority-file'] ?? process.env.ASSET_AUTHORITY_FILE ?? './.authority.json'
@@ -165,6 +167,17 @@ export async function runOperator(args: readonly string[]) {
       throw new Error('DATABASE_URL and the report of a reconciliation required');
     const { unowned } = await reconciliationReport.read(values.report);
     return usingReconciliation(databaseUrl, authority, (service) => service.purgeUnowned(unowned));
+  }
+  if (mode === 'ended-assets') {
+    if (!databaseUrl || !values.measured)
+      throw new Error('DATABASE_URL and the Assets that Color Extractor measured required');
+    const { measured } = await measuredAssets(values.measured);
+    return {
+      owner: 'asset',
+      ended: await usingReconciliation(databaseUrl, authority, (service) =>
+        service.ended(measured)
+      ),
+    };
   }
   if (mode === 'recover-cleanup') {
     if (!databaseUrl || !values.id || !/^(candidate|source):[A-Za-z0-9_-]{1,128}$/.test(values.id))

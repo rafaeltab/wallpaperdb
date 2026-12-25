@@ -71,6 +71,7 @@ function reconciling(
               })
             ),
           outstanding: () => Effect.sync(() => ({ due: queue.size, quarantined })),
+          live: () => Effect.die('unused'),
         }),
         Layer.succeed(Cleanup, {
           run: (limit) =>
@@ -247,6 +248,7 @@ describe('reconciliation after a restore', capabilityTests, () => {
           Layer.succeed(ReconciliationStore, {
             settle: () => Effect.die('unused'),
             outstanding: () => Effect.die('unused'),
+            live: () => Effect.die('unused'),
           })
         )
       )

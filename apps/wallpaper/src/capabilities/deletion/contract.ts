@@ -76,6 +76,8 @@ export interface DeletionStorePort {
   ) => Effect.Effect<ErasureResult | null, DeletionFailure>;
   /** Keeps the result queued when a repeated command asked for it again after the claim. */
   readonly resultSent: (result: ErasureResult) => Effect.Effect<void, DeletionFailure>;
+  /** The Assets of every deleted Wallpaper. */
+  readonly deletedAssets: () => Effect.Effect<readonly string[], DeletionFailure>;
   /** Removes the fences that expired at or before now. An unfinished erasure has no expiry. */
   readonly removeExpired: (now: Date) => Effect.Effect<void, DeletionFailure>;
 }
@@ -92,6 +94,9 @@ export interface DeletionPort {
   readonly eraseContributor: (
     command: EraseContributor
   ) => Effect.Effect<'erased' | 'conflict', DeletionFailure>;
+  /** After a restore, other services may still hold data of these Assets, even where Asset itself
+   * brought them back. */
+  readonly deletedAssets: () => Effect.Effect<readonly string[], DeletionFailure>;
   readonly removeExpiredErasures: () => Effect.Effect<void, DeletionFailure>;
 }
 export class Deletion extends Context.Service<Deletion, DeletionPort>()(

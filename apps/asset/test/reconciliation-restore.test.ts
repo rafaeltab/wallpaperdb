@@ -227,6 +227,26 @@ describe('Asset after a restore', { ...serviceCompositionTests, timeout: 60_000 
     expect(await withBytes([...reported, appeared])).toEqual([...reported.slice(0, 2), appeared]);
   });
 
+  it('names the measured Assets that are deleted or unknown, and refuses a cut-off list', async () => {
+    const live = await create('user_measured', []);
+    const deleted = await create('user_measured', []);
+    await remove(deleted);
+    const measured = join(directory, 'measured.json');
+    const ended = () => runOperator(['ended-assets', '--measured', measured]);
+    const list = JSON.stringify({ measured: [live, deleted, 'asset_never_created'] });
+    await writeFile(measured, list);
+    expect(await ended()).toEqual({
+      owner: 'asset',
+      ended: [deleted, 'asset_never_created'],
+    });
+    await writeFile(measured, JSON.stringify({ measured: [] }));
+    expect(await ended()).toEqual({ owner: 'asset', ended: [] });
+    for (const broken of ['', '{}', list.slice(0, -5)]) {
+      await writeFile(measured, broken);
+      await expect(ended()).rejects.toThrow();
+    }
+  });
+
   it('fails while cleanup is quarantined', async () => {
     const assetId = await create('user_stuck', ['stuck-source']);
     await erase('user_stuck');

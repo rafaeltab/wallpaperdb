@@ -93,6 +93,10 @@ export const reconciliationLayer = Layer.effect(
         }
         return { _tag: 'Unfinished', due: last, quarantined: 0 } as const;
       }),
+      ended: Effect.fn('asset.reconciliation.ended')(function* (assetIds) {
+        const live = yield* store.live(assetIds);
+        return assetIds.filter((id) => !live.has(id));
+      }),
       purgeUnowned: Effect.fn('asset.reconciliation.purge-unowned')(function* (keys) {
         let purged = 0;
         for (const key of new Set(keys)) {

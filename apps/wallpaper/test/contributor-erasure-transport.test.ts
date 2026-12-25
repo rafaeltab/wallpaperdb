@@ -100,6 +100,7 @@ async function runTransport({
               if (outcome === 'unavailable') return unavailable();
               return outcome ? Effect.succeed(outcome) : Effect.die('Unexpected erasure attempt');
             },
+            deletedAssets: unexpected,
             removeExpiredErasures: () => Effect.void,
           }),
           Layer.succeed(DeletionStore, {
@@ -107,6 +108,7 @@ async function runTransport({
             fence: unexpected,
             removeNext: unexpected,
             complete: unexpected,
+            deletedAssets: unexpected,
             removeExpired: unexpected,
             claimResult: (now, leasedUntil) =>
               Effect.sync(() => {

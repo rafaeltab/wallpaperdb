@@ -113,6 +113,22 @@ export function deletionStoreContract(tags: { readonly tags: string[] }, setup: 
       expect((await begin('contract-key', 'repeated')).id).not.toBe(wallpaper.id);
     })
   );
+  it('names the Assets of deleted Wallpapers, published or not', tags, () =>
+    using(async ({ attach, begin, publish, deletion }) => {
+      const published = await publish('contract-assets', 'published');
+      const attached = await attach('contract-assets', 'attached');
+      const without = await begin('contract-assets', 'without-asset');
+      const kept = await publish('contract-assets', 'kept');
+      const before = await deletion((d) => d.deletedAssets());
+      for (const { id } of [published, attached, without])
+        await deletion((d) => d.deleteWallpaper(id));
+      const named = await deletion((d) => d.deletedAssets());
+      expect(named.filter((id) => !before.includes(id)).sort()).toEqual(
+        [published.assetId, attached.assetId].sort()
+      );
+      expect(named).not.toContain(kept.assetId);
+    })
+  );
   it('fences only the erased contributor until the fence expires', tags, () =>
     using(async ({ begin, creation, store }) => {
       const erased = { namespace, subject: 'contract-fence' };

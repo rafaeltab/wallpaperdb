@@ -197,6 +197,19 @@ export function deletionStore(query: Query): DeletionStorePort {
             )
           );
       }),
+    deletedAssets: () =>
+      run('list-deleted-assets', async (tx) => {
+        const rows = await tx
+          .select({ assetId: wallpaperIntents.assetId })
+          .from(wallpaperIntents)
+          .where(
+            and(
+              sql`${wallpaperIntents.state}->>'state' = 'deleted'`,
+              isNotNull(wallpaperIntents.assetId)
+            )
+          );
+        return rows.flatMap(({ assetId }) => assetId ?? []);
+      }),
     removeExpired: (now) =>
       run('remove-expired-erasures', async (tx) => {
         await tx.delete(contributorErasures).where(lte(contributorErasures.expiresAt, now));

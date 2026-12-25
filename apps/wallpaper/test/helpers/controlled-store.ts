@@ -164,6 +164,12 @@ export function controlledStore(currentTime: () => Date = () => new Date()) {
           const erasure = erasures.get(commandId);
           if (erasure?.resultDueAt?.getTime() === leasedUntil.getTime()) erasure.resultDueAt = null;
         }),
+      deletedAssets: () =>
+        Effect.sync(() =>
+          [...records.values()].flatMap(({ state, assetId }) =>
+            state === 'deleted' && assetId ? [assetId] : []
+          )
+        ),
       removeExpired: (now) =>
         Effect.sync(() => {
           for (const [commandId, { expiresAt }] of erasures)

@@ -8,6 +8,7 @@ import type { Owner } from '../capabilities/lifecycle/index.js';
 import { type OwnerExecution, ownerRequests } from './owner-requests.js';
 import {
   acceptanceStatus,
+  observeSourceUpload,
   outcome,
   problem,
   publicCandidate,
@@ -175,11 +176,14 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
         request,
         reply,
         (sources, owner) =>
-          sources.create(owner, request.params.assetId, {
-            ...body.data,
-            idempotencyKey: key.data,
-            context: requestContext(request),
-          }),
+          observeSourceUpload(
+            'create_candidate',
+            sources.create(owner, request.params.assetId, {
+              ...body.data,
+              idempotencyKey: key.data,
+              context: requestContext(request),
+            })
+          ),
         (result) => {
           if (result.kind === 'candidate')
             reply.header(
@@ -231,12 +235,15 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
         request,
         reply,
         (sources, owner) =>
-          sources.upload(
-            owner,
-            request.params.assetId,
-            request.params.candidateId,
-            bytes,
-            requestContext(request)
+          observeSourceUpload(
+            'upload_bytes',
+            sources.upload(
+              owner,
+              request.params.assetId,
+              request.params.candidateId,
+              bytes,
+              requestContext(request)
+            )
           ),
         (result) => {
           finish();
@@ -259,10 +266,13 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
         request,
         reply,
         (sources, owner) =>
-          sources.accept(owner, request.params.assetId, request.params.candidateId, {
-            ...body.data,
-            context: requestContext(request),
-          }),
+          observeSourceUpload(
+            'accept',
+            sources.accept(owner, request.params.assetId, request.params.candidateId, {
+              ...body.data,
+              context: requestContext(request),
+            })
+          ),
         (result) => outcome(reply, result, acceptanceStatus(result))
       );
     }

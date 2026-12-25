@@ -129,13 +129,13 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(events_consumed_total{service_name=\"gateway\",event_type=\"wallpaper.uploaded\",status=\"success\"}[$__rate_interval]))",
-					"legendFormat": "Upload Deliveries Handled",
+					"expr": "sum(rate(events_consumed_total{service_name=\"gateway\",event_type=\"wallpaper.published\",status=\"success\"}[$__rate_interval]))",
+					"legendFormat": "Publication Deliveries Handled",
 					"refId": "A"
 				}
 			],
-			"description": "Successfully handled upload deliveries, including applied projections and intentional no-ops such as replays. Excludes retries and quarantined deliveries; this is not a count of unique documents created.",
-			"title": "Upload Deliveries Handled Rate",
+			"description": "Successfully handled wallpaper.published deliveries, including applied projections and intentional no-ops such as replays. Excludes retries and quarantined deliveries; this is not a count of unique documents created.",
+			"title": "Publication Deliveries Handled Rate",
 			"type": "stat"
 		},
 		{
@@ -508,8 +508,8 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "sum(rate(events_consumed_total{service_name=\"gateway\",event_type=\"wallpaper.uploaded\",status=\"success\"}[$__rate_interval]))",
-					"legendFormat": "Upload Deliveries Handled",
+					"expr": "sum(rate(events_consumed_total{service_name=\"gateway\",status=\"success\"}[$__rate_interval])) by (event_type)",
+					"legendFormat": "{{event_type}}",
 					"refId": "A"
 				}
 			],
@@ -564,8 +564,8 @@
 			"targets": [
 				{
 					"datasource": { "type": "prometheus", "uid": "prometheus" },
-					"expr": "histogram_quantile(0.95, sum(rate(events_consume_duration_ms_bucket{service_name=\"gateway\",event_type=\"wallpaper.uploaded\"}[$__rate_interval])) by (le))",
-					"legendFormat": "Upload Delivery Attempt p95",
+					"expr": "histogram_quantile(0.95, sum(rate(events_consume_duration_ms_bucket{service_name=\"gateway\"}[$__rate_interval])) by (le, event_type))",
+					"legendFormat": "{{event_type}} p95",
 					"refId": "A"
 				}
 			],

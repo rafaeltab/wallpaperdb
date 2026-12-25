@@ -1,5 +1,5 @@
 import Fastify from 'fastify';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Metric } from 'effect';
 import { expect, it } from 'vitest';
 import {
   Creation,
@@ -364,6 +364,93 @@ it.each([
       controller.abort();
       finish();
       await response;
+      await app.close();
+    }
+  }
+);
+
+it(
+  'records upload request and duration metrics for wallpaper creation steps',
+  drivingAdapterUnitTests,
+  async () => {
+    const registry = new Map();
+    const app = Fastify();
+    await registerCreationHttp(
+      app,
+      Layer.mergeAll(
+        Layer.succeed(Metric.MetricRegistry, registry),
+        Layer.succeed(WorkflowHealth, { check: () => Effect.succeed(true) }),
+        Layer.succeed(CreatorAuthentication, {
+          verify: () => Effect.succeed({ namespace: 'authors', subject: 'creator' }),
+        }),
+        Layer.succeed(Creation, {
+          list: () => Effect.succeed([]),
+          begin: (owner, key) =>
+            key === 'fail'
+              ? Effect.fail(new WorkflowFailure({ operation: 'begin', cause: 'boom' }))
+              : Effect.succeed({
+                  kind: 'wallpaper',
+                  wallpaper: {
+                    id: 'wallpaper-1',
+                    owner,
+                    key,
+                    commandId: 'cmd-1',
+                    creationEventId: 'evt-1',
+                    createdAt: '2026-10-22T00:00:00.000Z',
+                    state: 'creating-asset',
+                    assetId: null,
+                    intent: null,
+                    sourceId: null,
+                    initialAnalysisSourceId: null,
+                  },
+                }),
+          get: () => Effect.succeed({ kind: 'unavailable' }),
+          expectSource: () => Effect.succeed({ kind: 'conflict' }),
+          assetResult: () => Effect.succeed('ignored'),
+          sourceAccepted: () => Effect.succeed('ignored'),
+        })
+      )
+    );
+    try {
+      await app.inject({
+        method: 'POST',
+        url: '/wallpapers',
+        headers: { authorization: 'Bearer valid', 'idempotency-key': 'ok' },
+        payload: {},
+      });
+      await app.inject({
+        method: 'POST',
+        url: '/wallpapers',
+        headers: { authorization: 'Bearer valid', 'idempotency-key': 'fail' },
+        payload: {},
+      });
+      await app.inject({
+        method: 'PUT',
+        url: '/wallpapers/wallpaper-1/first-source',
+        headers: { authorization: 'Bearer valid' },
+        payload: { candidateId: 'cand-1', intentId: 'intent-1' },
+      });
+      const snapshots = await Effect.runPromise(
+        Metric.snapshot.pipe(Effect.provideService(Metric.MetricRegistry, registry))
+      );
+      const count = (operation: string, status: string) => {
+        const m = snapshots.find(
+          (s) =>
+            s.id === 'wallpaper.upload.requests.total' &&
+            s.attributes?.operation === operation &&
+            s.attributes?.status === status
+        );
+        return m?.type === 'Counter' ? m.state.count : undefined;
+      };
+      expect(count('create', 'success')).toBe(1);
+      expect(count('create', 'error')).toBe(1);
+      expect(count('first_source', 'rejected')).toBe(1);
+      expect(
+        snapshots.some(
+          (m) => m.id === 'wallpaper.upload.duration_ms' && m.attributes?.operation === 'create'
+        )
+      ).toBe(true);
+    } finally {
       await app.close();
     }
   }

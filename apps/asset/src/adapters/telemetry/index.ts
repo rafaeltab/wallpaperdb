@@ -1,6 +1,6 @@
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context as otelContext, propagation, trace } from '@opentelemetry/api';
-import { Clock, Effect, Exit, Option } from 'effect';
+import { Cause, Clock, Effect, Exit, Metric, Option } from 'effect';
 import type { CleanupWork } from '../../capabilities/cleanup/index.js';
 import type { CommandContext } from '../../capabilities/lifecycle/index.js';
 import type { MaterializationWork } from '../../capabilities/materialization/index.js';
@@ -17,12 +17,25 @@ export function observeWorkflow<A extends string, E, R>(
     return yield* effect.pipe(
       Effect.onExit((exit) =>
         Effect.gen(function* () {
-          const diagnostic = {
-            'event.outcome': Exit.isSuccess(exit) ? exit.value : 'failed',
-            'event.duration_ms': (yield* Clock.currentTimeMillis) - started,
-          };
+          const outcome = Exit.isSuccess(exit) ? exit.value : 'failed';
+          const durationMs = (yield* Clock.currentTimeMillis) - started;
+          const diagnostic = { 'event.outcome': outcome, 'event.duration_ms': durationMs };
           yield* Effect.annotateCurrentSpan(diagnostic);
           yield* Effect.logInfo('Asset durable workflow transition', diagnostic);
+          yield* Metric.update(
+            Metric.counter('asset.workflow.transitions.total', {
+              incremental: true,
+              attributes: { transition: name, outcome },
+            }),
+            1
+          );
+          yield* Metric.update(
+            Metric.histogram('asset.workflow.duration_ms', {
+              boundaries: [5, 25, 100, 500, 2000, 10000],
+              attributes: { transition: name },
+            }),
+            durationMs
+          );
         })
       )
     );
@@ -36,6 +49,40 @@ export function observeWorkflow<A extends string, E, R>(
       })
     );
   return parent ? observed.pipe(OtelTracer.withSpanContext(parent)) : observed;
+}
+
+/** A client that leaves interrupts its operation, which says nothing about storage. */
+function storageSuccess(exit: Exit.Exit<unknown, unknown>) {
+  if (Exit.isSuccess(exit)) return 'true';
+  return Cause.hasInterrupts(exit.cause) ? 'cancelled' : 'false';
+}
+
+export function observeSourceStorage<A, E, R>(operation: string, effect: Effect.Effect<A, E, R>) {
+  return Effect.gen(function* () {
+    const started = yield* Clock.currentTimeMillis;
+    return yield* effect.pipe(
+      Effect.onExit((exit) =>
+        Effect.gen(function* () {
+          const durationMs = (yield* Clock.currentTimeMillis) - started;
+          const success = storageSuccess(exit);
+          yield* Metric.update(
+            Metric.counter('asset.source_storage.operations.total', {
+              incremental: true,
+              attributes: { operation_name: operation, operation_success: success },
+            }),
+            1
+          );
+          yield* Metric.update(
+            Metric.histogram('asset.source_storage.operation_duration_ms', {
+              boundaries: [5, 25, 100, 250, 500, 1000, 5000, 15000],
+              attributes: { operation_name: operation },
+            }),
+            durationMs
+          );
+        })
+      )
+    );
+  });
 }
 
 /** Restore the initiating operation across the durable handoff. Responsibility,

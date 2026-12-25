@@ -1,7 +1,7 @@
 {
   "version": "0.0.1",
   "metrics": ["characters"],
-  "count": 121,
+  "count": 120,
   "baseline": {
     "apps/asset/src/adapters/native/encoding.ts": [25421],
     "apps/asset/src/adapters/sources/postgres.ts": [25988],

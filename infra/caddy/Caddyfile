@@ -86,6 +86,8 @@
     # -------------------------------------------------------------------------
 
     handle /web/* {
+        # The page's own policy comes too late for the first scripts and fonts.
+        header Referrer-Policy strict-origin
         reverse_proxy web:3005
     }
 

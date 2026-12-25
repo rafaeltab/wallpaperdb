@@ -102,6 +102,7 @@ function reconciling(
   ) =>
     Effect.runPromise(
       Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse('2026-01-01T00:00:00Z'));
         const running = yield* Effect.forkChild(Reconciliation.use(effect));
         yield* TestClock.adjust(passing);
         return yield* Fiber.join(running);
@@ -168,15 +169,25 @@ describe('reconciliation after a restore', capabilityTests, () => {
     expect(test.fenced).toHaveLength(25);
   });
 
-  it('stops at quarantined cleanup without touching a file', async () => {
-    const test = reconciling({ lost: 'unfenced' }, { quarantined: 2 });
-    expect(await test.use((service) => service.run())).toEqual({
-      _tag: 'Unfinished',
-      due: 0,
-      quarantined: 2,
-    });
-    expect(test.settled).toEqual([]);
-  });
+  it.each([0, 1])(
+    'stops at quarantined cleanup with %i others due, without touching a file',
+    async (due) => {
+      const test = reconciling(
+        { lost: 'unfenced' },
+        {
+          due,
+          quarantined: 2,
+          reclaim: () => false,
+        }
+      );
+      expect(await test.use((service) => service.run())).toEqual({
+        _tag: 'Unfinished',
+        due,
+        quarantined: 2,
+      });
+      expect(test.settled).toEqual([]);
+    }
+  );
 
   it('waits for failing cleanup and gives up after 10 minutes without progress', async () => {
     const test = reconciling({}, { due: 3, reclaim: () => false });

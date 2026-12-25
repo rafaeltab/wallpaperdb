@@ -1,0 +1,2 @@
+CREATE INDEX "picture_attachment_outbox_attachment" ON "picture_attachment_outbox" USING btree ("attachment_id");--> statement-breakpoint
+CREATE INDEX "outbox_events_handle_history_idx" ON "outbox_events" USING btree ("aggregate_id","created_at") WHERE "outbox_events"."subject" = 'profile.created' or ("outbox_events"."subject" = 'profile.updated' and "outbox_events"."payload"->'change'->>'type' in ('handle-changed', 'alias-expiry-scheduled', 'alias-expired', 'alias-reactivated'));

@@ -1,0 +1,1 @@
+CREATE INDEX "wallpaper_outbox_wallpaper" ON "wallpaper_workflow_outbox" USING btree ("wallpaper_id");

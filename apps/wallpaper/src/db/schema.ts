@@ -77,6 +77,7 @@ export const workflowOutbox = pgTable(
   },
   (t) => [
     index('wallpaper_outbox_due').on(t.status, t.availableAt),
+    index('wallpaper_outbox_wallpaper').on(t.wallpaperId),
     check(
       'wallpaper_outbox_status',
       sql`${t.status} IN ('pending','leased','published','quarantined')`

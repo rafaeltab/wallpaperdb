@@ -9,8 +9,11 @@ export interface PublishedWallpaper {
   readonly sourceId: string;
 }
 
-export const plainPicture = (background: string) =>
-  sharp({ create: { width: 1280, height: 720, channels: 3, background } })
+export const plainPicture = (
+  background: string,
+  size = { width: 1280, height: 720 },
+) =>
+  sharp({ create: { ...size, channels: 3, background } })
     .png()
     .toBuffer();
 

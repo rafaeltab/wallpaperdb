@@ -1,3 +1,5 @@
+import { crc32 } from "node:zlib";
+
 import { expect, type Page } from "@playwright/test";
 import sharp from "sharp";
 
@@ -13,6 +15,25 @@ export const plainPicture = (background: string) =>
   sharp({ create: { width: 1280, height: 720, channels: 3, background } })
     .png()
     .toBuffer();
+
+/** A PNG that names no color space, so Asset can only deliver it unchanged. */
+export async function pictureWithUnknownColors(background: string) {
+  const picture = await plainPicture(background);
+  const chunk = Buffer.concat([
+    Buffer.from("cICP"),
+    Buffer.from([2, 13, 0, 1]),
+  ]);
+  const framed = Buffer.alloc(chunk.length + 8);
+  framed.writeUInt32BE(4, 0);
+  chunk.copy(framed, 4);
+  framed.writeUInt32BE(crc32(chunk), chunk.length + 4);
+  const afterHeader = 33;
+  return Buffer.concat([
+    picture.subarray(0, afterHeader),
+    framed,
+    picture.subarray(afterHeader),
+  ]);
+}
 
 /** Uploads through the web app and returns the published Wallpaper. */
 export async function uploadWallpaper(

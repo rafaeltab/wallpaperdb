@@ -1,61 +1,33 @@
-import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { Variant } from '@/lib/graphql/types';
-import { formatMimeSubtype } from '@/lib/utils/wallpaper';
+import { WallpaperImage, WallpaperImageNotice } from '@/components/wallpaper-image';
+import { useWallpaperImage } from '@/features/wallpaper-delivery/adapters/react';
+import type { WallpaperAsset } from '@/lib/graphql/types';
 
-interface WallpaperDisplayProps {
-  variant: Variant;
-  isLoading: boolean;
-  onLoadComplete: () => void;
-  showIndicator?: boolean;
-  isOriginal?: boolean;
-}
+/** The page is at most as wide as this, in the pixels of a sharp 4K screen. */
+const largestWidth = 3840;
 
 /**
- * Displays a wallpaper at maximum size with optional variant indicator and zoom capability.
+ * Displays a wallpaper at maximum size.
  */
-export function WallpaperDisplay({
-  variant,
-  isLoading,
-  onLoadComplete,
-  showIndicator = false,
-  isOriginal = false,
-}: WallpaperDisplayProps) {
-  const formatName = formatMimeSubtype(variant.format);
+export function WallpaperDisplay({ asset }: { asset: WallpaperAsset }) {
+  const delivery = useWallpaperImage(asset, largestWidth);
+  const { width, height, ready, trouble } = delivery;
 
   return (
     <div
       className="relative h-full w-full flex items-center justify-center"
       data-testid="wallpaper-container"
     >
-      {/* Skeleton overlay while loading */}
-      {isLoading && (
+      {!ready && !trouble && (
         <Skeleton className="absolute inset-0 w-full h-full" data-testid="wallpaper-skeleton" />
       )}
-
-      {/* Main image - no zoom for now */}
-      <img
-        src={variant.url}
-        alt={`Wallpaper ${variant.width}×${variant.height}`}
-        className={`max-h-full max-w-full object-contain transition-opacity duration-300 ${
-          isLoading ? 'opacity-0' : 'opacity-100'
-        }`}
-        onLoad={onLoadComplete}
+      <WallpaperImage
+        delivery={delivery}
+        alt={`Wallpaper ${width}×${height}`}
+        sizes={`min(100vw, ${Math.ceil((100 * width) / height)}vh, ${width}px)`}
+        className="max-h-full max-w-full object-contain"
       />
-
-      {/* Variant indicator overlay */}
-      {showIndicator && !isLoading && (
-        <div
-          className="absolute bottom-4 right-4 flex items-center gap-2 rounded-md bg-background/80 px-3 py-1.5 backdrop-blur-sm"
-          data-testid="variant-indicator"
-        >
-          <Badge variant="secondary">{formatName}</Badge>
-          <span className="text-sm text-muted-foreground">
-            {variant.width}×{variant.height}
-          </span>
-          {isOriginal && <Badge variant="default">Original</Badge>}
-        </div>
-      )}
+      <WallpaperImageNotice delivery={delivery} />
     </div>
   );
 }

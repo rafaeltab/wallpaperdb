@@ -97,24 +97,29 @@ describe('Biography settings', componentTests, () => {
         profileId: profile.id,
         uploadedAt: '',
         updatedAt: '',
-        variants: [
-          {
-            width: 800,
-            height: 600,
-            aspectRatio: 4 / 3,
-            format: 'image/webp',
-            fileSizeBytes: 100,
-            createdAt: '',
-            url: '/asset/own.webp',
-          },
-        ],
+        asset: {
+          id: 'asset_own',
+          url: '/asset/assets/asset_own',
+          capabilities: [
+            {
+              kind: 'ORIGINAL_ONLY',
+              format: 'WEBP',
+              range: null,
+              gamut: null,
+              coverage: [{ width: 800, height: 600 }],
+            },
+          ],
+        },
       },
     });
     expect(screen.queryByRole('button', { name: 'Refresh preview' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Write' }));
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', '/asset/own.webp');
+    expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute(
+      'src',
+      '/asset/assets/asset_own'
+    );
     expect(request).toHaveBeenCalledTimes(5);
   });
 

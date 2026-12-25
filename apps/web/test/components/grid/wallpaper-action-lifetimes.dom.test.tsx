@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { WallpaperCard } from '@/components/grid/WallpaperCard';
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { ListedWallpaper } from '@/lib/graphql/types';
 import { componentTests } from '../../helpers/tags';
 
 vi.mock('@tanstack/react-router', () => ({
@@ -21,22 +21,17 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const wallpaper: Wallpaper = {
+const wallpaper: ListedWallpaper = {
   wallpaperId: 'a',
   profileId: 'contributor',
   variants: [
     {
       width: 1920,
       height: 1080,
-      aspectRatio: 16 / 9,
       format: 'image/jpeg',
-      fileSizeBytes: 1024,
-      createdAt: '2026-01-01',
       url: 'https://asset.example/a.jpg',
     },
   ],
-  uploadedAt: '2026-01-01',
-  updatedAt: '2026-01-01',
 };
 
 function card(id = 'a') {

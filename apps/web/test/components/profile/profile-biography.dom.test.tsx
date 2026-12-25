@@ -7,7 +7,7 @@ import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';
 import { BiographyMarkdown, ProfileBiography } from '@/components/profile/profile-biography';
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { request } from '@/lib/graphql/client';
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { Wallpaper, WallpaperAsset } from '@/lib/graphql/types';
 import { componentTests } from '../../helpers/tags';
 
 vi.mock('@/lib/graphql/client', () => ({ request: vi.fn() }));
@@ -18,6 +18,21 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 const profileId = 'user_123';
+const assetUrl = '/asset/assets/asset_own';
+const asset: WallpaperAsset & { id: string } = {
+  id: 'asset_own',
+  url: assetUrl,
+  capabilities: [
+    {
+      kind: 'QUALIFIED',
+      format: 'WEBP',
+      range: 'SDR',
+      gamut: 'SRGB',
+      coverage: [{ width: 800, height: 600 }],
+    },
+  ],
+};
+const rendition = `${assetUrl}?w=480&h=360&fit=inside&format=webp&range=sdr&gamut=srgb&motion=static&transparency=coerce`;
 
 describe('Biography Markdown', componentTests, () => {
   beforeEach(() => vi.mocked(request).mockReset());
@@ -56,22 +71,12 @@ describe('Biography Markdown', componentTests, () => {
         profileId,
         uploadedAt: '',
         updatedAt: '',
-        variants: [
-          {
-            width: 800,
-            height: 600,
-            aspectRatio: 4 / 3,
-            format: 'image/webp',
-            fileSizeBytes: 100,
-            createdAt: '',
-            url: '/asset/own.webp',
-          },
-        ],
+        asset,
       },
     });
     await act(() => client.setQueryData(profileQueryKey(profileId), { ...profile, version: 8 }));
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', '/asset/own.webp');
+    expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', rendition);
     expect(request).toHaveBeenCalledTimes(5);
   });
 
@@ -122,17 +127,7 @@ describe('Biography Markdown', componentTests, () => {
         profileId,
         uploadedAt: '',
         updatedAt: '',
-        variants: [
-          {
-            width: 800,
-            height: 600,
-            aspectRatio: 4 / 3,
-            format: 'image/webp',
-            fileSizeBytes: 100,
-            createdAt: '',
-            url: '/asset/own.webp',
-          },
-        ],
+        asset,
       },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Try wallpaper again' }));
@@ -193,47 +188,27 @@ describe('Biography Markdown', componentTests, () => {
       profileId,
       uploadedAt: '',
       updatedAt: '',
-      variants: [
-        {
-          width: 800,
-          height: 600,
-          aspectRatio: 4 / 3,
-          format: 'image/webp',
-          fileSizeBytes: 100,
-          createdAt: '',
-          url: '/asset/own.webp',
-        },
-      ],
+      asset,
     };
     vi.mocked(request).mockResolvedValue({ getWallpaper: wallpaper });
     fireEvent.click(screen.getByRole('button', { name: 'Try wallpaper again' }));
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', '/asset/own.webp');
+    expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', rendition);
     expect(request).toHaveBeenCalledTimes(5);
   });
 
-  it('retries missing and unrenderable own wallpapers until a published variant arrives', async () => {
+  it('retries missing and unrenderable own wallpapers until its Asset arrives', async () => {
     vi.useFakeTimers();
     const wallpaper: Wallpaper = {
       wallpaperId: 'wlpr_own',
       profileId,
       uploadedAt: '',
       updatedAt: '',
-      variants: [
-        {
-          width: 800,
-          height: 600,
-          aspectRatio: 4 / 3,
-          format: 'image/webp',
-          fileSizeBytes: 100,
-          createdAt: '',
-          url: '/asset/own.webp',
-        },
-      ],
+      asset,
     };
     vi.mocked(request)
       .mockResolvedValueOnce({ getWallpaper: null })
-      .mockResolvedValueOnce({ getWallpaper: { ...wallpaper, variants: [] } })
+      .mockResolvedValueOnce({ getWallpaper: { ...wallpaper, asset: null } })
       .mockResolvedValue({ getWallpaper: wallpaper });
     const client = new QueryClient();
     render(
@@ -246,7 +221,7 @@ describe('Biography Markdown', componentTests, () => {
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     await act(async () => vi.advanceTimersByTimeAsync(2000));
-    expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', '/asset/own.webp');
+    expect(screen.getByRole('img', { name: 'Forest' })).toHaveAttribute('src', rendition);
     expect(request).toHaveBeenCalledTimes(3);
   });
 
@@ -272,17 +247,7 @@ describe('Biography Markdown', componentTests, () => {
         profileId: state === 'foreign' ? 'another_user' : profileId,
         uploadedAt: '',
         updatedAt: '',
-        variants: [
-          {
-            width: 800,
-            height: 600,
-            aspectRatio: 4 / 3,
-            format: 'image/webp',
-            fileSizeBytes: 100,
-            createdAt: '',
-            url: '/asset/foreign.webp',
-          },
-        ],
+        asset,
       };
       vi.mocked(request).mockResolvedValueOnce({
         getWallpaper: state === 'missing' ? null : wallpaper,
@@ -303,17 +268,7 @@ describe('Biography Markdown', componentTests, () => {
       profileId,
       uploadedAt: '',
       updatedAt: '',
-      variants: [
-        {
-          width: 800,
-          height: 600,
-          aspectRatio: 4 / 3,
-          format: 'image/webp',
-          fileSizeBytes: 100,
-          createdAt: '',
-          url: '/asset/wallpapers/wlpr_own.webp',
-        },
-      ],
+      asset,
     };
     vi.mocked(request).mockResolvedValueOnce({ getWallpaper: wallpaper });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -326,10 +281,41 @@ describe('Biography Markdown', componentTests, () => {
       </QueryClientProvider>
     );
     const picture = await screen.findByRole('img', { name: 'Forest at dawn' });
-    expect(picture).toHaveAttribute('src', '/asset/wallpapers/wlpr_own.webp');
+    expect(picture).toHaveAttribute('src', rendition);
     expect(picture.closest('a')).toHaveAttribute('href', '/wallpapers/wlpr_own');
     expect(container.querySelector('p div, p figure')).toBeNull();
     expect(request).toHaveBeenCalledWith(expect.any(String), { wallpaperId: 'wlpr_own' });
+  });
+
+  it('offers a retry beside the link when an embedded image is temporarily unavailable', async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      getWallpaper: { wallpaperId: 'wlpr_own', profileId, uploadedAt: '', updatedAt: '', asset },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 503 }))
+    );
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BiographyMarkdown profileId={profileId} markdown="![Forest](wallpaper:wlpr_own)" />
+      </QueryClientProvider>
+    );
+    try {
+      const failed = await screen.findByRole('img', { name: 'Forest' });
+      fireEvent.error(failed);
+      const retry = await screen.findByRole('button', { name: 'Try image again' });
+      expect(retry.closest('a')).toBeNull();
+      expect(container.querySelector('p div, p p')).toBeNull();
+      expect(screen.getByRole('link', { name: 'View wallpaper' })).toBeInTheDocument();
+      fireEvent.click(retry);
+      const image = screen.getByAltText('Forest');
+      expect(image).not.toBe(failed);
+      fireEvent.load(image);
+      expect(screen.getByRole('img', { name: 'Forest' })).toBeVisible();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('shows the normalized external destination and requires a keyboard-accessible warning before navigation', async () => {

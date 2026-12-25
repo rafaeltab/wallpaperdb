@@ -6,7 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
@@ -19,20 +19,56 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const wallpaper: Wallpaper = {
   wallpaperId: 'wlpr_dialog',
   profileId: 'user_contributor',
-  variants: [
-    {
-      width: 1920,
-      height: 1080,
-      aspectRatio: 16 / 9,
-      format: 'image/webp',
-      fileSizeBytes: 1024,
-      createdAt: '2026-03-01T00:00:00.000Z',
-      url: 'https://asset.example/wallpaper.webp',
-    },
-  ],
+  asset: {
+    id: 'asset_dialog',
+    url: 'https://asset.example/assets/asset_dialog',
+    capabilities: [
+      {
+        kind: 'QUALIFIED',
+        format: 'WEBP',
+        range: 'SDR',
+        gamut: 'SRGB',
+        coverage: [{ width: 1920, height: 1080 }],
+      },
+    ],
+  },
   uploadedAt: '2026-03-01T00:00:00.000Z',
   updatedAt: '2026-03-01T00:00:00.000Z',
 };
+
+/** Answers every request with this response, and keeps the panel closed. */
+function stubPage(respond: () => Promise<Response> = async () => Response.json({})) {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  localStorage.setItem('wallpaper-detail-panel-open', 'false');
+  const requests = vi.fn(respond);
+  vi.stubGlobal('fetch', requests);
+  return requests;
+}
+
+function openDetails(client: QueryClient, wallpaperId: string) {
+  const root = createRootRoute();
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: '/wallpapers/$wallpaperId',
+    component: WallpaperDetailPage,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([route]),
+    history: createMemoryHistory({ initialEntries: [`/wallpapers/${wallpaperId}`] }),
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <input aria-label="Search" />
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  );
+  return { router, view };
+}
 
 describe('Wallpaper detail action feedback', uiCompositionTests, () => {
   afterEach(() => {
@@ -114,137 +150,88 @@ describe('Wallpaper detail dialog', uiCompositionTests, () => {
     localStorage.clear();
   });
 
-  it('starts at the original with loading feedback on each A to B to A navigation', async () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: false,
-      asset: query,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((_url, options) => {
-        const id = JSON.parse(options.body).variables.wallpaperId;
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              data: {
-                getWallpaper: {
-                  ...wallpaper,
-                  wallpaperId: id,
-                  variants: [
-                    { ...wallpaper.variants[0], url: `https://asset.example/${id}-original.webp` },
-                    {
-                      ...wallpaper.variants[0],
-                      width: 640,
-                      height: 360,
-                      url: `https://asset.example/${id}-small.webp`,
-                    },
-                  ],
-                },
-              },
-            }),
-            { headers: { 'Content-Type': 'application/json' } }
-          )
-        );
-      })
-    );
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const root = createRootRoute();
-    const route = createRoute({
-      getParentRoute: () => root,
-      path: '/wallpapers/$wallpaperId',
-      component: WallpaperDetailPage,
-    });
-    const router = createRouter({
-      routeTree: root.addChildren([route]),
-      history: createMemoryHistory({ initialEntries: ['/wallpapers/a'] }),
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    );
-    const original = await screen.findByAltText('Wallpaper 1920×1080');
-    fireEvent.load(original);
-    fireEvent.keyDown(window, { key: 'ArrowRight' });
-    fireEvent.load(await screen.findByAltText('Wallpaper 640×360'));
-    expect(screen.queryByTestId('wallpaper-skeleton')).not.toBeInTheDocument();
-    for (const id of ['b', 'a']) {
-      await act(async () => {
-        await router.navigate({ to: '/wallpapers/$wallpaperId', params: { wallpaperId: id } });
+  it('loads each Wallpaper from its own Asset on A to B to A navigation', async () => {
+    stubPage();
+    const client = new QueryClient();
+    for (const id of ['a', 'b'])
+      client.setQueryData(['wallpaper', id], {
+        ...wallpaper,
+        wallpaperId: id,
+        asset: { ...wallpaper.asset, id, url: `https://asset.example/assets/${id}` },
       });
-      const image = await screen.findByAltText('Wallpaper 1920×1080');
-      expect(image).toHaveAttribute('src', `https://asset.example/${id}-original.webp`);
-      expect(screen.getByTestId('wallpaper-skeleton')).toBeInTheDocument();
-      fireEvent.load(image);
+    const { router, view } = openDetails(client, 'a');
+    try {
+      fireEvent.load(await screen.findByAltText('Wallpaper 1920×1080'));
+      expect(screen.queryByTestId('wallpaper-skeleton')).not.toBeInTheDocument();
+      for (const id of ['b', 'a']) {
+        await act(() =>
+          router.navigate({ to: '/wallpapers/$wallpaperId', params: { wallpaperId: id } })
+        );
+        const image = await screen.findByAltText('Wallpaper 1920×1080');
+        expect(image.getAttribute('src')).toMatch(
+          new RegExp(`^https://asset.example/assets/${id}\\?w=480&`)
+        );
+        expect(screen.getByTestId('wallpaper-skeleton')).toBeInTheDocument();
+        fireEvent.load(image);
+      }
+    } finally {
+      view.unmount();
+      client.clear();
     }
   });
 
-  it('downloads the selected variant when the shortcut is outside a text field', async () => {
-    vi.stubGlobal('matchMedia', (media: string) => ({
-      media,
-      matches: false,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
-    localStorage.setItem('wallpaper-detail-panel-open', 'false');
-    const download = vi.fn(async () => new Response('image bytes'));
-    vi.stubGlobal('fetch', download);
-    vi.stubGlobal('caches', {
-      open: async () => ({ match: async () => undefined, put: async () => {} }),
-    });
+  it.each(['button', 'shortcut'] as const)('downloads the original by %s', async (by) => {
+    const download = stubPage(
+      async () =>
+        new Response('image bytes', {
+          headers: { 'Content-Disposition': 'inline; filename="asset_dialog.png"' },
+        })
+    );
     vi.stubGlobal(
       'URL',
       class extends URL {
-        static createObjectURL = () => 'blob:selected-variant';
+        static createObjectURL = () => 'blob:original';
         static revokeObjectURL = () => {};
       }
     );
-    const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    const smaller = {
-      ...wallpaper.variants[0],
-      width: 640,
-      height: 360,
-      url: 'https://asset.example/small.webp',
-    };
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      saved.push(this.download);
+    });
     const client = new QueryClient();
-    client.setQueryData(['wallpaper', wallpaper.wallpaperId], {
-      ...wallpaper,
-      variants: [wallpaper.variants[0], smaller],
-    });
-    const root = createRootRoute();
-    const route = createRoute({
-      getParentRoute: () => root,
-      path: '/wallpapers/$wallpaperId',
-      component: WallpaperDetailPage,
-    });
-    const router = createRouter({
-      routeTree: root.addChildren([route]),
-      history: createMemoryHistory({ initialEntries: [`/wallpapers/${wallpaper.wallpaperId}`] }),
-    });
-    const view = render(
-      <QueryClientProvider client={client}>
-        <input aria-label="Search" />
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    );
+    client.setQueryData(['wallpaper', wallpaper.wallpaperId], wallpaper);
+    const { view } = openDetails(client, wallpaper.wallpaperId);
     try {
-      await screen.findByAltText('Wallpaper 1920×1080');
+      const button = await screen.findByRole('button', { name: 'Download original' });
       const search = screen.getByRole('textbox', { name: 'Search' });
-      search.focus();
-      expect(fireEvent.keyDown(search, { key: 'ArrowRight' })).toBe(true);
-      expect(screen.getByAltText('Wallpaper 1920×1080')).toBeInTheDocument();
       expect(fireEvent.keyDown(search, { key: 'D' })).toBe(true);
       expect(download).not.toHaveBeenCalled();
 
-      const share = screen.getByRole('button', { name: 'Share' });
-      share.focus();
-      expect(fireEvent.keyDown(share, { key: 'ArrowRight' })).toBe(false);
-      await screen.findByAltText('Wallpaper 640×360');
-      expect(fireEvent.keyDown(share, { key: 'D' })).toBe(false);
-      await waitFor(() => expect(save).toHaveBeenCalledOnce());
-      expect(download).toHaveBeenCalledExactlyOnceWith(smaller.url);
+      if (by === 'button') fireEvent.click(button);
+      else expect(fireEvent.keyDown(button, { key: 'D' })).toBe(false);
+      await waitFor(() => expect(saved).toEqual(['asset_dialog.png']));
+      expect(download).toHaveBeenCalledExactlyOnceWith('https://asset.example/assets/asset_dialog');
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
+
+  it('keeps the contributor and dates of a Wallpaper without an Asset', async () => {
+    stubPage();
+    localStorage.setItem('wallpaper-detail-panel-open', 'true');
+    const client = new QueryClient();
+    client.setQueryData(['wallpaper', 'old'], { ...wallpaper, wallpaperId: 'old', asset: null });
+    const { view } = openDetails(client, 'old');
+    try {
+      const dialog = await screen.findByRole('dialog', { name: 'Wallpaper Details' });
+      expect(within(dialog).getByText('user_contributor')).toBeInTheDocument();
+      expect(within(dialog).getAllByText('Mar 1, 2026, 12:00 AM')).toHaveLength(2);
+      expect(within(dialog).queryByText('Original')).not.toBeInTheDocument();
+      expect(screen.getByText('This image is no longer available.')).toBeInTheDocument();
+      expect(screen.queryByText('Download original')).not.toBeInTheDocument();
     } finally {
       view.unmount();
       client.clear();
@@ -305,14 +292,16 @@ describe('Wallpaper detail dialog', uiCompositionTests, () => {
 
       const dialog = await screen.findByRole('dialog', { name: 'Wallpaper Details' });
       expect(dialog).toHaveAccessibleDescription(
-        'Wallpaper information, contributor, and available variants.'
+        'Wallpaper information, contributor, and facts about the original.'
       );
       await user.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       await user.keyboard('i');
       expect(
         await screen.findByRole('dialog', { name: 'Wallpaper Details' })
-      ).toHaveAccessibleDescription('Wallpaper information, contributor, and available variants.');
+      ).toHaveAccessibleDescription(
+        'Wallpaper information, contributor, and facts about the original.'
+      );
     } finally {
       view.unmount();
       queryClient.clear();

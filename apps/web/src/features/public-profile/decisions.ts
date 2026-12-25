@@ -21,18 +21,18 @@ export function canonicalProfileOutcome<Profile>(
     return { kind: 'redirect', handle: resolution.canonicalHandle };
   return { kind: 'profile', profile: resolution.profile };
 }
-export function embeddedWallpaperState<Variant>(
-  wallpaper: { wallpaperId: string; profileId: string; variants: Variant[] } | null | undefined,
+export function embeddedWallpaperState<Asset>(
+  wallpaper: { wallpaperId: string; profileId: string; asset: Asset | null } | null | undefined,
   wallpaperId: string,
   profileId: string
 ) {
-  const variant = wallpaper?.variants[0];
+  const asset = wallpaper?.asset ?? undefined;
   const matches = wallpaper?.wallpaperId === wallpaperId && wallpaper.profileId === profileId;
   return {
-    variant,
+    asset,
     matches,
-    retryable: !wallpaper || (matches && !variant),
-    available: Boolean(matches && variant),
+    retryable: !wallpaper || (matches && !asset),
+    available: Boolean(matches && asset),
   };
 }
 export function projectionRetryDelay(

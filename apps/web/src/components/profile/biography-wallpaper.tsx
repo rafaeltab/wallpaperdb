@@ -1,6 +1,9 @@
 import { embeddedWallpaperState, projectionRetryDelay } from '@/features/public-profile';
 import { GraphQLError } from '@/components/graphql-error';
 import { GatewayAdmissionError } from '@/features/request-admission/adapters/graphql';
+import { WallpaperImage, WallpaperImageNotice } from '@/components/wallpaper-image';
+import { useWallpaperImage } from '@/features/wallpaper-delivery/adapters/react';
+import type { WallpaperAsset } from '@/lib/graphql/types';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useWallpaperQuery } from '@/hooks/useWallpaperQuery';
@@ -19,7 +22,7 @@ export function BiographyWallpaper({
   const error = query.failureReason ?? query.error;
   const admissionFailed = error instanceof GatewayAdmissionError;
   const wallpaper = query.data;
-  const { variant, matches, retryable, available } = embeddedWallpaperState(
+  const { asset, matches, retryable, available } = embeddedWallpaperState(
     wallpaper,
     wallpaperId,
     profileId
@@ -41,10 +44,10 @@ export function BiographyWallpaper({
       retryLabel="Try wallpaper again"
     />
   ) : null;
-  if (errorDisplay && (!matches || !variant)) return errorDisplay;
+  if (errorDisplay && (!matches || !asset)) return errorDisplay;
   if (query.isPending)
     return <output className="my-4 block text-sm text-muted-foreground">Loading wallpaper…</output>;
-  if (!available || !variant) {
+  if (!available || !asset) {
     return (
       <span className="my-4 block rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
         Wallpaper unavailable.
@@ -68,21 +71,47 @@ export function BiographyWallpaper({
   return (
     <span className="my-4 block overflow-hidden rounded-xl border bg-muted/30">
       {errorDisplay}
+      <EmbeddedWallpaper
+        key={asset.url}
+        asset={asset}
+        wallpaperId={wallpaperId}
+        alt={alt || 'Wallpaper'}
+      />
+    </span>
+  );
+}
+
+/** The height that `max-h-96` allows. */
+const tallest = 384;
+
+function EmbeddedWallpaper({
+  asset,
+  wallpaperId,
+  alt,
+}: {
+  asset: WallpaperAsset;
+  wallpaperId: string;
+  alt: string;
+}) {
+  const delivery = useWallpaperImage(asset);
+  const { width, height } = delivery;
+  return (
+    <>
+      <WallpaperImageNotice delivery={delivery} />
       <Link
         to="/wallpapers/$wallpaperId"
         params={{ wallpaperId }}
         className="block outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <img
-          src={variant.url}
-          alt={alt || 'Wallpaper'}
-          width={variant.width}
-          height={variant.height}
-          loading="lazy"
+        <WallpaperImage
+          delivery={delivery}
+          alt={alt}
+          sizes={`min(100vw, ${Math.ceil((tallest * width) / height)}px)`}
+          lazy
           className="max-h-96 w-full object-contain"
         />
         <span className="block px-3 py-2 text-sm font-medium text-primary">View wallpaper</span>
       </Link>
-    </span>
+    </>
   );
 }

@@ -4,7 +4,8 @@ export interface Wallpaper {
   wallpaperId: string;
   profileId: string;
   profile?: Profile | null;
-  variants: Variant[];
+  /** Null for a Wallpaper from the old upload pipeline. */
+  asset: IdentifiedWallpaperAsset | null;
   uploadedAt: string;
   updatedAt: string;
 }
@@ -32,6 +33,10 @@ export interface WallpaperAsset {
   /** The original. Asset's query parameters select a Rendition of it. */
   url: string;
   capabilities: AssetCapability[];
+}
+
+export interface IdentifiedWallpaperAsset extends WallpaperAsset {
+  id: string;
 }
 
 /** A Wallpaper as search results list it. It has either an Asset or variants. */

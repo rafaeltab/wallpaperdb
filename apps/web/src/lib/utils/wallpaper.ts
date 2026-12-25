@@ -1,25 +1,3 @@
-import type { Variant } from '@/lib/graphql/types';
-
-export function formatMimeSubtype(mimeType: string): string {
-  return mimeType.split('/')[1]?.toUpperCase() || 'UNKNOWN';
-}
-
-/**
- * Format bytes to human-readable file size (e.g., "2.5 MB")
- */
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(2)} KB`;
-  }
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
 /**
  * Format aspect ratio to readable format (e.g., "16:9" or "1.78")
  */
@@ -60,15 +38,4 @@ export function truncateId(id: string): string {
     return id;
   }
   return `${id.slice(0, 12)}...`;
-}
-
-/**
- * Sort variants by quality (resolution descending, highest first)
- */
-export function sortVariantsByQuality(variants: Variant[]): Variant[] {
-  return [...variants].sort((a, b) => {
-    const resolutionA = a.width * a.height;
-    const resolutionB = b.width * b.height;
-    return resolutionB - resolutionA;
-  });
 }

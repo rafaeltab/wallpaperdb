@@ -40,6 +40,9 @@ for (const kind of [
 	"cleanup-quarantine",
 	"color-analysis-quarantine",
 	"capability-announcement-quarantine",
+	"inspection-quarantine",
+	"materialization-quarantine",
+	"bulk-generation-quarantine",
 ])
 	test(
 		`${kind} receipts require credentials, survive restart and deduplicate delivery`,

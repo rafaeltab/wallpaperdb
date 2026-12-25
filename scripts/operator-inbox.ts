@@ -53,6 +53,9 @@ function isNotice(value: Notice | null): value is Notice {
 			"cleanup-quarantine",
 			"capability-announcement-quarantine",
 			"color-analysis-quarantine",
+			"inspection-quarantine",
+			"materialization-quarantine",
+			"bulk-generation-quarantine",
 		].some((kind) => kind === value.kind) &&
 		typeof value.subject === "string" &&
 		value.subject.length <= 256 &&

@@ -1,5 +1,5 @@
 import { crc32 } from 'node:zlib';
-import { type GainMapJpeg, GainMapJpegError, readGainMapJpeg } from '../native/gain-map-jpeg.js';
+import { type GainMapJpeg, GainMapJpegError, readGainMapJpeg } from '../native/index.js';
 
 class EncodedPolicyError extends Error {
   readonly _tag = 'EncodedPolicyError';

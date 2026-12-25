@@ -1,7 +1,7 @@
 /** Test-side gain-map JPEG reader, written from ISO 21496-1, the Android Ultra HDR v1 format and
  * Apple's published HDR effect, and independent of the production container code. */
 import sharp from 'sharp';
-import type { Raster } from './hdr-color.js';
+import { apply, inverse, type Matrix, type Raster, toXyz, type Triple } from './hdr-color.js';
 
 export interface Segment {
   readonly marker: number;
@@ -314,6 +314,39 @@ export function reconstruct(
       data[i * 4 + ch] = Math.max(0, value) * white;
     }
     data[i * 4 + 3] = 1;
+  }
+  return { width: base.width, height: base.height, data };
+}
+
+// IEC 61966-2-1 sRGB primaries with a D65 white.
+const srgbToXyz: Matrix = [
+  [0.4123907992659595, 0.357584339383878, 0.1804807884018343],
+  [0.2126390058715104, 0.715168678767756, 0.0721923153607337],
+  [0.0193308187155918, 0.119194779794626, 0.9505321522496608],
+];
+const xyzToSrgb = inverse(srgbToXyz);
+const srgbEncode = (linear: number) =>
+  linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055;
+
+/** The authored base as an sRGB signal in [0, 1]. Display P3 samples, which use the sRGB
+ * transfer, are converted colorimetrically; colors outside sRGB clip. */
+export function baseSrgbSignal(base: Codes, gamut: 'srgb' | 'p3'): Raster {
+  const data = new Float64Array(base.width * base.height * 4);
+  for (let i = 0; i < base.width * base.height; i++) {
+    const code = (ch: number) => base.data[i * base.channels + ch] ?? 0;
+    const stored: Triple = [code(0), code(1), code(2)];
+    const signal =
+      gamut === 'srgb'
+        ? stored.map((value) => value / 255)
+        : apply(
+            xyzToSrgb,
+            apply(toXyz.p3, [
+              srgbToLinear(stored[0]),
+              srgbToLinear(stored[1]),
+              srgbToLinear(stored[2]),
+            ])
+          ).map((value) => srgbEncode(Math.min(1, Math.max(0, value))));
+    data.set([signal[0] ?? 0, signal[1] ?? 0, signal[2] ?? 0, 1], i * 4);
   }
   return { width: base.width, height: base.height, data };
 }

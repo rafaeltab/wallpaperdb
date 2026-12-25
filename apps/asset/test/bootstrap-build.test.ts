@@ -66,6 +66,7 @@ it(
       'inspect-worker',
       'rendition-worker',
       'hdr-webp-worker',
+      'gain-map-base-worker',
       'supplementary-worker',
     ])
       expect(await readFile(`dist/${worker}.mjs`, 'utf8')).toContain('sharp');

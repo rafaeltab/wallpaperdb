@@ -28,6 +28,7 @@ await build({
     'inspect-worker': 'src/adapters/sources/inspect-worker.mts',
     'rendition-worker': 'src/adapters/sources/rendition-worker.mts',
     'hdr-webp-worker': 'src/adapters/sources/hdr-webp-worker.mts',
+    'gain-map-base-worker': 'src/adapters/sources/gain-map-base-worker.mts',
     'supplementary-worker': 'src/adapters/inspection/supplementary-worker.mts',
   },
   platform: 'node',

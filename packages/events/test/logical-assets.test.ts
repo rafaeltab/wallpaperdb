@@ -3,7 +3,7 @@ import { ProfileUpdatedEventSchema } from "../src/index.js";
 import { contractDetailTests } from "./helpers/tags.js";
 
 describe("logical asset contracts", contractDetailTests, () => {
-  it("announces a picture using a logical reference without storage coordinates", () => {
+  it("announces a picture using an Asset ID and no legacy storage payload", () => {
     const time = "2026-01-01T00:00:00.000Z";
     expect(
       ProfileUpdatedEventSchema.safeParse({
@@ -16,7 +16,7 @@ describe("logical asset contracts", contractDetailTests, () => {
           handle: "test",
           claimGeneration: 1,
           biographyMarkdown: "",
-          pictureAssetId: "picture-1",
+          pictureAssetId: "asset_1",
           version: 2,
           createdAt: time,
           updatedAt: time,
@@ -24,16 +24,9 @@ describe("logical asset contracts", contractDetailTests, () => {
         change: {
           type: "picture-changed",
           before: null,
-          after: "picture-1",
+          after: "asset_1",
           source: "upload",
-          asset: {
-            id: "picture-1",
-            reference: { owner: "user", id: "picture-1" },
-            mimeType: "image/webp",
-            width: 1600,
-            height: 900,
-            fileSizeBytes: 100,
-          },
+          asset: null,
         },
       }).success
     ).toBe(true);

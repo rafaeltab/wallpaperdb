@@ -367,9 +367,8 @@ export const schema = `#graphql
 
 	type ProfilePicture {
 		id: ID!
-		url: String!
 		"""
-		Qualified HDR delivery facts when Asset can serve this picture in HDR. Null for SDR, old storage, or uninspected pictures.
+		Qualified HDR delivery facts when Asset can serve this picture in HDR. Null for SDR or uninspected pictures.
 		"""
 		hdr: ProfilePictureHdr
 	}

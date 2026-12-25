@@ -22,7 +22,6 @@ export {
   DeleteAssetSchema,
   OwnerValueSchema,
 } from "./asset-commands.js";
-export { type AssetReference, AssetReferenceSchema } from "./asset-reference.js";
 export { type AssetSourceAccepted, AssetSourceAcceptedSchema } from "./asset-source-accepted.js";
 export {
   type BaseEvent,

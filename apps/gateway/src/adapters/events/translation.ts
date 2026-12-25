@@ -99,6 +99,23 @@ function parseCapabilities(value: unknown): LegacyEvent | undefined {
   return snapshot.success ? { eventId, eventType, timestamp, snapshot: snapshot.data } : undefined;
 }
 
+function normalizeHistoricalProfileUpdated(value: unknown): unknown {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'change' in value &&
+    typeof value.change === 'object' &&
+    value.change !== null &&
+    'type' in value.change &&
+    value.change.type === 'picture-changed' &&
+    'asset' in value.change &&
+    value.change.asset !== null &&
+    typeof value.change.asset === 'object'
+  )
+    return { ...value, change: { ...value.change, asset: null } };
+  return value;
+}
+
 // These payload schemas are shared producer contracts owned by @wallpaperdb/events.
 function parseLegacy(value: unknown): LegacyEvent | undefined {
   const base = BaseEventSchema.safeParse(value);
@@ -111,7 +128,7 @@ function parseLegacy(value: unknown): LegacyEvent | undefined {
     case 'asset.capabilities':
       return parseCapabilities(value);
     case 'profile.updated':
-      return ProfileUpdatedEventSchema.safeParse(value).data;
+      return ProfileUpdatedEventSchema.safeParse(normalizeHistoricalProfileUpdated(value)).data;
     case 'profile.created': {
       const created = decodeCreated(value);
       if (Option.isNone(created)) return undefined;

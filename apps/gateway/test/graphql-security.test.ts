@@ -274,7 +274,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
         `
       query SearchProfiles($query:String!,$first:Int,$after:String) {
         searchProfiles(query:$query,first:$first,after:$after) {
-          edges {node{id version handle displayName picture{id url} canonicalPath}}
+          edges {node{id version handle displayName picture{id} canonicalPath}}
           pageInfo {hasNextPage hasPreviousPage startCursor endCursor}
         }
       }
@@ -292,7 +292,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
       app,
       `query GetProfileByHandle($handle:String!){
       profileByHandle(handle:$handle){requestedHandle isAlias canonicalHandle profile{
-        id version handle displayName biographyMarkdown picture{id url} canonicalPath
+        id version handle displayName biographyMarkdown picture{id} canonicalPath
       }}
     }`,
       { handle: 'sky' }

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "Shared immutable asset resolution and quarantine planning/replay utilities for WallpaperDB media services",
+  "description": "Shared quarantine planning/replay utilities for WallpaperDB media services",
   "main": "./dist/src/index.js",
   "types": "./src/index.ts",
   "exports": {
@@ -11,11 +11,6 @@
       "types": "./src/index.ts",
       "workspace-source": "./src/index.ts",
       "import": "./dist/src/index.js"
-    },
-    "./assets": {
-      "types": "./src/assets/index.ts",
-      "workspace-source": "./src/assets/index.ts",
-      "import": "./dist/src/assets/index.js"
     },
     "./quarantine": {
       "types": "./src/quarantine/index.ts",

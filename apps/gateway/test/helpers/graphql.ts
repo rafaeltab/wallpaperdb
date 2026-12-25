@@ -42,7 +42,7 @@ export const profile: Profile = {
   handle: 'artist',
   displayName: 'Artist',
   biographyMarkdown: 'A biography',
-  pictureAssetId: 'picture_a',
+  pictureAssetId: 'asset_a',
   claimGeneration: 1,
   version: 1,
   createdAt: timestamp,

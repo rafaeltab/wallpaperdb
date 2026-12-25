@@ -151,52 +151,40 @@ describe("Event Schemas", contractDetailTests, () => {
       }
     });
 
-    it("records uploaded, imported, and removed Profile pictures with delivery metadata", () => {
-      const asset = {
-        id: "pic_new",
-        storageBucket: "profile-pictures",
-        storageKey: "user_123/pic_new.webp",
-        mimeType: "image/webp",
-        width: 128,
-        height: 128,
-        fileSizeBytes: 512,
-      };
-      for (const source of ["upload", "clerk-import", "remove"]) {
-        const picture = source === "remove" ? null : asset;
+    it("records uploaded, imported, and removed Profile pictures without legacy storage metadata", () => {
+      for (const source of ["upload", "clerk-import", "remove"] as const) {
+        const after = source === "remove" ? null : "asset_new";
         const changed = {
           ...event,
           change: {
             type: "picture-changed",
-            before: "pic_old",
-            after: picture?.id ?? null,
+            before: "asset_old",
+            after,
             source,
-            asset: picture,
+            asset: null,
           },
-          profile: { ...event.profile, pictureAssetId: picture?.id ?? null },
+          profile: { ...event.profile, pictureAssetId: after },
         };
         expect(ProfileUpdatedEventSchema.parse(changed)).toEqual(changed);
       }
-      const changed = {
-        ...event,
-        change: { type: "picture-changed", before: null, after: asset.id, source: "upload", asset },
-        profile: { ...event.profile, pictureAssetId: asset.id },
-      };
-      for (const invalidAsset of [
-        { ...asset, mimeType: "image/svg+xml" },
-        { ...asset, width: 0 },
-        { ...asset, fileSizeBytes: -1 },
-      ]) {
-        expect(
-          ProfileUpdatedEventSchema.safeParse({
-            ...changed,
-            change: { ...changed.change, asset: invalidAsset },
-          }).success
-        ).toBe(false);
-      }
       expect(
         ProfileUpdatedEventSchema.safeParse({
-          ...changed,
-          profile: { ...changed.profile, storageKey: asset.storageKey },
+          ...event,
+          change: {
+            type: "picture-changed",
+            before: null,
+            after: "pic_old",
+            source: "upload",
+            asset: {
+              id: "pic_old",
+              storageBucket: "profile-pictures",
+              storageKey: "user_123/pic_old.webp",
+              mimeType: "image/webp",
+              width: 128,
+              height: 128,
+              fileSizeBytes: 512,
+            },
+          },
         }).success
       ).toBe(false);
     });

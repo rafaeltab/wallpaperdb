@@ -265,7 +265,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('returns Profiles by ID and Handle, public picture and canonical path', async () => {
     const { query, inbound } = await setup();
     const response = await query(
-      '{profile(id:"profile_a"){id handle displayName biographyMarkdown version createdAt updatedAt canonicalPath picture{id url}} profileByHandle(handle:"ARTIST"){profile{id} requestedHandle isAlias canonicalHandle}}'
+      '{profile(id:"profile_a"){id handle displayName biographyMarkdown version createdAt updatedAt canonicalPath picture{id}} profileByHandle(handle:"ARTIST"){profile{id} requestedHandle isAlias canonicalHandle}}'
     );
     expect(response.body.data.profile).toEqual({
       id: 'profile_a',
@@ -276,7 +276,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
       createdAt: timestamp,
       updatedAt: timestamp,
       canonicalPath: '/profiles/@artist',
-      picture: { id: 'picture_a', url: 'http://asset:3000/profile-pictures/picture_a' },
+      picture: { id: 'asset_a' },
     });
     expect(response.body.data.profileByHandle).toEqual({
       profile: { id: 'profile_a' },
@@ -307,7 +307,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     const { query, inbound } = await setup();
     inbound.profileOutcome = { ...profile, aliases: [{ handle: 'former', claimGeneration: 2 }] };
     const response = await query(
-      '{profileByHandle(handle:"FoRmEr"){requestedHandle isAlias canonicalHandle profile{id version handle canonicalPath picture{id url}}}}'
+      '{profileByHandle(handle:"FoRmEr"){requestedHandle isAlias canonicalHandle profile{id version handle canonicalPath picture{id}}}}'
     );
     expect(response.body.errors).toBeUndefined();
     expect(response.body.data.profileByHandle).toEqual({
@@ -319,7 +319,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
         version: 1,
         handle: 'artist',
         canonicalPath: '/profiles/@artist',
-        picture: { id: 'picture_a', url: 'http://asset:3000/profile-pictures/picture_a' },
+        picture: { id: 'asset_a' },
       },
     });
     const enumeration = await query('{profile(id:"profile_a"){aliases}}');
@@ -329,7 +329,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     const { query, inbound } = await setup();
     const response = await query(`{
       searchProfiles(query:" @Aurora ",first:2,after:"cursor") {
-        edges {node{id version handle displayName canonicalPath picture{id url}}}
+        edges {node{id version handle displayName canonicalPath picture{id}}}
         pageInfo {hasNextPage hasPreviousPage startCursor endCursor}
       }
     }`);
@@ -346,7 +346,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
             handle: 'artist',
             displayName: 'Artist',
             canonicalPath: '/profiles/@artist',
-            picture: { id: 'picture_a', url: 'http://asset:3000/profile-pictures/picture_a' },
+            picture: { id: 'asset_a' },
           },
         },
       ],

@@ -1,3 +1,4 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -102,7 +103,7 @@ export function analysisInputPostgresLayer(options: { readonly databaseUrl: stri
       const run = <A>(operation: string, work: () => Promise<A>) =>
         Effect.tryPromise({
           try: work,
-          catch: (cause) => new SourceFailure({ operation, cause }),
+          catch: (cause) => new SourceFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>
             Effect.logError('Analysis input persistence failed', {

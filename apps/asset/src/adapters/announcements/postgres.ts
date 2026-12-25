@@ -1,3 +1,4 @@
+import { databaseFailure } from '@wallpaperdb/telemetry';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, gt, isNull, lt, ne, notExists, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -19,7 +20,7 @@ const outboxOver = (db: Database): AnnouncementOutboxPort => {
   const run = <A>(operation: string, work: () => Promise<A>) =>
     Effect.tryPromise({
       try: work,
-      catch: (cause) => new AnnouncementFailure({ operation, cause }),
+      catch: (cause) => new AnnouncementFailure({ operation, cause: databaseFailure(cause) }),
     }).pipe(
       Effect.tapError((error) =>
         Effect.logError('Capability announcement persistence failed', {

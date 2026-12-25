@@ -197,7 +197,10 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
     const manager = await (await tester.nats.getConnection()).jetstreamManager();
     const old = await start(1);
     await expect.poll(old.status, waiting).toBe(200);
-    const contributed = await contribute(105);
+    const contributed = await contribute(100);
+    await assets.inspect();
+    // Asset announces these again while the backfills are under way.
+    contributed.push(...(await contribute(5)));
     contributed.sort((left, right) => (left.wallpaperId < right.wallpaperId ? -1 : 1));
     // Every owner has this Wallpaper or its Asset on its first page of 100.
     const [removed] = contributed

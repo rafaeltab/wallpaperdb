@@ -91,6 +91,7 @@ describe('WallpaperCard', componentTests, () => {
     item: mockGridItem,
     isExpanded: false,
     span: { cols: 1 as const, rows: 1 as const },
+    width: 400,
     onClick: vi.fn(),
     onMouseEnter: vi.fn(),
     onMouseLeave: vi.fn(),
@@ -495,6 +496,38 @@ describe('WallpaperCard', componentTests, () => {
       await waitFor(() => {
         expect(image).toHaveClass('opacity-100');
       });
+    });
+
+    it('keeps the loaded picture when Variants arrive later', () => {
+      const { rerender } = render(<WallpaperCard {...defaultProps} />);
+      const image = screen.getByRole('img');
+      fireEvent.load(image);
+
+      rerender(
+        <WallpaperCard
+          {...defaultProps}
+          item={{ ...mockGridItem, srcSet: '/640.jpg 640w, /1920.jpg 1920w' }}
+        />
+      );
+
+      expect(image).not.toHaveAttribute('srcset');
+      expect(image).toHaveAttribute('src', mockGridItem.src);
+    });
+
+    it('asks for the sharper picture again on the next expansion after it failed', () => {
+      const item = { ...mockGridItem, srcSet: '/640.jpg 640w, /1920.jpg 1920w' };
+      const { rerender } = render(<WallpaperCard {...defaultProps} item={item} />);
+      const image = screen.getByRole('img');
+      fireEvent.load(image);
+
+      rerender(<WallpaperCard {...defaultProps} item={item} width={1400} isExpanded />);
+      expect(image).toHaveAttribute('sizes', '1400px');
+      fireEvent.error(image);
+      expect(image).toHaveAttribute('sizes', '400px');
+
+      rerender(<WallpaperCard {...defaultProps} item={item} />);
+      rerender(<WallpaperCard {...defaultProps} item={item} width={1400} isExpanded />);
+      expect(image).toHaveAttribute('sizes', '1400px');
     });
   });
 });

@@ -8,6 +8,45 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 
 import type { GridItemRendererProps } from './types';
 
+/** Shows the item at the size it is laid out, behind a skeleton until it has loaded. */
+function CardImage({ item, width }: Pick<GridItemRendererProps, 'item' | 'width'>) {
+  const [loaded, setLoaded] = useState<{ srcSet?: string; width: number } | null>(null);
+  const [failedWidth, setFailedWidth] = useState<number | null>(null);
+
+  // A new layout width is a new chance to sharpen.
+  if (failedWidth !== null && failedWidth !== width) setFailedWidth(null);
+
+  // Once loaded, only a larger layout may fetch again: shrinking, late Variants, and a failed
+  // sharper image all keep the picture already on screen.
+  const srcSet = loaded ? loaded.srcSet : item.srcSet;
+  const wantedWidth = loaded && failedWidth === width ? 0 : width;
+  const imageWidth = Math.max(loaded?.width ?? 0, wantedWidth);
+
+  return (
+    <>
+      {/* Skeleton shown while image is loading */}
+      {!loaded && <Skeleton className="absolute inset-0 rounded-lg" />}
+      <img
+        loading="lazy"
+        sizes={srcSet && `${Math.ceil(imageWidth)}px`}
+        srcSet={srcSet}
+        src={item.src}
+        alt={`Wallpaper ${item.id}`}
+        className={`
+            w-full h-full object-cover
+            transition-opacity duration-300
+            ${loaded ? 'opacity-100' : 'opacity-0'}
+          `}
+        draggable={false}
+        onLoad={() => setLoaded({ srcSet, width: imageWidth })}
+        onError={() => {
+          if (loaded) setFailedWidth(width);
+        }}
+      />
+    </>
+  );
+}
+
 /**
  * Default renderer for wallpaper items in the grid.
  *
@@ -24,12 +63,11 @@ import type { GridItemRendererProps } from './types';
 export function WallpaperCard({
   item,
   isExpanded,
+  width,
   onClick,
   onMouseEnter,
   onMouseLeave,
 }: GridItemRendererProps) {
-  const [isLoaded, setIsLoaded] = useState(false);
-
   // Extract wallpaper from metadata
   const wallpaper = item.metadata?.wallpaper;
   const { share, download } = useWallpaperActions(wallpaper?.wallpaperId);
@@ -79,20 +117,7 @@ export function WallpaperCard({
         aria-expanded={isExpanded}
         aria-label={`Wallpaper ${item.id}`}
       >
-        {/* Skeleton shown while image is loading */}
-        {!isLoaded && <Skeleton className="absolute inset-0 rounded-lg" />}
-        <img
-          src={item.src}
-          alt={`Wallpaper ${item.id}`}
-          className={`
-            w-full h-full object-cover
-            transition-opacity duration-300
-            ${isLoaded ? 'opacity-100' : 'opacity-0'}
-          `}
-          loading="lazy"
-          draggable={false}
-          onLoad={() => setIsLoaded(true)}
-        />
+        <CardImage item={item} width={width} />
       </button>
 
       {/* Overlay menu - only show when expanded and not skeleton */}

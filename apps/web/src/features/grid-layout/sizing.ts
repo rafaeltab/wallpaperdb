@@ -1,4 +1,4 @@
-import type { Wallpaper } from '@/lib/graphql/types';
+import type { Variant, Wallpaper } from '@/lib/graphql/types';
 import type { GridItem, ItemSpan } from './items';
 
 /**
@@ -85,6 +85,25 @@ export function getExpandedSpan(baseSpan: ItemSpan): ItemSpan {
   };
 }
 
+/** Rounding to whole pixels moves a small Variant's ratio by well under this fraction. */
+const SAME_RATIO_TOLERANCE = 0.02;
+
+/**
+ * Lists the Variants that can stand in for the primary one. Another ratio would be cropped
+ * differently (an EXIF-rotated original, for example), and `srcset` cannot say that a browser
+ * may not support another format.
+ */
+function interchangeableSrcSet(primary: Variant, variants: Variant[]): string | undefined {
+  const ratio = primary.width / primary.height;
+  const candidates = variants.filter(
+    (variant) =>
+      variant.format === primary.format &&
+      Math.abs(variant.width / variant.height / ratio - 1) <= SAME_RATIO_TOLERANCE
+  );
+  if (candidates.length < 2) return undefined;
+  return candidates.map((variant) => `${variant.url} ${variant.width}w`).join(', ');
+}
+
 /**
  * Convert a Wallpaper from the GraphQL API to a GridItem.
  * Uses the first variant for dimensions and URL.
@@ -98,6 +117,7 @@ function wallpaperToGridItem(wallpaper: Wallpaper): GridItem | null {
   return {
     id: wallpaper.wallpaperId,
     src: variant.url,
+    srcSet: interchangeableSrcSet(variant, wallpaper.variants),
     width: variant.width,
     height: variant.height,
     aspectRatio: variant.aspectRatio,

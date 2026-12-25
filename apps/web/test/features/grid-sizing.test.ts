@@ -4,8 +4,54 @@ import {
   getDefaultSpan,
   gridCellSize,
   gridItemDimensions,
+  wallpapersToGridItems,
 } from '@/features/grid-layout';
+import type { Variant } from '@/lib/graphql/types';
 import { capabilityTests } from '../helpers/tags';
+
+function gridItem(...sizes: Array<[width: number, height: number, format?: string]>) {
+  const variants = sizes.map(
+    ([width, height, format = 'image/jpeg']): Variant => ({
+      width,
+      height,
+      aspectRatio: width / height,
+      format,
+      fileSizeBytes: 1,
+      createdAt: '2024-01-15T10:30:00Z',
+      url: `/w?w=${width}&h=${height}`,
+    })
+  );
+  const [item] = wallpapersToGridItems([
+    { wallpaperId: 'a', profileId: 'p', variants, uploadedAt: '', updatedAt: '' },
+  ]);
+  return item;
+}
+
+it('offers every Variant of the same picture next to the original', capabilityTests, () => {
+  // 854x480 and 3362x1440 carry the pixel rounding Variant Generator produces.
+  expect(gridItem([3840, 2160], [854, 480], [640, 360]).srcSet).toBe(
+    '/w?w=3840&h=2160 3840w, /w?w=854&h=480 854w, /w?w=640&h=360 640w'
+  );
+  expect(gridItem([5160, 2210], [3362, 1440]).srcSet).toBe(
+    '/w?w=5160&h=2210 5160w, /w?w=3362&h=1440 3362w'
+  );
+});
+
+it('leaves out Variants that would show another crop or format', capabilityTests, () => {
+  expect(gridItem([4000, 2250], [1080, 1920], [1280, 720], [640, 360, 'image/avif']).srcSet).toBe(
+    '/w?w=4000&h=2250 4000w, /w?w=1280&h=720 1280w'
+  );
+});
+
+it('shows the original when nothing can stand in for it', capabilityTests, () => {
+  const alone = gridItem([6000, 4000]);
+  expect(alone.src).toBe('/w?w=6000&h=4000');
+  expect(alone.srcSet).toBeUndefined();
+  // An EXIF-rotated original is stored sideways; its Variants are upright.
+  const rotated = gridItem([4000, 2250], [1080, 1920], [720, 1280]);
+  expect(rotated.src).toBe('/w?w=4000&h=2250');
+  expect(rotated.srcSet).toBeUndefined();
+});
 
 it('distributes columns across the available width including gaps', capabilityTests, () => {
   expect(gridCellSize(1000, 200, 10)).toBe(237.5);

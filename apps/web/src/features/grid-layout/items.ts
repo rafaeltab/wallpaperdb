@@ -9,6 +9,8 @@ export interface GridItem {
   id: string;
   /** URL to the image source */
   src: string;
+  /** Sizes of the same picture for the browser to choose from, when there is a choice */
+  srcSet?: string;
   /** Original image width in pixels */
   width: number;
   /** Original image height in pixels */

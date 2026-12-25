@@ -21,6 +21,7 @@ interface GridItemWrapperProps {
     item: GridItem;
     isExpanded: boolean;
     span: ItemSpan;
+    width: number;
     onClick: () => void;
     onMouseEnter: () => void;
     onMouseLeave: () => void;
@@ -102,6 +103,7 @@ function GridItemWrapper({
           item={item}
           isExpanded={isExpanded}
           span={span}
+          width={contentWidth}
           onClick={onClick}
           onMouseEnter={onMouseEnter}
           onMouseLeave={onMouseLeave}

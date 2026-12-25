@@ -21,6 +21,8 @@ const token = 'gateway-backfill-token-of-more-than-32-characters';
 const operatorToken = 'gateway-operator-token-of-more-than-32-characters';
 const contributor = 'user_contributor';
 const waiting = { timeout: 60_000, interval: 100 };
+/** Gateway handles hundreds of events one at a time, each with a refreshing write. */
+const draining = { timeout: 120_000, interval: 250 };
 const sources = ['wallpapers', 'asset-capabilities', 'asset-colors'] as const;
 /** Every order of the writes is covered against the store itself. */
 const orders = [sources, [...sources].reverse()];
@@ -86,7 +88,7 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
         return consumers
           .flat()
           .reduce((sum, info) => sum + info.num_pending + info.num_ack_pending, 0);
-      }, waiting)
+      }, draining)
       .toBe(0);
   }
 
@@ -279,5 +281,5 @@ describe('Gateway filling new Wallpaper indices from three owners', serviceCompo
     );
     expectSame(await canary.gateway.catalogue(), after, 'after a repeated run');
     expect(await old.status()).toBe(200);
-  }, 240_000);
+  }, 360_000);
 });

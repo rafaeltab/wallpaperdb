@@ -8,25 +8,22 @@ export type ErasureRequestResult =
 
 export type ErasureOutcome =
   | { readonly kind: 'accepted'; readonly receiptToken: string }
-  /** mayHaveStarted: an earlier or this request reached User without a usable answer. */
   | { readonly kind: 'failed'; readonly mayHaveStarted: boolean }
   | { readonly kind: 'signed-out'; readonly mayHaveStarted: boolean };
 
 export interface ErasureRequestPorts {
-  /** A credential of the User who confirmed, or null when that User is no longer signed in. */
-  credential(): Promise<string | null>;
   send(credential: string): Promise<ErasureRequestResult>;
   open(receiptToken: string): void;
 }
+
+/** A credential of the User who confirmed, or null when that User is no longer signed in. */
+type CurrentCredential = () => Promise<string | null>;
 
 export const confirmationPhrase = 'delete my account';
 export const isConfirmed = (typed: string) =>
   typed.trim().replace(/\s+/g, ' ').toLowerCase() === confirmationPhrase;
 
 /**
- * One User's request. A repeat gets another token for the same erasure. The call returns null while
- * another one is running and after one was accepted.
- *
  * The erasure ends the session, so a repeat can find no current credential. The last one usually
  * still works for a moment, and it is the only way left to get a receipt.
  */
@@ -35,11 +32,11 @@ export function createErasureRequest(ports: ErasureRequestPorts) {
   let mayHaveStarted = false;
   let lastCredential: string | null = null;
 
-  async function attempt(): Promise<ErasureOutcome> {
+  async function attempt(currentCredential: CurrentCredential): Promise<ErasureOutcome> {
     const fallback = mayHaveStarted ? lastCredential : null;
     let current: string | null = null;
     try {
-      current = await ports.credential();
+      current = await currentCredential();
     } catch {
       if (!fallback) return { kind: 'failed', mayHaveStarted };
     }
@@ -54,16 +51,21 @@ export function createErasureRequest(ports: ErasureRequestPorts) {
     return { kind: 'failed', mayHaveStarted };
   }
 
-  async function run(): Promise<ErasureOutcome> {
-    const outcome = await attempt();
-    if (outcome.kind === 'accepted') ports.open(outcome.receiptToken);
-    else reserved = false;
-    return outcome;
+  async function run(currentCredential: CurrentCredential): Promise<ErasureOutcome> {
+    try {
+      const outcome = await attempt(currentCredential);
+      if (outcome.kind === 'accepted') ports.open(outcome.receiptToken);
+      return outcome;
+    } finally {
+      reserved = false;
+    }
   }
 
-  return function requestErasure(): Promise<ErasureOutcome> | null {
+  return function requestErasure(
+    currentCredential: CurrentCredential
+  ): Promise<ErasureOutcome> | null {
     if (reserved) return null;
     reserved = true;
-    return run();
+    return run(currentCredential);
   };
 }

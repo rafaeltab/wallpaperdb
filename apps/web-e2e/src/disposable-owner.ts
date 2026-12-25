@@ -10,8 +10,7 @@ type DisposableOwner = {
   readonly setPicture: (png: Buffer) => Promise<void>;
 };
 
-/** A private owner for one browser journey; only its returned Clerk ID is deleted. The journey may
- * delete it first. */
+/** A private owner for one browser journey; only its returned Clerk ID is deleted. */
 export async function withDisposableOwner<T>(
   env: NodeJS.ProcessEnv,
   run: (owner: DisposableOwner) => Promise<T>,

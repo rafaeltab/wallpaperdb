@@ -66,7 +66,7 @@ function AccountErasure({
             Permanently delete your account, your Profile and the Wallpapers you contributed.
           </p>
         </div>
-        <AlertDialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
+        <AlertDialog open={open} onOpenChange={(next) => (next || !pending) && setOpen(next)}>
           <AlertDialogTrigger asChild>
             <Button variant="destructive">Delete account</Button>
           </AlertDialogTrigger>

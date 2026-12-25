@@ -52,8 +52,15 @@ function renderSettings() {
       <ProfileSettingsPage />
     </QueryClientProvider>
   );
-  const view = render(page());
-  return { user: userEvent.setup(), update: () => view.rerender(page()) };
+  let view = render(page());
+  return {
+    user: userEvent.setup(),
+    update: () => view.rerender(page()),
+    leave: () => view.unmount(),
+    comeBack: () => {
+      view = render(page());
+    },
+  };
 }
 
 async function openConfirmation(user: ReturnType<typeof userEvent.setup>) {
@@ -121,6 +128,19 @@ describe('Account deletion settings', componentTests, () => {
     update();
     respond(accept());
     await waitFor(() => expect(openReceipt).toHaveBeenCalledWith(receiptToken));
+  });
+
+  it('keeps one request while the User leaves the page and comes back', async () => {
+    const respond = holdResponse();
+    const { user, leave, comeBack } = renderSettings();
+    await confirm(user);
+    leave();
+    comeBack();
+    const dialog = await openConfirmation(user);
+    expect(dialog.getByRole('button', { name: 'Starting deletion…' })).toBeDisabled();
+    respond(accept());
+    await waitFor(() => expect(openReceipt).toHaveBeenCalledOnce());
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
   it('gets a link by trying again after a failure, even when signed out meanwhile', async () => {

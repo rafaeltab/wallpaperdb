@@ -4,7 +4,7 @@ import {
   AssetCapabilitiesCloudEventSchema,
 } from '@wallpaperdb/events/schemas';
 import { expect, it } from 'vitest';
-import { largestCapabilitiesMessage } from '../src/adapters/events/index.js';
+import { largestCapabilitiesMessage } from '../src/adapters/capability-message/index.js';
 import { parseAuthority } from '../src/authority.js';
 import { initialSourcePolicies } from '../src/capabilities/sources/index.js';
 import { authorityFixture } from './fixtures/authority.js';

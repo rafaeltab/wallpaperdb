@@ -313,6 +313,9 @@ it(
     const [message] = await messages();
     if (!message) throw new Error('Expected the largest message');
     expect(message.json()).toEqual(recorded.event);
+    expect(message.data.byteLength + Buffer.byteLength(message.header.toString())).toBe(
+      recorded.bytes
+    );
     const manager = await legacy.jetstreamManager();
     await manager.streams.add({
       name: 'CONSUMER_QUARANTINE',

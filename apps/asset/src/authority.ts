@@ -12,7 +12,7 @@ import {
   resolveMaterialization,
   resolveSourceOperations,
 } from './capabilities/sources/index.js';
-import { largestCapabilitiesMessage } from './adapters/events/index.js';
+import { largestCapabilitiesMessage } from './adapters/capability-message/index.js';
 import { initialNativeLimits, nativeLimitsSchema } from './adapters/native/index.js';
 
 const credential = z

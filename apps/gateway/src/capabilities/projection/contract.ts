@@ -1,5 +1,11 @@
 import { Context, type Effect, Schema } from 'effect';
-import type { ColorDescriptor, Profile, Variant } from '../catalogue/index.js';
+import type {
+  AssetCapability,
+  ColorDescriptor,
+  OutputLimits,
+  Profile,
+  Variant,
+} from '../catalogue/index.js';
 
 export interface Occurrence {
   readonly source: string;
@@ -12,6 +18,24 @@ interface ColorProvenance {
   readonly referenceCommit: string;
   readonly anchorsSha256: string;
   readonly originalSha256: string;
+}
+
+/** Everything an Asset can deliver at one revision. A terminal snapshot delivers nothing, forever. */
+export interface AssetSnapshot {
+  readonly assetId: string;
+  /** Rises per Asset, possibly beyond the safe integers of JavaScript. */
+  readonly revision: string;
+  readonly terminal: boolean;
+  readonly nativeCoverage: ReadonlyArray<{ readonly width: number; readonly height: number }>;
+  readonly limits: readonly OutputLimits[];
+  readonly capabilities: ReadonlyArray<
+    Omit<AssetCapability, 'coverage'> & {
+      readonly coverage: ReadonlyArray<{
+        readonly nativeIndex: number;
+        readonly limitsIndex: number | null;
+      }>;
+    }
+  >;
 }
 
 export type ProjectionChange =
@@ -33,12 +57,19 @@ export type ProjectionChange =
       readonly provenance: ColorProvenance;
     }
   | {
-      /** Names the Asset and Source whose colors represent the Wallpaper. */
+      /** Names the contributor, the Asset, and the Source whose colors represent the Wallpaper. */
       readonly _tag: 'WallpaperPublished';
       readonly occurrence: Occurrence;
       readonly wallpaperId: string;
+      readonly profileId: string;
       readonly assetId: string;
       readonly sourceId: string;
+    }
+  | {
+      /** The Wallpaper may still be unknown. */
+      readonly _tag: 'AssetCapabilitiesAnnounced';
+      readonly occurrence: Occurrence;
+      readonly snapshot: AssetSnapshot;
     }
   | {
       readonly _tag: 'WallpaperUploaded';
@@ -75,7 +106,10 @@ export type ProjectionWrite =
  * enrichment; enrichment before upload is durable but invisible to Catalogue readers.
  * Colors and variants converge by precise occurrence time and identity. Profile
  * snapshots only advance version. Asset colors reach a Wallpaper once both name the same
- * Asset and Source, in either order; the first such colors are final. Reads see completed writes. Independent target
+ * Asset and Source, in either order; the first such colors are final. A published Wallpaper
+ * and its Asset's snapshot also meet in either order, and only a higher revision advances the
+ * snapshot. A terminal snapshot removes the Wallpaper with its contributor, and no later
+ * change restores it. Reads see completed writes. Independent target
  * documents and the broker acknowledgement do not share a transaction. */
 export interface ProjectionStore {
   apply(change: ProjectionChange): Effect.Effect<ProjectionWrite, ProjectionUnavailable>;

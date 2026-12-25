@@ -5,8 +5,14 @@ import {
   COLOR_REFERENCE_COMMIT,
 } from '@wallpaperdb/events';
 import { COLOR_UTILITY_VERSION, encodeColorUtilities } from '../../capabilities/catalogue/index.js';
-import type { ProjectionChange } from '../../capabilities/projection/index.js';
-import { variantDocument, timestamp } from './documents.js';
+import type { AssetSnapshot, ProjectionChange } from '../../capabilities/projection/index.js';
+import {
+  supersedes,
+  timestamp,
+  variantDocument,
+  wallpaperAsset,
+  wallpaperAssetDocument,
+} from './documents.js';
 
 export const measuredColors = Schema.Struct({
   descriptor: Schema.Struct({
@@ -45,11 +51,12 @@ const colorSnapshot = Schema.Struct({
     }),
   ]),
 });
-const storedWallpaper = Schema.Struct({
+const liveWallpaper = Schema.Struct({
   wallpaperId: Schema.NonEmptyString,
   userId: Schema.optionalKey(Schema.NonEmptyString),
   uploadedAt: Schema.optionalKey(timestamp),
   updatedAt: timestamp,
+  asset: Schema.optionalKey(wallpaperAsset),
   variants: Schema.Array(variantDocument),
   variantOrder: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   colorOrder: Schema.optionalKey(Schema.String),
@@ -68,6 +75,13 @@ const storedWallpaper = Schema.Struct({
     );
   })
 );
+/** All that remains of a Wallpaper whose Asset ended. It names no contributor and never changes. */
+const tombstone = Schema.Struct({
+  wallpaperId: Schema.NonEmptyString,
+  deleted: Schema.Literal(true),
+  deletedAt: timestamp,
+});
+const storedWallpaper = Schema.Union([tombstone, liveWallpaper]);
 export const storedWallpaperResponse = Schema.decodeUnknownEffect(
   Schema.Struct({
     _index: Schema.NonEmptyString,
@@ -77,6 +91,7 @@ export const storedWallpaperResponse = Schema.decodeUnknownEffect(
     _source: storedWallpaper,
   })
 );
+type LiveWallpaper = typeof liveWallpaper.Type;
 export type StoredWallpaper = typeof storedWallpaper.Type;
 
 /** The first measurement of the Source a Wallpaper was published with. */
@@ -84,7 +99,17 @@ export type AssetColorsJoined = Omit<
   Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }>,
   '_tag'
 > & { readonly _tag: 'AssetColorsJoined'; readonly wallpaperId: string };
+/** What a Wallpaper and its Asset are known to be. Only the publication names the contributor. */
+interface AssetJoined {
+  readonly _tag: 'AssetJoined';
+  readonly occurrence: ProjectionChange['occurrence'];
+  readonly wallpaperId: string;
+  readonly profileId?: string;
+  readonly assetId: string;
+  readonly snapshot?: AssetSnapshot;
+}
 export type WallpaperChange =
+  | AssetJoined
   | Extract<ProjectionChange, { _tag: 'WallpaperUploaded' | 'VariantAvailable' | 'ColorsMeasured' }>
   | AssetColorsJoined;
 
@@ -95,7 +120,7 @@ function comparableOrder(order: string): string {
 
 /** Colors of the first Default Source never change, whatever the Asset serves later. */
 function acceptsColors(
-  { colorSnapshot, colorOrder }: StoredWallpaper,
+  { colorSnapshot, colorOrder }: LiveWallpaper,
   change: WallpaperChange,
   order: string
 ): boolean {
@@ -108,10 +133,10 @@ function acceptsColors(
 }
 
 function advanceVariant(
-  snapshot: StoredWallpaper,
+  snapshot: LiveWallpaper,
   { variant }: Extract<WallpaperChange, { _tag: 'VariantAvailable' }>,
   order: string
-): Pick<StoredWallpaper, 'variants' | 'variantOrder'> | null {
+): Pick<LiveWallpaper, 'variants' | 'variantOrder'> | null {
   const key = JSON.stringify([variant.width, variant.height, variant.format]);
   const previous = snapshot.variantOrder?.[key];
   if (previous !== undefined && comparableOrder(previous) >= comparableOrder(order)) return null;
@@ -129,12 +154,37 @@ function advanceVariant(
   };
 }
 
+function advanceAsset(
+  { userId, asset }: LiveWallpaper,
+  { profileId, assetId, snapshot }: AssetJoined,
+  publishedAt: string
+): Partial<LiveWallpaper> | null {
+  const publishes = userId === undefined && profileId !== undefined;
+  const advances =
+    asset === undefined || (snapshot !== undefined && supersedes(snapshot, asset.snapshot));
+  if (!publishes && !advances) return null;
+  return {
+    ...(publishes ? { userId: profileId, uploadedAt: publishedAt } : {}),
+    ...(advances ? { asset: wallpaperAssetDocument(assetId, snapshot) } : {}),
+  };
+}
+
+export function endedWallpaper(
+  current: StoredWallpaper | null,
+  { wallpaperId, deletedAt }: { readonly wallpaperId: string; readonly deletedAt: string }
+): StoredWallpaper | null {
+  return current !== null && 'deleted' in current
+    ? null
+    : { wallpaperId, deleted: true, deletedAt };
+}
+
 export function nextWallpaper(
   current: StoredWallpaper | null,
   change: WallpaperChange
-): StoredWallpaper | null {
+): LiveWallpaper | null {
+  if (current !== null && 'deleted' in current) return null;
   const updatedAt = DateTime.formatIso(DateTime.makeUnsafe(change.occurrence.occurredAt));
-  const snapshot: StoredWallpaper = current ?? {
+  const snapshot: LiveWallpaper = current ?? {
     wallpaperId: change.wallpaperId,
     variants: [],
     updatedAt,
@@ -152,6 +202,10 @@ export function nextWallpaper(
     case 'VariantAvailable': {
       const variants = advanceVariant(snapshot, change, order);
       return variants && { ...advanced, ...variants };
+    }
+    case 'AssetJoined': {
+      const asset = advanceAsset(snapshot, change, updatedAt);
+      return asset && { ...advanced, ...asset };
     }
     case 'AssetColorsJoined':
     case 'ColorsMeasured':
@@ -176,7 +230,7 @@ export function nextWallpaper(
 export function completeWallpaper(
   snapshot: StoredWallpaper
 ): StoredWallpaper & { utilities?: Record<string, number> } {
-  return snapshot.colorSnapshot === undefined
+  return 'deleted' in snapshot || snapshot.colorSnapshot === undefined
     ? snapshot
     : { ...snapshot, utilities: encodeColorUtilities(snapshot.colorSnapshot.descriptor) };
 }

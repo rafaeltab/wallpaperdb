@@ -22,9 +22,46 @@ export interface Variant {
   createdAt: string;
 }
 
+export interface OutputLimits {
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  readonly maxPixels: number;
+  readonly maxAnimationFrames: number;
+  readonly maxAnimationPixels: number;
+  readonly maxOutputBytes: number;
+  readonly fits: ReadonlyArray<'inside' | 'contain' | 'cover' | 'fill'>;
+}
+
+/** One output an Asset can deliver with all of these facts together. Null is unknown. */
+export interface AssetCapability {
+  readonly kind: 'qualified' | 'original-only';
+  readonly format: 'jpg' | 'png' | 'webp' | 'avif' | 'gif';
+  readonly motion: 'static' | 'animated' | null;
+  readonly range: 'sdr' | 'hdr' | null;
+  readonly gamut: 'srgb' | 'p3' | 'rec2020' | null;
+  readonly depth:
+    | { readonly kind: 'single'; readonly bits: number }
+    | { readonly kind: 'gain-map'; readonly baseBits: number; readonly mapBits: number }
+    | null;
+  readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
+  /** The native Source sizes it can be made from. Unchanged originals have no output limits. */
+  readonly coverage: ReadonlyArray<{
+    readonly width: number;
+    readonly height: number;
+    readonly limits: OutputLimits | null;
+  }>;
+}
+
+export interface WallpaperAsset {
+  readonly id: string;
+  readonly capabilities: readonly AssetCapability[];
+}
+
 export interface Wallpaper {
   wallpaperId: string;
   profileId: string;
+  /** Null for Wallpapers that have uploaded variants instead of an Asset. */
+  asset: WallpaperAsset | null;
   variants: Variant[];
   uploadedAt: string;
   updatedAt: string;

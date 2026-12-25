@@ -1,9 +1,11 @@
 export type {
+  AssetCapability,
   ColorDescriptor,
   ColorQuery,
   ColorRanking,
   CursorValue,
   InvalidCursor,
+  OutputLimits,
   Profile,
   ProfileSearchBatch,
   ProfileSearchOutcome,

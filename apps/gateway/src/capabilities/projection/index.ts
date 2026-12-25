@@ -1,4 +1,5 @@
 export type {
+  AssetSnapshot,
   Occurrence,
   ProjectionChange,
   ProjectionOutcome,

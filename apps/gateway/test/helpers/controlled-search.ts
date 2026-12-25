@@ -48,17 +48,15 @@ export async function withSearchEndpoint<T>(
     request.resume();
     if (
       request.method === 'HEAD' &&
-      ['/wallpapers', '/profiles', '/asset-colors'].includes(request.url ?? '')
+      ['/wallpapers', '/profiles', '/asset-colors', '/asset-capabilities'].includes(
+        request.url ?? ''
+      )
     ) {
       response.writeHead(200);
       response.end();
     } else if (request.method === 'GET' && request.url === '/wallpapers/_mapping') {
       json(response, { wallpapers: { mappings: mapping } });
-    } else if (
-      request.method === 'PUT' &&
-      request.url !== '/wallpapers/_mapping' &&
-      request.url?.endsWith('/_mapping')
-    ) {
+    } else if (request.method === 'PUT' && request.url?.endsWith('/_mapping')) {
       json(response, { acknowledged: true });
     } else {
       respond(request, response);

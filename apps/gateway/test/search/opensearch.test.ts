@@ -26,6 +26,7 @@ import {
   createSearchFixture,
   searchSetupTimeout,
 } from '../search-fixture.js';
+import { wallpaper } from '../helpers/catalogue.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
@@ -253,13 +254,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
 
   it('publishes a wallpaper and makes the completed write immediately readable', async () => {
     expect(await upload('published')).toEqual({ _tag: 'Completed' });
-    expect(await get('published')).toEqual({
-      wallpaperId: 'published',
-      profileId: 'published',
-      variants: [],
-      uploadedAt: timestamp,
-      updatedAt: timestamp,
-    });
+    const expected = { ...wallpaper('published'), profileId: 'published' };
+    expect(await get('published')).toEqual(expected);
   });
 
   it('keeps projection and read outcomes authoritative when metric recording fails', async () => {

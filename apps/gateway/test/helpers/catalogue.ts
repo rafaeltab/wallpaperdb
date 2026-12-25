@@ -18,6 +18,7 @@ export function wallpaper(id: string): Wallpaper {
   return {
     wallpaperId: id,
     profileId: 'profile_one',
+    asset: null,
     variants: [],
     uploadedAt: timestamp,
     updatedAt: timestamp,

@@ -19,6 +19,7 @@ const profiles: Profiles = {
   expireAliasImmediately: unused,
   updateDetails: unused,
   removePicture: unused,
+  listPublic: unused,
   expireDueAlias: () => Effect.succeed(false),
 };
 

@@ -1,5 +1,5 @@
 import type { ProfileUpdatedEvent } from '@wallpaperdb/events';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import {
   describeOwnerProfile,
@@ -39,6 +39,7 @@ import {
   lockProfileIdentity,
   type ProfileEventTraceMetadata,
   ProfileInvariant,
+  publicProfiles,
   selectedAttachment,
 } from '../database/index.js';
 import { type ProfileReader, recentHistoricalHandles } from './history.js';
@@ -177,6 +178,21 @@ export const profileStoreLayer = (policy: ProfilePolicy) =>
                 .for('share');
               return profile ? ownerProfile(tx, profile, policy, now) : null;
             })
+          ),
+        listPublic: ({ after, limit }) =>
+          operation('list-public-profiles', (db) =>
+            db.transaction(
+              async (tx) => {
+                const page = await tx
+                  .select()
+                  .from(profiles)
+                  .where(after === undefined ? undefined : gt(profiles.id, after))
+                  .orderBy(asc(profiles.id))
+                  .limit(limit);
+                return page.length ? publicProfiles(tx, page) : [];
+              },
+              { isolationLevel: 'repeatable read', accessMode: 'read only' }
+            )
           ),
         create: (input) =>
           operation('create-profile', async (db, metadata) => {

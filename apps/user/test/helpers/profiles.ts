@@ -175,6 +175,25 @@ export function controlledProfiles(overrides: Partial<ProfilePolicy> = {}) {
         const profile = profiles.get(profileId);
         return profile ? owner(profile, now) : null;
       }),
+    listPublic: ({ after, limit }) =>
+      Effect.sync(() =>
+        [...profiles.values()]
+          .filter(({ id }) => after === undefined || id > after)
+          .sort((a, b) => (a.id < b.id ? -1 : 1))
+          .slice(0, limit)
+          .map((profile) => ({
+            id: profile.id,
+            displayName: profile.displayName,
+            handle: profile.handle,
+            claimGeneration: requiredClaim(profile.handle).claimGeneration,
+            aliases: owner(profile, profile.updatedAt).aliases,
+            biographyMarkdown: profile.biographyMarkdown,
+            pictureAssetId: profile.pictureAssetId,
+            version: profile.version,
+            createdAt: profile.createdAt.toISOString(),
+            updatedAt: profile.updatedAt.toISOString(),
+          }))
+      ),
     create: (input) =>
       Effect.sync(() => {
         creations.push(structuredClone(input));

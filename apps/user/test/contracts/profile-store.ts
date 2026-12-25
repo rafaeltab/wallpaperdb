@@ -266,6 +266,78 @@ const cases: ReadonlyArray<{
     },
   },
   {
+    id: 'lists every live Profile once in a stable order, continuing after the last one read',
+    async check(f) {
+      const ids = ['owner-B', 'owner-a', 'owner_c', 'owner-D', 'owner-e'];
+      for (const [index, id] of ids.entries()) await seed(f.store, id, `handle-${index}`);
+      const list = (after: string | undefined, limit: number) =>
+        run(f.store.listPublic({ after, limit })).then((page) => page.map(({ id }) => id));
+      const order = await list(undefined, 10);
+      expect([...order].sort(), 'complete').toEqual([...ids].sort());
+      expect(await list(undefined, 2), 'first page').toEqual(order.slice(0, 2));
+      expect(await list(order[1], 2), 'second page').toEqual(order.slice(2, 4));
+      expect(await list(order[3], 2), 'last page').toEqual(order.slice(4));
+      expect(await list(order[4], 2), 'after the last Profile').toEqual([]);
+      await f.erase(order[1] ?? '');
+      expect(await list(undefined, 10), 'without the erased Profile').toEqual(
+        order.filter((_, index) => index !== 1)
+      );
+      expect(await list(order[1], 1), 'continues after an erased Profile').toEqual([order[2]]);
+    },
+  },
+  {
+    id: 'lists the public state that belongs to the listed version',
+    async check(f) {
+      await seed(f.store, 'contract-other', 'other');
+      await seed(f.store);
+      await run(
+        f.store.transact({ ...query, handle: 'grace' }, () => ({
+          _tag: 'Change',
+          mutation: { type: 'handle', handle: 'grace', scheduledAliases: [] },
+        }))
+      );
+      const expiresAt = new Date('2040-02-01T00:00:00.000Z');
+      await run(
+        f.store.transact({ ...query, handle: 'ada' }, () => ({
+          _tag: 'Change',
+          mutation: { type: 'schedule', handle: 'ada', expiresAt },
+        }))
+      );
+      await run(f.store.transact(query, () => change));
+      const [profile, other] = await run(f.store.listPublic({ after: undefined, limit: 10 })).then(
+        (page) => [...page].sort((a, b) => b.id.localeCompare(a.id))
+      );
+      expect(profile, 'all public fields and no private ones').toEqual({
+        id: 'contract-owner',
+        displayName: 'Grace',
+        handle: 'grace',
+        claimGeneration: expect.any(Number),
+        aliases: [
+          {
+            handle: 'ada',
+            claimGeneration: expect.any(Number),
+            createdAt: now.toISOString(),
+            expiresAt: expiresAt.toISOString(),
+          },
+        ],
+        biographyMarkdown: 'A biography',
+        pictureAssetId: null,
+        version: 4,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+      });
+      expect(profile?.claimGeneration, 'the current claim is the newer one').toBeGreaterThan(
+        profile?.aliases[0]?.claimGeneration ?? Number.POSITIVE_INFINITY
+      );
+      expect(other, 'claims stay with their own Profile').toMatchObject({
+        id: 'contract-other',
+        handle: 'other',
+        aliases: [],
+        version: 1,
+      });
+    },
+  },
+  {
     id: 'missing profile is an explicit absence',
     async check(f) {
       expect(await run(f.store.read(query.profileId, now)), 'missing record').toBeNull();

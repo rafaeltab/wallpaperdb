@@ -255,6 +255,7 @@ export function createApp(config: Config, options: AppOptions = {}) {
       port: config.port,
       clerkSecretKey: config.clerkSecretKey,
       clerkWebhookSigningSecret: config.clerkWebhookSigningSecret,
+      gatewayBackfillServiceToken: config.gatewayBackfillServiceToken,
     },
     userLayer(config, options),
     {

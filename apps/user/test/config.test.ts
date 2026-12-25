@@ -86,6 +86,15 @@ describe('User service configuration', functionalDetailTests, () => {
     expect(() => loadConfig()).toThrow();
   });
 
+  it('requires a strong backfill token when one is set', () => {
+    process.env.GATEWAY_BACKFILL_SERVICE_TOKEN = 't'.repeat(32);
+    expect(loadConfig().gatewayBackfillServiceToken).toBe('t'.repeat(32));
+    process.env.GATEWAY_BACKFILL_SERVICE_TOKEN = '';
+    expect(loadConfig().gatewayBackfillServiceToken).toBeUndefined();
+    process.env.GATEWAY_BACKFILL_SERVICE_TOKEN = 't'.repeat(31);
+    expect(() => loadConfig()).toThrow();
+  });
+
   it('configures the Biography character limit with a default of five thousand', () => {
     delete process.env.PROFILE_BIOGRAPHY_MAX_LENGTH;
     expect(loadConfig().profileBiographyMaxLength).toBe(5000);

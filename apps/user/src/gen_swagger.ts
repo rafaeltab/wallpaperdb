@@ -27,6 +27,7 @@ const services = Layer.mergeAll(
     expireAliasImmediately: unavailable,
     expireDueAlias: unavailable,
     removePicture: unavailable,
+    listPublic: unavailable,
   }),
   Layer.succeed(Erasures, {
     request: unavailable,

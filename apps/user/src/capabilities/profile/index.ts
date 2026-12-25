@@ -13,6 +13,8 @@ export type {
   ProfileQuery,
   ProfileRejection,
   ProfileSnapshot,
+  PublicProfile,
+  PublicProfilePage,
   RejectionReason,
 } from './contract.js';
 export { Identities, ProfileStore, Profiles, ProfileUnavailable } from './contract.js';

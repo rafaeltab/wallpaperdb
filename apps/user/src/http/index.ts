@@ -4,6 +4,7 @@ import { registerProfileRoutes } from './profile.js';
 import { registerErasureRoutes } from './erasure.js';
 import { registerPictureRoutes } from './pictures.js';
 import { registerAccessExportRoutes } from './access-export.js';
+import { registerProfileBackfill } from './backfill.js';
 import { problem } from './problem.js';
 import { registerOpenAPI } from '@wallpaperdb/openapi';
 import { Effect, Layer, ManagedRuntime } from 'effect';
@@ -18,6 +19,7 @@ export interface HttpConfig {
   readonly port: number;
   readonly clerkSecretKey?: string;
   readonly clerkWebhookSigningSecret?: string;
+  readonly gatewayBackfillServiceToken?: string;
 }
 export interface ConnectionsState {
   isShuttingDown: boolean;
@@ -148,6 +150,7 @@ export async function createHttpApp<E>(
     });
     registerProfileRoutes(app, execution);
     registerAccessExportRoutes(app, execution);
+    await registerProfileBackfill(app, execution, config.gatewayBackfillServiceToken);
     registerPictureRoutes(app, execution);
     await registerErasureRoutes(app, execution, config);
     await options.configure?.(app);

@@ -44,13 +44,55 @@ async function saved(page: Page, action: () => Promise<void>) {
   await action();
   const download = await started;
   const bytes = await readFile(await download.path());
-  const { width, height, format } = await sharp(bytes).metadata();
+  const { width, height, format, hasAlpha } = await sharp(bytes).metadata();
   return {
     name: download.suggestedFilename(),
     bytes,
+    width,
+    height,
     size: `${width} × ${height}`,
     format,
+    hasAlpha,
   };
+}
+
+/** A 3000 × 2000 transparent PNG with a red left edge, green center, and clear top-left strip. */
+async function patternedTransparentPicture() {
+  const width = 3000;
+  const height = 2000;
+  const redEdge = await sharp({
+    create: { width: 300, height: 1400, channels: 4, background: "#cc2222" },
+  })
+    .png()
+    .toBuffer();
+  const center = await sharp({
+    create: { width: 2400, height: 1600, channels: 4, background: "#2f9f4f" },
+  })
+    .png()
+    .toBuffer();
+  return sharp({
+    create: {
+      width,
+      height,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([
+      { input: center, left: 300, top: 200 },
+      { input: redEdge, left: 0, top: 300 },
+    ])
+    .png()
+    .toBuffer();
+}
+
+async function pixelRgb(bytes: Buffer, x: number, y: number) {
+  const { data } = await sharp(bytes)
+    .extract({ left: x, top: y, width: 1, height: 1 })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  return [data[0], data[1], data[2]];
 }
 
 test(
@@ -115,6 +157,10 @@ test(
         ).toBeFocused();
         await visited.keyboard.type("JPEG");
         await expect(panel).toContainText("1620 × 1080 · JPEG");
+        await visited.keyboard.press("Tab");
+        await expect(
+          panel.getByRole("button", { name: "Show more" }),
+        ).toBeFocused();
         await visited.keyboard.press("Tab");
         await expect(submit).toBeFocused();
         const enter = () => visited.keyboard.press("Enter");
@@ -195,6 +241,145 @@ test(
         expect(original.bytes.equals(picture)).toBe(true);
       } finally {
         await phone.close();
+      }
+    });
+  },
+);
+
+test(
+  "a visitor customizes size, fits, single-axis derivation, transparency, and toggles the dialog",
+  journeyTests,
+  async ({ page, browser }) => {
+    test.setTimeout(400000);
+    await withDisposableOwner(process.env, async (owner) => {
+      await signIn(page, owner);
+      const picture = await patternedTransparentPicture();
+      const wallpaper = await uploadWallpaper(page, "transparent.png", picture);
+      const visitor = await browser.newContext({
+        storageState: { cookies: [], origins: [] },
+        viewport: { width: 1440, height: 900 },
+        screen: { width: 1440, height: 900 },
+      });
+      try {
+        const visited = await visitor.newPage();
+        const panel = await openPanel(
+          visited,
+          `/web/wallpapers/${wallpaper.wallpaperId}`,
+          "Too large",
+        );
+        const submit = panel.getByRole("button", {
+          name: "Download",
+          exact: true,
+        });
+        const click = () => submit.click();
+
+        await panel.getByRole("button", { name: "Show more" }).click();
+        await expect(panel).toHaveAttribute("data-expanded", "true");
+        await expect(size(panel, "1920 × 1200")).toBeVisible();
+
+        const widthInput = panel.getByRole("textbox", { name: "Width" });
+        const heightInput = panel.getByRole("textbox", { name: "Height" });
+        const fitSelect = panel.getByRole("combobox", { name: "Fit" });
+
+        // Single-axis width derivation: 1200 × ? on 3000 × 2000 -> 1200 × 800
+        await widthInput.fill("1200");
+        await expect(panel).toContainText("1200 × 800 · PNG");
+        await expect(fitSelect).toBeDisabled();
+        expect(await saved(visited, click)).toMatchObject({
+          size: "1200 × 800",
+          format: "png",
+        });
+
+        // Single-axis height derivation: ? × 1000 on 3000 × 2000 -> 1500 × 1000
+        await widthInput.fill("");
+        await heightInput.fill("1000");
+        await expect(panel).toContainText("1500 × 1000 · PNG");
+        expect(await saved(visited, click)).toMatchObject({
+          size: "1500 × 1000",
+          format: "png",
+        });
+
+        // All four fits on a 1200 × 1200 square target
+        await widthInput.fill("1200");
+        await heightInput.fill("1200");
+
+        // inside keeps 3:2 proportions -> 1200 × 800
+        await expect(panel).toContainText("1200 × 800 · PNG");
+        expect(await saved(visited, click)).toMatchObject({
+          size: "1200 × 800",
+          format: "png",
+        });
+
+        // contain pads to 1200 × 1200 with chosen padding color
+        await fitSelect.selectOption("contain");
+        await expect(panel).toContainText("1200 × 1200 · PNG");
+        await expect(panel).toContainText("padded to 1200 × 1200");
+        await panel
+          .getByRole("textbox", { name: "Padding color" })
+          .fill("#112233");
+        const contained = await saved(visited, click);
+        expect(contained).toMatchObject({ size: "1200 × 1200", format: "png" });
+        expect(await pixelRgb(contained.bytes, 600, 10)).toEqual([17, 34, 51]);
+
+        // cover crops left/right edges to 1200 × 1200
+        await fitSelect.selectOption("cover");
+        await expect(panel).toContainText("cropped to 1200 × 1200");
+        const covered = await saved(visited, click);
+        expect(covered).toMatchObject({ size: "1200 × 1200", format: "png" });
+        // Left edge at y=600 is inside the green center after cropping the 500px sides.
+        expect(await pixelRgb(covered.bytes, 10, 600)).toEqual([47, 159, 79]);
+
+        // fill stretches to 1200 × 1200, keeping the red left edge
+        await fitSelect.selectOption("fill");
+        await expect(panel).toContainText("stretched to 1200 × 1200");
+        const filled = await saved(visited, click);
+        expect(filled).toMatchObject({ size: "1200 × 1200", format: "png" });
+        expect(await pixelRgb(filled.bytes, 10, 600)).toEqual([204, 34, 34]);
+
+        // Transparent original -> opaque PNG via background color
+        await panel
+          .getByRole("combobox", { name: "Transparency" })
+          .selectOption("background");
+        await panel
+          .getByRole("textbox", { name: "Background color" })
+          .fill("#224466");
+        await expect(panel).toContainText("Transparency removed");
+        const opaque = await saved(visited, click);
+        expect(opaque).toMatchObject({
+          size: "1200 × 1200",
+          format: "png",
+          hasAlpha: false,
+        });
+        expect(await pixelRgb(opaque.bytes, 10, 10)).toEqual([34, 68, 102]);
+
+        // Values above Asset limits are explained and never silently clamped
+        await widthInput.fill("9000");
+        await expect(widthInput).toHaveValue("9000");
+        await expect(submit).toBeDisabled();
+        await expect(panel).toContainText("Exceeds the limit of");
+
+        // Toggle Show less / Show more keeps selection and keyboard focus
+        await widthInput.fill("1200");
+        await heightInput.fill("900");
+        const showLess = panel.getByRole("button", { name: "Show less" });
+        await showLess.focus();
+        await visited.keyboard.press("Enter");
+        await expect(panel).toHaveAttribute("data-expanded", "false");
+        await expect(
+          panel.getByRole("button", { name: "Show more" }),
+        ).toBeFocused();
+        await expect(panel).toContainText("1200 × 900 · PNG");
+
+        await visited.keyboard.press("Enter");
+        await expect(panel).toHaveAttribute("data-expanded", "true");
+        await expect(
+          panel.getByRole("button", { name: "Show less" }),
+        ).toBeFocused();
+        await expect(widthInput).toHaveValue("1200");
+        await expect(heightInput).toHaveValue("900");
+        await expect(fitSelect).toHaveValue("fill");
+      } finally {
+        await visitor.close();
       }
     });
   },

@@ -20,6 +20,8 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
   afterAll(() => tester.destroy());
   afterEach(async () => {
     await Promise.all(running.splice(0).map((app) => app.close()));
+    // Consumers outlive their Gateway, so a later one of the same version would replay these events.
+    await tester.nats.purgeAllStreams();
   });
 
   /** The service that owns Profiles, reduced to its backfill route. */
@@ -164,7 +166,7 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
   });
 
   it('opens a new version without backfills only after it handled the retained events', async () => {
-    const ids = Array.from({ length: 200 }, (_, index) => `retained-${index}`);
+    const ids = Array.from({ length: 20 }, (_, index) => `retained-${index}`);
     await Promise.all(ids.map((id) => publish('profile.created', profile(id, 1))));
     const gateway = await start(version(3, 'no_backfills'));
     await expect

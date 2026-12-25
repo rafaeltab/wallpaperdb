@@ -30,30 +30,21 @@ const snapshot = {
   createdAt: timestamp,
   updatedAt: timestamp,
 };
-const upload = {
+const published = {
   ...base,
-  eventType: 'wallpaper.uploaded',
-  wallpaper: {
-    id: 'wallpaper-1',
-    userId: 'profile-1',
-    fileType: 'image',
-    mimeType: 'image/jpeg',
-    fileSizeBytes: 1000,
-    width: 1920,
-    height: 1080,
-    aspectRatio: 1920 / 1080,
-    storageKey: 'private/key',
-    storageBucket: 'private-bucket',
-    originalFilename: 'private-filename',
-    uploadedAt: timestamp,
-  },
+  eventType: 'wallpaper.published',
+  wallpaperId: 'wallpaper-1',
+  contributorId: 'profile-1',
+  assetId: 'asset-1',
+  firstSourceId: 'source-1',
+  initialAnalysisSourceId: 'source-1',
 };
 const colors = {
   ...base,
   eventType: 'wallpaper.colors.extracted',
-  wallpaperId: 'wallpaper-1',
-  schemaVersion: 1,
-  original: { owner: 'ingestor', id: 'wallpaper-1' },
+  schemaVersion: 2,
+  assetId: 'asset-1',
+  sourceId: 'source-1',
   provenance: {
     referenceCommit: COLOR_REFERENCE_COMMIT,
     anchorsSha256: COLOR_ANCHORS_SHA256,
@@ -131,13 +122,13 @@ function binaryMetadata(event: { eventId: string; eventType: string }, source: s
 describe('Projection event driving adapter contract', drivingAdapterUnitTests, () => {
   it('preserves a binary CloudEvent producer identity at the driving port', async () => {
     const project = new ControlledProjection();
-    const metadata = binaryMetadata(upload, 'https://wallpaperdb/ingestor');
-    expect(await deliver(upload.eventType, upload, project, 1, metadata)).toEqual({
+    const metadata = binaryMetadata(published, 'https://wallpaperdb/wallpaper');
+    expect(await deliver(published.eventType, published, project, 1, metadata)).toEqual({
       _tag: 'Completed',
     });
     expect(project.changes[0]?.occurrence).toEqual({
-      source: 'https://wallpaperdb/ingestor',
-      id: upload.eventId,
+      source: 'https://wallpaperdb/wallpaper',
+      id: published.eventId,
       occurredAt: timestamp,
     });
   });
@@ -153,9 +144,9 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     'rejects an invalid or conflicting binary %s header before applying an event',
     async (name, value) => {
       const project = new ControlledProjection();
-      const metadata = binaryMetadata(upload, 'https://wallpaperdb/ingestor');
+      const metadata = binaryMetadata(published, 'https://wallpaperdb/wallpaper');
       metadata.set(name, value);
-      expect(await deliver(upload.eventType, upload, project, 1, metadata)).toEqual({
+      expect(await deliver(published.eventType, published, project, 1, metadata)).toEqual({
         _tag: 'Invalid',
       });
       expect(project.changes).toEqual([]);
@@ -169,38 +160,45 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     ['ce-causationsource', 'https://wallpaperdb/other-cause'],
   ])('rejects conflicting structured and binary %s metadata', async (name, value) => {
     const project = new ControlledProjection();
-    const metadata = binaryMetadata(upload, 'https://wallpaperdb/ingestor');
+    const metadata = binaryMetadata(published, 'https://wallpaperdb/wallpaper');
     metadata.set('ce-correlationid', 'workflow-1');
     metadata.set('ce-causationid', 'cause-1');
-    metadata.set('ce-causationsource', 'https://wallpaperdb/ingestor');
+    metadata.set('ce-causationsource', 'https://wallpaperdb/wallpaper');
     metadata.set(name, value);
     const structured = {
       specversion: '1.0',
-      source: 'https://wallpaperdb/ingestor',
-      id: upload.eventId,
-      type: upload.eventType,
+      source: 'https://wallpaperdb/wallpaper',
+      id: published.eventId,
+      type: published.eventType,
       time: timestamp,
       correlationid: 'workflow-1',
       causationid: 'cause-1',
-      causationsource: 'https://wallpaperdb/ingestor',
-      data: { wallpaper: upload.wallpaper },
+      causationsource: 'https://wallpaperdb/wallpaper',
+      data: {
+        wallpaperId: published.wallpaperId,
+        contributorId: published.contributorId,
+        assetId: published.assetId,
+        firstSourceId: published.firstSourceId,
+        initialAnalysisSourceId: published.initialAnalysisSourceId,
+      },
     };
-    expect(await deliver(upload.eventType, structured, project, 1, metadata)).toEqual({
+    expect(await deliver(published.eventType, structured, project, 1, metadata)).toEqual({
       _tag: 'Invalid',
     });
     expect(project.changes).toEqual([]);
   });
 
-  it('translates uploads into local ownership and stable occurrence without passing storage metadata inward', async () => {
+  it('translates publications into local ownership and Asset reference without storage metadata', async () => {
     const project = new ControlledProjection();
-    expect(await deliver(upload.eventType, upload, project)).toEqual({ _tag: 'Completed' });
+    expect(await deliver(published.eventType, published, project)).toEqual({ _tag: 'Completed' });
     expect(project.changes).toEqual([
       {
-        _tag: 'WallpaperUploaded',
+        _tag: 'WallpaperPublished',
         wallpaperId: 'wallpaper-1',
         profileId: 'profile-1',
-        uploadedAt: timestamp,
-        occurrence: { source: 'wallpaperdb/ingestor', id: 'event-1', occurredAt: timestamp },
+        assetId: 'asset-1',
+        sourceId: 'source-1',
+        occurrence: { source: 'wallpaperdb/wallpaper', id: 'event-1', occurredAt: timestamp },
       },
     ]);
   });
@@ -210,10 +208,10 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     await deliver(colors.eventType, colors, project);
     expect(project.changes).toEqual([
       {
-        _tag: 'ColorsMeasured',
-        wallpaperId: 'wallpaper-1',
+        _tag: 'AssetColorsMeasured',
+        assetId: 'asset-1',
+        sourceId: 'source-1',
         descriptor: colors.measurements,
-        original: colors.original,
         provenance: colors.provenance,
         occurrence: { source: 'wallpaperdb/color-extractor', id: 'event-1', occurredAt: timestamp },
       },
@@ -487,7 +485,9 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     };
     expect(await deliver(event.type, event, project)).toEqual({ _tag: 'Completed' });
     expect(project.changes[0]?.occurrence.occurredAt).toEqual('2000-02-29T00:00:00.000Z');
-    expect(await deliver(upload.eventType, { ...upload, timestamp: event.time }, project)).toEqual({
+    expect(
+      await deliver(published.eventType, { ...published, timestamp: event.time }, project)
+    ).toEqual({
       _tag: 'Invalid',
     });
     expect(project.changes).toHaveLength(1);
@@ -496,13 +496,13 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   it.each([
     null,
     {},
-    { ...upload, timestamp: 'invalid' },
-    { ...upload, eventType: 'unexpected' },
-    { ...upload, wallpaper: { ...upload.wallpaper, width: -1 } },
-    { specversion: '0.3', ...upload },
+    { ...published, timestamp: 'invalid' },
+    { ...published, eventType: 'unexpected' },
+    { ...published, wallpaperId: '' },
+    { specversion: '0.3', ...published },
   ])('rejects malformed external data before calling the driving port', async (data) => {
     const project = new ControlledProjection();
-    expect(await deliver(upload.eventType, data, project)).toEqual({ _tag: 'Invalid' });
+    expect(await deliver(published.eventType, data, project)).toEqual({ _tag: 'Invalid' });
     expect(project.changes).toEqual([]);
   });
 
@@ -511,7 +511,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     expect(
       await Effect.runPromise(
         deliverProjection({
-          subject: upload.eventType,
+          subject: published.eventType,
           payload: new TextEncoder().encode('{'),
           attempt: 1,
         }).pipe(Effect.provideService(ProjectCatalogue, project))
@@ -522,7 +522,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
 
   it('rejects a valid message on the wrong broker subject', async () => {
     const project = new ControlledProjection();
-    expect(await deliver('profile.created', upload, project)).toEqual({ _tag: 'Invalid' });
+    expect(await deliver('profile.created', published, project)).toEqual({ _tag: 'Invalid' });
     expect(project.changes).toEqual([]);
   });
 
@@ -531,7 +531,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     { _tag: 'Ignored' },
     { _tag: 'Rejected', reason: 'invalid-projection' },
   ])('preserves application outcome classification for broker acknowledgement', async (outcome) => {
-    expect(await deliver(upload.eventType, upload, new ControlledProjection(outcome))).toEqual(
+    expect(await deliver(published.eventType, published, new ControlledProjection(outcome))).toEqual(
       outcome
     );
   });
@@ -540,7 +540,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     const project = new ControlledProjection(
       new ProjectionUnavailable({ cause: new Error('store unavailable') })
     );
-    expect(await deliver(upload.eventType, upload, project)).toEqual({ _tag: 'Retry' });
+    expect(await deliver(published.eventType, published, project)).toEqual({ _tag: 'Retry' });
     expect(project.changes).toHaveLength(1);
   });
 
@@ -548,7 +548,9 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     const project = new ControlledProjection(
       new ProjectionUnavailable({ cause: new Error('store unavailable') })
     );
-    expect(await deliver(upload.eventType, upload, project, 4)).toEqual({ _tag: 'Exhausted' });
+    expect(await deliver(published.eventType, published, project, 4)).toEqual({
+      _tag: 'Exhausted',
+    });
     expect(project.changes).toHaveLength(1);
   });
 
@@ -556,7 +558,9 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     const project = new ControlledProjection(
       new ProjectionUnavailable({ cause: new Error('store unavailable') })
     );
-    expect(await deliver(upload.eventType, upload, project, 5)).toEqual({ _tag: 'Exhausted' });
+    expect(await deliver(published.eventType, published, project, 5)).toEqual({
+      _tag: 'Exhausted',
+    });
     expect(project.changes).toEqual([]);
   });
 });

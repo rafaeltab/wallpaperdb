@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
 import prototype from '../helpers/color-reference.js';
 import { announced, published } from '../helpers/capabilities.js';
-import { measuredAsset, measuredColors } from '../helpers/colors.js';
+import { measuredAsset } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import {
   acquireSearchFixture,
@@ -83,7 +83,6 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     await record(reference(id));
     await record(colors(id));
     expect(await record(colors(id, 'dark-red', later))).toEqual({ _tag: 'Ignored' });
-    expect(await record(measuredColors(id, later, 'dark-red'))).toEqual({ _tag: 'Ignored' });
     expect(await stored(id)).toMatchObject(snapshot(id));
   });
 

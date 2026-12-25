@@ -39,14 +39,6 @@ export interface AssetSnapshot {
 
 export type ProjectionChange =
   | {
-      readonly _tag: 'ColorsMeasured';
-      readonly occurrence: Occurrence;
-      readonly wallpaperId: string;
-      readonly descriptor: ColorDescriptor;
-      readonly original: { readonly owner: 'ingestor'; readonly id: string };
-      readonly provenance: ColorProvenance;
-    }
-  | {
       /** Measurement of an Asset's first Default Source. The Wallpaper may still be unknown. */
       readonly _tag: 'AssetColorsMeasured';
       readonly occurrence: Occurrence;
@@ -69,13 +61,6 @@ export type ProjectionChange =
       readonly _tag: 'AssetCapabilitiesAnnounced';
       readonly occurrence: Occurrence;
       readonly snapshot: AssetSnapshot;
-    }
-  | {
-      readonly _tag: 'WallpaperUploaded';
-      readonly occurrence: Occurrence;
-      readonly wallpaperId: string;
-      readonly profileId: string;
-      readonly uploadedAt: string;
     }
   | {
       readonly _tag: 'ProfilePublished';

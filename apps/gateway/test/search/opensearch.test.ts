@@ -20,7 +20,7 @@ import {
   COLOR_UTILITY_VERSION,
 } from '../../src/capabilities/catalogue/index.js';
 import { announced, originalOnly, published } from '../helpers/capabilities.js';
-import { measuredColors, colorFixture } from '../helpers/colors.js';
+import { measuredAsset, colorFixture } from '../helpers/colors.js';
 import {
   acquireSearchFixture,
   createSearchFixture,
@@ -66,7 +66,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       : ({ _tag: 'Ignored' } as const);
   }
   async function addColors(id: string, descriptor: ColorDescriptor = colors, time = timestamp) {
-    return record({ ...measuredColors(id, time), descriptor });
+    return record({ ...measuredAsset(`asset-${id}`, `source-${id}`, time), descriptor });
   }
   async function bank(id: string) {
     const fields: Record<string, number> = {};
@@ -146,10 +146,11 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       try {
         await Effect.runPromise(
           compatible.project.record({
-            _tag: 'WallpaperUploaded',
+            _tag: 'WallpaperPublished',
             wallpaperId: 'iso-date-projection',
             profileId: 'owner',
-            uploadedAt: timestamp,
+            assetId: 'asset-iso-date-projection',
+            sourceId: 'source-iso-date-projection',
             occurrence: occurrence('iso-date-upload'),
           })
         );
@@ -268,9 +269,10 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     expect((await search({ profileId: 'out-of-order' })).entries).toHaveLength(1);
   });
 
-  it('retains the newer color snapshot when older extraction is replayed', async () => {
+  it('retains the first Default Source color snapshot when another measurement is replayed', async () => {
     await publish('color-order');
-    const current = measuredColors('color-order', timestamp, 'dark-red').descriptor;
+    const current = measuredAsset('asset-color-order', 'source-color-order', timestamp, 'dark-red')
+      .descriptor;
     await addColors('color-order', current, '2026-02-01T00:00:00.000Z');
     expect(await addColors('color-order')).toEqual({ _tag: 'Ignored' });
     const persisted = await client.get({
@@ -279,34 +281,6 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     });
     expect(persisted.body._source.colorSnapshot.descriptor).toEqual(current);
   });
-
-  it.each([false, true])(
-    'orders same-millisecond colors precisely (newer first: %s)',
-    async (newerFirst) => {
-      const id = `precise-${newerFirst}`;
-      await publish(id);
-      const oldOccurrence = occurrence('z-older', '2026-01-01T00:00:00.1231Z');
-      const newOccurrence = occurrence('a-newer', '2026-01-01T00:00:00.1239Z');
-      const newerColors = measuredColors('precise', timestamp, 'dark-red').descriptor;
-      const events: ProjectionChange[] = [
-        {
-          ...measuredColors(id),
-          occurrence: oldOccurrence,
-          descriptor: colors,
-        },
-        {
-          ...measuredColors(id),
-          occurrence: newOccurrence,
-          descriptor: newerColors,
-        },
-      ];
-      for (const event of newerFirst ? [...events].reverse() : events) await record(event);
-      for (const event of events) expect(await record(event)).toEqual({ _tag: 'Ignored' });
-      expect((await get(id))?.updatedAt).toBe('2026-01-01T00:00:00.123Z');
-      const persisted = await client.get({ index: searchFixture.index('wallpapers'), id });
-      expect(persisted.body._source.colorSnapshot.descriptor).toEqual(newerColors);
-    }
-  );
 
   it('preserves newer enrichment timestamp when publication arrives late', async () => {
     await addColors('late-upload', colors, '2026-02-01T00:00:00.000Z');
@@ -430,7 +404,9 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const fault = await faultyProjection(id, mode);
     try {
       expect(
-        await Effect.runPromise(Effect.flip(fault.project.record(measuredColors(id))))
+        await Effect.runPromise(
+          Effect.flip(fault.project.record(measuredAsset(`asset-${id}`, `source-${id}`)))
+        )
       ).toMatchObject({ _tag: 'ProjectionUnavailable' });
       expect(fault.writes()).toBe(attempts);
       const stored = await client.get({ index: searchFixture.options.wallpaperIndex, id });
@@ -448,10 +424,14 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const fault = await faultyProjection(id, 'ambiguous');
     try {
       expect(
-        await Effect.runPromise(Effect.flip(fault.project.record(measuredColors(id))))
+        await Effect.runPromise(
+          Effect.flip(fault.project.record(measuredAsset(`asset-${id}`, `source-${id}`)))
+        )
       ).toMatchObject({ _tag: 'ProjectionUnavailable' });
       expect(await bank(id)).toEqual(colorFixture.utilities);
-      expect(await Effect.runPromise(fault.project.record(measuredColors(id)))).toEqual({
+      expect(
+        await Effect.runPromise(fault.project.record(measuredAsset(`asset-${id}`, `source-${id}`)))
+      ).toEqual({
         _tag: 'Ignored',
       });
       expect(fault.writes()).toBe(1);
@@ -465,7 +445,9 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const fault = await faultyProjection(id, 'stall');
     try {
       const pending = Effect.runPromise(
-        fault.project.record(measuredColors(id)).pipe(Effect.timeout('200 millis'), Effect.result)
+        fault.project
+          .record(measuredAsset(`asset-${id}`, `source-${id}`))
+          .pipe(Effect.timeout('200 millis'), Effect.result)
       );
       await expect.poll(fault.writes).toBe(1);
       expect((await pending)._tag).toBe('Failure');
@@ -546,10 +528,11 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       expect(
         await Effect.runPromise(
           strict.project.record({
-            _tag: 'WallpaperUploaded',
+            _tag: 'WallpaperPublished',
             wallpaperId: 'rejected',
             profileId: 'profile',
-            uploadedAt: timestamp,
+            assetId: 'asset-rejected',
+            sourceId: 'source-rejected',
             occurrence: occurrence('rejected'),
           })
         )
@@ -570,10 +553,11 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
         await Effect.runPromise(
           Effect.flip(
             missing.project.record({
-              _tag: 'WallpaperUploaded',
+              _tag: 'WallpaperPublished',
               wallpaperId: 'retry',
               profileId: 'profile',
-              uploadedAt: timestamp,
+              assetId: 'asset-retry',
+              sourceId: 'source-retry',
               occurrence: occurrence('retry'),
             })
           )

@@ -3,38 +3,30 @@ import type { ProjectionChange } from '../../src/capabilities/projection/index.j
 import reference from './color-reference.js';
 
 export const colorFixture = reference.cases[0];
-export function measuredColors(
-  wallpaperId: string,
+
+/** Measurement published for an Asset's first Default Source. */
+export function measuredAsset(
+  assetId: string,
+  sourceId: string,
   occurredAt = '2026-01-01T00:00:00.000Z',
   name = 'red'
-): Extract<ProjectionChange, { _tag: 'ColorsMeasured' }> {
+): Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }> {
   const fixture = reference.cases.find((value) => value.name === name);
   if (!fixture) throw new Error('Unknown color fixture');
   return {
-    _tag: 'ColorsMeasured',
-    wallpaperId,
+    _tag: 'AssetColorsMeasured',
+    assetId,
+    sourceId,
     occurrence: {
       source: 'https://wallpaperdb/color-extractor',
-      id: `${wallpaperId}-${name}-${occurredAt}`,
+      id: `${assetId}-${name}-${occurredAt}`,
       occurredAt,
     },
     descriptor: fixture.descriptor,
-    original: { owner: 'ingestor', id: wallpaperId },
     provenance: {
       referenceCommit: COLOR_REFERENCE_COMMIT,
       anchorsSha256: COLOR_ANCHORS_SHA256,
       originalSha256: 'a'.repeat(64),
     },
   };
-}
-
-/** The same measurement, published for an Asset's first Default Source. */
-export function measuredAsset(
-  assetId: string,
-  sourceId: string,
-  occurredAt?: string,
-  name?: string
-): Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }> {
-  const { occurrence, descriptor, provenance } = measuredColors(assetId, occurredAt, name);
-  return { _tag: 'AssetColorsMeasured', assetId, sourceId, occurrence, descriptor, provenance };
 }

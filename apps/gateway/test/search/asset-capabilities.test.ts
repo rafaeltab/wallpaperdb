@@ -210,22 +210,6 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     expect(await found(id)).toHaveLength(1);
   });
 
-  it('keeps legacy Ingestor uploads out of the catalogue', async () => {
-    const id = 'legacy-ingestor';
-    await record({
-      _tag: 'WallpaperUploaded',
-      wallpaperId: id,
-      profileId: `owner-${id}`,
-      uploadedAt: '2026-01-01T00:00:00.000Z',
-      occurrence: {
-        source: 'wallpaperdb/ingestor',
-        id: 'legacy-upload-1',
-        occurredAt: '2026-01-01T00:00:00.000Z',
-      },
-    });
-    await expectHidden(id);
-  });
-
   it('adds the Asset facts to a wallpaper index from before them', async () => {
     const options = {
       ...search.options,

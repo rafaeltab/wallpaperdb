@@ -302,10 +302,11 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           await Effect.runPromise(
             Effect.flip(
               adapter.projectionStore.apply({
-                _tag: 'WallpaperUploaded',
+                _tag: 'WallpaperPublished',
                 wallpaperId: 'retry',
                 profileId: 'profile',
-                uploadedAt: '2026-01-01T00:00:00.000Z',
+                assetId: 'asset-retry',
+                sourceId: 'source-retry',
                 occurrence: {
                   source: 'wallpaperdb/test',
                   id: 'retry',
@@ -366,10 +367,11 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           expect(
             await Effect.runPromise(
               adapter.projectionStore.apply({
-                _tag: 'WallpaperUploaded',
+                _tag: 'WallpaperPublished',
                 wallpaperId: 'rejected',
                 profileId: 'profile',
-                uploadedAt: '2026-01-01T00:00:00.000Z',
+                assetId: 'asset-rejected',
+                sourceId: 'source-rejected',
                 occurrence: {
                   source: 'wallpaperdb/test',
                   id: 'rejected',

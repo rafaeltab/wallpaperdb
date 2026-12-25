@@ -37,14 +37,11 @@ export const measuredColors = Schema.Struct({
 });
 const colorSnapshot = Schema.Struct({
   ...measuredColors.fields,
-  original: Schema.Union([
-    Schema.Struct({ owner: Schema.Literal('ingestor'), id: Schema.NonEmptyString }),
-    Schema.Struct({
-      owner: Schema.Literal('asset'),
-      assetId: Schema.NonEmptyString,
-      sourceId: Schema.NonEmptyString,
-    }),
-  ]),
+  original: Schema.Struct({
+    owner: Schema.Literal('asset'),
+    assetId: Schema.NonEmptyString,
+    sourceId: Schema.NonEmptyString,
+  }),
 });
 const liveWallpaper = Schema.Struct({
   wallpaperId: Schema.NonEmptyString,
@@ -62,8 +59,6 @@ const liveWallpaper = Schema.Struct({
     return (
       document.colorReady === COLOR_UTILITY_VERSION &&
       document.colorOrder !== undefined &&
-      (document.colorSnapshot.original.owner === 'asset' ||
-        document.colorSnapshot.original.id === document.wallpaperId) &&
       ColorMeasurementsSchema.safeParse(document.colorSnapshot.descriptor).success
     );
   })
@@ -101,36 +96,15 @@ interface AssetJoined {
   readonly assetId: string;
   readonly snapshot?: AssetSnapshot;
 }
-export type WallpaperChange =
-  | AssetJoined
-  | Extract<ProjectionChange, { _tag: 'WallpaperUploaded' | 'ColorsMeasured' }>
-  | AssetColorsJoined;
-
-function comparableOrder(order: string): string {
-  const separator = order.indexOf('/');
-  return order.slice(0, separator - 1) + order.slice(separator);
-}
+export type WallpaperChange = AssetJoined | AssetColorsJoined;
 
 /** Colors of the first Default Source never change, whatever the Asset serves later. */
-function acceptsColors(
-  { colorSnapshot, colorOrder }: LiveWallpaper,
-  change: WallpaperChange,
-  order: string
-): boolean {
-  if (colorSnapshot?.original.owner === 'asset') return false;
-  return (
-    change._tag === 'AssetColorsJoined' ||
-    colorOrder === undefined ||
-    comparableOrder(colorOrder) < comparableOrder(order)
-  );
-}
-
 function advanceColors(
   snapshot: LiveWallpaper,
-  change: Extract<WallpaperChange, { _tag: 'AssetColorsJoined' | 'ColorsMeasured' }>,
+  change: AssetColorsJoined,
   order: string
 ): Partial<LiveWallpaper> | null {
-  if (!acceptsColors(snapshot, change, order)) return null;
+  if (snapshot.colorSnapshot !== undefined) return null;
   const { descriptor, provenance } = change;
   return {
     colorOrder: order,
@@ -138,10 +112,7 @@ function advanceColors(
     colorSnapshot: {
       descriptor,
       provenance,
-      original:
-        change._tag === 'ColorsMeasured'
-          ? change.original
-          : { owner: 'asset', assetId: change.assetId, sourceId: change.sourceId },
+      original: { owner: 'asset', assetId: change.assetId, sourceId: change.sourceId },
     },
   };
 }
@@ -177,14 +148,9 @@ function advance(
 ): Partial<LiveWallpaper> | null {
   const order = `${change.occurrence.occurredAt}/${JSON.stringify([change.occurrence.source, change.occurrence.id])}`;
   switch (change._tag) {
-    case 'WallpaperUploaded':
-      return snapshot.userId !== undefined
-        ? null
-        : { userId: change.profileId, uploadedAt: change.uploadedAt };
     case 'AssetJoined':
       return advanceAsset(snapshot, change, changedAt);
     case 'AssetColorsJoined':
-    case 'ColorsMeasured':
       return advanceColors(snapshot, change, order);
   }
 }

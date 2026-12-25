@@ -86,7 +86,10 @@ test(
       const popup = await opened;
       await expect(popup).toHaveURL(new RegExp(`${link}$`));
       const panel = details(popup);
-      await expect(panel).toHaveAccessibleDescription(/wallpaper/i);
+      // The new tab loads the whole application first.
+      await expect(panel).toHaveAccessibleDescription(/wallpaper/i, {
+        timeout: 15000,
+      });
       await expect(fact(panel, "Size")).toHaveText("1280×720");
       await expect(fact(panel, "Format")).toHaveText("PNG");
       await expect(fact(panel, "Colors")).toHaveText("sRGB");

@@ -142,14 +142,13 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
       const dependency = createHttpServer((request, response) => {
         if (
           operation === 'update-index-mapping' &&
-          request.url?.includes(environment().OPENSEARCH_INDEX)
+          (request.method === 'GET' || request.url?.includes(environment().OPENSEARCH_INDEX))
         ) {
           const forwarded = forwardHttpRequest(
-            new URL(request.url, tester.search.options.url),
+            new URL(request.url ?? '', tester.search.options.url),
             { method: request.method, headers: request.headers },
             (upstream) => {
-              response.writeHead(upstream.statusCode ?? 500, upstream.headers);
-              upstream.pipe(response);
+              upstream.pipe(response.writeHead(upstream.statusCode ?? 500, upstream.headers));
             }
           );
           forwarded.on('error', () => response.destroy());
@@ -164,8 +163,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
               : operation === 'update-index-mapping'
                 ? 200
                 : 404;
-          response.writeHead(status);
-          response.end();
+          response.writeHead(status).end();
           return;
         }
         response.writeHead(403, { 'Content-Type': 'application/json', 'X-Private': secret });

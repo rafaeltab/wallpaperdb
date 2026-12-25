@@ -117,8 +117,15 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
       expect(store.required).toEqual([]);
       const run = { id: 'a', now: '2026-01-01T00:00:00.000Z' };
       expect(yield* store.claim('profiles', { ...run, abandonedBefore: run.now })).toBe(true);
-      const error = yield* refusal({ ...options, projectionVersion: 2 });
-      expect(error.diagnostic.index).toBe(options.profileIndex);
+      const error = yield* refusal({
+        ...catalogue(),
+        profileIndex: options.profileIndex,
+        projectionVersion: 2,
+      });
+      expect(error.diagnostic).toMatchObject({
+        code: 'IndexOfAnotherProjectionVersion',
+        index: options.profileIndex,
+      });
     })
   );
 });

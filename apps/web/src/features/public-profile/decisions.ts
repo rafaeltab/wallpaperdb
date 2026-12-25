@@ -1,3 +1,5 @@
+import { normalizeProfilePictureHdr, type ProfilePictureHdr } from './picture-hdr-policy';
+
 export function profileInitials(displayName: string): string {
   const words = displayName.trim().split(/\s+/).filter(Boolean);
   return `${words[0]?.[0] ?? '?'}${words.length > 1 ? (words.at(-1)?.[0] ?? '') : ''}`.toUpperCase();
@@ -41,13 +43,34 @@ export function projectionRetryDelay(
 ): number | undefined {
   return admissionDenied || attempt >= 3 ? undefined : 1000 * 2 ** attempt;
 }
+type RawPictureHdr = {
+  readonly format: string;
+  readonly motion: string;
+  readonly gamut: string;
+};
 type PictureSource = {
   id: string;
   displayName: string;
   version?: number;
-  picture?: { id: string } | null;
+  picture?: { id: string; hdr?: RawPictureHdr | null } | null;
   pictureAssetId?: string | null;
+  pictureHdr?: RawPictureHdr | null;
 };
+function resolvePictureHdr(
+  profile: PictureSource,
+  owner: PictureSource | null,
+  pictureId: string | null
+): ProfilePictureHdr | null {
+  if (!pictureId) return null;
+  if (!owner) return normalizeProfilePictureHdr(profile.picture?.hdr);
+  const ownerHdr = normalizeProfilePictureHdr(owner.pictureHdr);
+  if (ownerHdr) return ownerHdr;
+  // When owner cache predates post-inspection capabilities for the same Asset, adopt fresh public facts.
+  return !('pictureAssetId' in profile) && pictureId === profile.picture?.id
+    ? normalizeProfilePictureHdr(profile.picture?.hdr)
+    : null;
+}
+
 export function resolveProfilePicture(
   profile: PictureSource,
   cachedOwner: (PictureSource & { version: number }) | null | undefined
@@ -58,11 +81,12 @@ export function resolveProfilePicture(
       : cachedOwner && resolveProfileContent(profile, cachedOwner) === cachedOwner
         ? cachedOwner
         : null;
-  const pictureId = owner ? owner.pictureAssetId : profile.picture?.id;
+  const pictureId = (owner ? owner.pictureAssetId : profile.picture?.id) || null;
   return {
     id: profile.id,
     displayName: owner?.displayName ?? profile.displayName,
-    pictureId: pictureId || null,
+    pictureId,
+    hdr: resolvePictureHdr(profile, owner, pictureId),
   };
 }
 

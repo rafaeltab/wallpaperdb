@@ -148,8 +148,15 @@ export interface ColorTarget {
   percent?: number;
 }
 
+export interface ProfilePictureHdr {
+  format: 'AVIF' | 'JPG' | 'PNG' | 'WEBP';
+  motion: 'STATIC' | 'ANIMATED';
+  gamut: 'SRGB' | 'P3' | 'REC2020';
+}
+
 export interface ProfilePicture {
   id: string;
+  hdr?: ProfilePictureHdr | null;
 }
 
 export interface Profile {

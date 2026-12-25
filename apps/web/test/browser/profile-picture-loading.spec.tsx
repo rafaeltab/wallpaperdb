@@ -4,6 +4,7 @@ import type {} from '@vitest/browser-playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cdp, page } from 'vitest/browser';
 import { ProfilePicture } from '../../src/components/profile/profile-picture';
+import { detectPictureDisplayEnvironment } from '../../src/features/public-profile';
 import { profileQueryKey } from '../../src/features/profile-management/adapters/query';
 import type { Profile } from '../../src/lib/api/user';
 import '../../src/index.css';
@@ -29,6 +30,8 @@ function createFixturePng(color = 'coral'): Promise<Blob> {
 
 afterEach(async () => {
   cleanup();
+  Reflect.deleteProperty(globalThis, '__WALLPAPERDB_PICTURE_HDR_POLICY__');
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   await cdp().send('Emulation.setEmulatedMedia', { features: [] });
@@ -244,5 +247,67 @@ describe('an Asset picture that is replaced at the same URL', componentTests, ()
     expect(checks(base)).toEqual([...new Set(checks(base))]);
     view.rerender(pictures('page', 'preview'));
     await expect.poll(colors).toEqual([blue, blue, blue]);
+  });
+});
+
+describe('an HDR Asset picture with an accepted policy', componentTests, () => {
+  it('loads HDR when accepted and falls back to explicit SDR when the HDR request fails', async () => {
+    const originalMatchMedia = window.matchMedia.bind(window);
+    vi.stubGlobal('matchMedia', (query: string) => {
+      const result = originalMatchMedia(query);
+      if (query !== '(dynamic-range: high)') return result;
+      return {
+        media: query,
+        matches: true,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      };
+    });
+    const { browser, os } = detectPictureDisplayEnvironment({
+      userAgent: navigator.userAgent,
+      maxTouchPoints: navigator.maxTouchPoints,
+      dynamicRangeHigh: true,
+    });
+    Reflect.set(globalThis, '__WALLPAPERDB_PICTURE_HDR_POLICY__', {
+      accepted: [{ browser, os, format: 'avif', motion: 'static' }],
+    });
+    const picture = await createFixturePng('rgb(0, 128, 255)');
+    const token = crypto.randomUUID();
+    vi.stubEnv('VITE_ASSET_URL', `${DELAYED_IMAGE_PREFIX}${token}`);
+    await page.viewport(1280, 800);
+    render(
+      <ProfilePicture
+        profile={{
+          id: 'ada',
+          displayName: 'Ada Lovelace',
+          picture: {
+            id: 'asset_hdr_browser',
+            hdr: { format: 'AVIF', motion: 'STATIC', gamut: 'REC2020' },
+          },
+        }}
+        slot="menu"
+      />
+    );
+    // First release invalid bytes to fail the HDR request; the component falls back to SDR WebP.
+    await release(token, new Blob(['not-an-image']));
+    await expect
+      .poll(() => {
+        const img = screen.queryByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
+        return img?.getAttribute('src') ?? '';
+      })
+      .toContain('format=webp&range=sdr&gamut=srgb');
+    await release(token, picture);
+    await expect
+      .poll(() => {
+        const img = screen.queryByAltText<HTMLImageElement>("Ada Lovelace's profile picture");
+        return img?.complete && img.naturalWidth > 0 && !screen.queryByRole('status')
+          ? new URL(img.currentSrc).search
+          : null;
+      })
+      .toBe('?w=24&h=24&format=webp&range=sdr&gamut=srgb');
   });
 });

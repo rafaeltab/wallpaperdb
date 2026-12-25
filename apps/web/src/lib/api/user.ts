@@ -13,6 +13,12 @@ export interface HistoricalHandle {
   unavailableReason: 'claimed' | 'alias-limit' | null;
 }
 
+export interface ProfilePictureHdr {
+  format: 'avif' | 'jpg' | 'png' | 'webp';
+  motion: 'static' | 'animated';
+  gamut: 'srgb' | 'p3' | 'rec2020';
+}
+
 export interface Profile {
   id: string;
   handle: string;
@@ -20,6 +26,7 @@ export interface Profile {
   biographyMarkdown: string;
   biographyMaxLength?: number;
   pictureAssetId: string | null;
+  pictureHdr?: ProfilePictureHdr | null;
   pictureImportStatus?: 'pending' | 'retrying' | 'complete';
   pictureUploadLimits: { maxBytes: number; maxPixels: number; maxDecodedBytes: number };
   version: number;
@@ -316,8 +323,26 @@ function hasPictureUploadLimits(value: unknown): boolean {
   );
 }
 
+const pictureHdrFormats = new Set(['avif', 'jpg', 'png', 'webp']);
+const pictureHdrMotions = new Set(['static', 'animated']);
+const pictureHdrGamuts = new Set(['srgb', 'p3', 'rec2020']);
+
+function hasValidPictureHdr(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  return (
+    isResponseObject(value) &&
+    typeof value.format === 'string' &&
+    pictureHdrFormats.has(value.format) &&
+    typeof value.motion === 'string' &&
+    pictureHdrMotions.has(value.motion) &&
+    typeof value.gamut === 'string' &&
+    pictureHdrGamuts.has(value.gamut)
+  );
+}
+
 function isProfile(value: unknown): value is Profile {
   if (!isResponseObject(value) || !hasPictureUploadLimits(value.pictureUploadLimits)) return false;
+  if (!hasValidPictureHdr(value.pictureHdr)) return false;
   return (
     typeof value.id === 'string' &&
     typeof value.handle === 'string' &&

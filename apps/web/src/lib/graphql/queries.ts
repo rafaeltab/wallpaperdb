@@ -55,6 +55,11 @@ export const GET_WALLPAPER = gql`
         displayName
         picture {
           id
+          hdr {
+            format
+            motion
+            gamut
+          }
         }
         canonicalPath
       }
@@ -102,6 +107,11 @@ export const GET_PROFILE = gql`
       biographyMarkdown
       picture {
         id
+        hdr {
+          format
+          motion
+          gamut
+        }
       }
       canonicalPath
     }
@@ -119,6 +129,11 @@ export const SEARCH_PROFILES = gql`
           displayName
           picture {
             id
+            hdr {
+              format
+              motion
+              gamut
+            }
           }
           canonicalPath
         }
@@ -147,6 +162,11 @@ export const GET_PROFILE_BY_HANDLE = gql`
         biographyMarkdown
         picture {
           id
+          hdr {
+            format
+            motion
+            gamut
+          }
         }
         canonicalPath
       }

@@ -57,7 +57,6 @@ export const inspectedAsset = async (
   state: SourceState | undefined
 ) => inspectedWith(assetId, state, bySource(await inspectionRows(tx, state?.sources ?? [])));
 
-/** The same for many Assets with one read of their inspections. */
 export async function inspectedAssets(tx: Transaction, states: readonly SourceState[]) {
   const rows = bySource(
     await inspectionRows(

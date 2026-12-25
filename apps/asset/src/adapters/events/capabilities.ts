@@ -42,6 +42,7 @@ const publish = Effect.fn('asset.events.publish-capabilities')(function* (
       )
   );
 });
+const batch = 16;
 const describe = ({ id, snapshot, context }: CapabilityAnnouncement) => ({
   'event.id': id,
   'event.source': capabilitiesSource,
@@ -79,7 +80,8 @@ export function capabilityPublisherLayer(
         return outcome.kind;
       });
       return yield* outboxWorker(service, options, {
-        pending: () => outbox.pending(16),
+        pending: () => outbox.pending(batch),
+        batch,
         publish: (announcement) =>
           observeWorkflow(
             'asset.events.publish',

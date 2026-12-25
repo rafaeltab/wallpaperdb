@@ -56,8 +56,8 @@ export interface ReannouncementPort {
    * the announcements of their changes to it. */
   readonly start: Effect.Effect<void, AnnouncementFailure>;
   /** Compares at most `limit` Assets with their current state and announces the changed ones.
-   * Returns how many it compared: none once every Asset is up to date, or while another support
-   * is the announced one. */
+   * Returns how many it compared: none while the rest is up to date or changing right now, many
+   * announcements wait for publication, or another support is the announced one. */
   readonly advance: (limit: number) => Effect.Effect<number, AnnouncementFailure>;
 }
 export class Reannouncement extends Context.Service<Reannouncement, ReannouncementPort>()(

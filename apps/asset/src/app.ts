@@ -194,8 +194,9 @@ function authorityComposition(config: Config) {
         databaseUrl: config.databaseUrl,
         configuration: authority.identity,
         ...support,
-        // Outlives several polls, each of which renews it.
-        leaseMs: Math.max(30000, 3 * authority.delivery.pollMs),
+        // Renewed by polls once a third of it has passed.
+        leaseMs: Math.max(30000, 4 * authority.delivery.pollMs),
+        maxPending: 100,
       })
     )
   );

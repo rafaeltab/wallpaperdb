@@ -8,19 +8,22 @@ import { functionalDetailTests } from './helpers/tags.js';
 let directory: string;
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'asset-capability-code-'));
+  await cp('src/capabilities', join(directory, 'src/capabilities'), { recursive: true });
 });
 afterAll(() => rm(directory, { recursive: true, force: true }));
 
 /** The identity of this service's code with one file changed. */
 async function changed(file: string, change: (source: string) => string) {
-  const root = await mkdtemp(join(directory, 'root-'));
-  await cp('src/capabilities', join(root, 'src/capabilities'), { recursive: true });
-  const path = join(root, 'src/capabilities', file);
+  const path = join(directory, 'src/capabilities', file);
   const source = await readFile(path, 'utf8');
   const next = change(source);
   expect(next).not.toBe(source);
   await writeFile(path, next);
-  return capabilityCode(root);
+  try {
+    return await capabilityCode(directory);
+  } finally {
+    await writeFile(path, source);
+  }
 }
 
 describe('the capability code of a build', functionalDetailTests, () => {

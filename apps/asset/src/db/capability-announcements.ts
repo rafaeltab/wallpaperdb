@@ -45,8 +45,7 @@ export const capabilityAnnouncements = pgTable(
   ]
 );
 
-/** The processing support that announcements describe. Only a process with this support
- * announces; an activation empties it until a process with the new configuration starts. */
+/** The processing support that announcements describe; empty until a process has it. */
 export const capabilitySupport = pgTable(
   'capability_support',
   {

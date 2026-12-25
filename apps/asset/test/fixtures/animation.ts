@@ -24,9 +24,43 @@ export async function pictureAnimation(frames: number, delayMs: number, loop: nu
         .toBuffer()
     )
   );
+  return repeatedFrames(stills, 1, frames, delayMs, loop);
+}
+
+/** Two noisy frames in turn, which take as long to decode as a photographic animation. */
+export async function noisyAnimation(side: number, frames: number, delayMs: number) {
+  const stills = await Promise.all(
+    [96, 160].map((mean) =>
+      sharp({
+        create: {
+          width: side,
+          height: side,
+          channels: 3,
+          background: 'gray',
+          noise: { type: 'gaussian', mean, sigma: 40 },
+        },
+      })
+        .webp({ quality: 1 })
+        .toBuffer()
+    )
+  );
+  return repeatedFrames(stills, side, frames, delayMs, 0);
+}
+
+function repeatedFrames(
+  stills: readonly Buffer[],
+  side: number,
+  frames: number,
+  delayMs: number,
+  loop: number
+) {
   const extended = Buffer.alloc(10);
   extended[0] = 2;
+  extended.writeUIntLE(side - 1, 4, 3);
+  extended.writeUIntLE(side - 1, 7, 3);
   const header = Buffer.alloc(16);
+  header.writeUIntLE(side - 1, 6, 3);
+  header.writeUIntLE(side - 1, 9, 3);
   header.writeUIntLE(delayMs, 12, 3);
   header[15] = 2;
   const animation = Buffer.alloc(6);
@@ -37,7 +71,7 @@ export async function pictureAnimation(frames: number, delayMs: number, loop: nu
       chunk('VP8X', extended),
       chunk('ANIM', animation),
       ...Array.from({ length: frames }, (_, i) => {
-        const still = stills[i % 2];
+        const still = stills[i % stills.length];
         if (!still) throw new Error('Missing animation frame');
         return chunk('ANMF', Buffer.concat([header, still.subarray(12)]));
       }),

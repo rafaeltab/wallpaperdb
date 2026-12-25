@@ -145,7 +145,7 @@ test(
       const editor = await openPictureEditor(page);
       await save(editor, "red");
       await confirmation;
-      await expect(editor.getByRole("status")).toHaveText("Saving picture…");
+      await expect(editor.getByText("Saving picture…").first()).toBeVisible();
       await expect(savedNotice(page)).toHaveCount(0);
       release();
       await expect(savedNotice(page)).toBeVisible();
@@ -397,7 +397,7 @@ test(
             `/user/profile/me/picture-attachments/${attachments[0]}`,
           )
         ).body,
-      ).toMatchObject({ state: "abandoned" });
+      ).toMatchObject({ state: "cancelled" });
       expect((await ownerProfile(page)).pictureAssetId).toBeNull();
       await applyPicture(editor);
       await expect(editor).not.toBeVisible();

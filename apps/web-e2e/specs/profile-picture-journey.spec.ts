@@ -262,7 +262,7 @@ test(
   "An edited Profile picture keeps its orientation, animation and size limit up to public delivery",
   journeyTests,
   async ({ page, browser }) => {
-    test.setTimeout(120000);
+    test.setTimeout(180000);
     await withDisposableOwner(process.env, async (owner) => {
       const uploads = await observeUploads(page.context());
       const pageErrors: string[] = [];

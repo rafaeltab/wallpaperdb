@@ -5,6 +5,8 @@ import {
   CONTRIBUTOR_ERASURE_STREAM,
   CONTRIBUTOR_ERASURE_WALLPAPER_INBOX,
   EraseContributorSchema,
+  ERASURE_LEDGER_STREAM,
+  ErasureLedgerEntrySchema,
 } from '@wallpaperdb/events/schemas';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
@@ -34,6 +36,7 @@ const descriptorSchema = z.object({
   application: login,
   operator: login,
   contributorErasure: z.object({ user: login, wallpaper: login }),
+  erasureLedger: z.object({ operator: login, user: login }),
 });
 const commandSchema = z
   .object({ id: z.string(), source: z.string(), data: EraseContributorSchema })
@@ -56,6 +59,7 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
   let userSql: Sql;
   let assetSql: Sql;
   let operator: NatsConnection;
+  let ledger: NatsConnection;
   let wallpaper: NatsConnection;
   let commands: Consumer;
   let app: FastifyInstance | undefined;
@@ -108,6 +112,7 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
       storage: { endpoint: 'http://127.0.0.1:1', bucket: 'unused', ...unused },
     });
     operator = await connectAs(descriptor.operator);
+    ledger = await connectAs(descriptor.erasureLedger.operator);
     wallpaper = await connectAs(
       descriptor.contributorErasure.wallpaper,
       CONTRIBUTOR_ERASURE_WALLPAPER_INBOX
@@ -129,6 +134,7 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
         ...descriptor.delivery,
         credential: descriptor.application,
         contributorErasure: { credential: descriptor.contributorErasure.user },
+        erasureLedger: { credential: descriptor.erasureLedger.user },
         operatorNotification: { url: 'http://127.0.0.1:1/events', token: 'unused' },
       },
     };
@@ -199,6 +205,20 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
   const liveAssets = async () =>
     (await assetSql`select id from owned_assets where owner_subject = 'user_private'`).length;
 
+  const ledgerEntries = async () => {
+    const { streams } = await ledger.jetstreamManager();
+    const { state } = await streams.info(ERASURE_LEDGER_STREAM);
+    return Promise.all(
+      Array.from({ length: state.messages }, async (_, index) => {
+        const message = await streams.getMessage(ERASURE_LEDGER_STREAM, {
+          seq: state.first_seq + index,
+        });
+        expect(message.subject + message.header.toString()).not.toContain('private');
+        return ErasureLedgerEntrySchema.parse(message.json());
+      })
+    );
+  };
+
   it('completes only after Wallpaper, Asset and Clerk confirmed, through refusals, repeats and restarts', async () => {
     let server = await start();
     const profile = await server.inject({
@@ -251,6 +271,9 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
         clerk: { state: 'in-progress' },
       },
     });
+
+    const entry = { profileId: 'user_private', startedAt: expect.any(String) };
+    await expect.poll(ledgerEntries, waiting).toEqual([entry]);
 
     // Wallpaper loses the first command; the next attempt is a new occurrence of the same command.
     const lost = await receive();
@@ -326,6 +349,7 @@ describe('User erasure across services', { ...serviceCompositionTests, timeout: 
       stages: { wallpapers: { deletedCount: 4 }, searchIndex: { state: 'requested' } },
       copiesExpireAt: null,
     });
+    expect(await ledgerEntries()).toEqual([entry, entry]);
     expect(await userSql`select * from erasure_commands`).toEqual([]);
     expect(JSON.stringify(await userSql`select * from erasure_receipt_tokens`)).not.toContain(
       receiptToken

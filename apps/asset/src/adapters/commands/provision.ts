@@ -6,6 +6,10 @@ import {
   CONTRIBUTOR_ERASURE_USER_INBOX,
   CONTRIBUTOR_ERASURE_WALLPAPER_INBOX,
   ERASE_CONTRIBUTOR_SUBJECT,
+  ERASURE_LEDGER_RETENTION_MS,
+  ERASURE_LEDGER_STREAM,
+  ERASURE_LEDGER_SUBJECT,
+  ERASURE_LEDGER_USER_INBOX,
 } from '@wallpaperdb/events/schemas';
 import { Data } from 'effect';
 import {
@@ -85,6 +89,7 @@ export function renderBrokerConfiguration(authority: Authority): string {
       inbox
     );
   const { operator, user, wallpaper } = authority.contributorErasure;
+  const ledger = authority.erasureLedger;
   return JSON.stringify({
     port: 4222,
     http: 8222,
@@ -114,6 +119,25 @@ export function renderBrokerConfiguration(authority: Authority): string {
               CONTRIBUTOR_ERASED_SUBJECT,
               CONTRIBUTOR_ERASURE_COMMANDS_CONSUMER,
               CONTRIBUTOR_ERASURE_WALLPAPER_INBOX
+            ),
+          },
+        ],
+      },
+      ERASURE_LEDGER: {
+        jetstream: 'enabled',
+        users: [
+          { user: ledger.operator.user, password: ledger.operator.password },
+          {
+            user: ledger.user.user,
+            password: ledger.user.password,
+            // User can add and read entries, but never change or remove one.
+            permissions: permissions(
+              [
+                ERASURE_LEDGER_SUBJECT,
+                `$JS.API.STREAM.INFO.${ERASURE_LEDGER_STREAM}`,
+                `$JS.API.STREAM.MSG.GET.${ERASURE_LEDGER_STREAM}`,
+              ],
+              ERASURE_LEDGER_USER_INBOX
             ),
           },
         ],
@@ -279,4 +303,31 @@ export async function provisionContributorErasure(
       max_batch: 1,
       max_expires: 30_000_000_000,
     });
+}
+
+/** Creates the stream that a replay after a restore reads. A shorter age limit has already lost
+ * entries and a longer one keeps Profile IDs too long, so neither is accepted. */
+export async function provisionErasureLedger(connection: NatsConnection): Promise<void> {
+  const manager = await connection.jetstreamManager();
+  const config = {
+    name: ERASURE_LEDGER_STREAM,
+    subjects: [ERASURE_LEDGER_SUBJECT],
+    storage: StorageType.File,
+    retention: RetentionPolicy.Limits,
+    discard: DiscardPolicy.New,
+    max_age: ERASURE_LEDGER_RETENTION_MS * 1_000_000,
+    max_bytes: 64 * 1024 * 1024,
+    max_msg_size: 1024,
+    deny_delete: true,
+    deny_purge: true,
+  };
+  const existing = await manager.streams.info(config.name).catch(missingBrokerResource);
+  if (
+    existing &&
+    (existing.config.max_age !== config.max_age ||
+      !existing.config.deny_delete ||
+      !existing.config.deny_purge)
+  )
+    throw new BrokerProvisioningError({ message: 'Unsafe erasure ledger configuration' });
+  await ensureProtectedStream(manager, config);
 }

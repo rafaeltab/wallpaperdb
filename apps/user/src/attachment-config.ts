@@ -6,6 +6,8 @@ const schema = z
     credential,
     /** User's side of the contributor erasure stream. */
     contributorErasure: z.object({ credential }).strict(),
+    /** User's login for the erasure ledger, which can live on a NATS server of its own. */
+    erasureLedger: z.object({ credential, natsUrl: z.string().url().optional() }).strict(),
     operatorNotification: z.object({ url: z.string().url(), token: z.string().min(1) }).strict(),
     maxAttempts: z.number().int().min(1).max(100),
     retryDelayMs: z.number().int().min(1).max(30000),

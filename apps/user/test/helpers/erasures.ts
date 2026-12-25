@@ -9,7 +9,15 @@ import {
 
 type Mutable<A> = { -readonly [K in keyof A]: A[K] };
 type Receipt = Mutable<ErasureReceipt> & { tokens: string[] };
-type Fence = { attempts: number; nextAttemptAt: Date; expiresAt: Date | null; receipt: Receipt };
+type Fence = {
+  attempts: number;
+  nextAttemptAt: Date;
+  expiresAt: Date | null;
+  startedAt: Date;
+  ledgerDueAt: Date | null;
+  recorded: boolean;
+  receipt: Receipt;
+};
 type Command = Mutable<ErasureCommand> & { dueAt: Date };
 
 /** Each operation is one atomic step, like the production transactions. */
@@ -35,32 +43,90 @@ export function controlledErasures() {
         dueAt,
       });
   };
+  const isSettled = (profileId: string) =>
+    Boolean(fences.get(profileId)?.expiresAt) &&
+    !commands.some((command) => command.profileId === profileId);
+  const erase = (profileId: string, now: Date) => {
+    const receipt: Receipt = {
+      deletedWallpapers: null,
+      assetsWithdrawn: false,
+      identityDeleted: false,
+      completedAt: null,
+      tokens: [],
+    };
+    receipts.add(receipt);
+    const fence: Fence = {
+      attempts: 0,
+      nextAttemptAt: now,
+      expiresAt: null,
+      startedAt: now,
+      ledgerDueAt: now,
+      recorded: false,
+      receipt,
+    };
+    fences.set(profileId, fence);
+    addCommands(profileId, now);
+    return fence;
+  };
   const earliest = <A>(items: readonly A[], due: (item: A) => Date) =>
     [...items].sort((a, b) => due(a).getTime() - due(b).getTime())[0];
   const store: ErasureStore = {
     begin: (profileId, now, tokenHash) =>
       Effect.sync(() => {
-        let fence = fences.get(profileId);
-        if (!fence) {
-          const receipt: Receipt = {
-            deletedWallpapers: null,
-            assetsWithdrawn: false,
-            identityDeleted: false,
-            completedAt: null,
-            tokens: [],
-          };
-          receipts.add(receipt);
-          fence = { attempts: 0, nextAttemptAt: now, expiresAt: null, receipt };
-          fences.set(profileId, fence);
-          addCommands(profileId, now);
-        }
+        const fence = fences.get(profileId) ?? erase(profileId, now);
         if (tokenHash !== undefined)
           fence.receipt.tokens = [tokenHash, ...fence.receipt.tokens].slice(0, receiptTokenLimit);
       }),
+    claimLedgerEntry: (now, leaseUntil) =>
+      Effect.sync(() => {
+        const due = earliest(
+          [...fences].flatMap(([profileId, fence]) =>
+            fence.ledgerDueAt && fence.ledgerDueAt <= now
+              ? [{ profileId, fence, dueAt: fence.ledgerDueAt }]
+              : []
+          ),
+          ({ dueAt }) => dueAt
+        );
+        if (!due) return null;
+        due.fence.ledgerDueAt = leaseUntil;
+        const { profileId } = due;
+        return { profileId, startedAt: due.fence.startedAt, closing: isSettled(profileId) };
+      }),
+    postponeLedgerEntry: (profileId, until) =>
+      Effect.sync(() => {
+        const fence = fences.get(profileId);
+        if (fence?.ledgerDueAt) fence.ledgerDueAt = until;
+      }),
+    ledgerEntryStored: ({ profileId, closing }, now, nextAt) =>
+      Effect.sync(() => {
+        const fence = fences.get(profileId);
+        if (!fence) return;
+        fence.recorded = true;
+        fence.ledgerDueAt = nextAt;
+        if (!isSettled(profileId)) return;
+        fence.ledgerDueAt = closing ? null : now;
+        if (closing) fence.receipt.completedAt ??= now;
+      }),
+    replay: ({ profileId, startedAt }, now, fenceUntil) =>
+      Effect.sync(() => {
+        const existing = fences.get(profileId);
+        if (existing) {
+          for (const command of commands) if (command.profileId === profileId) command.dueAt = now;
+          addCommands(profileId, now);
+          if (existing.expiresAt && existing.expiresAt < fenceUntil)
+            existing.expiresAt = fenceUntil;
+        }
+        const fence = existing ?? erase(profileId, now);
+        Object.assign(fence, { startedAt, recorded: true, ledgerDueAt: now });
+      }),
+    openCommands: (profileIds) =>
+      Effect.sync(() => commands.filter(({ profileId }) => profileIds.includes(profileId)).length),
     claimIdentityDeletion: (now, leaseUntil) =>
       Effect.sync(() => {
         const due = earliest(
-          [...fences].filter(([, fence]) => !fence.expiresAt && fence.nextAttemptAt <= now),
+          [...fences].filter(
+            ([, fence]) => !fence.expiresAt && fence.recorded && fence.nextAttemptAt <= now
+          ),
           ([, fence]) => fence.nextAttemptAt
         );
         if (!due) return null;
@@ -85,7 +151,9 @@ export function controlledErasures() {
     claimCommand: (now, leaseUntil) =>
       Effect.sync(() => {
         const command = earliest(
-          commands.filter(({ dueAt }) => dueAt <= now),
+          commands.filter(
+            ({ dueAt, profileId }) => dueAt <= now && fences.get(profileId)?.recorded
+          ),
           ({ dueAt }) => dueAt
         );
         if (!command) return null;
@@ -107,12 +175,11 @@ export function controlledErasures() {
         if (!fence) return false;
         commands = commands.filter((open) => open !== command);
         const { receipt } = fence;
-        if (confirmation.target === 'wallpapers')
+        if (confirmation.target === 'assets') receipt.assetsWithdrawn = true;
+        else if (!receipt.completedAt)
           receipt.deletedWallpapers =
             (receipt.deletedWallpapers ?? 0) + confirmation.deletedWallpapers;
-        else receipt.assetsWithdrawn = true;
-        if (fence.expiresAt && !commands.some(({ profileId }) => profileId === command.profileId))
-          receipt.completedAt = now;
+        if (isSettled(command.profileId)) fence.ledgerDueAt = now;
         return true;
       }),
     replaceCommand: (commandId, retryAt) =>
@@ -131,10 +198,11 @@ export function controlledErasures() {
       }),
     removeExpired: (now, completedBefore) =>
       Effect.sync(() => {
-        for (const [profileId, { expiresAt }] of fences)
+        for (const [profileId, { expiresAt, ledgerDueAt }] of fences)
           if (
             expiresAt &&
             expiresAt <= now &&
+            !ledgerDueAt &&
             !commands.some((command) => command.profileId === profileId)
           )
             fences.delete(profileId);

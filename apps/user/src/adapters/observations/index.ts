@@ -5,6 +5,7 @@ type ObservedDependency =
   | 'identity'
   | 'identity-deletion'
   | `erasure-${ErasureTarget}`
+  | 'erasure-ledger'
   | 'picture-source'
   | 'wallpaper'
   | 'asset';

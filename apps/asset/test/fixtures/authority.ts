@@ -25,6 +25,10 @@ export const authorityFixture = () => ({
     user: { user: 'erasure-user', password: 'erasure-user-secret', revision: '1' },
     wallpaper: { user: 'erasure-wallpaper', password: 'erasure-wallpaper-secret', revision: '1' },
   },
+  erasureLedger: {
+    operator: { user: 'ledger-operator', password: 'ledger-operator-secret', revision: '1' },
+    user: { user: 'ledger-user', password: 'ledger-user-secret', revision: '1' },
+  },
   applications: {
     wallpaper: {
       ownerNamespace: 'clerk-test',

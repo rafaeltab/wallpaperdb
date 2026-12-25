@@ -24,6 +24,7 @@ const descriptorSchema = z.object({
   application: z.object({ user: z.string(), password: z.string() }),
   operator: z.object({ user: z.string(), password: z.string() }),
   contributorErasure: z.object({ user: z.object({ user: z.string(), password: z.string() }) }),
+  erasureLedger: z.object({ user: z.object({ user: z.string(), password: z.string() }) }),
   firstSourceToken: z.string(),
 });
 
@@ -137,6 +138,7 @@ export async function startAttachmentStack(options: {
       attachmentWorkflow: {
         credential: descriptor.application,
         contributorErasure: { credential: descriptor.contributorErasure.user },
+        erasureLedger: { credential: descriptor.erasureLedger.user },
         operatorNotification: options.operatorNotification,
         ...descriptor.delivery,
       },

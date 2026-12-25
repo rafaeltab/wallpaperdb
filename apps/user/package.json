@@ -28,6 +28,7 @@
     "db:push": "drizzle-kit push",
     "db:migrate": "tsx scripts/migrate.ts",
     "attachment:operator": "tsx scripts/attachment-operator.ts",
+    "erasure:operator": "tsx scripts/erasure-operator.ts",
     "db:studio": "drizzle-kit studio",
     "format:files": "biome format --write",
     "check:architecture": "pnpm --filter @wallpaperdb/architecture-checker --fail-if-no-match run check \"$PWD\"",

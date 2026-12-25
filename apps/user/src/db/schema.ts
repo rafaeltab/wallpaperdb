@@ -289,6 +289,11 @@ export const profileErasures = pgTable(
     /** Set once the identity is deleted. A replica from before the saga can also set this, so only
      * the receipt says whether the saga went on. */
     expiresAt: timestamp('expires_at', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When the next ledger entry is due. Null once the closing entry is stored. */
+    ledgerDueAt: timestamp('ledger_due_at', { withTimezone: true }).defaultNow(),
+    /** Null until the first ledger entry is stored. */
+    recordedAt: timestamp('recorded_at', { withTimezone: true }),
     // Without a default, a replica from before the saga cannot start an erasure that never finishes.
     receiptId: uuid('receipt_id')
       .notNull()
@@ -297,6 +302,7 @@ export const profileErasures = pgTable(
   (t) => [
     index('profile_erasures_due_idx').on(t.nextAttemptAt),
     index('profile_erasures_expiry_idx').on(t.expiresAt),
+    index('profile_erasures_ledger_idx').on(t.ledgerDueAt),
     index('profile_erasures_receipt_idx').on(t.receiptId),
   ]
 );

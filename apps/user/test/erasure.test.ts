@@ -4,14 +4,16 @@ import {
   type ErasureCommand,
   ErasureCommands,
   ErasureDispatch,
-  erasureDispatchLayer,
   ErasureFailure,
+  ErasureLedger,
   ErasureResults,
-  erasureResultsLayer,
   ErasureStore,
   Erasures,
+  erasureDispatchLayer,
+  erasureResultsLayer,
   erasuresLayer,
   IdentityDeletion,
+  type LedgerEntry,
   ReceiptTokens,
 } from '../src/capabilities/erasure/index.js';
 import { controlledErasures } from './helpers/erasures.js';
@@ -23,11 +25,13 @@ const offline = Effect.fail(new ErasureFailure({ operation: 'delete-identity', c
 
 function erasures(
   erase: IdentityDeletion['delete'] = () => Effect.void,
-  deliver: ErasureCommands['send'] = () => Effect.void
+  deliver: ErasureCommands['send'] = () => Effect.void,
+  record: ErasureLedger['record'] = () => Effect.void
 ) {
   const controlled = controlledErasures();
   const deletions: string[] = [];
   const sent: ErasureCommand[] = [];
+  const ledger: LedgerEntry[] = [];
   let issued = 0;
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(erasuresLayer, erasureDispatchLayer, erasureResultsLayer).pipe(
@@ -49,6 +53,13 @@ function erasures(
                 return deliver(command);
               }),
           }),
+          Layer.succeed(ErasureLedger, {
+            record: (entry) =>
+              Effect.suspend(() => {
+                ledger.push(entry);
+                return record(entry);
+              }),
+          }),
           Layer.succeed(IdentityDeletion, {
             delete: (profileId) =>
               Effect.suspend(() => {
@@ -64,14 +75,24 @@ function erasures(
     runtime.runPromise(Erasures.use(use));
   const results = <A, E>(use: (service: ErasureResults) => Effect.Effect<A, E>) =>
     runtime.runPromise(ErasureResults.use(use));
+  const recordDue = (isStopping?: () => boolean) =>
+    runtime.runPromise(ErasureDispatch.use((dispatch) => dispatch.recordDue(isStopping)));
   return {
     ...controlled,
     deletions,
     sent,
     run,
     results,
-    dispatch: (isStopping?: () => boolean) =>
-      runtime.runPromise(ErasureDispatch.use((dispatch) => dispatch.sendDue(isStopping))),
+    ledger,
+    recordDue,
+    dispatch: async (isStopping?: () => boolean) => {
+      await recordDue();
+      return runtime.runPromise(ErasureDispatch.use((dispatch) => dispatch.sendDue(isStopping)));
+    },
+    deleteIdentities: async (isStopping?: () => boolean) => {
+      await recordDue();
+      return run((e) => e.deleteIdentities(isStopping));
+    },
     confirm: ({ id: commandId, target }: ErasureCommand, deletedWallpapers = 0) =>
       results((service) =>
         service.confirmed(
@@ -105,8 +126,8 @@ describe('User erasure', capabilityTests, () => {
     });
     expect(await test.isErased('owner')).toBe(true);
     expect(test.deletions).toEqual([]);
-    expect(await test.run((e) => e.deleteIdentities())).toEqual({ completed: 1, failed: 0 });
-    expect(await test.run((e) => e.deleteIdentities())).toEqual({ completed: 0, failed: 0 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 1, failed: 0 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 0, failed: 0 });
     expect(test.deletions).toEqual(['owner']);
   });
 
@@ -123,15 +144,15 @@ describe('User erasure', capabilityTests, () => {
     const test = erasures();
     await test.run((e) => e.identityDeleted('owner'));
     expect(await test.isErased('owner')).toBe(true);
-    expect(await test.run((e) => e.deleteIdentities())).toEqual({ completed: 1, failed: 0 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 1, failed: 0 });
     await test.run((e) => e.identityDeleted('owner'));
-    expect(await test.run((e) => e.deleteIdentities())).toEqual({ completed: 0, failed: 0 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 0, failed: 0 });
   });
 
   it('retries a failed identity deletion with a growing delay of at most an hour', async () => {
     const test = erasures(() => offline);
     await test.run((e) => e.request({ profileId: 'owner' }));
-    const advance = () => test.run((e) => e.deleteIdentities());
+    const advance = () => test.deleteIdentities();
     expect(await advance()).toEqual({ completed: 0, failed: 1 });
     for (const delay of [1_000, 2_000, 4_000]) {
       later(delay - 1);
@@ -149,12 +170,13 @@ describe('User erasure', capabilityTests, () => {
   it('resumes an identity deletion that a crashed worker left claimed', async () => {
     const test = erasures();
     await test.run((e) => e.request({ profileId: 'owner' }));
+    await test.recordDue();
     await Effect.runPromise(
       test.store.claimIdentityDeletion(new Date(), new Date(Date.now() + 60_000))
     );
-    expect(await test.run((e) => e.deleteIdentities())).toEqual({ completed: 0, failed: 0 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 0, failed: 0 });
     later(60_000);
-    expect(await test.run((e) => e.deleteIdentities())).toEqual({ completed: 1, failed: 0 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 1, failed: 0 });
   });
 
   it('continues with other Users after one identity deletion fails', async () => {
@@ -162,7 +184,7 @@ describe('User erasure', capabilityTests, () => {
     await test.run((e) => e.request({ profileId: 'first' }));
     later(1);
     await test.run((e) => e.request({ profileId: 'second' }));
-    expect(await test.run((e) => e.deleteIdentities())).toEqual({ completed: 1, failed: 1 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 1, failed: 1 });
     expect(test.deletions).toEqual(['first', 'second']);
   });
 
@@ -170,7 +192,7 @@ describe('User erasure', capabilityTests, () => {
     const test = erasures();
     await test.run((e) => e.request({ profileId: 'first' }));
     await test.run((e) => e.request({ profileId: 'second' }));
-    expect(await test.run((e) => e.deleteIdentities(() => test.deletions.length > 0))).toEqual({
+    expect(await test.deleteIdentities(() => test.deletions.length > 0)).toEqual({
       completed: 1,
       failed: 0,
     });
@@ -182,9 +204,10 @@ describe('User erasure', capabilityTests, () => {
     later(30 * DAY);
     await test.run((e) => e.removeExpired());
     expect(await test.isErased('owner')).toBe(true);
-    await test.run((e) => e.deleteIdentities());
+    await test.deleteIdentities();
     await test.dispatch();
     for (const command of test.sent) await test.confirm(command);
+    await test.recordDue();
     later(14 * DAY - 1);
     await test.run((e) => e.removeExpired());
     expect(await test.isErased('owner')).toBe(true);
@@ -219,13 +242,15 @@ describe('User erasure across services', capabilityTests, () => {
       completedAt: null,
     });
 
-    await test.run((e) => e.deleteIdentities());
+    await test.deleteIdentities();
     expect(await test.dispatch()).toEqual({ completed: 2, failed: 0 });
     const second = test.sent.splice(0);
     expect(targets(second)).toEqual(['assets', 'wallpapers']);
     expect(second.map(({ id }) => id)).not.toEqual(expect.arrayContaining([first[0]?.id]));
     expect(await test.receipt(token)).toMatchObject({ identityDeleted: true, completedAt: null });
     for (const command of second) await test.confirm(command);
+    expect(await test.receipt(token)).toMatchObject({ completedAt: null });
+    await test.recordDue();
     expect(await test.receipt(token)).toMatchObject({ deletedWallpapers: 3, completedAt: start });
     later(DAY);
     expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
@@ -274,6 +299,7 @@ describe('User erasure across services', capabilityTests, () => {
   it('sends a command that a crashed worker left claimed', async () => {
     const test = erasures();
     await test.request();
+    await test.recordDue();
     for (const _target of ['assets', 'wallpapers'])
       await Effect.runPromise(test.store.claimCommand(new Date(), new Date(Date.now() + 60_000)));
     expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
@@ -337,9 +363,10 @@ describe('User erasure across services', capabilityTests, () => {
     later(100 * DAY);
     await test.run((e) => e.removeExpired());
     expect(await test.receipt(token)).not.toBeNull();
-    await test.run((e) => e.deleteIdentities());
+    await test.deleteIdentities();
     await test.dispatch();
     for (const command of test.sent) await test.confirm(command);
+    await test.recordDue();
     later(14 * DAY - 1);
     await test.run((e) => e.removeExpired());
     expect(await test.receipt(token)).toMatchObject({ identityDeleted: true });
@@ -354,6 +381,98 @@ describe('User erasure across services', capabilityTests, () => {
     await test.request();
     expect(await test.receipt('token-unknown')).toBeNull();
     expect(await test.receipt('impossible')).toBeNull();
+  });
+});
+
+describe('User erasure ledger', capabilityTests, () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('stores the Profile ID and the start before anything is sent or deleted elsewhere', async () => {
+    let available = false;
+    const test = erasures(undefined, undefined, () => (available ? Effect.void : offline));
+    await test.request();
+    later(5);
+    expect(await test.recordDue()).toEqual({ completed: 0, failed: 1 });
+    expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 0, failed: 0 });
+    expect(test.sent).toEqual([]);
+    expect(test.deletions).toEqual([]);
+    available = true;
+    later(29_999);
+    expect(await test.recordDue()).toEqual({ completed: 0, failed: 0 });
+    later(1);
+    expect(await test.recordDue()).toEqual({ completed: 1, failed: 0 });
+    expect(test.ledger).toEqual([
+      { profileId: 'owner', startedAt: start },
+      { profileId: 'owner', startedAt: start },
+    ]);
+    expect(await test.dispatch()).toEqual({ completed: 2, failed: 0 });
+    expect(await test.deleteIdentities()).toEqual({ completed: 1, failed: 0 });
+  });
+
+  it('repeats the entry of an open erasure every day and stops with a closing entry', async () => {
+    const test = erasures();
+    await test.request();
+    for (let day = 1; day <= 3; day++) {
+      expect(await test.recordDue()).toEqual({ completed: 1, failed: 0 });
+      later(DAY - 1);
+      expect(await test.recordDue()).toEqual({ completed: 0, failed: 0 });
+      later(1);
+    }
+    await test.deleteIdentities();
+    await test.dispatch();
+    for (const command of test.sent) await test.confirm(command);
+    expect(await test.recordDue()).toEqual({ completed: 1, failed: 0 });
+    later(30 * DAY);
+    expect(await test.recordDue()).toEqual({ completed: 0, failed: 0 });
+    expect(test.ledger).toHaveLength(5);
+  });
+
+  it('stops at the first failure and tries the other entries first after that', async () => {
+    const test = erasures(undefined, undefined, () =>
+      test.ledger.length > 1 ? Effect.void : offline
+    );
+    for (const profileId of ['first', 'second', 'third']) {
+      await test.request(profileId);
+      later(1);
+    }
+    expect(await test.recordDue()).toEqual({ completed: 0, failed: 1 });
+    expect(await test.recordDue()).toEqual({ completed: 2, failed: 0 });
+    expect(test.ledger.map(({ profileId }) => profileId)).toEqual(['first', 'second', 'third']);
+  });
+
+  it('stores an entry again that a crashed worker left claimed', async () => {
+    const test = erasures();
+    await test.request();
+    await Effect.runPromise(test.store.claimLedgerEntry(new Date(), new Date(Date.now() + 60_000)));
+    expect(await test.recordDue()).toEqual({ completed: 0, failed: 0 });
+    later(60_000);
+    expect(await test.recordDue()).toEqual({ completed: 1, failed: 0 });
+  });
+
+  it('never stores an entry that another worker is storing', async () => {
+    let others = 1;
+    const test = erasures(undefined, undefined, () =>
+      Effect.promise(async () => {
+        later(59_999);
+        if (others-- > 0) await test.recordDue();
+      })
+    );
+    await test.request();
+    await test.recordDue();
+    expect(test.ledger).toHaveLength(1);
+  });
+
+  it('stores no further entry once stopping', async () => {
+    const test = erasures();
+    await test.request('first');
+    await test.request('second');
+    expect(await test.recordDue(() => test.ledger.length > 0)).toEqual({ completed: 1, failed: 0 });
   });
 });
 

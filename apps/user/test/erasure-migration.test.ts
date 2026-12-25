@@ -5,9 +5,10 @@ import { expect, it } from 'vitest';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const saga = '0019_';
+const ledger = '0020_';
 
 it(
-  'gives erasures from before the saga a receipt and a command for each service',
+  'gives erasures from before the saga a receipt, a command for each service and a due ledger entry',
   drivenAdapterIntegrationTests,
   async () => {
     const database = await new PostgreSqlContainer('postgres:16-alpine').start();
@@ -57,6 +58,18 @@ it(
         )
       );
       expect(new Set(commands.map(({ id }) => id)).size).toBe(4);
+
+      await migrate((name) => name.startsWith(ledger));
+
+      // Without a recorded entry no command goes out, so an open erasure enters the ledger first.
+      expect(
+        await sql`select profile_id, recorded_at, ledger_due_at <= now() as due,
+            started_at = expires_at - interval '14 days' as from_fence
+          from profile_erasures order by profile_id`
+      ).toEqual([
+        { profile_id: 'gone-from-clerk', recorded_at: null, due: true, from_fence: true },
+        { profile_id: 'waiting-for-clerk', recorded_at: null, due: true, from_fence: null },
+      ]);
     } finally {
       await sql.end();
       await database.stop();

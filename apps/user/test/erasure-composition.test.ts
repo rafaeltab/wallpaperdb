@@ -8,7 +8,7 @@ import { connect, type NatsConnection } from 'nats';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { ErasureFailure } from '../src/capabilities/erasure/index.js';
+import { ErasureFailure, type LedgerEntry } from '../src/capabilities/erasure/index.js';
 import type { Config } from '../src/config.js';
 import { profilePolicy } from './helpers/profiles.js';
 import { serviceCompositionTests } from './helpers/tags.js';
@@ -56,11 +56,22 @@ describe('User erasure production composition', serviceCompositionTests, () => {
   it('announces the erasure and finishes the identity deletion after a restart', async () => {
     const attempts: string[] = [];
     let clerkAvailable = false;
+    let ledgerAvailable = false;
+    const ledger: LedgerEntry[] = [];
     const start = () =>
       createApp(config, {
         identities: {
           getIdentity: () =>
             Effect.succeed({ displayName: 'Ada', firstName: null, lastName: null }),
+        },
+        erasureLedger: {
+          record: (entry) =>
+            Effect.suspend(() => {
+              if (!ledgerAvailable)
+                return Effect.fail(new ErasureFailure({ operation: 'record-entry', cause: null }));
+              ledger.push(entry);
+              return Effect.void;
+            }),
         },
         identityDeletion: {
           delete: (profileId) =>
@@ -94,7 +105,6 @@ describe('User erasure production composition', serviceCompositionTests, () => {
       payload: { displayName: 'Grace', expectedVersion: 1 },
     });
     expect(edit.statusCode).toBe(410);
-    await expect.poll(() => attempts.length, { timeout: 10_000 }).toBeGreaterThan(0);
 
     const manager = await nats.jetstreamManager();
     const announced = () =>
@@ -110,6 +120,12 @@ describe('User erasure production composition', serviceCompositionTests, () => {
     expect(message?.header.get('ce-type')).toBe('profile.deleted');
     expect(message?.header.get('ce-id')).toBe(message?.json<{ eventId: string }>().eventId);
     await expect.poll(() => sql`select id from outbox_events`, { timeout: 10_000 }).toHaveLength(0);
+
+    expect(attempts).toEqual([]);
+    ledgerAvailable = true;
+    await sql`update profile_erasures set ledger_due_at = now()`;
+    await expect.poll(() => attempts.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(ledger).toEqual([{ profileId: 'user_1', startedAt: expect.any(Date) }]);
 
     await first.close();
     clerkAvailable = true;

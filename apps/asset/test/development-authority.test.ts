@@ -59,6 +59,11 @@ it(
         expect(config.contributorErasure).toEqual({
           credential: { user: credential.user, password: credential.password },
         });
+      const ledger = authority.erasureLedger.user;
+      expect(userConfig.erasureLedger).toEqual({
+        credential: { user: ledger.user, password: ledger.password },
+      });
+      expect(wallpaperConfig.erasureLedger).toBeUndefined();
       await configureDevelopment(directory, {
         issuer: 'https://selected.clerk.accounts.dev',
         ingress: 'http://localhost:8970',
@@ -199,7 +204,7 @@ it.each([
 
 // classification/uncertain: driving-adapter/integration — treats the development setup script as a CLI entry point over temp files; is detail/unit or service-composition/integration the better fit?
 it(
-  'gives an authority from before erasure both the erase-owner grant and the contributor erasure credentials',
+  'gives an authority from before erasure both the erase-owner grant and the erasure credentials',
   drivingAdapterIntegrationTests,
   async () => {
     const directory = await mkdtemp(join(tmpdir(), 'asset-dev-erasure-'));
@@ -211,9 +216,11 @@ it(
       await configureDevelopment(directory, options);
       const path = join(directory, 'apps/asset/.authority.json');
       const initial = readAuthority(path);
-      const { contributorErasure: _removed, ...existing } = JSON.parse(
-        await readFile(path, 'utf8')
-      );
+      const {
+        contributorErasure: _removed,
+        erasureLedger: _ledger,
+        ...existing
+      } = JSON.parse(await readFile(path, 'utf8'));
       existing.applications.user.allowedOperations = ['create', 'delete'];
       await writeFile(path, JSON.stringify(existing));
       await configureDevelopment(directory, options);
@@ -221,6 +228,7 @@ it(
       expect(upgraded.contributorErasure.user.password).not.toBe(
         initial.contributorErasure.user.password
       );
+      expect(upgraded.erasureLedger.user.password).not.toBe(initial.erasureLedger.user.password);
       expect(upgraded.identity).toBe(initial.identity);
       expect(upgraded.applications).toEqual(initial.applications);
     } finally {

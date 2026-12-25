@@ -1,3 +1,4 @@
+import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { ErasureStore } from '../src/capabilities/erasure/index.js';
 import { MaintenanceStore } from '../src/capabilities/maintenance/index.js';
@@ -9,6 +10,17 @@ import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   const { now, run, create, erase, attachments, rowsMentioning, ...database } = erasureDatabase();
+  /** Stores the ledger entry that is due, so that the erasure can go on. */
+  const recordEntry = () =>
+    run(
+      ErasureStore.use((store) =>
+        store
+          .claimLedgerEntry(now, now)
+          .pipe(
+            Effect.flatMap((due) => (due ? store.ledgerEntryStored(due, now, now) : Effect.void))
+          )
+      )
+    );
 
   describe('shared ErasureStore contract', () => {
     erasureStoreContract(async () => ({
@@ -87,9 +99,11 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
         );
       }
     };
+    await recordEntry();
     await confirmDue();
     await run(ErasureStore.use((store) => store.confirmIdentityDeletion('owner', now, now)));
     await confirmDue();
+    await recordEntry();
     expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1 });
     await run(ErasureStore.use((store) => store.removeExpired(now, new Date(now.getTime() - 1))));
     expect(await rowsMentioning('owner')).toEqual({});
@@ -126,6 +140,7 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     };
     const completedAt = async () =>
       (await run(ErasureStore.use((store) => store.receipt('token-hash'))))?.completedAt;
+    await recordEntry();
     await confirmDue();
     expect(await completedAt()).toBeNull();
     await run(ErasureStore.use((store) => store.removeExpired(expiresAt, now)));
@@ -134,6 +149,7 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     ).toMatchObject({ profileId: 'owner' });
     await run(ErasureStore.use((store) => store.confirmIdentityDeletion('owner', now, expiresAt)));
     await confirmDue();
+    await recordEntry();
     expect(await completedAt()).toEqual(now);
   });
 

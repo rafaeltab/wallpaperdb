@@ -141,6 +141,10 @@ it(
     const valid = {
       credential: { user: 'user-1', password: 'private' },
       contributorErasure: { credential: { user: 'user-2', password: 'private' } },
+      erasureLedger: {
+        credential: { user: 'user-3', password: 'private' },
+        natsUrl: 'nats://ledger.test:4222',
+      },
       operatorNotification: { url: 'http://operator.test/events', token: 'private' },
       maxAttempts: 3,
       retryDelayMs: 100,
@@ -151,6 +155,7 @@ it(
     expect(() => parseAttachmentConfig({ ...valid, maxAttempts: 0 })).toThrow();
     expect(() => parseAttachmentConfig({ ...valid, pollMs: 30001 })).toThrow();
     expect(() => parseAttachmentConfig({ ...valid, contributorErasure: undefined })).toThrow();
+    expect(() => parseAttachmentConfig({ ...valid, erasureLedger: undefined })).toThrow();
     expect(() => parseAttachmentConfig({ ...valid, credential: { user: 'user-1' } })).toThrow();
     expect(() => parseAttachmentConfig({ ...valid, attachmentDeadlineMs: 86400000 })).toThrow();
   }

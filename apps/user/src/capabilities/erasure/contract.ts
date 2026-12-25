@@ -38,8 +38,20 @@ export interface ErasureReceipt {
   /** No Asset is available any more. Their bytes may still have to be reclaimed. */
   readonly assetsWithdrawn: boolean;
   readonly identityDeleted: boolean;
-  /** Set once the identity is gone and Wallpaper and Asset confirmed every command. */
+  /** Set once the identity is gone, Wallpaper and Asset confirmed every command, and the closing
+   * ledger entry is stored. */
   readonly completedAt: Date | null;
+}
+
+/** All that the ledger knows about an erasure. */
+export interface LedgerEntry {
+  readonly profileId: string;
+  readonly startedAt: Date;
+}
+
+export interface DueLedgerEntry extends LedgerEntry {
+  /** Nothing was left to erase when this entry was claimed. */
+  readonly closing: boolean;
 }
 
 export interface ErasureStore {
@@ -48,13 +60,38 @@ export interface ErasureStore {
    * events and other rows about the User, announces the deletion at the next Profile version,
    * hands every picture over for deletion, creates the receipt and makes one command for each
    * target due. Repeating it changes nothing. A User without a Profile gets everything but the
-   * announcement.
+   * announcement. A ledger entry becomes due, and nothing is sent or deleted elsewhere before it is
+   * stored.
    *
    * A token hash is added to the receipt either way. Only the newest receiptTokenLimit hashes of
    * a receipt work.
    */
   begin(profileId: string, now: Date, tokenHash?: string): Effect.Effect<void, ErasureFailure>;
-  /** Leases one due identity deletion until leaseUntil. A crashed worker's lease lapses.
+  /** Leases one due ledger entry until leaseUntil. A crashed worker's lease lapses. */
+  claimLedgerEntry(
+    now: Date,
+    leaseUntil: Date
+  ): Effect.Effect<DueLedgerEntry | null, ErasureFailure>;
+  postponeLedgerEntry(profileId: string, until: Date): Effect.Effect<void, ErasureFailure>;
+  /** Lets the erasure go on. A closing entry completes the receipt, unless the erasure has something
+   * left to do again. Any other entry is due again at nextAt, or at once when the last
+   * confirmation arrived after its claim. */
+  ledgerEntryStored(
+    entry: DueLedgerEntry,
+    now: Date,
+    nextAt: Date
+  ): Effect.Effect<void, ErasureFailure>;
+  /**
+   * Applies a ledger entry to a restored database in one transaction. A User without a fence is
+   * erased like begin does. An existing fence holds at least until fenceUntil, and both targets
+   * get a new command, because they can be restored to another moment than User. The erasure can
+   * go on at once, and its next ledger entry is due.
+   */
+  replay(entry: LedgerEntry, now: Date, fenceUntil: Date): Effect.Effect<void, ErasureFailure>;
+  /** Counts the unconfirmed commands of these Users. */
+  openCommands(profileIds: readonly string[]): Effect.Effect<number, ErasureFailure>;
+  /** Leases one due identity deletion until leaseUntil, like claimLedgerEntry. Skips erasures without
+   * a stored ledger entry.
    * attempts counts the claims before this one. */
   claimIdentityDeletion(
     now: Date,
@@ -72,13 +109,15 @@ export interface ErasureStore {
     now: Date,
     expiresAt: Date
   ): Effect.Effect<void, ErasureFailure>;
-  /** Leases one due command until leaseUntil, like claimIdentityDeletion. */
+  /** Leases one due command until leaseUntil, like claimIdentityDeletion. Skips erasures without a
+   * stored ledger entry. */
   claimCommand(now: Date, leaseUntil: Date): Effect.Effect<ErasureCommand | null, ErasureFailure>;
   /** Does nothing when the command was confirmed or replaced meanwhile. */
   postponeCommand(commandId: string, until: Date): Effect.Effect<void, ErasureFailure>;
-  /** Forgets the command, records its result on the receipt, and completes the receipt when it was the
-   * last one of an erasure whose identity is gone. false means that the command is unknown, for
-   * example because it was already confirmed. */
+  /** Forgets the command and records its result on the receipt, whose count no longer changes once it
+   * is complete. The closing ledger entry becomes due when this was the last command of an
+   * erasure whose identity is gone. false means that the command is unknown, for example because it
+   * was already confirmed. */
   confirmCommand(
     confirmation: ErasureConfirmation,
     now: Date
@@ -86,8 +125,8 @@ export interface ErasureStore {
   /** Gives a command a new identity, due at retryAt. false means that it is unknown. */
   replaceCommand(commandId: string, retryAt: Date): Effect.Effect<boolean, ErasureFailure>;
   receipt(tokenHash: string): Effect.Effect<ErasureReceipt | null, ErasureFailure>;
-  /** Removes fences that expired at or before now, never one with an existing identity or an
-   * unconfirmed command. Then removes receipts completed at or before completedBefore that no
+  /** Removes fences that expired at or before now, never one with an existing identity, an
+   * unconfirmed command or a missing closing ledger entry. Then removes receipts completed at or before completedBefore that no
    * fence needs any more. */
   removeExpired(now: Date, completedBefore: Date): Effect.Effect<void, ErasureFailure>;
 }
@@ -120,6 +159,27 @@ export const ReceiptTokens = Context.Service<ReceiptTokens>(
   'wallpaperdb.user.erasure.ReceiptTokens'
 );
 
+/** Keeps each entry for 21 days, apart from the databases that a restore replaces. */
+export interface ErasureLedger {
+  /** Success means that the entry is stored for good. */
+  record(entry: LedgerEntry): Effect.Effect<void, ErasureFailure>;
+}
+export const ErasureLedger = Context.Service<ErasureLedger>(
+  'wallpaperdb.user.erasure.ErasureLedger'
+);
+
+export interface ErasureLedgerHistory {
+  /** Every entry stored before the call that has not expired, oldest first. Fails when an entry could
+   * be missing. */
+  read(): Effect.Effect<
+    { readonly createdAt: Date; readonly entries: readonly LedgerEntry[] },
+    ErasureFailure
+  >;
+}
+export const ErasureLedgerHistory = Context.Service<ErasureLedgerHistory>(
+  'wallpaperdb.user.erasure.ErasureLedgerHistory'
+);
+
 export const receiptTokenLimit = 5;
 
 export type ErasureOutcome =
@@ -143,6 +203,10 @@ export interface Erasures {
 export const Erasures = Context.Service<Erasures>('wallpaperdb.user.erasure.Erasures');
 
 export interface ErasureDispatch {
+  /** Stores due ledger entries. Stops at the first failure, because the others would fail too. */
+  recordDue(
+    isStopping?: () => boolean
+  ): Effect.Effect<{ completed: number; failed: number }, ErasureFailure>;
   /** Sends due commands, and each again until it is confirmed. failed counts those that could not
    * be handed over. */
   sendDue(
@@ -164,4 +228,24 @@ export interface ErasureResults {
 }
 export const ErasureResults = Context.Service<ErasureResults>(
   'wallpaperdb.user.erasure.ErasureResults'
+);
+
+export type ReplayOutcome =
+  /** The ledger cannot prove that it knows every erasure since the restored moment. */
+  | {
+      readonly _tag: 'Refused';
+      readonly reason: 'restored-to-future' | 'restored-too-far-back' | 'ledger-too-new';
+    }
+  /** Wallpaper or Asset has not confirmed everything in time. Running the replay again is safe. */
+  | { readonly _tag: 'Unfinished'; readonly erasures: number; readonly openCommands: number }
+  | { readonly _tag: 'Replayed'; readonly erasures: number };
+
+export interface ErasureReplay {
+  /** Repeats every erasure in the ledger after a restore, and waits until Wallpaper and Asset have
+   * confirmed. restoredTo is the oldest moment that any database was restored to. The identity
+   * deletion is repeated too, but not awaited. */
+  run(restoredTo: Date): Effect.Effect<ReplayOutcome, ErasureFailure>;
+}
+export const ErasureReplay = Context.Service<ErasureReplay>(
+  'wallpaperdb.user.erasure.ErasureReplay'
 );

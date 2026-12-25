@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Effect, Exit, Layer, ManagedRuntime } from 'effect';
+import { Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { materializationPostgresLayer } from '../src/adapters/materialization/index.js';
@@ -144,6 +144,46 @@ describe('materialization after Source acceptance', serviceCompositionTests, () 
       )
     );
     expect(Exit.isFailure(restore)).toBe(true);
+  });
+
+  it('resumes an Asset interrupted between sizes without losing or repeating one', {
+    timeout: 180000,
+  }, async () => {
+    const assetId = await stack.createWallpaper();
+    await stack.add(assetId, '0', await photo(2560, 1440));
+    await stack.inspect();
+    stack.hooks.written.length = 0;
+    const reads: string[] = [];
+    stack.hooks.beforeSourceRead = async (id) => reads.push(id);
+    let started = 0;
+    const second = new Promise<void>((reached) => {
+      stack.hooks.beforeProcess = () => {
+        if (++started < 2) return Promise.resolve();
+        reached();
+        return new Promise(() => undefined);
+      };
+    });
+    const run = stack.materialization.runFork(Materialization.use((port) => port.run(1)));
+    await second;
+    await Effect.runPromise(Fiber.interrupt(run));
+    const beforeRestart = [...stack.hooks.written];
+    expect(beforeRestart).toHaveLength(1);
+
+    stack.hooks.beforeProcess = async () => undefined;
+    // The interrupted run's lease expires.
+    await stack.pool.query(
+      'UPDATE materialization_jobs SET available_at = now() WHERE asset_id = $1',
+      [assetId]
+    );
+    await stack.materialize();
+    stack.hooks.beforeSourceRead = async () => undefined;
+    const stored = (await stack.report(assetId)).flatMap(({ outcome }) =>
+      outcome.kind === 'materialized' ? [outcome.materializedId] : []
+    );
+    expect(stored).toHaveLength(3);
+    expect([...stack.hooks.written].sort()).toEqual([...stored].sort());
+    // One read before the interruption and one for every size after it.
+    expect(reads).toEqual([assetId, assetId]);
   });
 });
 

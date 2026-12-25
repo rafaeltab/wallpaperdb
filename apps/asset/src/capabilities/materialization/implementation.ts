@@ -6,6 +6,7 @@ import {
   processingFactsMatch,
   type RenditionLimits,
   RenditionProcessor,
+  type RenditionProcessorPort,
   resolveRenditionLimits,
   SourceFailure,
   type SourceState,
@@ -25,6 +26,7 @@ type MaterializationDecision = ReturnType<typeof decideMaterialization>;
 type Generate = Extract<MaterializationDecision, { readonly kind: 'generate' }> & {
   readonly generatedId: string;
 };
+type Process = RenditionProcessorPort['process'];
 type Planned =
   | Exclude<MaterializationDecision, { readonly kind: 'pending' | 'generate' }>
   | Generate;
@@ -114,11 +116,15 @@ export function makeMaterializationLayer(
         });
 
       /** Durable bytes and verified facts precede the record, which fences current state. */
-      const generate = Effect.fnUntraced(function* (work: MaterializationWork, decision: Generate) {
+      const generate = Effect.fnUntraced(function* (
+        work: MaterializationWork,
+        decision: Generate,
+        process: Process
+      ) {
         const { plan, generatedId } = decision;
         yield* store.renew(work);
         const now = yield* Clock.currentTimeMillis;
-        const processed = yield* processor.process({
+        const processed = yield* process({
           ...plan,
           assetId: work.assetId,
           maxOutputBytes: resolvedLimits.maxOutputBytes,
@@ -158,7 +164,8 @@ export function makeMaterializationLayer(
       const reconcileTarget = (
         work: MaterializationWork,
         state: SourceState,
-        decision: Planned
+        decision: Planned,
+        process: Process
       ): Effect.Effect<TargetOutcome | Transient, MaterializationFailure> => {
         if (decision.kind !== 'generate') return Effect.succeed(decision);
         const { plan, generatedId } = decision;
@@ -168,7 +175,7 @@ export function makeMaterializationLayer(
             sourceId: plan.sourceId,
             materializedId: generatedId,
           });
-        return generate(work, decision).pipe(
+        return generate(work, decision, process).pipe(
           Effect.catchTag('SourceFailure', (failure) =>
             failure.bound === 'shutdown'
               ? Effect.fail(fromSources('generate')(failure))
@@ -219,6 +226,7 @@ export function makeMaterializationLayer(
         decisions: ReturnType<typeof plan>,
         settled: string[]
       ) {
+        const process = yield* processor.forAsset(work.assetId);
         const reports: TargetReport[] = [];
         const wanted = new Set<string>();
         let retry = false;
@@ -229,7 +237,7 @@ export function makeMaterializationLayer(
               ? { ...planned, generatedId: yield* identify(planned.resolvedPlan) }
               : planned;
           if (decision.kind === 'generate') wanted.add(decision.generatedId);
-          const outcome = yield* reconcileTarget(work, state, decision);
+          const outcome = yield* reconcileTarget(work, state, decision, process);
           if (outcome.kind === 'transient') {
             retry = true;
             reports.push({ target, outcome: { kind: 'failed', reason: 'processing' } });
@@ -241,7 +249,7 @@ export function makeMaterializationLayer(
             settled.push(decision.generatedId);
         }
         return { reports, retry, wanted };
-      });
+      }, Effect.scoped);
 
       const reconcile = Effect.fnUntraced(function* (work: MaterializationWork) {
         const state = yield* currentState(work.assetId);

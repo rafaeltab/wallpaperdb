@@ -232,6 +232,25 @@ describe('materialization outcomes', capabilityTests, () => {
     }
   });
 
+  it('processes every target of an Asset in one scope that no other Asset enters', async () => {
+    const configuration = customTargets(
+      { w: 1920, h: 1080, range: 'sdr', gamut: 'srgb' },
+      { w: 1280, h: 720, range: 'sdr', gamut: 'srgb' }
+    );
+    const second = wallpaper([jpeg('source_b', 2560, 1440)]);
+    const asset = harness(wallpaper([jpeg('source_a', 2560, 1440)]), {
+      configuration,
+      other: { ...second, asset: { ...second.asset, id: 'asset_2' } },
+    });
+    try {
+      expect(await asset.run(2)).toEqual({ completed: 2, failed: 0 });
+      const visit = (id: string) => [`open ${id}`, `job ${id}`, `job ${id}`, `close ${id}`];
+      expect(asset.processing).toEqual([...visit('asset_1'), ...visit('asset_2')]);
+    } finally {
+      await asset.dispose();
+    }
+  });
+
   it('stores PNG targets and gives each encoding its own identity', async () => {
     const asset = harness(source(), {
       configuration: customTargets(

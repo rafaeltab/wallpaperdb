@@ -4,6 +4,8 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { Effect } from 'effect';
 
+const newline = 0x0a;
+
 class NativeWorkerError extends Error {
   readonly _tag = 'NativeWorkerError';
 }
@@ -106,6 +108,65 @@ export function runNativeChild<A, E>(options: RunNativeChildOptions<A, E>): Effe
         },
         catch: options.onError,
       });
+    })
+  );
+}
+
+export interface NativeSession<A, E> {
+  /** Sends one job and waits for its reply. Interrupting it kills the worker. */
+  readonly run: (job: string, maxReplyBytes: number) => Effect.Effect<A, E>;
+  /** Fails once the worker has exited. */
+  readonly ended: Effect.Effect<never, E>;
+}
+
+/** Starts a native worker that takes one job per line on stdin and answers each with one line.
+ * Releasing the scope kills and reaps it; a worker whose parent dies sees its stdin end. */
+export function nativeSession<A, E>(
+  options: Pick<RunNativeChildOptions<A, E>, 'path' | 'parse' | 'onError' | 'active'>
+) {
+  return nativeChild(options.path, 'session', options.active).pipe(
+    Effect.map((child): NativeSession<A, E> => {
+      const { stdin, stdout } = child.process;
+      // A dead worker is reported through its exit.
+      stdin.on('error', () => undefined);
+      const unfinished = (details: { readonly aborted: boolean; readonly oversize: boolean }) =>
+        child.exited.then((code) => {
+          throw new NativeWorkerError('Native worker did not finish', {
+            cause: { code, ...details },
+          });
+        });
+      const attempt = <T>(body: (signal: AbortSignal) => Promise<T>) =>
+        Effect.tryPromise({ try: body, catch: options.onError });
+      return {
+        ended: attempt((signal) => unfinished({ aborted: signal.aborted, oversize: false })),
+        run: (job, maxReplyBytes) =>
+          attempt(async (signal) => {
+            signal.addEventListener('abort', child.kill, { once: true });
+            if (signal.aborted) child.kill();
+            const output: Buffer[] = [];
+            let size = 0;
+            let read = (_chunk: Buffer): void => undefined;
+            const replied = new Promise<Buffer>((resolve) => {
+              read = (chunk) => {
+                size += chunk.length;
+                output.push(chunk);
+                if (size > maxReplyBytes) child.kill();
+                else if (chunk.at(-1) === newline) resolve(Buffer.concat(output));
+              };
+            });
+            stdout.on('data', read);
+            try {
+              stdin.write(`${job}\n`);
+              const exited = child.exited.then(() =>
+                unfinished({ aborted: signal.aborted, oversize: size > maxReplyBytes })
+              );
+              return options.parse(await Promise.race([replied, exited]));
+            } finally {
+              stdout.off('data', read);
+              signal.removeEventListener('abort', child.kill);
+            }
+          }),
+      };
     })
   );
 }

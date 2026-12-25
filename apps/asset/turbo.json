@@ -5,6 +5,11 @@
       "inputs": ["Dockerfile", "hdr-toolchain/**"],
       "outputs": [".hdr-toolchain/**"]
     },
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "dependsOn": ["build:hdr-toolchain"]
+    },
     "test": {
       "extends": false,
       "dependsOn": ["build", "^build", "build:hdr-toolchain"],

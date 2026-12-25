@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { encodingSignals, inspectSharpFacts, readGainMapJpeg } from '../native/index.js';
+import {
+  encodingSignals,
+  iccSignals,
+  inspectSharpFacts,
+  readGainMapJpeg,
+} from '../native/index.js';
+
 class SupplementaryWorkerError extends Error {
   readonly _tag = 'SupplementaryWorkerError';
 }
@@ -41,6 +47,7 @@ try {
    * in both images. Any other gain-map declaration keeps its range and depth unknown. */
   function gainMapFacts() {
     if (!signals.gainMap) return undefined;
+    if (metadata.icc && iccSignals(metadata.icc).hdr) return undefined;
     try {
       if (!readGainMapJpeg(bytes)) return undefined;
     } catch {

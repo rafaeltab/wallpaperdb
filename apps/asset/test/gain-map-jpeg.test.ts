@@ -42,9 +42,9 @@ function withMapSegment(bytes: Buffer, marker: number, payload: Buffer): Buffer 
   return copy;
 }
 
-const ultraHdrXmp = (max: string) =>
+const ultraHdrXmp = (max: string, extra = 'hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0"') =>
   Buffer.from(
-    `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMax="${max}" hdrgm:HDRCapacityMax="${max}"/></rdf:RDF></x:xmpmeta>`,
+    `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMax="${max}" hdrgm:HDRCapacityMax="${max}" ${extra}/></rdf:RDF></x:xmpmeta>`,
     'latin1'
   );
 
@@ -150,11 +150,78 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
     expect(rejection(withMapSegment(iso, 0xe1, ultraHdrXmp('2.000000')))).toBe(
       'unsupported-source-model'
     );
+    // Default XMP offsets (1/64) disagree with the ISO fixture's zero offsets.
+    expect(rejection(withMapSegment(iso, 0xe1, ultraHdrXmp('5.622376', '')))).toBe(
+      'unsupported-source-model'
+    );
+    // A truncated ISO segment on the gain-map image alongside Ultra HDR XMP is unusable.
+    expect(
+      rejection(
+        withMapSegment(
+          fixture('android-xmp'),
+          0xe2,
+          Buffer.from('urn:iso:std:iso:ts:21496:-1\0\0\0\0\0', 'latin1')
+        )
+      )
+    ).toBe('unsupported-source-model');
     // An Apple gain map that also claims the ISO model names no single model.
     const isoMetadata = readGainMapJpeg(iso)?.map.subarray(6, 6 + 28 + 61) ?? Buffer.alloc(0);
     expect(isoMetadata.toString('latin1', 0, 27)).toBe('urn:iso:std:iso:ts:21496:-1');
     expect(rejection(withMapSegment(fixture('apple-new'), 0xe2, isoMetadata))).toBe(
       'unsupported-source-model'
     );
+  });
+
+  it('validates Ultra HDR BaseRenditionIsHDR, per-channel bounds, and offset counts', () => {
+    const baseOnly = readGainMapJpeg(fixture('android-iso'));
+    if (!baseOnly) throw new TypeError('expected gain map');
+    // Strip the ISO metadata segment from the map so only the injected Ultra HDR XMP applies.
+    const isoAt = baseOnly.map.indexOf('urn:iso:std:iso:ts:21496:-1\0', 0, 'latin1');
+    const cleanMap = Buffer.concat([
+      baseOnly.map.subarray(0, isoAt - 4),
+      baseOnly.map.subarray(isoAt - 4 + 2 + baseOnly.map.readUInt16BE(isoAt - 2)),
+    ]);
+    const withCleanXmp = (body: string) => {
+      const payload = Buffer.from(
+        `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:HDRCapacityMax="3.5">${body}</rdf:Description></rdf:RDF></x:xmpmeta>`,
+        'latin1'
+      );
+      const header = Buffer.from([0xff, 0xe1, 0, 0]);
+      header.writeUInt16BE(payload.length + 2, 2);
+      const map = Buffer.concat([cleanMap.subarray(0, 2), header, payload, cleanMap.subarray(2)]);
+      const copy = Buffer.concat([baseOnly.base, map]);
+      const size = copy.indexOf('MPF\0', 0, 'latin1') + 4 + 70;
+      copy.writeUInt32BE(map.length, size);
+      return copy;
+    };
+
+    const validChannels =
+      '<hdrgm:GainMapMin><rdf:Seq><rdf:li>0</rdf:li><rdf:li>1</rdf:li><rdf:li>0</rdf:li></rdf:Seq></hdrgm:GainMapMin>' +
+      '<hdrgm:GainMapMax><rdf:Seq><rdf:li>0.5</rdf:li><rdf:li>2</rdf:li><rdf:li>0.5</rdf:li></rdf:Seq></hdrgm:GainMapMax>';
+    expect(readGainMapJpeg(withCleanXmp(validChannels))?.family).toBe('ultra-hdr');
+    expect(
+      readGainMapJpeg(
+        withCleanXmp(`${validChannels}<hdrgm:BaseRenditionIsHDR> false </hdrgm:BaseRenditionIsHDR>`)
+      )?.family
+    ).toBe('ultra-hdr');
+    expect(
+      rejection(
+        withCleanXmp(
+          `${validChannels}<hdrgm:BaseRenditionIsHDR>\n  True\n</hdrgm:BaseRenditionIsHDR>`
+        )
+      )
+    ).toBe('unsupported-source-model');
+    expect(
+      rejection(
+        withCleanXmp(`${validChannels}<hdrgm:BaseRenditionIsHDR>1</hdrgm:BaseRenditionIsHDR>`)
+      )
+    ).toBe('unsupported-source-model');
+    expect(
+      rejection(
+        withCleanXmp(
+          `${validChannels}<hdrgm:OffsetSDR><rdf:Seq><rdf:li>0</rdf:li><rdf:li>0</rdf:li></rdf:Seq></hdrgm:OffsetSDR>`
+        )
+      )
+    ).toBe('unsupported-source-model');
   });
 });

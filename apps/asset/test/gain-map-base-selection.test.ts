@@ -1,5 +1,5 @@
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   type AcceptedSource,
   gainMapBaseQualification,
@@ -7,6 +7,7 @@ import {
   MandatoryInspection,
   normalizeRenditionRequest,
   processorQualification,
+  qualifiedGainMapBaseJob,
   type RenditionProcessingJob,
   RenditionProcessor,
   SourceBytes,
@@ -22,21 +23,21 @@ import {
 } from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
-const gainMapSource: AcceptedSource = {
+const gainMapSource = (width = 384, height = 512): AcceptedSource => ({
   sourceId: 'photo',
   layout: 'asset-layout-1',
   facts: {
     model: 'gain-map-iso-jpeg',
     mimeType: 'image/jpeg',
-    width: 384,
-    height: 512,
+    width,
+    height,
     byteLength: 3,
     digest: 'a'.repeat(64),
     hasAlpha: false,
     orientation: 1,
   },
-};
-const stateWith = (gamut: 'srgb' | 'p3' | 'rec2020'): SourceState => ({
+});
+const stateWith = (gamut: 'srgb' | 'p3' | 'rec2020', width = 384, height = 512): SourceState => ({
   asset: {
     id: 'asset_1',
     applicationId: 'user',
@@ -47,7 +48,7 @@ const stateWith = (gamut: 'srgb' | 'p3' | 'rec2020'): SourceState => ({
   deliveryRevision: '7',
   defaultSourceId: 'photo',
   initialAnalysisSourceId: 'photo',
-  sources: [gainMapSource],
+  sources: [gainMapSource(width, height)],
   candidates: [],
   nonterminalCandidateCount: 0,
   inspections: {
@@ -63,19 +64,20 @@ const stateWith = (gamut: 'srgb' | 'p3' | 'rec2020'): SourceState => ({
   },
 });
 
-/** Delivers one request for the gain-map Source and returns the job the processor was given. */
 async function jobFor(
   query: Record<string, unknown>,
   gamut: 'srgb' | 'p3' | 'rec2020' = 'p3',
   hdrTools = false,
-  bytes = true
+  bytes = true,
+  size?: { readonly width: number; readonly height: number }
 ) {
   const jobs: RenditionProcessingJob[] = [];
+  const state = stateWith(gamut, size?.width, size?.height);
   const runtime = ManagedRuntime.make(
     sourcesLayer({ revision: 'revision-1', types: initialSourcePolicies }).pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.succeed(SourceStore, controlledSources(stateWith(gamut)).port),
+          Layer.succeed(SourceStore, controlledSources(state).port),
           Layer.succeed(SourceBytes, {
             put: () => Effect.die('unused'),
             prepare: () => Effect.die('unused'),
@@ -110,10 +112,8 @@ async function jobFor(
 
 const display = { format: 'webp', range: 'sdr', gamut: 'srgb' };
 
-it(
-  'resolves an SDR WebP request for a gain-map JPEG to its authored base, at any size',
-  capabilityTests,
-  async () => {
+describe('gain-map authored SDR base selection', capabilityTests, () => {
+  it('resolves an SDR WebP request for a gain-map JPEG to its authored base at exact or smaller sizes', async () => {
     for (const hdrTools of [false, true])
       for (const query of [display, { ...display, w: '192' }]) {
         const { kind, job } = await jobFor(query, 'p3', hdrTools);
@@ -130,41 +130,39 @@ it(
           gamutOperation: 'convert',
         });
       }
-  }
-);
-
-it('keeps the samples of a base that is already sRGB', capabilityTests, async () => {
-  expect((await jobFor(display, 'srgb')).job).toMatchObject({
-    path: 'embedded-sdr-base',
-    gamutOperation: 'keep',
   });
-});
 
-it(
-  'leaves a base in other primaries, a lossy format and an HDR resize unsupported',
-  capabilityTests,
-  async () => {
+  it('keeps the samples of a base that is already sRGB and admits bases above 16 MP', async () => {
+    expect((await jobFor(display, 'srgb')).job).toMatchObject({
+      path: 'embedded-sdr-base',
+      gamutOperation: 'keep',
+    });
+    expect(
+      (await jobFor({ ...display, w: '1920' }, 'p3', false, true, { width: 5000, height: 4000 }))
+        .kind
+    ).toBe('rendition');
+  });
+
+  it('rejects enlargement, other primaries, lossy formats, and HDR resizes', async () => {
+    expect(await jobFor({ ...display, w: '400' })).toEqual({ kind: 'unsupported', job: undefined });
     expect(await jobFor(display, 'rec2020')).toEqual({ kind: 'unsupported', job: undefined });
     expect(await jobFor({ ...display, format: 'jpg' })).toEqual({
       kind: 'unsupported',
       job: undefined,
     });
     expect(await jobFor({ w: '192' }, 'p3', true)).toEqual({ kind: 'unsupported', job: undefined });
-  }
-);
+    const valid = (await jobFor(display, 'p3')).job;
+    expect(valid && qualifiedGainMapBaseJob(valid)).toBe(true);
+    expect(valid && qualifiedGainMapBaseJob({ ...valid, width: 385, contentWidth: 385 })).toBe(
+      false
+    );
+  });
 
-it(
-  'delivers the gain-map JPEG itself, without processing, when nothing is changed',
-  capabilityTests,
-  async () => {
+  it('delivers the gain-map JPEG itself, without processing, when nothing is changed', async () => {
     expect(await jobFor({}, 'p3', false, false)).toEqual({ kind: 'rendition', job: undefined });
-  }
-);
+  });
 
-it(
-  'reports metadata-pending while inspection is unfinished only when the authored base could satisfy the request',
-  capabilityTests,
-  async () => {
+  it('reports metadata-pending while inspection is unfinished only when the authored base could satisfy the request', async () => {
     const pendingState: SourceState = {
       ...stateWith('p3'),
       inspections: { photo: { status: 'pending', facts: null } },
@@ -212,6 +210,8 @@ it(
     expect(await pendingKind({ format: 'webp', range: 'sdr', gamut: 'preserve', w: '192' })).toBe(
       'metadata-pending'
     );
+    // Omitted format inherits the JPEG source format, which embedded-sdr-base never writes.
+    expect(await pendingKind({ range: 'sdr', gamut: 'srgb', w: '192' })).toBe('unsupported');
     expect(await pendingKind({ format: 'webp', range: 'sdr', gamut: 'p3', w: '192' })).toBe(
       'unsupported'
     );
@@ -221,5 +221,5 @@ it(
     expect(await pendingKind({ format: 'webp', range: 'hdr', gamut: 'srgb', w: '192' })).toBe(
       'unsupported'
     );
-  }
-);
+  });
+});

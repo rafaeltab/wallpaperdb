@@ -5,7 +5,9 @@ import { outputsMapping } from './rendition-filter.js';
  * OpenSearch index mappings for the Gateway service
  */
 
-const assetProperties = {
+const addedProperties = {
+  wpVer: { type: 'long' },
+  colorVer: { type: 'long' },
   asset: {
     properties: {
       assetId: { type: 'keyword' },
@@ -20,7 +22,7 @@ const assetProperties = {
 };
 
 export const wallpapersIndexMapping = {
-  addable: assetProperties,
+  addable: addedProperties,
   settings: { 'index.mapping.total_fields.limit': 10100 },
   source: { excludes: ['utilities'] },
   properties: {
@@ -38,7 +40,7 @@ export const wallpapersIndexMapping = {
     colorSnapshot: { type: 'object', enabled: false },
     colorOrder: { type: 'keyword', index: false },
 
-    ...assetProperties,
+    ...addedProperties,
 
     // Timestamps
     uploadedAt: { type: 'date' },

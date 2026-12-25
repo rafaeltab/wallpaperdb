@@ -210,7 +210,7 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     expect(await found(id)).toHaveLength(1);
   });
 
-  it('adds the Asset facts to a wallpaper index from before them', async () => {
+  it('adds the Asset facts and owner versions to a wallpaper index from before them', async () => {
     const options = {
       ...search.options,
       wallpaperIndex: search.index('earlier_wallpapers'),
@@ -218,7 +218,7 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     };
     const { body } = await client.indices.getMapping({ index: search.options.wallpaperIndex });
     const { _source, properties } = body[search.options.wallpaperIndex].mappings;
-    const { asset, deleted, deletedAt, ...earlier } = properties;
+    const { asset, deleted, deletedAt, wpVer, colorVer, ...earlier } = properties;
     await client.indices.create({
       index: options.wallpaperIndex,
       body: {
@@ -233,6 +233,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
         asset,
         deleted,
         deletedAt,
+        wpVer: { type: 'long' },
+        colorVer: { type: 'long' },
       });
     } finally {
       await upgraded.dispose();

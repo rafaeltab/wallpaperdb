@@ -59,6 +59,7 @@ describe('Asset color events', drivingAdapterUnitTests, () => {
         {
           _tag: 'WallpaperPublished',
           wallpaperId: 'wallpaper-1',
+          version: 1,
           profileId: 'contributor-1',
           assetId: 'asset-1',
           sourceId: 'source-1',
@@ -75,6 +76,17 @@ describe('Asset color events', drivingAdapterUnitTests, () => {
         { ...measured, occurrence: { source: colors.source, id: colors.id, occurredAt: time } },
       ],
     });
+  });
+
+  it('carries the version that each owner gave its facts', async () => {
+    const [publication] = (
+      await deliver({ ...published, data: { ...published.data, version: 3 } } as typeof published)
+    ).changes;
+    expect(publication).toMatchObject({ _tag: 'WallpaperPublished', version: 3 });
+    const [measurement] = (
+      await deliver({ ...colors, data: { ...colors.data, revision: 4 } } as typeof colors)
+    ).changes;
+    expect(measurement).toMatchObject({ _tag: 'AssetColorsMeasured', revision: 4 });
   });
 
   it.each([

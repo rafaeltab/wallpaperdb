@@ -9,7 +9,8 @@ export function measuredAsset(
   assetId: string,
   sourceId: string,
   occurredAt = '2026-01-01T00:00:00.000Z',
-  name = 'red'
+  name = 'red',
+  revision = 1
 ): Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }> {
   const fixture = reference.cases.find((value) => value.name === name);
   if (!fixture) throw new Error('Unknown color fixture');
@@ -17,6 +18,7 @@ export function measuredAsset(
     _tag: 'AssetColorsMeasured',
     assetId,
     sourceId,
+    revision,
     occurrence: {
       source: 'https://wallpaperdb/color-extractor',
       id: `${assetId}-${name}-${occurredAt}`,

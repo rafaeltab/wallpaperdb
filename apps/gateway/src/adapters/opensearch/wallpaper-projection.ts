@@ -6,7 +6,14 @@ import {
 } from '@wallpaperdb/events';
 import { COLOR_UTILITY_VERSION, encodeColorUtilities } from '../../capabilities/catalogue/index.js';
 import type { AssetSnapshot, ProjectionChange } from '../../capabilities/projection/index.js';
-import { supersedes, timestamp, wallpaperAsset, wallpaperAssetDocument } from './documents.js';
+import {
+  positiveInteger,
+  supersedes,
+  timestamp,
+  versionOf,
+  wallpaperAsset,
+  wallpaperAssetDocument,
+} from './documents.js';
 import { outputDocuments } from './rendition-filter.js';
 
 export const measuredColors = Schema.Struct({
@@ -47,11 +54,15 @@ const liveWallpaper = Schema.Struct({
   wallpaperId: Schema.NonEmptyString,
   userId: Schema.optionalKey(Schema.NonEmptyString),
   uploadedAt: Schema.optionalKey(timestamp),
+  /** Wallpaper's version of the publication. Asset's revision is part of `asset`. */
+  wpVer: Schema.optionalKey(positiveInteger),
   updatedAt: timestamp,
   asset: Schema.optionalKey(wallpaperAsset),
   colorOrder: Schema.optionalKey(Schema.String),
   colorReady: Schema.optionalKey(Schema.Literal(COLOR_UTILITY_VERSION)),
   colorSnapshot: Schema.optionalKey(colorSnapshot),
+  /** Color Extractor's revision of the snapshot of an Asset. */
+  colorVer: Schema.optionalKey(positiveInteger),
 }).check(
   Schema.makeFilter((document) => {
     if (document.colorSnapshot === undefined)
@@ -90,7 +101,7 @@ export const deletableWallpaperResponse = Schema.decodeUnknownEffect(
 type LiveWallpaper = typeof liveWallpaper.Type;
 export type StoredWallpaper = typeof storedWallpaper.Type;
 
-/** The first measurement of the Source a Wallpaper was published with. */
+/** The newest measurement of the Source a Wallpaper was published with. */
 export type AssetColorsJoined = Omit<
   Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }>,
   '_tag'
@@ -100,23 +111,25 @@ interface AssetJoined {
   readonly _tag: 'AssetJoined';
   readonly occurrence: ProjectionChange['occurrence'];
   readonly wallpaperId: string;
-  readonly profileId?: string;
+  readonly publication?: { readonly version: number; readonly profileId: string };
   readonly assetId: string;
   readonly snapshot?: AssetSnapshot;
 }
 export type WallpaperChange = AssetJoined | AssetColorsJoined;
 
-/** Colors of the first Default Source never change, whatever the Asset serves later. */
+/** Only a higher revision replaces the stored colors of the Asset's first Default Source. */
 function advanceColors(
   snapshot: LiveWallpaper,
   change: AssetColorsJoined,
   order: string
 ): Partial<LiveWallpaper> | null {
-  if (snapshot.colorSnapshot !== undefined) return null;
+  if (snapshot.colorSnapshot !== undefined && change.revision <= versionOf(snapshot.colorVer))
+    return null;
   const { descriptor, provenance } = change;
   return {
     colorOrder: order,
     colorReady: COLOR_UTILITY_VERSION,
+    colorVer: change.revision,
     colorSnapshot: {
       descriptor,
       provenance,
@@ -126,16 +139,19 @@ function advanceColors(
 }
 
 function advanceAsset(
-  { userId, asset }: LiveWallpaper,
-  { profileId, assetId, snapshot }: AssetJoined,
+  { userId, wpVer, asset }: LiveWallpaper,
+  { publication, assetId, snapshot }: AssetJoined,
   publishedAt: string
 ): Partial<LiveWallpaper> | null {
-  const publishes = userId === undefined && profileId !== undefined;
+  const publishes =
+    publication !== undefined && (userId === undefined || publication.version > versionOf(wpVer));
   const advances =
     asset === undefined || (snapshot !== undefined && supersedes(snapshot, asset.snapshot));
   if (!publishes && !advances) return null;
   return {
-    ...(publishes ? { userId: profileId, uploadedAt: publishedAt } : {}),
+    ...(publishes
+      ? { userId: publication.profileId, uploadedAt: publishedAt, wpVer: publication.version }
+      : {}),
     ...(advances ? { asset: wallpaperAssetDocument(assetId, snapshot) } : {}),
   };
 }

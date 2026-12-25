@@ -198,6 +198,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
         profileId: 'profile-1',
         assetId: 'asset-1',
         sourceId: 'source-1',
+        version: 1,
         occurrence: { source: 'wallpaperdb/wallpaper', id: 'event-1', occurredAt: timestamp },
       },
     ]);
@@ -211,6 +212,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
         _tag: 'AssetColorsMeasured',
         assetId: 'asset-1',
         sourceId: 'source-1',
+        revision: 1,
         descriptor: colors.measurements,
         provenance: colors.provenance,
         occurrence: { source: 'wallpaperdb/color-extractor', id: 'event-1', occurredAt: timestamp },

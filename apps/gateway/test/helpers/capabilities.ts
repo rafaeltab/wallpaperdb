@@ -74,11 +74,13 @@ export function announced(
 
 export function published(
   wallpaperId: string,
-  occurredAt = time
+  occurredAt = time,
+  version = 1
 ): Extract<ProjectionChange, { _tag: 'WallpaperPublished' }> {
   return {
     _tag: 'WallpaperPublished',
     wallpaperId,
+    version,
     profileId: `owner-${wallpaperId}`,
     assetId: `asset-${wallpaperId}`,
     sourceId: `source-${wallpaperId}`,

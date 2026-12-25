@@ -3,7 +3,7 @@ import { ColorMeasurementsSchema } from '@wallpaperdb/events';
 import { Effect, Schema } from 'effect';
 import type { ProjectionChange } from '../../capabilities/projection/index.js';
 import { type SearchStorage, writeConditionally } from './conditional-write.js';
-import { timestamp } from './documents.js';
+import { positiveInteger, timestamp, versionOf } from './documents.js';
 import { removalResponse } from './tombstones.js';
 import { type AssetColorsJoined, measuredColors } from './wallpaper-projection.js';
 
@@ -21,7 +21,7 @@ export const assetColorsIndexMapping = {
   },
 };
 
-/** One Wallpaper reference and one measurement meet here, whichever arrives first. */
+/** One Wallpaper reference and the newest measurement meet here, whichever arrives first. */
 const assetColors = Schema.Struct({
   assetId: Schema.NonEmptyString,
   sourceId: Schema.NonEmptyString,
@@ -29,6 +29,7 @@ const assetColors = Schema.Struct({
   measured: Schema.optionalKey(
     Schema.Struct({
       ...measuredColors.fields,
+      revision: Schema.optionalKey(positiveInteger),
       occurrence: Schema.Struct({
         source: Schema.NonEmptyString,
         id: Schema.NonEmptyString,
@@ -58,9 +59,9 @@ function next(current: AssetColors | null, change: AssetColorChange): AssetColor
     return document.wallpaperId === undefined
       ? { ...document, wallpaperId: change.wallpaperId }
       : null;
-  const { descriptor, provenance, occurrence } = change;
-  return document.measured === undefined
-    ? { ...document, measured: { descriptor, provenance, occurrence } }
+  const { revision, descriptor, provenance, occurrence } = change;
+  return document.measured === undefined || revision > versionOf(document.measured.revision)
+    ? { ...document, measured: { revision, descriptor, provenance, occurrence } }
     : null;
 }
 
@@ -94,6 +95,7 @@ export const joinAssetColors = Effect.fn('catalogue.storage.join-asset-colors')(
           assetId,
           sourceId,
           ...document.measured,
+          revision: versionOf(document.measured.revision),
         };
   return { written, joined };
 });

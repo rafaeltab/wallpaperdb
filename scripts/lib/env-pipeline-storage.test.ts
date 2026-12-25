@@ -8,10 +8,7 @@ import {
 	parseEnvValues,
 } from "./env-pipeline.ts";
 
-const templatePaths = [
-	"infra/.env.example",
-	"apps/asset/.env.example",
-];
+const templatePaths = ["infra/.env.example", "apps/asset/.env.example"];
 
 for (const path of templatePaths) {
 	test(

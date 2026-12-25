@@ -6,4 +6,4 @@ export {
   type ImageLoad,
   type ImageLoadEvent,
 } from './loading';
-export { deliveryProblem, type DeliveryProblem } from './problem';
+export { DeliveryError, deliveryProblem, type DeliveryProblem } from './problem';

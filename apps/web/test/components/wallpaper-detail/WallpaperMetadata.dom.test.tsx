@@ -28,10 +28,13 @@ const wallpaper: Wallpaper = {
     capabilities: [
       {
         kind: 'ORIGINAL_ONLY',
+        motion: null,
+        depth: null,
+        alpha: null,
         format: 'PNG',
         range: null,
         gamut: null,
-        coverage: [{ width: 1920, height: 1080 }],
+        coverage: [{ width: 1920, height: 1080, limits: null }],
       },
     ],
   },
@@ -152,7 +155,7 @@ describe('WallpaperMetadata original', componentTests, () => {
     metadata.mockImplementation(async () => problem(422, 'source-uninspectable'));
     if (!wallpaper.asset) throw new Error('Expected an Asset');
     const [capability] = wallpaper.asset.capabilities;
-    const coverage = [...capability.coverage, { width: 3840, height: 1600 }];
+    const coverage = [...capability.coverage, { width: 3840, height: 1600, limits: null }];
     show({
       ...wallpaper,
       asset: { ...wallpaper.asset, capabilities: [{ ...capability, coverage }] },

@@ -1,13 +1,14 @@
 import { useWallpaperActions } from '@/features/wallpaper-details/adapters/react';
 import { createFileRoute, Link, useParams } from '@tanstack/react-router';
-import { Download, PanelRight, Share } from 'lucide-react';
-import { useCallback, useEffect } from 'react';
+import { PanelRight, Share } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { GraphQLError } from '@/components/graphql-error';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import {
+  DownloadPanel,
   WallpaperDetailSkeleton,
   WallpaperDisplay,
   WallpaperMetadata,
@@ -24,10 +25,11 @@ export function WallpaperDetailPage() {
 
 function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
   const isMobile = useMediaQuery('(max-width: 1024px)');
-  const { share, download } = useWallpaperActions(wallpaperId);
+  const { share } = useWallpaperActions(wallpaperId);
 
   // Panel state (persisted to localStorage)
   const [isPanelOpen, setIsPanelOpen] = usePersistentState('wallpaper-detail-panel-open', true);
+  const [isDownloadOpen, setIsDownloadOpen] = useState(false);
 
   // Data fetching
   const {
@@ -54,13 +56,14 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
     await share();
   }, [wallpaper, share]);
 
-  const handleDownload = useCallback(() => {
-    if (asset) void download(asset);
-  }, [asset, download]);
+  const refreshAsset = useCallback(() => void refetch(), [refetch]);
 
   // Keyboard shortcuts
   useEffect(() => {
+    // The download panel's own controls use the same keys.
+    if (isDownloadOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       const command = detailShortcut(event.key, isTypingTarget(event.target), {
         panelOpen: isPanelOpen,
         loaded: Boolean(wallpaper),
@@ -76,7 +79,8 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
           setIsPanelOpen(false);
           break;
         case 'download':
-          handleDownload();
+          setIsPanelOpen(false);
+          setIsDownloadOpen(true);
           break;
         case 'share':
           void handleShare();
@@ -86,7 +90,7 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPanelOpen, setIsPanelOpen, wallpaper, asset, handleShare, handleDownload]);
+  }, [isPanelOpen, setIsPanelOpen, isDownloadOpen, wallpaper, asset, handleShare]);
 
   if (error && !wallpaper) {
     return (
@@ -154,10 +158,12 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
           <div className="shrink-0">
             <div className="flex justify-center gap-2">
               {asset && (
-                <Button onClick={handleDownload}>
-                  <Download className="mr-2 h-4 w-4" />
-                  Download original
-                </Button>
+                <DownloadPanel
+                  asset={asset}
+                  open={isDownloadOpen}
+                  onOpenChange={setIsDownloadOpen}
+                  refresh={refreshAsset}
+                />
               )}
 
               {/* Share button */}

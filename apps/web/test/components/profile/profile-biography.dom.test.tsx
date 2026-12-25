@@ -7,7 +7,8 @@ import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';
 import { BiographyMarkdown, ProfileBiography } from '@/components/profile/profile-biography';
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { request } from '@/lib/graphql/client';
-import type { Wallpaper, WallpaperAsset } from '@/lib/graphql/types';
+import type { IdentifiedWallpaperAsset, Wallpaper } from '@/lib/graphql/types';
+import { qualified } from '../../fixtures/asset-capabilities';
 import { componentTests } from '../../helpers/tags';
 
 vi.mock('@/lib/graphql/client', () => ({ request: vi.fn() }));
@@ -19,18 +20,10 @@ vi.mock('@tanstack/react-router', () => ({
 
 const profileId = 'user_123';
 const assetUrl = '/asset/assets/asset_own';
-const asset: WallpaperAsset & { id: string } = {
+const asset: IdentifiedWallpaperAsset = {
   id: 'asset_own',
   url: assetUrl,
-  capabilities: [
-    {
-      kind: 'QUALIFIED',
-      format: 'WEBP',
-      range: 'SDR',
-      gamut: 'SRGB',
-      coverage: [{ width: 800, height: 600 }],
-    },
-  ],
+  capabilities: [qualified('WEBP', [{ width: 800, height: 600 }])],
 };
 const rendition = `${assetUrl}?w=480&h=360&fit=inside&format=webp&range=sdr&gamut=srgb&motion=static&transparency=coerce`;
 

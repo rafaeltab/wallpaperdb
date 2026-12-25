@@ -36,6 +36,14 @@ describe('Catalogue Rendition filter', capabilityTests, () => {
     ]);
   });
 
+  it('looks for characteristics without a size', async () => {
+    const { read, catalogue } = await setup();
+    await Effect.runPromise(catalogue.search({ rendition: { format: 'avif' } }));
+    expect(read.selections).toEqual([
+      { size: 11, sortOrder: 'asc', rendition: { format: 'avif' } },
+    ]);
+  });
+
   const minimum = 'Minimum width and height must be positive integers';
   const ratio = 'An aspect ratio requires a positive integer width and a positive integer height';
   it.each<[CoverageFilter, string]>([

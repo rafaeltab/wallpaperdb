@@ -205,6 +205,16 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
         [899, 2100],
       ],
     ],
+    // As a float, the excluded size would round onto the edge.
+    [
+      '1366:768',
+      [1366, 768],
+      [
+        [4781, 2560],
+        [3415, 2016],
+      ],
+      [[9971, 5339]],
+    ],
   ])(
     'includes a shape that is exactly 5%% wider or narrower than %s and nothing beyond',
     async (name, [width, height], included, excluded) => {

@@ -1,19 +1,12 @@
 import { Context, type Effect } from 'effect';
-import type { OwnedAsset, Owner, CommandContext } from '../lifecycle/index.js';
-import type {
-  MaterializedProvenance,
-  MaterializedRecordOutcome,
-  QualifiedPathKind,
-  StoredProfile,
-} from './contract/materialized.js';
+import type { CommandContext, OwnedAsset, Owner } from '../lifecycle/index.js';
+import type { AcceptedAnalysisInput } from './contract/analysis-input.js';
 import type {
   Candidate,
   CandidateIntent,
   CandidatePart,
   SourceFacts,
 } from './contract/candidates.js';
-import type { SourceFailure } from './contract/failure.js';
-import type { AcceptedAnalysisInput } from './contract/analysis-input.js';
 import type {
   RenditionAlpha,
   RenditionAlphaOperation,
@@ -23,12 +16,22 @@ import type {
   RenditionMotion,
   RenditionRange,
 } from './contract/characteristics.js';
-export * from './contract/materialized.js';
+import type { SourceFailure } from './contract/failure.js';
+import type {
+  MaterializedProvenance,
+  MaterializedRecordOutcome,
+  QualifiedPathKind,
+  StoredProfile,
+} from './contract/materialized.js';
+
+export * from './contract/analysis-input.js';
 export * from './contract/candidates.js';
 export * from './contract/characteristics.js';
 export * from './contract/failure.js';
-export * from './contract/analysis-input.js';
-import type { DescribedPolicy, SourcePolicy } from './contract/limits.js';
+export * from './contract/materialized.js';
+
+import type { AnimationLimits, DescribedPolicy, SourcePolicy } from './contract/limits.js';
+
 export * from './contract/limits.js';
 export const renditionSelectors = {
   format: ['jpg', 'png', 'webp', 'avif', 'gif', 'preserve', 'inherit'],
@@ -92,8 +95,9 @@ export interface QualifiedOutput {
   readonly gamut: RenditionGamut;
   readonly depth: SourceDepth;
   readonly alpha: RenditionAlpha;
-  /** Fits the qualified path accepts; defaults to every selector fit when omitted. */
+  /** Fits the path accepts; defaults to all selector fits. */
   readonly fits?: readonly Selector<'fit'>[];
+  readonly animationLimits?: AnimationLimits;
 }
 export interface RenditionProcessingFacts {
   readonly width: number;
@@ -194,12 +198,10 @@ export interface RenditionPotentialInput {
 export interface RenditionQualification {
   readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;
   readonly mayQualify: (input: RenditionPotentialInput) => boolean;
-  /** Every distinct output the processor qualifies for a Source at its full frame; animated
-   * output also needs the Source within the animation limits. */
   readonly outputs: (
     facts: SourceFacts,
     supplementary: SupplementaryFacts | null,
-    limits: { readonly maxAnimationFrames: number; readonly maxAnimationPixels: number }
+    limits: AnimationLimits
   ) => readonly QualifiedOutput[];
 }
 export interface RenditionProcessingJob {
@@ -418,7 +420,8 @@ export class MaterializedBytes extends Context.Service<MaterializedBytes, Materi
 export interface MandatoryInspectionPort {
   readonly inspect: (
     candidateId: string,
-    policy: SourcePolicy
+    policy: SourcePolicy,
+    options?: { readonly animationLimits?: AnimationLimits }
   ) => Effect.Effect<
     | { readonly kind: 'verified'; readonly facts: SourceFacts }
     | { readonly kind: 'rejected'; readonly reason: string },

@@ -1,4 +1,5 @@
 import type {
+  AnimationLimits,
   QualifiedOutput,
   QualifiedRenditionPath,
   QualifiedRenditionTarget,
@@ -39,7 +40,6 @@ import {
   requestedMotion,
   sourceAnimation,
   type Animation,
-  type AnimationLimits,
 } from './rendition-motion.js';
 
 type OutputBits = 8 | 16;

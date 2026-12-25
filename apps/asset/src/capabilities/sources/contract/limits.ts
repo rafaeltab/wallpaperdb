@@ -5,16 +5,18 @@ export interface SourceOperations {
   readonly maxConcurrentTransfers: number;
   readonly maxStagedBytes: number;
 }
-export interface RenditionLimits {
+export interface AnimationLimits {
+  /** Animated output decodes, shapes and encodes every frame of its Source. */
+  readonly maxAnimationFrames: number;
+  /** Frames times displayed Source pixels per frame. */
+  readonly maxAnimationPixels: number;
+}
+export interface RenditionLimits extends AnimationLimits {
   readonly maxWidth: number;
   readonly maxHeight: number;
   readonly maxPixels: number;
   readonly maxOutputBytes: number;
   readonly timeoutMs: number;
-  /** Animated output decodes, shapes and encodes every frame of its Source. */
-  readonly maxAnimationFrames: number;
-  /** Frames times displayed Source pixels per frame. */
-  readonly maxAnimationPixels: number;
 }
 /** Fidelity a stored-input path must show against direct Source processing of the same
  * request to qualify. Lossy outputs compare both results with the unencoded direct
@@ -49,6 +51,9 @@ export interface DescribedPolicy {
   /** An animated Source above either limit is accepted, but has no animated Renditions. */
   readonly animation: { readonly maxFrames: number; readonly maxPixels: number };
   /** The largest temporary picture that can be cropped, next to the policy's byte limit. */
-  readonly temporaryInput: { readonly maxPixels: number };
+  readonly temporaryInput: {
+    readonly maxPixels: number;
+    readonly animation: { readonly maxFrames: number; readonly maxPixels: number };
+  };
   readonly revision: string;
 }

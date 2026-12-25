@@ -11,6 +11,7 @@ import { candidateUpload } from './candidate-upload.js';
 import { PictureCrop, type PictureCropResult } from './contract/picture-crop.js';
 import { TemporaryPictureBytes, TemporaryPictures } from './contract/temporary-pictures.js';
 import {
+  type AnimationLimits,
   type Candidate,
   MandatoryInspection,
   type PictureCropRegion,
@@ -20,8 +21,9 @@ import {
   SourceStore,
   temporaryInputExpiry,
 } from './contract.js';
-import { maxHdrSourcePixels } from './hdr-qualification.js';
+import { maxHdrSourcePixels, resolveHdrCropAnimationLimits } from './hdr-qualification.js';
 import { resolvePictureCrop } from './picture-crop.js';
+import { animationWithinLimits } from './rendition-motion.js';
 
 /** A temporary picture has any shape within its own byte limit. Its crop must still meet the
  * canonical picture rules, so types without those take none. */
@@ -71,8 +73,10 @@ function checkCrop(crop: PictureCropResult, policy: SourcePolicy): UsableCrop {
 
 export function temporaryPicturesLayer(configuration: {
   readonly types: Readonly<Record<string, SourcePolicy>>;
+  readonly animationLimits?: AnimationLimits;
 }) {
   const { types } = configuration;
+  const animationLimits = resolveHdrCropAnimationLimits(configuration.animationLimits);
   return Layer.effect(
     TemporaryPictures,
     Effect.gen(function* () {
@@ -122,8 +126,15 @@ export function temporaryPicturesLayer(configuration: {
             return yield* upload(
               {
                 temporary: true,
+                animationLimits,
                 admits: temporaryPolicy,
                 settle: (found, facts) => {
+                  if (
+                    facts.model === 'animated-hdr-pq-avif' &&
+                    facts.animation &&
+                    !animationWithinLimits(facts, animationLimits)
+                  )
+                    return 'geometry-limit';
                   if (!crops.supports(facts)) return 'unsupported-source-model';
                   found.temporary = { facts };
                   found.status = 'awaiting-crop';

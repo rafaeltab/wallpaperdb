@@ -1,4 +1,9 @@
-import { type CapabilitySnapshot, describeCapabilities } from '../inspection/index.js';
+import {
+  type CapabilitySnapshot,
+  compareRowLimits,
+  describeCapabilities,
+  limitsKey,
+} from '../inspection/index.js';
 import type { RenditionLimits, SourceFacts, SupplementaryFacts } from '../sources/index.js';
 
 const mimeTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'];
@@ -38,6 +43,8 @@ function* sourceClasses(): Generator<[SourceFacts, SupplementaryFacts]> {
 
 type Row = CapabilitySnapshot['capabilities'][number];
 
+const rowIdentity = ({ coverage: _, ...rest }: Row) => JSON.stringify(rest);
+
 /** Every distinct row any Source can contribute under the current processing support. */
 function possibleRows(limits: Partial<RenditionLimits>) {
   // With every native path, so the bound holds wherever the tools are installed.
@@ -54,23 +61,21 @@ function possibleRows(limits: Partial<RenditionLimits>) {
         { sourceId: 'any', facts, inspection: { status: 'inspected', facts: supplementary } },
       ],
     });
-    for (const entry of snapshot.limits) distinctLimits.set(entry.fits.join(','), entry);
+    for (const entry of snapshot.limits) distinctLimits.set(limitsKey(entry), entry);
     const qualified = new Set<string>();
     for (const row of snapshot.capabilities) {
-      const key = JSON.stringify(row);
+      const key = rowIdentity(row);
       rows.set(key, row);
       if (row.kind === 'qualified') qualified.add(key);
     }
     if (qualified.size > richest.size) richest = qualified;
   }
   const all = [...rows.entries()].sort(([a], [b]) => b.length - a.length).map(([, row]) => row);
-  const sharedLimits = [...distinctLimits.values()].sort(
-    (a, b) => b.fits.length - a.fits.length || a.fits.join(',').localeCompare(b.fits.join(','))
-  );
+  const sharedLimits = [...distinctLimits.values()].sort(compareRowLimits);
   return {
     limits: sharedLimits,
     qualified: all.filter((row) => row.kind === 'qualified'),
-    fromRichestSource: (row: Row) => richest.has(JSON.stringify(row)),
+    fromRichestSource: (row: Row) => richest.has(rowIdentity(row)),
     originals: all.filter((row) => row.kind === 'original-only'),
   };
 }

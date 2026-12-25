@@ -2,10 +2,10 @@ import { Data } from 'effect';
 import {
   initialRenditionLimits,
   processorQualification,
-  renditionSelectors,
-  resolveRenditionLimits,
   type RenditionLimits,
   type RenditionQualification,
+  renditionSelectors,
+  resolveRenditionLimits,
   type SourceFacts,
   type SupplementaryFacts as SourceSupplementaryFacts,
 } from '../sources/index.js';
@@ -96,9 +96,14 @@ const sameCharacteristics = (a: Row, b: Row) =>
   );
 
 type Fit = CapabilitySnapshot['limits'][number]['fits'][number];
+interface RowLimits {
+  readonly fits: readonly Fit[];
+  readonly maxAnimationFrames: number;
+  readonly maxAnimationPixels: number;
+}
 interface SourceRow {
   readonly row: Row;
-  readonly fits: readonly Fit[] | null;
+  readonly limits: RowLimits | null;
 }
 
 const canonicalFits = (fits: Iterable<Fit>): readonly Fit[] => {
@@ -106,10 +111,23 @@ const canonicalFits = (fits: Iterable<Fit>): readonly Fit[] => {
   return renditionSelectors.fit.filter((fit) => present.has(fit));
 };
 
-const fitsKey = (fits: readonly Fit[]) => fits.join(',');
+export const limitsKey = (limits: RowLimits) =>
+  `${limits.fits.join(',')}|${limits.maxAnimationFrames}|${limits.maxAnimationPixels}`;
 
-const compareFitSets = (a: readonly Fit[], b: readonly Fit[]) =>
-  b.length - a.length || fitsKey(a).localeCompare(fitsKey(b));
+export const compareRowLimits = (a: RowLimits, b: RowLimits) =>
+  b.fits.length - a.fits.length ||
+  b.maxAnimationFrames - a.maxAnimationFrames ||
+  b.maxAnimationPixels - a.maxAnimationPixels ||
+  a.fits.join(',').localeCompare(b.fits.join(','));
+
+const mergeRowLimits = (existing: RowLimits | undefined | null, next: RowLimits): RowLimits =>
+  existing
+    ? {
+        fits: canonicalFits([...existing.fits, ...next.fits]),
+        maxAnimationFrames: Math.max(existing.maxAnimationFrames, next.maxAnimationFrames),
+        maxAnimationPixels: Math.max(existing.maxAnimationPixels, next.maxAnimationPixels),
+      }
+    : next;
 
 /** A Source contributes every output the rendition processor's qualification declares.
  * Exact delivery still serves the Source's own characteristics when no qualified output has
@@ -134,30 +152,34 @@ function sourceRows(
         depth: output.depth,
         alpha: output.alpha,
       },
-      fits: canonicalFits(output.fits ?? renditionSelectors.fit),
+      limits: {
+        fits: canonicalFits(output.fits ?? renditionSelectors.fit),
+        maxAnimationFrames: output.animationLimits?.maxAnimationFrames ?? limits.maxAnimationFrames,
+        maxAnimationPixels: output.animationLimits?.maxAnimationPixels ?? limits.maxAnimationPixels,
+      },
     }));
   return qualified.some(({ row }) => sameCharacteristics(row, own))
     ? qualified
-    : [...qualified, { row: own, fits: null }];
+    : [...qualified, { row: own, limits: null }];
 }
 
 function collectLimitEntries(
-  rows: readonly { readonly natives: ReadonlyMap<number, readonly Fit[] | null> }[],
+  rows: readonly { readonly natives: ReadonlyMap<number, RowLimits | null> }[],
   limits: SnapshotLimits
 ) {
-  const distinct = new Map<string, readonly Fit[]>();
+  const distinct = new Map<string, RowLimits>();
   for (const { natives } of rows)
-    for (const fits of natives.values()) if (fits) distinct.set(fitsKey(fits), fits);
-  const ordered = [...distinct.values()].sort(compareFitSets);
-  const indexByKey = new Map(ordered.map((fits, index) => [fitsKey(fits), index]));
-  const entries = ordered.map((fits) => ({
+    for (const entry of natives.values()) if (entry) distinct.set(limitsKey(entry), entry);
+  const ordered = [...distinct.values()].sort(compareRowLimits);
+  const indexByKey = new Map(ordered.map((entry, index) => [limitsKey(entry), index]));
+  const entries = ordered.map((entry) => ({
     maxWidth: limits.maxWidth,
     maxHeight: limits.maxHeight,
     maxPixels: limits.maxPixels,
-    maxAnimationFrames: limits.maxAnimationFrames,
-    maxAnimationPixels: limits.maxAnimationPixels,
+    maxAnimationFrames: entry.maxAnimationFrames,
+    maxAnimationPixels: entry.maxAnimationPixels,
     maxOutputBytes: limits.maxOutputBytes,
-    fits: [...fits],
+    fits: [...entry.fits],
   }));
   return { entries, indexByKey };
 }
@@ -177,19 +199,19 @@ export function capabilitySnapshot(
   );
   const nativeIndex = (facts: SourceFacts) =>
     nativeCoverage.findIndex((size) => size.width === facts.width && size.height === facts.height);
-  const rows = new Map<string, { row: Row; natives: Map<number, readonly Fit[] | null> }>();
+  const rows = new Map<string, { row: Row; natives: Map<number, RowLimits | null> }>();
   for (const source of asset.sources) {
     const nativeIdx = nativeIndex(source.facts);
-    for (const { row, fits } of sourceRows(
+    for (const { row, limits: rowLimits } of sourceRows(
       source.facts,
       source.inspection.facts,
       qualification,
       limits
     )) {
       const key = JSON.stringify(rowKey(row));
-      const entry = rows.get(key) ?? { row, natives: new Map<number, readonly Fit[] | null>() };
+      const entry = rows.get(key) ?? { row, natives: new Map<number, RowLimits | null>() };
       const existing = entry.natives.get(nativeIdx);
-      entry.natives.set(nativeIdx, fits ? canonicalFits([...(existing ?? []), ...fits]) : null);
+      entry.natives.set(nativeIdx, rowLimits ? mergeRowLimits(existing, rowLimits) : null);
       rows.set(key, entry);
     }
   }
@@ -205,9 +227,9 @@ export function capabilitySnapshot(
       ...row,
       coverage: [...natives.entries()]
         .sort(([a], [b]) => compare(a, b))
-        .map(([nativeIdx, fits]) => ({
+        .map(([nativeIdx, rowLimits]) => ({
           nativeIndex: nativeIdx,
-          limitsIndex: fits ? (indexByKey.get(fitsKey(fits)) ?? 0) : null,
+          limitsIndex: rowLimits ? (indexByKey.get(limitsKey(rowLimits)) ?? 0) : null,
         })),
     })),
   };

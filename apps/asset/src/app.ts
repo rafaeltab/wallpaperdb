@@ -188,7 +188,10 @@ function authorityComposition(config: Config) {
     renditionLimits: authority.renditionProcessing,
     reuseQualityGate: authority.renditionReuse,
   }).pipe(Layer.provide(Layer.mergeAll(sourcePersistence, sourceStorage, renditionProcessor)));
-  const temporaryPictures = temporaryPicturesLayer({ types }).pipe(
+  const temporaryPictures = temporaryPicturesLayer({
+    types,
+    animationLimits: authority.renditionProcessing,
+  }).pipe(
     Layer.provide(
       Layer.mergeAll(
         sourcePersistence,

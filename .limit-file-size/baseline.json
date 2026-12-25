@@ -1,7 +1,7 @@
 {
   "version": "0.0.1",
   "metrics": ["characters"],
-  "count": 117,
+  "count": 116,
   "baseline": {
     "apps/asset/src/adapters/native/encoding.ts": [25421],
     "apps/asset/src/adapters/sources/postgres.ts": [25919],
@@ -48,11 +48,10 @@
     "apps/user/test/picture-attachment-roundtrip.test.ts": [25818],
     "apps/user/test/picture-attachment-store.test.ts": [57872],
     "apps/user/test/picture-workflows.test.ts": [20307],
-    "apps/user/test/profile-capability.test.ts": [42137],
+    "apps/user/test/profile-capability.test.ts": [42112],
     "apps/user/test/profile-picture-processing.test.ts": [44372],
     "apps/user/test/profile-picture-retention.test.ts": [21620],
     "apps/user/test/profile-transactions.test.ts": [60760],
-    "apps/variant-generator/test/containers/events-consumer.test.ts": [43472],
     "apps/wallpaper/src/adapters/workflow/index.ts": [24528],
     "apps/wallpaper/test/asset-workflow.test.ts": [34971],
     "apps/wallpaper/test/dependencies.test.ts": [25599],
@@ -116,9 +115,9 @@
     "packages/vitest-config/test/coverage-slots.test.ts": [33894],
     "scripts/ci-performance.test.ts": [36476],
     "scripts/docker-validation.test.ts": [22999],
-    "scripts/local-e2e.test.ts": [63820],
-    "scripts/local-e2e.ts": [26551],
-    "scripts/makefile.test.ts": [49829],
-    "scripts/setup-worktree.ts": [22785]
+    "scripts/local-e2e.test.ts": [63794],
+    "scripts/local-e2e.ts": [26528],
+    "scripts/makefile.test.ts": [49713],
+    "scripts/setup-worktree.ts": [22753]
   }
 }

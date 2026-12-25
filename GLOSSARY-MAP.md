@@ -11,9 +11,7 @@ Additional contexts are documented lazily as their domain language is resolved.
 
 - [Wallpaper color extraction](./apps/color-extractor/GLOSSARY.md) - owns stable measurements of the first Default Source's color distribution
 
-- [Wallpaper variant generation (legacy)](./apps/variant-generator/GLOSSARY.md) - currently produces lower-resolution wallpaper variants; the [accepted generation policy](https://github.com/rafaeltab/wallpaperdb/issues/256#issuecomment-6320862525) moves generation ownership to the Asset service with per-type desired requests and deliberate control of population-wide work
-
-- [Asset](./apps/asset/GLOSSARY.md) - owns stable Assets and immutable Sources for the Wallpaper and User workflows delivered in [#456](https://github.com/rafaeltab/wallpaperdb/issues/456). [ADR 0012](./docs/adr/0012-own-stable-assets-and-immutable-sources-in-media.md) records the ownership decision. The public Rendition API and the retirement of legacy delivery are tracked in [#250](https://github.com/rafaeltab/wallpaperdb/issues/250) and [#458](https://github.com/rafaeltab/wallpaperdb/issues/458).
+- [Asset](./apps/asset/GLOSSARY.md) - owns stable Assets, immutable Sources, Materialized renditions and public Rendition delivery. [ADR 0012](./docs/adr/0012-own-stable-assets-and-immutable-sources-in-media.md) records the ownership decision.
 
 - [Tagging](./apps/tags/GLOSSARY.md) - reserved for wallpaper classification; domain language remains undefined
 
@@ -34,11 +32,11 @@ Additional contexts are documented lazily as their domain language is resolved.
 - **User -> Web**: User accepts authenticated Profile commands; Web presents and edits Profiles.
 - **User <-> Web**: A [shared Markdown policy](./docs/adr/0005-share-the-profile-markdown-policy.md) keeps Biography acceptance and React rendering aligned.
 
-- **Ingestor -> Color Extractor**: Uploaded wallpaper events identify immutable originals for color extraction.
+- **Wallpaper -> Gateway**: Wallpaper publishes confirmed Wallpaper Asset references and contributor facts for public discovery.
+- **Asset -> Gateway**: Asset publishes compact revisioned Delivery capabilities that establish Wallpaper discovery eligibility and Rendition filter support.
+- **Asset -> Color Extractor**: Asset announces the first Default Source for wallpaper color extraction.
+- **Ingestor -> Color Extractor**: Legacy uploaded wallpaper events still identify producer-owned originals for color extraction until Ingestion is retired.
 - **Color Extractor -> Gateway**: Published matching-area and quality measurements provide the source for color-ranked discovery.
-
-- **Ingestor -> Variant Generator**: Uploaded wallpaper events identify originals for variant generation.
-- **Variant Generator -> Asset**: Stored variant announcements supply renditions for delivery.
 
 ## Accepted target relationships
 

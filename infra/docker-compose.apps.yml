@@ -105,34 +105,6 @@ services:
         - action: rebuild
           path: ../pnpm-lock.yaml
 
-  variant-generator:
-    build:
-      context: ..
-      dockerfile: apps/variant-generator/Dockerfile.dev
-      target: ${NODE_APP_BUILD_TARGET:-development}
-    env_file:
-      - path: ../apps/variant-generator/.env
-        required: false
-    healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3006/ready || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-    develop:
-      watch:
-        - action: sync
-          path: ../apps/variant-generator/src
-          target: /app/apps/variant-generator/src
-        - action: sync+restart
-          path: ../packages
-          target: /app/packages
-        - action: sync
-          path: ../apps/variant-generator/package.json
-          target: /app/apps/variant-generator/package.json
-        - action: rebuild
-          path: ../pnpm-lock.yaml
-
   color-extractor:
     build:
       context: ..
@@ -313,8 +285,6 @@ services:
       asset:
         condition: service_healthy
       gateway:
-        condition: service_healthy
-      variant-generator:
         condition: service_healthy
       color-extractor:
         condition: service_healthy

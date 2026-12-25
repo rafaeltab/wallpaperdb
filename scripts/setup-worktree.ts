@@ -22,17 +22,17 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, join, resolve, relative } from "node:path";
-import { getProjectName } from "./lib/worktree-project.ts";
-import { resolveSecretEnvPath } from "./lib/user-secrets.ts";
+import { basename, join, relative, resolve } from "node:path";
 import {
 	applyOverrides,
 	extractKeys,
 	filterApplicableSecrets,
-	syncKnownSecretsToContent,
-	resolveGenerateMarker,
 	knownUserSecrets,
+	resolveGenerateMarker,
+	syncKnownSecretsToContent,
 } from "./lib/env-pipeline.ts";
+import { resolveSecretEnvPath } from "./lib/user-secrets.ts";
+import { getProjectName } from "./lib/worktree-project.ts";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -479,7 +479,6 @@ function buildServiceOverrides(): Record<
 		"apps/tags": {
 			DATABASE_URL: databaseUrl("tags"),
 		},
-		"apps/variant-generator": {},
 		"apps/color-extractor": { DATABASE_URL: databaseUrl("color_extractor") },
 		"apps/web": {
 			VITE_BASE_PATH: "/web",

@@ -29,7 +29,6 @@ const services = [
 	"ingestor",
 	"tags",
 	"user",
-	"variant-generator",
 	"wallpaper",
 ];
 

@@ -1,8 +1,8 @@
 import { validateProfileMarkdown } from '@wallpaperdb/profile-markdown';
 import { Clock, Data, Effect, Layer, Random } from 'effect';
 import type {
-  OwnerProfile,
   ExternalIdentity,
+  OwnerProfile,
   PictureAsset,
   Profile,
   ProfileDecision,
@@ -46,7 +46,6 @@ const reserved = new Set([
   'tags',
   'upload',
   'user',
-  'variant-generator',
   'wallpapers',
 ]);
 

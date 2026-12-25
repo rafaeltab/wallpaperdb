@@ -674,7 +674,6 @@ describe('Profiles capability', capabilityTests, () => {
     'tags',
     'upload',
     'user',
-    'variant-generator',
     'wallpapers',
   ])('refuses the reserved name %s as a Handle', async (handle) => {
     const test = controlledProfiles();

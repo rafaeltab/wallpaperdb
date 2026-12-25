@@ -10,8 +10,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -450,7 +450,6 @@ async function preflightBrowser() {
 		"web",
 		"tags",
 		"wallpaper",
-		"variant-generator",
 		"color-extractor",
 	] as const) {
 		const path = `apps/${service}/.env`;

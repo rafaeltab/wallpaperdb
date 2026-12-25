@@ -68,9 +68,6 @@
 				"test/fixtures/telemetry-privacy.ts"
 			]
 		},
-		"apps/variant-generator": {
-			"entry": ["test/**/*.test.ts", "vitest.mutation.config.ts"]
-		},
 		"apps/wallpaper": {
 			"entry": [
 				"test/**/*.test.ts",

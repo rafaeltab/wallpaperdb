@@ -10,6 +10,7 @@ import type {
   PictureSelection,
 } from './contract';
 import { initialPictureCrop } from './crop';
+import { pictureRefusal } from './refusal';
 
 export function createPictureEditor<Input extends PictureFile, Bytes>(
   profile: PictureEditorProfile,
@@ -20,6 +21,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
   let owner: object | undefined;
   type Operation = ReturnType<PictureEditorDependencies<Input, Bytes>['createOperation']>;
   let operation: Operation | null = null;
+  let recognition: Operation | null = null;
   let saving: Operation | null = null;
   let state: PictureEditorSnapshot<Input, Bytes> = {
     open: false,
@@ -28,6 +30,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     processing: false,
     saveCancellable: false,
     error: null,
+    refusal: null,
     recovery: null,
   };
   const listeners = new Set<() => void>();
@@ -36,6 +39,8 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     for (const listener of listeners) listener();
   }
   function cancelProcessing() {
+    recognition?.abort();
+    recognition = null;
     operation?.abort();
     operation = null;
     update({ processing: false });
@@ -48,7 +53,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     cancelProcessing();
     state.selection?.source?.dispose();
     if (state.selection?.previewUrl) dependencies.previews.release(state.selection.previewUrl);
-    update({ selection: null, error: null });
+    update({ selection: null, error: null, refusal: null });
   }
   function close() {
     session++;
@@ -129,6 +134,35 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     };
     update({ selection: decoded });
     return decoded;
+  }
+  /** Reads what the file is before anything replaces a framed edit or decodes the file. */
+  async function admits(file: Input): Promise<boolean> {
+    const originatingSession = session;
+    const framed = Boolean(state.selection?.source);
+    recognition?.abort();
+    const controller = dependencies.createOperation();
+    if (framed) update({ refusal: null });
+    else {
+      clear();
+      operation = controller;
+      update({ processing: true });
+    }
+    recognition = controller;
+    let refusal: string | null;
+    try {
+      refusal = pictureRefusal(await dependencies.recognize(file, controller.signal));
+    } catch {
+      refusal = 'Unable to read this picture. Choose it again.';
+    }
+    if (controller.signal.aborted || !current(originatingSession)) return false;
+    recognition = null;
+    if (operation === controller) {
+      operation = null;
+      update({ processing: false });
+    }
+    update({ refusal });
+    // A save of the framed edit may have started in the meantime.
+    return !refusal && !(framed && dependencies.availability.isBusy());
   }
   function applyAdmission(policy: PictureEncodingPolicy | undefined) {
     if (
@@ -255,7 +289,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       const { policy: encodingPolicy, originatingSession } = admission;
       const controller = dependencies.createOperation();
       operation = controller;
-      update({ processing: true, error: null });
+      update({ processing: true, error: null, refusal: null });
       try {
         if (!selected.source) {
           const decoded = await decode(selected, controller);
@@ -295,6 +329,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       policy?: PictureEncodingPolicy & { acceptedSourceFormats: string[] }
     ) {
       if (!current(session) || !policy || dependencies.availability.isBusy()) return;
+      if (file && !(await admits(file))) return;
       clear();
       const result = pictureSelection(file, policy.acceptedSourceFormats);
       update({ error: result.error });

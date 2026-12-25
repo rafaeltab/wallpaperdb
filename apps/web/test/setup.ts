@@ -25,6 +25,18 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
+// jsdom's Blob cannot be read without FileReader.
+Blob.prototype.arrayBuffer ??= function () {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(this);
+  });
+};
+
 // Mock ResizeObserver for components that use it
 globalThis.ResizeObserver = vi.fn(
   class {

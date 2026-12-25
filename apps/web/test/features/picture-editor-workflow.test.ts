@@ -15,6 +15,7 @@ describe('picture workflow recovery and lifetimes', capabilityTests, () => {
     const context = setup();
     const file = new File(['source'], 'portrait.png', { type: 'image/png' });
     const selecting = context.editor.select(file, policy);
+    await expect.poll(() => context.decodes.length).toBe(1);
     context.decodes[0].result.reject(new Error('Decode failed'));
     await selecting;
     expect(context.editor.getSnapshot()).toMatchObject({
@@ -47,6 +48,7 @@ describe('picture workflow recovery and lifetimes', capabilityTests, () => {
         policy
       );
       const decoded = source();
+      await expect.poll(() => context.decodes.length).toBe(1);
       context.decodes[0].result.resolve(decoded.picture);
       await selecting;
       const crop = { x: 300, y: 100, size: 200, zoom: 2, maxZoom: 6.25, lowResolution: false };
@@ -281,6 +283,7 @@ describe('picture editing session', capabilityTests, () => {
           new File(['source'], 'portrait.png', { type: 'image/png' }),
           policy
         );
+        await expect.poll(() => context.decodes.length).toBe(1);
       } else {
         decoded = await selectReady(context);
         if (restriction === 'processing') pending = context.editor.apply(policy);
@@ -428,9 +431,11 @@ describe('picture editing session', capabilityTests, () => {
   it('replaces a source immediately, disposes its late decode, and resets the crop', async () => {
     const { editor, decodes, previews } = setup();
     const first = editor.select(new File(['first'], 'first.png', { type: 'image/png' }), policy);
+    await expect.poll(() => decodes.length).toBe(1);
     editor.receiveProfile({ ...profile, version: 2 });
     const second = editor.select(new File(['second'], 'second.png', { type: 'image/png' }), policy);
     expect(decodes[0].signal.aborted).toBe(true);
+    await expect.poll(() => decodes.length).toBe(2);
     const obsolete = source();
     decodes[0].result.resolve(obsolete.picture);
     await first;

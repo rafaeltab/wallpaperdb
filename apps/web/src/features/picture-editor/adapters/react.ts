@@ -14,6 +14,7 @@ import {
   type PictureSaveResult,
 } from '../index';
 import { openPictureSource } from './browser';
+import { recognizePicture } from './recognition';
 import { pictureStorage } from './storage';
 
 type TokenProvider = () => Promise<string | null>;
@@ -113,6 +114,7 @@ export function usePictureEditor(profile: Profile, tokenProvider: TokenProvider)
             return { version: updated.version, asset };
           },
           notify: (message) => toast.success(message),
+          recognize: recognizePicture,
           openSource: openPictureSource,
           previews: {
             create: (preview) => URL.createObjectURL(preview),

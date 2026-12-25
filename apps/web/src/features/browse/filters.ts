@@ -179,7 +179,9 @@ function normalizeBrowseColorValue(value: unknown): string | undefined {
   return /^#[0-9a-fA-F]{6}$/.test(value) ? value.toUpperCase() : undefined;
 }
 
-export function hasBrowseFilters({ after, ...filters }: BrowseSearchState): boolean {
+/** The router keeps unknown address parameters in the search, so only parsed values count. */
+export function hasBrowseFilters(search: BrowseSearchState): boolean {
+  const { after, ...filters } = parseBrowseSearch({ ...search });
   return Object.values(filters).some((value) => value !== undefined);
 }
 

@@ -128,4 +128,18 @@ describe('Rendition filters', uiCompositionTests, () => {
       close();
     }
   });
+
+  it('takes an unrelated address parameter for no filter', async () => {
+    emptyCatalogue();
+    const user = userEvent.setup();
+    const { close } = renderBrowse('/?utm_source=newsletter');
+    try {
+      await user.click(await screen.findByRole('button', { name: 'Toggle filters' }));
+      expect(group('Format').getByRole('button', { name: 'Any', pressed: true })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Clear all filters' })).not.toBeInTheDocument();
+      expect(screen.queryByText('No wallpapers match these filters.')).not.toBeInTheDocument();
+    } finally {
+      close();
+    }
+  });
 });

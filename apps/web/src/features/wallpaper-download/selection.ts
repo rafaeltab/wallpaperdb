@@ -1,6 +1,6 @@
 import type { DeviceSize } from '@/features/device-sizes';
 import type { DetailedAssetCapability } from '@/lib/graphql/types';
-import { fitOffer, renditionUrl, type SizeLimits, type SizeSpec } from './fitting';
+import { type FitResult, fitOffer, renditionUrl, type SizeLimits, type SizeSpec } from './fitting';
 import { describeLosses } from './losses';
 import {
   alphaPreserved,
@@ -10,6 +10,7 @@ import {
   depthKey,
   type FitMode,
   fitChoices,
+  fitEnum,
   formatChoices,
   gamutChoices,
   isColorEncodableInGamut,
@@ -190,19 +191,32 @@ function validatePadding(
   return isColorEncodableInGamut(value, gamut) ? undefined : 'padding-gamut';
 }
 
+const allFits: readonly FitMode[] = ['inside', 'contain', 'cover', 'fill'];
+
+function fallbackFit(offer: Offer, size: DeviceSize): FitResult {
+  const announced = new Set(offer.coverage.flatMap(({ limits }) => limits?.fits ?? []));
+  const results = allFits
+    .filter((candidate) => announced.has(fitEnum[candidate]))
+    .map((candidate) => fitOffer(offer, size, candidate));
+  return (
+    results.find(({ kind }) => kind === 'fits') ??
+    results.find(({ kind }) => kind === 'limit') ??
+    results.find(({ kind }) => kind === 'enlarges') ?? { kind: 'unsupported' }
+  );
+}
+
 function presetAvailability(
   offers: readonly Offer[],
   size: DeviceSize,
   fit: FitMode
 ): PresetAvailability {
   if (offers.length === 0) return 'unsupported';
-  const fits = offers.map((offer) => fitOffer(offer, size, fit));
-  const anyFitSupported = offers.some(({ coverage }) =>
-    coverage.some(({ limits }) => (limits?.fits.length ?? 0) > 0)
-  );
-  if (fits.some(({ kind }) => kind === 'fits' || (kind === 'fit' && anyFitSupported)))
-    return 'available';
-  if (fits.some(({ kind }) => kind === 'limit' || kind === 'fit')) return 'unsupported';
+  const fits = offers.map((offer) => {
+    const direct = fitOffer(offer, size, fit);
+    return direct.kind === 'fit' ? fallbackFit(offer, size) : direct;
+  });
+  if (fits.some(({ kind }) => kind === 'fits')) return 'available';
+  if (fits.some(({ kind }) => kind === 'limit')) return 'unsupported';
   return fits.some(({ kind }) => kind === 'enlarges') ? 'enlarges' : 'unsupported';
 }
 

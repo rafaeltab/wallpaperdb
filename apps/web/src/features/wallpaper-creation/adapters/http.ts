@@ -206,32 +206,41 @@ export function browserCreationApi(): CreationApi<File> {
       }),
   };
 }
-/** Creations that run at the same time share one policy request and send their images in turn.
- * Asset gives each request 10 seconds to arrive, so transfers that split a slow connection would
- * all time out. */
-export function browserBatchCreationApi(): CreationApi<File> {
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+/** Files that are created at the same time share one policy request and send their images in turn.
+ * Asset closes a connection that stays silent for 10 seconds, which images that queue for its
+ * inspection reach. `onTransfer` runs when a file's own turn to send starts. */
+export function browserCreationBatch(): (onTransfer: () => void) => CreationApi<File> {
   const api = browserCreationApi();
   let policy: ReturnType<typeof api.policy> | undefined;
   let lastTransfer: Promise<unknown> = Promise.resolve();
-  return {
+  return (onTransfer) => ({
     ...api,
-    policy() {
+    policy(signal) {
       // One file's cancellation must not end the request that the other files wait for.
       policy ??= api.policy(new AbortController().signal).catch((error) => {
         policy = undefined;
         throw error;
       });
-      return policy;
+      return untilAborted(policy, signal);
     },
     upload(asset, id, file, signal) {
       const transfer = lastTransfer.then(() => {
         signal.throwIfAborted();
+        onTransfer();
         return api.upload(asset, id, file, signal);
       });
       lastTransfer = transfer.catch(() => undefined);
       return transfer;
     },
-  };
+  });
 }
 export async function selectSourceDefault(
   assetId: string,

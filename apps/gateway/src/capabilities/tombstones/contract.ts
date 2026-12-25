@@ -11,6 +11,8 @@ export interface TombstoneStore {
   /** Removes every tombstone stored at or before the instant, and returns how many. A tombstone
    * that changes meanwhile is kept. */
   removeStoredUntil(instant: string): Effect.Effect<number, TombstonesUnavailable>;
+  /** Does the same for the records of ended Assets, which outlast the tombstones. */
+  removeEndedAssetsUntil(instant: string): Effect.Effect<number, TombstonesUnavailable>;
 }
 
 export const TombstoneStore = Context.Service<TombstoneStore>(
@@ -18,7 +20,8 @@ export const TombstoneStore = Context.Service<TombstoneStore>(
 );
 
 export interface TombstoneRetention {
-  /** Removes expired tombstones and returns how many. Replicas may sweep concurrently. */
+  /** Removes expired tombstones and records of ended Assets, and returns how many. Replicas may
+   * sweep concurrently. */
   sweep(): Effect.Effect<number, TombstonesUnavailable>;
 }
 

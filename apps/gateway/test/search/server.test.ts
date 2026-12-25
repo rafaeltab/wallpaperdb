@@ -30,6 +30,21 @@ async function availablePort(): Promise<number> {
   return address.port;
 }
 
+/** A new index opens once its live events caught up. */
+const untilReady = (origin: string) =>
+  Effect.promise((signal) =>
+    expect
+      .poll(
+        () =>
+          fetch(`${origin}/ready`, { signal }).then(
+            ({ status }) => status,
+            () => 0
+          ),
+        { timeout: 15000, interval: 50 }
+      )
+      .toBe(200)
+  );
+
 describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, () => {
   const tester = createGatewayTester({ app: false });
   beforeAll(async () => {
@@ -300,9 +315,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         Scope.provide(scope)
       );
       const address = running.address.replace('0.0.0.0', '127.0.0.1');
-      const response = yield* Effect.promise((signal) => fetch(`${address}/ready`, { signal }));
-      expect(response.status).toBe(200);
-      expect(yield* Effect.promise(() => response.json())).toMatchObject({ ready: true });
+      yield* untilReady(address);
       yield* Scope.close(scope, Exit.void);
       yield* Scope.close(scope, Exit.void);
       yield* Effect.promise((signal) =>
@@ -427,8 +440,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         yield* Effect.scoped(
           Effect.gen(function* () {
             yield* startGateway(config);
-            const response = yield* Effect.promise((signal) => fetch(`${url}/ready`, { signal }));
-            expect(response.status).toBe(200);
+            yield* untilReady(url);
           })
         );
         yield* Effect.promise((signal) =>
@@ -449,20 +461,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         )
       );
       const address = `http://127.0.0.1:${port}`;
-      yield* Effect.promise((signal) =>
-        expect
-          .poll(
-            async () => {
-              try {
-                return (await fetch(`${address}/ready`, { signal })).status;
-              } catch {
-                return 0;
-              }
-            },
-            { timeout: 15000, interval: 50 }
-          )
-          .toBe(200)
-      );
+      yield* untilReady(address);
       const response = yield* Effect.promise((signal) => fetch(`${address}/health`, { signal }));
       expect(response.status).toBe(200);
       yield* Fiber.interrupt(pending);

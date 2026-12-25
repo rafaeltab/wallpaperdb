@@ -379,4 +379,129 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
       await Effect.runPromise(Effect.flip(adapter.read.profiles(['malformed-profile'])))
     ).toMatchObject({ _tag: 'CatalogueUnavailable' });
   });
+
+  it('attaches compact qualified HDR facts from asset.capabilities across all Profile reads', async () => {
+    const assetLimits = [
+      {
+        maxWidth: 7680,
+        maxHeight: 7680,
+        maxPixels: 33177600,
+        maxAnimationFrames: 10000,
+        maxAnimationPixels: 50000000,
+        maxOutputBytes: 67108864,
+        fits: ['inside', 'contain', 'cover', 'fill'] as const,
+      },
+    ];
+    const announce = (
+      assetId: string,
+      revision: string,
+      opts:
+        | { terminal: true }
+        | { terminal?: false; gamut: 'p3' | 'rec2020' | null; motion?: 'static' | 'animated' }
+    ) =>
+      Effect.runPromise(
+        project.record({
+          _tag: 'AssetCapabilitiesAnnounced',
+          occurrence: {
+            source: 'https://wallpaperdb/asset',
+            id: `${assetId}-${revision}`,
+            occurredAt: timestamp,
+          },
+          snapshot: opts.terminal
+            ? {
+                assetId,
+                revision,
+                terminal: true,
+                nativeCoverage: [],
+                limits: [],
+                capabilities: [],
+              }
+            : {
+                assetId,
+                revision,
+                terminal: false,
+                nativeCoverage: [{ width: 512, height: 512 }],
+                limits: assetLimits,
+                capabilities: [
+                  {
+                    kind: 'qualified',
+                    format: 'webp',
+                    motion: 'static',
+                    range: 'sdr',
+                    gamut: 'srgb',
+                    depth: { kind: 'single', bits: 8 },
+                    alpha: 'opaque',
+                    coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+                  },
+                  ...(opts.gamut
+                    ? [
+                        {
+                          kind: 'qualified' as const,
+                          format: 'avif' as const,
+                          motion: opts.motion ?? ('static' as const),
+                          range: 'hdr' as const,
+                          gamut: opts.gamut,
+                          depth: { kind: 'single' as const, bits: 10 },
+                          alpha: 'opaque' as const,
+                          coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+                        },
+                      ]
+                    : []),
+                ],
+              },
+        })
+      );
+
+    // Capabilities announced before the Profile joins.
+    await announce('asset_hdr_before', '1', { gamut: 'p3' });
+    const first = profile('hdr-owner-1', {
+      displayName: 'HDR Alpha',
+      handle: 'hdr-alpha',
+      pictureAssetId: 'asset_hdr_before',
+    });
+    const second = profile('hdr-owner-2', {
+      displayName: 'HDR Beta',
+      handle: 'hdr-beta',
+      pictureAssetId: 'asset_hdr_after',
+    });
+    await publish(first);
+    await publish(second);
+    // Capabilities announced after the Profile joins.
+    await announce('asset_hdr_after', '1', { gamut: 'rec2020' });
+
+    expect(await byId(first.id)).toEqual({
+      ...first,
+      pictureHdr: { format: 'avif', motion: 'static', gamut: 'p3' },
+    });
+    expect(await byHandle('hdr-beta')).toEqual({
+      ...second,
+      pictureHdr: { format: 'avif', motion: 'static', gamut: 'rec2020' },
+    });
+    expect(await Effect.runPromise(adapter.read.profiles([first.id, second.id, first.id]))).toEqual(
+      [
+        { ...first, pictureHdr: { format: 'avif', motion: 'static', gamut: 'p3' } },
+        { ...second, pictureHdr: { format: 'avif', motion: 'static', gamut: 'rec2020' } },
+        { ...first, pictureHdr: { format: 'avif', motion: 'static', gamut: 'p3' } },
+      ]
+    );
+    const searched = await Effect.runPromise(
+      adapter.read.searchProfiles({ query: 'hdr-', size: 10 })
+    );
+    expect(searched.entries.map((entry) => entry.profile)).toEqual([
+      { ...first, pictureHdr: { format: 'avif', motion: 'static', gamut: 'p3' } },
+      { ...second, pictureHdr: { format: 'avif', motion: 'static', gamut: 'rec2020' } },
+    ]);
+
+    // In-place replacement updates HDR gamut and clears HDR when replaced by SDR or deleted.
+    await announce('asset_hdr_before', '2', { gamut: 'rec2020' });
+    expect((await byId(first.id))?.pictureHdr).toEqual({
+      format: 'avif',
+      motion: 'static',
+      gamut: 'rec2020',
+    });
+    await announce('asset_hdr_before', '3', { gamut: null });
+    expect((await byId(first.id))?.pictureHdr).toBeUndefined();
+    await announce('asset_hdr_after', '2', { terminal: true });
+    expect((await byId(second.id))?.pictureHdr).toBeUndefined();
+  });
 });

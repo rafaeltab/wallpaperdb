@@ -1,6 +1,13 @@
 import { DateTime, Effect, Schema } from 'effect';
-import type { ProjectionChange } from '../../capabilities/projection/index.js';
-import { getDocument, type SearchStorage, writeConditionally } from './conditional-write.js';
+import type { Profile, ProfilePictureHdr } from '../../capabilities/catalogue/index.js';
+import type { AssetSnapshot, ProjectionChange } from '../../capabilities/projection/index.js';
+import {
+  getDocument,
+  SearchProtocolError,
+  SearchRequestError,
+  type SearchStorage,
+  writeConditionally,
+} from './conditional-write.js';
 import { assetSnapshot, supersedes, timestamp } from './documents.js';
 
 type AssetChange = Extract<
@@ -77,6 +84,83 @@ export const joinAsset = Effect.fn('catalogue.storage.join-asset')(function* (
   });
   return { written, asset: document ?? { assetId, terminal: false } };
 });
+
+const batchDecode = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    docs: Schema.Array(
+      Schema.Union([
+        Schema.Struct({ found: Schema.Literal(false) }),
+        Schema.Struct({ found: Schema.Literal(true), _source: assetRecord }),
+      ])
+    ),
+  })
+);
+
+function qualifiedHdrRow(
+  row: AssetSnapshot['capabilities'][number],
+  motion: ProfilePictureHdr['motion']
+): ProfilePictureHdr | undefined {
+  if (row.kind !== 'qualified' || row.range !== 'hdr' || row.motion !== motion) return undefined;
+  if (row.format === 'gif' || row.gamut === null) return undefined;
+  if (!row.coverage.some(({ limitsIndex }) => limitsIndex !== null)) return undefined;
+  return { format: row.format, motion, gamut: row.gamut };
+}
+
+/** Compact qualified HDR delivery facts for a Profile picture, matching the picture's own motion
+ * so an animated picture never advertises a still HDR frame. */
+export function profilePictureHdr(
+  snapshot: AssetSnapshot | undefined
+): ProfilePictureHdr | undefined {
+  if (!snapshot || snapshot.terminal) return undefined;
+  const motion = snapshot.capabilities.some((row) => row.motion === 'animated')
+    ? 'animated'
+    : 'static';
+  for (const row of snapshot.capabilities) {
+    const hdr = qualifiedHdrRow(row, motion);
+    if (hdr) return hdr;
+  }
+  return undefined;
+}
+
+export const readPictureHdrs = Effect.fnUntraced(function* (
+  storage: SearchStorage,
+  index: string,
+  assetIds: readonly string[]
+) {
+  const unique = [...new Set(assetIds)];
+  const map = new Map<string, ProfilePictureHdr>();
+  if (unique.length === 0) return map;
+  if (unique.length === 1) {
+    const stored = yield* getDocument(storage, index, unique[0]);
+    if (stored === null) return map;
+    const record = (yield* decode(stored))._source;
+    const hdr = record.terminal ? undefined : profilePictureHdr(record.snapshot);
+    if (hdr) map.set(record.assetId, hdr);
+    return map;
+  }
+  const result = yield* storage.request(() =>
+    storage.client.mget({ index, body: { ids: unique } })
+  );
+  const { docs } = yield* batchDecode(result.body);
+  if (docs.length !== unique.length)
+    return yield* new SearchRequestError({
+      cause: new SearchProtocolError({ message: 'Invalid asset capabilities batch response' }),
+    });
+  for (const doc of docs) {
+    if (!doc.found || doc._source.terminal) continue;
+    const hdr = profilePictureHdr(doc._source.snapshot);
+    if (hdr) map.set(doc._source.assetId, hdr);
+  }
+  return map;
+});
+
+export function withPictureHdr<T extends Pick<Profile, 'pictureAssetId'>>(
+  profile: T,
+  hdrs: ReadonlyMap<string, ProfilePictureHdr>
+): T & { pictureHdr?: ProfilePictureHdr } {
+  const hdr = profile.pictureAssetId ? hdrs.get(profile.pictureAssetId) : undefined;
+  return hdr ? { ...profile, pictureHdr: hdr } : profile;
+}
 
 export const assetEnded = Effect.fnUntraced(function* (
   storage: SearchStorage,

@@ -7,6 +7,7 @@ export type {
   InvalidCursor,
   OutputLimits,
   Profile,
+  ProfilePictureHdr,
   ProfileSearchBatch,
   ProfileSearchOutcome,
   ProfileSearchSelection,

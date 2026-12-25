@@ -421,9 +421,22 @@ export const schema = `#graphql
 		wallpapers(first: Int, after: String, last: Int, before: String): WallpaperConnection!
 	}
 
+	"""
+	Compact qualified HDR delivery facts for a Profile picture
+	"""
+	type ProfilePictureHdr {
+		format: AssetFormat!
+		motion: AssetMotion!
+		gamut: AssetGamut!
+	}
+
 	type ProfilePicture {
 		id: ID!
 		url: String!
+		"""
+		Qualified HDR delivery facts when Asset can serve this picture in HDR. Null for SDR, old storage, or uninspected pictures.
+		"""
+		hdr: ProfilePictureHdr
 	}
 
 	type HandleResolution {

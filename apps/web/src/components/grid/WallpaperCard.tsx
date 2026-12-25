@@ -8,41 +8,51 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 
 import type { GridItemRendererProps } from './types';
 
-/** Shows the item at the size it is laid out, behind a skeleton until it has loaded. */
-function CardImage({ item, width }: Pick<GridItemRendererProps, 'item' | 'width'>) {
-  const [loaded, setLoaded] = useState<{ srcSet?: string; width: number } | null>(null);
-  const [failedWidth, setFailedWidth] = useState<number | null>(null);
-
-  // A new layout width is a new chance to sharpen.
-  if (failedWidth !== null && failedWidth !== width) setFailedWidth(null);
-
-  // Once loaded, only a larger layout may fetch again: shrinking, late Variants, and a failed
-  // sharper image all keep the picture already on screen.
+/**
+ * Shows the item at the size it is laid out, behind a skeleton until it has loaded. A larger
+ * layout loads a sharper image on top and only then drops the first, so a failed or abandoned
+ * download leaves the picture alone. Shrinking and late Variants never download again.
+ */
+function CardImage({
+  item,
+  isExpanded,
+  width,
+}: Pick<GridItemRendererProps, 'item' | 'isExpanded' | 'width'>) {
+  const [loaded, setLoaded] = useState<{ srcSet?: string } | null>(null);
+  const [shown, setShown] = useState({ key: 0, width });
   const srcSet = loaded ? loaded.srcSet : item.srcSet;
-  const wantedWidth = loaded && failedWidth === width ? 0 : width;
-  const imageWidth = Math.max(loaded?.width ?? 0, wantedWidth);
+
+  // Follow the layout until the first load, but don't abort that load because of an expansion.
+  if (!loaded && !isExpanded && shown.width !== width) setShown({ ...shown, width });
+
+  const images = [shown];
+  if (loaded?.srcSet && width > shown.width) images.push({ key: shown.key + 1, width });
 
   return (
     <>
       {/* Skeleton shown while image is loading */}
       {!loaded && <Skeleton className="absolute inset-0 rounded-lg" />}
-      <img
-        loading="lazy"
-        sizes={srcSet && `${Math.ceil(imageWidth)}px`}
-        srcSet={srcSet}
-        src={item.src}
-        alt={`Wallpaper ${item.id}`}
-        className={`
+      {images.map((image) => (
+        <img
+          key={image.key}
+          loading="lazy"
+          sizes={srcSet && `${Math.ceil(image.width)}px`}
+          srcSet={srcSet}
+          src={item.src}
+          alt={image === shown ? `Wallpaper ${item.id}` : ''}
+          className={`
             w-full h-full object-cover
             transition-opacity duration-300
             ${loaded ? 'opacity-100' : 'opacity-0'}
+            ${image === shown ? '' : 'absolute inset-0'}
           `}
-        draggable={false}
-        onLoad={() => setLoaded({ srcSet, width: imageWidth })}
-        onError={() => {
-          if (loaded) setFailedWidth(width);
-        }}
-      />
+          draggable={false}
+          onLoad={() => {
+            setLoaded((previous) => previous ?? { srcSet });
+            setShown(image);
+          }}
+        />
+      ))}
     </>
   );
 }
@@ -117,7 +127,7 @@ export function WallpaperCard({
         aria-expanded={isExpanded}
         aria-label={`Wallpaper ${item.id}`}
       >
-        <CardImage item={item} width={width} />
+        <CardImage item={item} isExpanded={isExpanded} width={width} />
       </button>
 
       {/* Overlay menu - only show when expanded and not skeleton */}

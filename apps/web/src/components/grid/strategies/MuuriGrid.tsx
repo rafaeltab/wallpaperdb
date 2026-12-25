@@ -1,5 +1,5 @@
 import { MuuriGrid as MuuriGridComponent, MuuriItem, useRefresh } from '@wallpaperdb/react-muuri';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createMuuriLayout, type GridLayoutState } from '@/features/grid-layout/adapters/muuri';
 import type { GridItem, GridProps, ItemSpan } from '../types';
 import {
@@ -157,7 +157,8 @@ export function MuuriGrid({
     typeof window !== 'undefined' ? window.innerHeight : 800
   );
 
-  useEffect(() => {
+  // Before paint, so that no image is requested for the window's width instead of the grid's.
+  useLayoutEffect(() => {
     const updateDimensions = () => {
       if (containerRef.current) {
         setContainerWidth(containerRef.current.offsetWidth);

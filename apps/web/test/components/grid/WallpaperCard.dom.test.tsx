@@ -514,20 +514,16 @@ describe('WallpaperCard', componentTests, () => {
       expect(image).toHaveAttribute('src', mockGridItem.src);
     });
 
-    it('asks for the sharper picture again on the next expansion after it failed', () => {
+    it('lets the first download finish when the card is expanded meanwhile', () => {
       const item = { ...mockGridItem, srcSet: '/640.jpg 640w, /1920.jpg 1920w' };
       const { rerender } = render(<WallpaperCard {...defaultProps} item={item} />);
       const image = screen.getByRole('img');
-      fireEvent.load(image);
 
+      // The window is resized, then the card is expanded.
+      rerender(<WallpaperCard {...defaultProps} item={item} width={500} />);
+      expect(image).toHaveAttribute('sizes', '500px');
       rerender(<WallpaperCard {...defaultProps} item={item} width={1400} isExpanded />);
-      expect(image).toHaveAttribute('sizes', '1400px');
-      fireEvent.error(image);
-      expect(image).toHaveAttribute('sizes', '400px');
-
-      rerender(<WallpaperCard {...defaultProps} item={item} />);
-      rerender(<WallpaperCard {...defaultProps} item={item} width={1400} isExpanded />);
-      expect(image).toHaveAttribute('sizes', '1400px');
+      expect(image).toHaveAttribute('sizes', '500px');
     });
   });
 });

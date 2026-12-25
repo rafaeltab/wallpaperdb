@@ -28,9 +28,9 @@ function gridItem(...sizes: Array<[width: number, height: number, format?: strin
 }
 
 it('offers every Variant of the same picture next to the original', capabilityTests, () => {
-  // 854x480 and 3362x1440 carry the pixel rounding Variant Generator produces.
-  expect(gridItem([3840, 2160], [854, 480], [640, 360]).srcSet).toBe(
-    '/w?w=3840&h=2160 3840w, /w?w=854&h=480 854w, /w?w=640&h=360 640w'
+  // 853x480 and 3362x1440 carry the pixel rounding Variant Generator produces.
+  expect(gridItem([3840, 2160], [853, 480], [640, 360]).srcSet).toBe(
+    '/w?w=3840&h=2160 3840w, /w?w=853&h=480 853w, /w?w=640&h=360 640w'
   );
   expect(gridItem([5160, 2210], [3362, 1440]).srcSet).toBe(
     '/w?w=5160&h=2210 5160w, /w?w=3362&h=1440 3362w'

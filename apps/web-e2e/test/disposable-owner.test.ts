@@ -21,6 +21,11 @@ function clerkFixture(failedMethods: readonly string[] = []) {
       accounts.add("user_disposable");
       return Response.json({ id: "user_disposable" });
     }
+    if (
+      request.method !== "POST" &&
+      !accounts.has(new URL(request.url).pathname.split("/").at(-1) ?? "")
+    )
+      return new Response("Not found", { status: 404 });
     if (request.method === "DELETE") accounts.delete("user_disposable");
     return Response.json({ id: "user_disposable" });
   };
@@ -142,6 +147,42 @@ it(
     await expect(result).rejects.not.toThrow(env.CLERK_SECRET_KEY);
     expect(ran).toBe(false);
     expect(clerk.accounts.size).toBe(0);
+  },
+);
+
+it(
+  "accepts an owner that the journey already deleted",
+  drivenAdapterUnitTests,
+  async () => {
+    const clerk = clerkFixture();
+    await expect(
+      withDisposableOwner(
+        env,
+        async (owner) => {
+          clerk.accounts.delete(owner.id);
+          return "erased";
+        },
+        clerk.fetchImpl,
+      ),
+    ).resolves.toBe("erased");
+  },
+);
+
+it(
+  "still fails when the owner is missing before the journey",
+  drivenAdapterUnitTests,
+  async () => {
+    const clerk = clerkFixture();
+    const result = withDisposableOwner(
+      env,
+      async () => "unused",
+      async (input, init) => {
+        const response = await clerk.fetchImpl(input, init);
+        clerk.accounts.clear();
+        return response;
+      },
+    );
+    await expect(result).rejects.toThrow("PATCH failed (HTTP 404)");
   },
 );
 

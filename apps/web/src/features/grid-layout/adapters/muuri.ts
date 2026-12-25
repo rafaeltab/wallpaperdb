@@ -9,6 +9,15 @@ export interface GridLayoutState {
 
 type MeasuredItem = Pick<MuuriItemInstance, 'getElement' | 'getWidth' | 'getHeight'>;
 
+/**
+ * Measuring a card while it moves adds a tiny error, and identical cards must stay identical.
+ * Browsers size boxes in steps of 1/64 device pixel, so snap to the step the card really has.
+ */
+function toLayoutStep(size: number) {
+  const stepsPerPixel = 64 * window.devicePixelRatio;
+  return Math.round(size * stepsPerPixel) / stepsPerPixel;
+}
+
 export function createMuuriLayout(readState: () => GridLayoutState) {
   return (<TItem extends MeasuredItem>(
     _grid: unknown,
@@ -28,8 +37,8 @@ export function createMuuriLayout(readState: () => GridLayoutState) {
       id:
         item.getElement()?.querySelector('[data-item-id]')?.getAttribute('data-item-id') ??
         `muuri-${index}`,
-      width: item.getWidth(),
-      height: item.getHeight(),
+      width: toLayoutStep(item.getWidth()),
+      height: toLayoutStep(item.getHeight()),
     }));
     const { slots, height } = layoutGrid({
       items: measured,

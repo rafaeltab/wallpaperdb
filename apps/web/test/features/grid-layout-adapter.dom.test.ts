@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMuuriLayout, type GridLayoutState } from '@/features/grid-layout/adapters/muuri';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
@@ -9,6 +9,8 @@ function item(id: string, width: number, height: number) {
   root.append(content);
   return { getElement: () => root, getWidth: () => width, getHeight: () => height };
 }
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('Muuri layout adapter', drivenAdapterUnitTests, () => {
   it('translates measured DOM items and rereads expansion state with the same layout callback', () => {
@@ -33,6 +35,42 @@ describe('Muuri layout adapter', drivenAdapterUnitTests, () => {
     expect(results[1].slots.slice(2, 4)).toEqual([33, 35]);
     expect(results[1].styles.height).toBe('65px');
   });
+
+  it.each([
+    { devicePixelRatio: 1, width: 50.015625 },
+    // Half of a 1/64 px step, where rounding to that step would flip either way.
+    { devicePixelRatio: 2, width: 50.0078125 },
+  ])(
+    'places cards measured during their animation like cards at rest at $devicePixelRatio x',
+    ({ devicePixelRatio, width }) => {
+      vi.stubGlobal('devicePixelRatio', devicePixelRatio);
+      const layout = createMuuriLayout(() => ({
+        expandedItemKey: null,
+        viewportCenter: null,
+        marginOffset: 0,
+      }));
+      const slots: number[][] = [];
+      const measure = (error: number) =>
+        layout(
+          null,
+          1,
+          [
+            item('a', width + error, 20 + error),
+            item('b', width - error, 20),
+            item('c', width * 2, 10),
+          ],
+          width * 2,
+          0,
+          (result) => slots.push(result.slots)
+        );
+
+      measure(0.0001);
+      measure(-0.0001);
+
+      const atRest = [0, 0, width, 0, 0, 20];
+      expect(slots).toEqual([atRest, atRest]);
+    }
+  );
 
   it('handles missing identity elements and an empty grid', () => {
     const layout = createMuuriLayout(() => ({

@@ -52,13 +52,14 @@ async function deliver(event: object) {
 }
 
 describe('Wallpaper deletion event', drivingAdapterUnitTests, () => {
-  it('translates a wallpaper deletion without passing its Asset inward', async () => {
+  it('translates a wallpaper deletion with the Asset it ends', async () => {
     const { decision, changes } = await deliver(deleted);
     expect(decision).toEqual({ _tag: 'Completed' });
     expect(changes).toEqual([
       {
         _tag: 'WallpaperDeleted',
         wallpaperId: 'wallpaper-1',
+        assetId: 'asset-1',
         occurrence: {
           source: 'https://wallpaperdb/wallpaper',
           id: 'deleted-1',
@@ -70,6 +71,7 @@ describe('Wallpaper deletion event', drivingAdapterUnitTests, () => {
 
   it.each([
     ['without a Wallpaper', { wallpaperId: undefined }],
+    ['without an Asset', { assetId: undefined }],
     ['without a version', { version: undefined }],
     ['that names the contributor', { contributorId: 'profile-1' }],
   ])('rejects a wallpaper deletion %s', async (_name, change) => {

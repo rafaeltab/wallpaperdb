@@ -15,8 +15,8 @@ import {
 } from '../../capabilities/projection/index.js';
 import { BackfillStore } from '../../capabilities/backfill/index.js';
 import { TombstonesUnavailable, TombstoneStore } from '../../capabilities/tombstones/index.js';
-import { assetEnded, joinAsset } from './asset-capabilities.js';
-import { joinAssetColors } from './asset-colors.js';
+import { assetEnded, endAsset, joinAsset } from './asset-capabilities.js';
+import { joinAssetColors, removeAssetColors } from './asset-colors.js';
 import {
   getDocument,
   SearchProtocolError,
@@ -195,10 +195,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
           return yield* this.applyCapabilities(change);
         if (change._tag === 'AssetColorsMeasured')
           return projectionWrite(yield* this.applyAssetColors(change));
-        if (change._tag === 'WallpaperDeleted') {
-          const deletedAt = DateTime.formatIso(yield* DateTime.now);
-          return projectionWrite(yield* this.deleteWallpaper(change.wallpaperId, deletedAt));
-        }
+        if (change._tag === 'WallpaperDeleted') return yield* this.applyDeletion(change);
         const document =
           change._tag === 'ProfilePublished'
             ? change.profile
@@ -277,6 +274,20 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
     });
     return written;
   });
+  private readonly applyDeletion = Effect.fnUntraced(function* (
+    this: SearchProjection,
+    { wallpaperId, assetId }: Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }>
+  ) {
+    const deletedAt = DateTime.formatIso(yield* DateTime.now);
+    const deleted = yield* this.deleteWallpaper(wallpaperId, deletedAt);
+    const ended = yield* endAsset(this, this.indices.assetCapabilities, {
+      assetId,
+      wallpaperId,
+      deletedAt,
+    });
+    const forgotten = yield* removeAssetColors(this, this.indices.assetColors, assetId);
+    return projectionWrite(deleted || ended || forgotten);
+  });
   /** Only the terminal snapshot itself leaves a tombstone where no document is stored. A replay of
    * anything earlier is already stopped by the Asset's own record. */
   private readonly endWallpaper = (
@@ -312,7 +323,9 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
   ) {
     const { written, asset } = yield* joinAsset(this, this.indices.assetCapabilities, change);
     const { assetId, wallpaperId } = asset;
-    if (wallpaperId === undefined) return projectionWrite(written);
+    const forgotten =
+      asset.terminal && (yield* removeAssetColors(this, this.indices.assetColors, assetId));
+    if (wallpaperId === undefined) return projectionWrite(written || forgotten);
     const joined = yield* asset.terminal
       ? this.endWallpaper(wallpaperId, asset.deletedAt, change)
       : this.applyWallpaper({
@@ -322,18 +335,23 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
           assetId,
           snapshot: asset.snapshot,
         });
-    return projectionWrite(written || joined);
+    return projectionWrite(written || forgotten || joined);
   });
   private readonly applyAssetColors = Effect.fnUntraced(function* (
     this: SearchProjection,
     change: Extract<ProjectionChange, { _tag: 'WallpaperPublished' | 'AssetColorsMeasured' }>
   ) {
+    const { assetId } = change;
+    const ended = () => assetEnded(this, this.indices.assetCapabilities, assetId);
+    const forget = () => removeAssetColors(this, this.indices.assetColors, assetId);
+    if (yield* ended()) return yield* forget();
     const { written, joined } = yield* joinAssetColors(this, this.indices.assetColors, change);
-    if (
-      joined === null ||
-      (yield* assetEnded(this, this.indices.assetCapabilities, change.assetId))
-    )
-      return written;
+    // An end that came after the first check may have missed the record just written.
+    if (yield* ended()) {
+      yield* forget();
+      return false;
+    }
+    if (joined === null) return written;
     return (yield* this.applyWallpaper(joined)) || written;
   });
 }

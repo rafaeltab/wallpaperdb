@@ -33,6 +33,7 @@ function deleted(wallpaperId: string): ProjectionChange {
   return {
     _tag: 'WallpaperDeleted',
     wallpaperId,
+    assetId: `asset-${wallpaperId}`,
     occurrence: occurrence(`deletion-${wallpaperId}`),
   };
 }
@@ -69,9 +70,8 @@ export function wallpaperTombstoneContract(
     Effect.gen(function* () {
       const { project, read } = yield* acquire;
       expect(yield* project.record(deleted('unseen'))).toEqual({ _tag: 'Completed' });
-      yield* project.record(published('unseen', later));
-      yield* project.record(announced('asset-unseen', '1', originalOnly));
-      yield* project.record(colors('unseen', later));
+      for (const event of staleEvents('unseen'))
+        expect(yield* project.record(event)).toEqual({ _tag: 'Ignored' });
       expect(yield* read('unseen')).toBeNull();
     })
   );
@@ -86,9 +86,7 @@ export function wallpaperTombstoneContract(
       yield* TestClock.adjust('4 days');
       yield* TestClock.adjust(-1);
       expect(yield* retention.sweep()).toBe(0);
-      yield* project.record(published('swept', later));
-      yield* project.record(announced('asset-swept', '1', originalOnly));
-      expect(yield* read('swept')).toBeNull();
+      expect(yield* project.record(published('swept', later))).toEqual({ _tag: 'Ignored' });
       yield* TestClock.adjust(1);
       expect(yield* retention.sweep()).toBe(1);
       expect(yield* retention.sweep()).toBe(0);

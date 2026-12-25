@@ -66,6 +66,7 @@ export type ProjectionChange =
       readonly _tag: 'WallpaperDeleted';
       readonly occurrence: Occurrence;
       readonly wallpaperId: string;
+      readonly assetId: string;
     }
   | {
       readonly _tag: 'ProfilePublished';
@@ -102,7 +103,8 @@ export type ProjectionWrite =
  * in either order; the first such colors are final. A published Wallpaper and its Asset's
  * snapshot also meet in either order, and only a higher revision advances the snapshot.
  * A terminal snapshot removes the Wallpaper with its contributor, and no later change
- * restores it. Reads see completed writes. Independent target documents and the broker
+ * restores it. A Wallpaper deletion and a terminal snapshot each end the Asset: they remove
+ * its stored colors, and no later or concurrent change stores them again. Reads see completed writes. Independent target documents and the broker
  * acknowledgement do not share a transaction. */
 export interface ProjectionStore {
   apply(change: ProjectionChange): Effect.Effect<ProjectionWrite, ProjectionUnavailable>;

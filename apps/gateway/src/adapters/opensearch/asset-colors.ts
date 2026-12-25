@@ -4,6 +4,7 @@ import { Effect, Schema } from 'effect';
 import type { ProjectionChange } from '../../capabilities/projection/index.js';
 import { type SearchStorage, writeConditionally } from './conditional-write.js';
 import { timestamp } from './documents.js';
+import { removalResponse } from './tombstones.js';
 import { type AssetColorsJoined, measuredColors } from './wallpaper-projection.js';
 
 type AssetColorChange = Extract<
@@ -95,4 +96,22 @@ export const joinAssetColors = Effect.fn('catalogue.storage.join-asset-colors')(
           ...document.measured,
         };
   return { written, joined };
+});
+
+/** Removes the records of every Source of an Asset. A record that changes meanwhile stays, so whoever
+ * writes one checks afterwards whether the Asset has ended. */
+export const removeAssetColors = Effect.fn('catalogue.storage.remove-asset-colors')(function* (
+  storage: SearchStorage,
+  index: string,
+  assetId: string
+) {
+  const result = yield* storage.request(() =>
+    storage.client.deleteByQuery({
+      index,
+      body: { query: { term: { assetId } } },
+      conflicts: 'proceed',
+      refresh: true,
+    })
+  );
+  return (yield* removalResponse(result.body)).deleted > 0;
 });

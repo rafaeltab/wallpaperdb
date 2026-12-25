@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
 import prototype from '../helpers/color-reference.js';
-import { announced, published } from '../helpers/capabilities.js';
+import { announced, deleted, published } from '../helpers/capabilities.js';
 import { measuredAsset } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import {
@@ -124,5 +124,101 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
       })
     );
     expect(entries.map(({ wallpaper }) => wallpaper.wallpaperId)).toEqual([id, darker]);
+  });
+
+  const colorRecords = async (id: string) => {
+    const { body } = await client.search({
+      index: search.options.assetColorsIndex,
+      body: { query: { term: { assetId: `asset-${id}` } } },
+    });
+    return body.hits.hits.length;
+  };
+  const terminal = (id: string) => announced(`asset-${id}`, '9', 'terminal');
+
+  it.each([
+    ['its Wallpaper is deleted', deleted],
+    ['the Asset ends', terminal],
+  ])('removes every color record of an Asset when %s, and keeps them out', async (name, end) => {
+    const id = `removed-${name.length}`;
+    const events = [
+      reference(id),
+      colors(id),
+      colors(id, 'dark-red', later, 'source-replacement'),
+      announced(`asset-${id}`, '1'),
+    ];
+    for (const event of [...events, colors(`${id}-neighbor`)]) await record(event);
+    expect(await colorRecords(id)).toBe(2);
+    expect(await record(end(id))).toEqual({ _tag: 'Completed' });
+    expect(await colorRecords(id)).toBe(0);
+    for (const event of [...events, end(id)])
+      expect(await record(event)).toEqual({ _tag: 'Ignored' });
+    expect(await colorRecords(id)).toBe(0);
+    expect(await colorRecords(`${id}-neighbor`)).toBe(1);
+  });
+
+  it.each([
+    ['colors, then the publication', (id: string) => [colors(id), reference(id)]],
+    ['the publication, then colors', (id: string) => [reference(id), colors(id)]],
+  ])('stores no colors when a deletion is followed by %s', async (order, late) => {
+    const id = `late-${order.startsWith('colors') ? 'colors' : 'reference'}`;
+    expect(await record(deleted(id))).toEqual({ _tag: 'Completed' });
+    for (const event of late(id)) expect(await record(event)).toEqual({ _tag: 'Ignored' });
+    expect(await colorRecords(id)).toBe(0);
+    expect(await stored(id)).toMatchObject({ deleted: true });
+  });
+
+  it('stays deleted when the Asset ends after its Wallpaper, and after the tombstone is gone', async () => {
+    const id = 'both-ends';
+    for (const event of [reference(id), colors(id), deleted(id), terminal(id)]) await record(event);
+    await client.delete({ index: search.options.wallpaperIndex, id, refresh: true });
+    for (const event of [reference(id), announced(`asset-${id}`, '10'), colors(id)])
+      expect(await record(event)).toEqual({ _tag: 'Ignored' });
+    expect(await colorRecords(id)).toBe(0);
+    expect(await stored(id)).toBeUndefined();
+  });
+
+  it('leaves no colors behind when a deletion races with them', async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `raced-${index}`);
+    await Promise.all(
+      ids.map(async (id) => {
+        await record(reference(id));
+        await Promise.all([record(colors(id)), record(deleted(id)), record(colors(id))]);
+        expect(await colorRecords(id)).toBe(0);
+      })
+    );
+  });
+
+  it('removes colors that a failed attempt left behind once their event is redelivered', async () => {
+    const id = 'left-behind';
+    await record(colors(id));
+    const { body } = await client.search({
+      index: search.options.assetColorsIndex,
+      body: { query: { term: { assetId: `asset-${id}` } } },
+    });
+    const [left] = body.hits.hits;
+    await record(deleted(id));
+    await client.index({
+      index: search.options.assetColorsIndex,
+      id: left._id,
+      body: left._source ?? {},
+      refresh: true,
+    });
+    await record(colors(id));
+    expect(await colorRecords(id)).toBe(0);
+  });
+
+  it('deletes a Wallpaper whose Asset record this version cannot read', async () => {
+    const id = 'unreadable-asset';
+    await record(reference(id));
+    await record(colors(id));
+    await client.index({
+      index: search.options.assetCapabilitiesIndex,
+      id: `asset-${id}`,
+      body: { assetId: `asset-${id}`, wallpaperId: id, terminal: false, snapshot: { other: 1 } },
+      refresh: true,
+    });
+    expect(await record(deleted(id))).toEqual({ _tag: 'Completed' });
+    expect(await colorRecords(id)).toBe(0);
+    expect(await record(colors(id))).toEqual({ _tag: 'Ignored' });
   });
 });

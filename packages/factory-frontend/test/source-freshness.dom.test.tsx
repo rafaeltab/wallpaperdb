@@ -93,3 +93,21 @@ it(
     expect(client.observedAt).toBeNull();
   }
 );
+
+it('shows the factory as unobserved until its first job confirmation', componentTests, async () => {
+  const app = fakeV2Server();
+  const board = (await app.inject('/api/v2/board')).json<FactoryV2Snapshot>();
+  await app.close();
+  const { 'source:factory': factory, 'source:github': github } = board.entities.sources;
+  if (!factory?.observedAt || !github?.observedAt) throw new Error('Expected dated sources');
+  const client = new FactoryClient(async () => new Response(JSON.stringify(board)));
+  await act(async () => {
+    render(<FactoryApp client={client} />);
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Factory settings' }));
+
+  const label = screen.getByText(/^factory: /).textContent;
+  expect(label).toContain('unobserved');
+  expect(label).not.toContain(factory.observedAt);
+  expect(screen.getByText(/^github: /).textContent).toContain(github.observedAt);
+});

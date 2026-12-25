@@ -8,6 +8,7 @@ import {
 } from '@wallpaperdb/factory-capabilities/plan';
 import type { Facts } from '@wallpaperdb/factory-capabilities/observe';
 import { prerequisiteReadiness } from './prerequisites.js';
+import { fetchedMain } from './fetched-main.js';
 import { githubIssues } from './implementation.js';
 type InspectedIssue = Effect.Success<ReturnType<Issues['inspect']>>;
 
@@ -68,14 +69,21 @@ export function githubPlanning(
           Effect.tapError((error) => Effect.logError(error)),
           Effect.withSpan('factory.github.planning')
         );
+        // One lookup of main serves the whole read, and the next read looks again.
+        const selectionBase = collected.some(includesBlockers)
+          ? yield* fetchedMain(config.project).pipe(
+              Effect.tapError((error) => Effect.logError(error)),
+              Effect.withSpan('factory.github.planning-base')
+            )
+          : undefined;
         const enriched: PlanningIssue[] = yield* Effect.forEach(
           collected,
           (issue) =>
             Effect.gen(function* () {
               const readiness = yield* issues.inspect(
                 issue.number,
-                issue.blockers.length && !issue.blockers.includes(issue.number)
-                  ? { includeCodeFromIssues: issue.blockers }
+                includesBlockers(issue)
+                  ? { includeCodeFromIssues: issue.blockers, selectionBase }
                   : undefined
               );
               return {
@@ -136,6 +144,10 @@ export function githubPlanning(
 }
 
 type PlanningContext = Omit<PlanningIssue, 'blockersReady' | 'prerequisiteEvidence'>;
+
+/** An issue that names itself as a blocker is inspected without including any code. */
+const includesBlockers = ({ number, blockers }: PlanningContext) =>
+  blockers.length > 0 && !blockers.includes(number);
 
 /** Ready issues with their owning, parent and blocker context, all from one complete sync. */
 function planningIssues(facts: Facts, context: readonly number[]): PlanningContext[] {

@@ -1,5 +1,5 @@
-import type { SourceFacts } from './contract.js';
-import type { PictureCropPixels, PictureCropRegion } from './contract/picture-crop.js';
+import type { PictureCropRegion, SourceFacts } from './contract.js';
+import type { PictureCropPixels } from './contract/picture-crop.js';
 
 const fraction = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
 

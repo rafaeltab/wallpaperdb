@@ -32,6 +32,16 @@ import {
   resolveReuseQualityGate,
   resolveSourceOperations,
 } from './policy.js';
+import {
+  candidateChanges,
+  owns,
+  policyRejection,
+  reject,
+  result,
+  sameIntent,
+  unavailable,
+} from './candidate-changes.js';
+import { candidateUpload, sourceUpload } from './candidate-upload.js';
 import { protectedReads } from './protected-read.js';
 import { animationCollapsed, processingFactsMatch } from './processing-facts.js';
 import {
@@ -43,21 +53,6 @@ import {
 class SourceInvariantError extends Data.TaggedError('SourceInvariantError')<{
   readonly message: string;
 }> {}
-class UploadCancelledError extends Data.TaggedError('UploadCancelledError')<{
-  readonly message: string;
-}> {}
-const unavailable = { kind: 'unavailable' } as const;
-const nonterminal = (candidate: Candidate) =>
-  !['accepted', 'rejected', 'cancelled'].includes(candidate.status);
-const reject = (reason: string): SourceOutcome => ({ kind: 'rejected', reason });
-const result = (candidate: Candidate): SourceOutcome => ({
-  kind: 'candidate',
-  candidate: structuredClone(candidate),
-});
-const owns = (owner: Owner, state: SourceState | null): state is SourceState =>
-  !!state &&
-  owner.namespace === state.asset.owner.namespace &&
-  owner.subject === state.asset.owner.subject;
 const validOwner = (owner: Owner) =>
   [owner.namespace, owner.subject].every(
     (v) =>
@@ -67,26 +62,6 @@ const validOwner = (owner: Owner) =>
   );
 const validRevision = (value: string) =>
   typeof value === 'string' && /^(0|[1-9][0-9]{0,39})$/.test(value);
-const sameIntent = (a: CandidateIntent, b: CandidateIntent) =>
-  a.operation === b.operation &&
-  a.expectedSourceSetRevision === b.expectedSourceSetRevision &&
-  a.targetSourceId === b.targetSourceId;
-function policyRejection(facts: SourceFacts, policy: SourcePolicy): string | undefined {
-  const p = policy.admission;
-  if (!p.sourceModels.includes(facts.model)) return 'unsupported-source-model';
-  if (facts.byteLength > p.maxBytes) return 'encoded-size-limit';
-  if (
-    facts.width < 1 ||
-    facts.height < 1 ||
-    facts.width > p.maxAxis ||
-    facts.height > p.maxAxis ||
-    facts.width * facts.height > p.maxPixels
-  )
-    return 'geometry-limit';
-  if (p.squareSize && (facts.width !== p.squareSize || facts.height !== p.squareSize))
-    return 'noncanonical-picture';
-  return undefined;
-}
 // Facts already use displayed dimensions. Compare integer cross-products and the
 // configured decimal exactly so the inclusive boundary does not depend on rounding.
 function similarAspectRatios(facts: readonly SourceFacts[], tolerance: number): boolean {
@@ -411,47 +386,14 @@ export function sourcesLayer(configuration: {
           })
         );
       });
-      const modify = (
-        owner: Owner,
-        assetId: string,
-        revision: string | null,
-        change: (state: SourceState) => SourceOutcome,
-        context?: CommandContext,
-        selection?: Parameters<typeof store.transact>[3]
-      ) =>
-        store.transact<SourceOutcome>(
-          assetId,
-          revision,
-          (state) => ({
-            state,
-            result: owns(owner, state) ? change(state) : unavailable,
-            cleanupContext: context,
-          }),
-          selection
-        );
-      const candidate = (
-        owner: Owner,
-        assetId: string,
-        id: string,
-        change: (state: SourceState, candidate: Candidate) => SourceOutcome,
-        revision: string | null = null,
-        context?: CommandContext
-      ) =>
-        modify(
-          owner,
-          assetId,
-          revision,
-          (state) => {
-            const found = state.candidates.find((c) => c.candidateId === id);
-            if (!found) return unavailable;
-            const wasPending = nonterminal(found);
-            const outcome = change(state, found);
-            if (wasPending && !nonterminal(found)) state.nonterminalCandidateCount--;
-            return outcome;
-          },
-          context,
-          { candidateId: id }
-        );
+      const changes = candidateChanges(store);
+      const { modify, candidate } = changes;
+      const uploadCandidate = candidateUpload({
+        changes,
+        storage,
+        inspection,
+        types: configuration.types,
+      });
       const changeSource = Effect.fn('asset.sources.change')(function* (
         owner: Owner,
         assetId: string,
@@ -698,101 +640,7 @@ export function sourcesLayer(configuration: {
             context
           ),
         upload: Effect.fn('asset.sources.upload')(function* (owner, assetId, id, bytes, context) {
-          const authorized = yield* candidate(owner, assetId, id, (_state, found) => result(found));
-          if (authorized.kind !== 'candidate') return authorized;
-          const selected = yield* store.transact(assetId, null, (state) => ({
-            state,
-            result: state ? configuration.types[state.asset.assetType] : undefined,
-          }));
-          if (!selected) return unavailable;
-          const input = yield* Effect.tryPromise({
-            try: async (signal) => {
-              const chunks: Uint8Array[] = [];
-              let size = 0;
-              for await (const chunk of bytes) {
-                if (signal.aborted) throw new UploadCancelledError({ message: 'Upload cancelled' });
-                size += chunk.byteLength;
-                if (size > selected.admission.maxBytes) return null;
-                chunks.push(chunk);
-              }
-              const buffer = new Uint8Array(size);
-              let offset = 0;
-              for (const chunk of chunks) {
-                buffer.set(chunk, offset);
-                offset += chunk.length;
-              }
-              const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
-              return {
-                buffer,
-                digest: Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join(''),
-              };
-            },
-            catch: (cause) => new SourceFailure({ operation: 'receive-bytes', cause }),
-          }).pipe(Effect.onInterrupt(() => Effect.sync(bytes.cancel)));
-          if (!input) return reject('encoded-size-limit');
-          const uploadedAt = yield* Clock.currentTimeMillis;
-          const reserved = yield* candidate(
-            owner,
-            assetId,
-            id,
-            (_state, found) => {
-              if (found.digest && found.digest !== input.digest)
-                return reject('byte-digest-conflict');
-              if (
-                found.status === 'accepted' ||
-                found.status === 'ready' ||
-                found.status === 'cancelled' ||
-                found.status === 'rejected'
-              )
-                return result(found);
-              if (Date.parse(found.expiresAt) <= uploadedAt) {
-                found.status = 'rejected';
-                found.reason = 'candidate-expired';
-                return result(found);
-              }
-              found.digest = input.digest;
-              found.status = 'inspecting';
-              return result(found);
-            },
-            null,
-            context
-          );
-          if (reserved.kind !== 'candidate' || reserved.candidate.status !== 'inspecting')
-            return reserved;
-          yield* storage.put(id, input.buffer, input.digest);
-          const inspected = yield* inspection.inspect(id, selected);
-          return yield* candidate(
-            owner,
-            assetId,
-            id,
-            (_state, found) => {
-              if (found.status !== 'inspecting') return result(found);
-              const facts =
-                inspected.kind === 'verified'
-                  ? {
-                      ...inspected.facts,
-                      digest: input.digest,
-                      byteLength: input.buffer.byteLength,
-                    }
-                  : undefined;
-              const reason =
-                inspected.kind === 'rejected'
-                  ? inspected.reason
-                  : facts
-                    ? policyRejection(facts, selected)
-                    : 'inspection-failed';
-              if (reason) {
-                found.status = 'rejected';
-                found.reason = reason;
-              } else {
-                found.facts = facts;
-                found.status = 'ready';
-              }
-              return result(found);
-            },
-            null,
-            context
-          );
+          return yield* uploadCandidate(sourceUpload, owner, assetId, id, bytes, context);
         }),
         accept: Effect.fn('asset.sources.accept')(function* (owner, assetId, id, intent) {
           if (!validRevision(intent.expectedSourceSetRevision))
@@ -803,7 +651,13 @@ export function sourcesLayer(configuration: {
           if (ready.kind !== 'candidate' || ready.candidate.status === 'accepted') return ready;
           const found = ready.candidate;
           if (found.status !== 'ready' || !found.facts) return reject('candidate-not-ready');
-          yield* storage.prepare(id, found.sourceId, assetId, found.facts);
+          yield* storage.prepare(
+            id,
+            found.sourceId,
+            assetId,
+            found.facts,
+            found.temporary ? 'crop' : 'input'
+          );
           const now = yield* Clock.currentTimeMillis;
           const context = intent.context ??
             found.context ?? {

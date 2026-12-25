@@ -1,12 +1,11 @@
-import type { IncomingHttpHeaders } from 'node:http';
 import { Readable } from 'node:stream';
-import { Effect } from 'effect';
+import type { Effect } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
-import { AuthorAuthentication } from '../adapters/authors/index.js';
 import { Sources, type SourcesPort } from '../capabilities/sources/index.js';
 import type { Owner } from '../capabilities/lifecycle/index.js';
+import { type OwnerExecution, ownerRequests } from './owner-requests.js';
 import {
   acceptanceStatus,
   outcome,
@@ -15,13 +14,7 @@ import {
   receiveBytes,
   requestContext,
 } from './source-responses.js';
-export interface SourceExecution {
-  run<A, E>(
-    effect: Effect.Effect<A, E, AuthorAuthentication | Sources>,
-    headers: IncomingHttpHeaders,
-    signal?: AbortSignal
-  ): Promise<A>;
-}
+export type SourceExecution = OwnerExecution<Sources>;
 const intent = z
   .object({
     operation: z.enum(['add', 'replace-one', 'replace-set']),
@@ -63,43 +56,13 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
   app.addContentTypeParser('application/octet-stream', (_request, payload, done) =>
     done(null, payload)
   );
-  const run = async <A>(
+  const requests = ownerRequests(execution);
+  const run = <A>(
     request: FastifyRequest,
     reply: FastifyReply,
     call: (sources: SourcesPort, owner: Owner) => Effect.Effect<A, unknown>,
     respond: (value: A) => unknown
-  ) => {
-    reply.header('Cache-Control', 'no-store');
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    request.raw.once('aborted', abort);
-    reply.raw.once('close', abort);
-    try {
-      const result = await execution.run(
-        Effect.gen(function* () {
-          const auth = yield* AuthorAuthentication;
-          const owner = yield* auth.verify(request.headers.authorization);
-          if (!owner) return { kind: 'unauthorized' as const };
-          const sources = yield* Sources;
-          return { kind: 'result' as const, value: yield* call(sources, owner) };
-        }).pipe(Effect.catch(() => Effect.succeed({ kind: 'failure' as const }))),
-        request.headers,
-        controller.signal
-      );
-      if (result.kind !== 'result') {
-        const status = result.kind === 'unauthorized' ? 401 : 503;
-        return reply
-          .code(status)
-          .type('application/problem+json')
-          .send(problem(status, status === 401 ? 'unauthorized' : 'service-unavailable'));
-      }
-      return await respond(result.value);
-    } finally {
-      request.raw.off('aborted', abort);
-      // A streamed original retains request cancellation until its response finishes.
-      if (!reply.sent) reply.raw.off('close', abort);
-    }
-  };
+  ) => requests(request, reply, (owner) => Sources.use((sources) => call(sources, owner)), respond);
   app.get<{ Params: { type: string } }>('/asset-types/:type/policy', (request, reply) =>
     run(
       request,
@@ -110,6 +73,7 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
           ? reply.send({
               policy: result.policy,
               animation: result.animation,
+              temporaryInput: result.temporaryInput,
               revision: result.revision,
             })
           : reply.code(404).type('application/problem+json').send(problem(404, 'not-found'))

@@ -6,6 +6,7 @@ import type { Readable } from 'node:stream';
 import { S3Client, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { Context, Effect, Exit, Layer } from 'effect';
 import { download } from './download.js';
+import { objectReads } from './object-reads.js';
 import { stagedFile } from './staged-file.js';
 import {
   absent,
@@ -14,6 +15,7 @@ import {
   candidateKey,
   createStagedByteBudget,
   createTransferBudget,
+  cropKey,
   materializedKey,
   maxMandatoryFactsBytes,
   parseMandatoryInspection,
@@ -42,6 +44,8 @@ import {
   type SourceBytesPort,
   type MandatoryInspectionPort,
   resolveSourceOperations,
+  TemporaryPictureBytes,
+  type TemporaryPictureBytesPort,
 } from '../../capabilities/sources/index.js';
 
 interface Options {
@@ -168,6 +172,7 @@ export function sourceStorageLayer(options: Options) {
         body.once('close', () => streams.delete(body));
         return body;
       }
+      const openObject = objectReads({ claim: claimTransfer, get });
       const storage: SourceBytesPort = {
         put: (id, bytes, digest) =>
           run('put-candidate', (signal) =>
@@ -175,10 +180,11 @@ export function sourceStorageLayer(options: Options) {
               immutablePut(candidateKey(id), bytes, digest, bounded)
             )
           ),
-        prepare: (candidateId, sourceId, assetId, facts) =>
+        prepare: (candidateId, sourceId, assetId, facts, part = 'input') =>
           run('prepare-original', (signal) =>
             withTransferDeadline(signal, async (bounded) => {
-              const body = await get(candidateKey(candidateId), bounded);
+              const key = part === 'crop' ? cropKey(candidateId) : candidateKey(candidateId);
+              const body = await get(key, bounded);
               const chunks: Buffer[] = [];
               let size = 0;
               try {
@@ -198,44 +204,21 @@ export function sourceStorageLayer(options: Options) {
             })
           ),
         read: (sourceId, assetId, lifetimeMs = operations.readLifetimeMs) =>
-          run('read-original', async (signal) => {
-            const release = claimTransfer();
-            const deadline = Date.now() + lifetimeMs;
-            let body: Readable;
-            try {
-              body = await get(
-                sourceKey(assetId, sourceId),
-                AbortSignal.any([signal, AbortSignal.timeout(lifetimeMs)])
-              );
-            } catch (cause) {
-              release();
-              throw cause;
-            }
-            const timer = setTimeout(
-              () =>
-                body.destroy(new SourceStorageError({ message: 'Source read lifetime elapsed' })),
-              Math.max(1, deadline - Date.now())
-            );
-            timer.unref();
-            body.on('error', () => undefined);
-            const closed = new Promise<void>((resolve) => {
-              body.once('close', () => {
-                clearTimeout(timer);
-                release();
-                resolve();
-              });
-            });
-            return {
-              bytes: body,
-              closed: Effect.promise(() => closed),
-              close: () =>
-                Effect.sync(() => {
-                  body.destroy();
-                  streams.delete(body);
-                  release();
-                }),
-            };
-          }),
+          run('read-original', (signal) =>
+            openObject(sourceKey(assetId, sourceId), lifetimeMs, signal)
+          ),
+      };
+      const temporary: TemporaryPictureBytesPort = {
+        read: (candidateId) =>
+          run('read-temporary', (signal) =>
+            openObject(candidateKey(candidateId), operations.readLifetimeMs, signal)
+          ),
+        putCrop: (candidateId, bytes, digest) =>
+          run('put-crop', (signal) =>
+            withTransferDeadline(signal, (bounded) =>
+              immutablePut(cropKey(candidateId), bytes, digest, bounded)
+            )
+          ),
       };
       const stagedDirs = new Map<string, () => void>();
       const removeStaged = async (dir: string) => {
@@ -462,6 +445,7 @@ export function sourceStorageLayer(options: Options) {
           : fenced;
       };
       return Context.make(SourceBytes, storage).pipe(
+        Context.add(TemporaryPictureBytes, temporary),
         Context.add(MaterializedBytes, materialized),
         Context.add(MandatoryInspection, inspection),
         Context.add(CleanupBytes, {
@@ -469,10 +453,7 @@ export function sourceStorageLayer(options: Options) {
             reclamation(
               'reclaim',
               target.kind === 'candidate'
-                ? [
-                    candidateKey(target.candidateId),
-                    `asset-layout-1/private/candidates/${target.candidateId}/canonical`,
-                  ]
+                ? [candidateKey(target.candidateId), cropKey(target.candidateId)]
                 : [sourceKey(target.assetId, target.sourceId)],
               work,
               'asset.cleanup.reclaim-bytes'

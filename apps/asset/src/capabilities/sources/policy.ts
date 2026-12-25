@@ -5,6 +5,7 @@ import type {
   SourceOperations,
   SourcePolicy,
 } from './contract.js';
+import { maxHdrSourcePixels } from './hdr-qualification.js';
 import { initialMaterialization } from './initial-materialization.js';
 export const initialReuseQualityGate: ReuseQualityGate = {
   lossyMaxPsnrLossDb: 0.5,
@@ -55,6 +56,7 @@ export const describePolicy = (
   kind: 'policy',
   policy,
   animation: { maxFrames: limits.maxAnimationFrames, maxPixels: limits.maxAnimationPixels },
+  temporaryInput: { maxPixels: maxHdrSourcePixels },
   revision,
 });
 /** One owner for operational normalization, shared by trusted configuration and direct
@@ -97,7 +99,7 @@ export const initialSourcePolicies = {
       maxPixels: 262144,
       maxAxis: 512,
       squareSize: 512,
-      sourceModels: ['sdr-webp', 'animated-sdr-webp'],
+      sourceModels: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'],
     },
     retention: { evidenceMs: 2592000000, candidateMs: 86400000 },
     temporaryInput: { maxBytes: 52428800, abandonedMs: 86400000 },

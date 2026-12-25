@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { parse } from 'dotenv';
 import { parseAuthority } from '../src/authority.js';
 import { renderBrokerConfiguration } from '../src/adapters/commands/index.js';
@@ -38,6 +38,8 @@ export function developmentIssuer(environment: Readonly<Record<string, string | 
     throw new Error('Clerk issuer must be an HTTPS origin');
   return issuer.origin;
 }
+/** What pictures accepted before HDR. Any other list is the developer's own choice. */
+const picturesBeforeHdr = ['sdr-webp', 'animated-sdr-webp'];
 const secret = () => randomBytes(32).toString('hex');
 const credential = (user: string) => ({ user, password: secret(), revision: '1' });
 export async function configureDevelopment(
@@ -106,7 +108,8 @@ export async function configureDevelopment(
         delivery: { maxAttempts: 3, retryDelayMs: 1000, pollMs: 1000, shutdownTimeoutMs: 5000 },
       };
   // Explicit setup upgrades the former empty type entries and adds the initial materialization
-  // arrays to entries without any, while preserving credentials.
+  // arrays to entries without any and HDR to the former picture models, while preserving
+  // credentials.
   let upgraded = false;
   for (const [type, policy] of Object.entries(initialSourcePolicies)) {
     const entry = raw.assetTypes?.[type];
@@ -117,6 +120,11 @@ export async function configureDevelopment(
       entry.materialization = structuredClone(policy.materialization);
       upgraded = true;
     }
+  }
+  const pictures = raw.assetTypes?.picture?.admission;
+  if (isDeepStrictEqual(pictures?.sourceModels, picturesBeforeHdr)) {
+    pictures.sourceModels = [...initialSourcePolicies.picture.admission.sourceModels];
+    upgraded = true;
   }
   let authority = parseAuthority(raw);
   const additionalOrigins = (options.additionalAuthorizedOrigins ?? []).map((value) => {

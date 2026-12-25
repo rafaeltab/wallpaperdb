@@ -103,7 +103,8 @@ describe('Live projection catch-up', drivingAdapterIntegrationTests, () => {
     await live.ready();
     const js = await tester.nats.getJsClient();
     await js.publish('wallpaper.unrelated', '{}');
-    await Effect.runPromise(Fiber.join(live.catchUp()));
+    await expect(Effect.runPromise(Fiber.join(live.catchUp()))).resolves.toBeUndefined();
+    expect(live.started).toEqual([]);
   });
 
   it('includes events from before the consumers were attached', async () => {

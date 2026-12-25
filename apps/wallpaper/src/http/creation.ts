@@ -1,4 +1,4 @@
-import { Effect, type Layer, ManagedRuntime } from 'effect';
+import { Clock, Effect, type Layer, ManagedRuntime, Metric } from 'effect';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
@@ -26,6 +26,39 @@ function schemaOptions(schema: z.ZodTypeAny) {
       return result.success ? { value: result.data } : { error: new Error('Invalid request') };
     },
   };
+}
+type UploadOperation = 'create' | 'first_source';
+const uploadDurationBuckets = [10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000];
+function uploadStatus(
+  result:
+    | { readonly kind: 'result'; readonly value: WallpaperOutcome }
+    | { readonly kind: 'unauthorized' | 'failure' }
+) {
+  if (result.kind === 'failure') return 'error' as const;
+  if (result.kind === 'result' && result.value.kind === 'wallpaper') return 'success' as const;
+  return 'rejected' as const;
+}
+function recordUpload(
+  operation: UploadOperation,
+  status: 'success' | 'rejected' | 'error',
+  durationMs: number
+) {
+  return Effect.all([
+    Metric.update(
+      Metric.counter('wallpaper.upload.requests.total', {
+        incremental: true,
+        attributes: { operation, status },
+      }),
+      1
+    ),
+    Metric.update(
+      Metric.histogram('wallpaper.upload.duration_ms', {
+        boundaries: uploadDurationBuckets,
+        attributes: { operation },
+      }),
+      durationMs
+    ),
+  ]);
 }
 function respond(reply: FastifyReply, result: WallpaperOutcome, accepted = false) {
   if (result.kind !== 'wallpaper') {
@@ -92,7 +125,8 @@ export async function registerCreationHttp<E>(
       creation: Creation['Service'],
       owner: { namespace: string; subject: string }
     ) => Effect.Effect<WallpaperOutcome, unknown>,
-    accepted = false
+    accepted = false,
+    uploadOp?: UploadOperation
   ) => {
     reply.header('Cache-Control', 'no-store');
     const controller = new AbortController();
@@ -105,12 +139,22 @@ export async function registerCreationHttp<E>(
         .getSpan(propagation.extract(context.active(), request.headers))
         ?.spanContext();
       const operation = Effect.gen(function* () {
-        const auth = yield* CreatorAuthentication;
-        const owner = yield* auth.verify(request.headers.authorization);
-        if (!owner) return { kind: 'unauthorized' as const };
-        const c = yield* Creation;
-        return { kind: 'result' as const, value: yield* call(c, owner) };
-      }).pipe(Effect.catch(() => Effect.succeed({ kind: 'failure' as const })));
+        const started = yield* Clock.currentTimeMillis;
+        const outcome = yield* Effect.gen(function* () {
+          const auth = yield* CreatorAuthentication;
+          const owner = yield* auth.verify(request.headers.authorization);
+          if (!owner) return { kind: 'unauthorized' as const };
+          const c = yield* Creation;
+          return { kind: 'result' as const, value: yield* call(c, owner) };
+        }).pipe(Effect.catch(() => Effect.succeed({ kind: 'failure' as const })));
+        if (uploadOp)
+          yield* recordUpload(
+            uploadOp,
+            uploadStatus(outcome),
+            (yield* Clock.currentTimeMillis) - started
+          );
+        return outcome;
+      });
       const result = await runtime.runPromise(
         parent ? OtelTracer.withSpanContext(operation, parent) : operation,
         { signal: controller.signal }
@@ -204,7 +248,8 @@ export async function registerCreationHttp<E>(
           ...(carrier.traceparent ? { traceparent: carrier.traceparent } : {}),
           ...(carrier.tracestate ? { tracestate: carrier.tracestate } : {}),
         }),
-      true
+      true,
+      'create'
     );
   });
   app.get<{ Params: { wallpaperId: string } }>('/wallpapers/:wallpaperId', (request, reply) =>
@@ -224,7 +269,8 @@ export async function registerCreationHttp<E>(
         request,
         reply,
         (c, owner) => c.expectSource(owner, request.params.wallpaperId, parsed.data),
-        true
+        true,
+        'first_source'
       );
     }
   );

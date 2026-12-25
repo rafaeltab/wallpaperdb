@@ -1,6 +1,6 @@
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
-import { Clock, Effect, Exit } from 'effect';
+import { Clock, Effect, Exit, Metric } from 'effect';
 import { z } from 'zod';
 const metadata = z.object({
   id: z.string(),
@@ -65,12 +65,25 @@ export function observeWorkflow<A extends string, E, R>(
     return yield* operation.pipe(
       Effect.onExit((exit) =>
         Effect.gen(function* () {
-          const outcome = {
-            'event.outcome': Exit.isSuccess(exit) ? exit.value : 'failed',
-            'event.duration_ms': (yield* Clock.currentTimeMillis) - started,
-          };
+          const outcomeValue = Exit.isSuccess(exit) ? exit.value : 'failed';
+          const durationMs = (yield* Clock.currentTimeMillis) - started;
+          const outcome = { 'event.outcome': outcomeValue, 'event.duration_ms': durationMs };
           yield* Effect.annotateCurrentSpan(outcome);
           yield* Effect.logInfo('Wallpaper durable workflow transition', outcome);
+          yield* Metric.update(
+            Metric.counter('wallpaper.workflow.transitions.total', {
+              incremental: true,
+              attributes: { transition: name, outcome: outcomeValue },
+            }),
+            1
+          );
+          yield* Metric.update(
+            Metric.histogram('wallpaper.workflow.duration_ms', {
+              boundaries: [5, 25, 100, 500, 2000, 10000],
+              attributes: { transition: name },
+            }),
+            durationMs
+          );
         })
       )
     );

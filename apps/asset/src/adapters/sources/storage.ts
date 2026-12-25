@@ -26,7 +26,7 @@ import {
   type TemporaryPictureBytesPort,
 } from '../../capabilities/sources/index.js';
 import { NativeWork, nativeWorkerPath, runNativeChild } from '../native/index.js';
-import { observeCleanup } from '../telemetry/index.js';
+import { observeCleanup, observeSourceStorage } from '../telemetry/index.js';
 import { download } from './download.js';
 import { hdrAvifInspection } from './hdr-inspection.js';
 import { objectReads } from './object-reads.js';
@@ -117,17 +117,20 @@ export function sourceStorageLayer(options: Options) {
         })
       );
       const run = <A>(operation: string, work: (signal: AbortSignal) => Promise<A>) =>
-        Effect.tryPromise({
-          try: work,
-          catch: (cause) =>
-            cause instanceof Bounded
-              ? new SourceFailure({ operation, cause: cause.cause, bound: cause.bound })
-              : new SourceFailure({ operation, cause, ...absent(cause) }),
-        }).pipe(
-          Effect.tapError((error) =>
-            Effect.logError('Source storage operation failed', { operation, cause: error.cause })
-          ),
-          Effect.withSpan(`asset.sources.storage.${operation}`)
+        observeSourceStorage(
+          operation,
+          Effect.tryPromise({
+            try: work,
+            catch: (cause) =>
+              cause instanceof Bounded
+                ? new SourceFailure({ operation, cause: cause.cause, bound: cause.bound })
+                : new SourceFailure({ operation, cause, ...absent(cause) }),
+          }).pipe(
+            Effect.tapError((error) =>
+              Effect.logError('Source storage operation failed', { operation, cause: error.cause })
+            ),
+            Effect.withSpan(`asset.sources.storage.${operation}`)
+          )
         );
       async function immutablePut(
         key: string,

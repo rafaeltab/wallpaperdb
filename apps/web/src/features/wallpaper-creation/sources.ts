@@ -65,6 +65,14 @@ export class SourceIntakeError extends Error {
     this.restartCandidate = restartCandidate;
   }
 }
+/** The service could not be reached or cannot answer now. Repeating the request is safe. */
+export class ServiceUnavailableError extends Error {
+  readonly retryAfter?: number;
+  constructor(message: string, retryAfter?: number) {
+    super(message);
+    this.retryAfter = retryAfter;
+  }
+}
 interface Receipt {
   readonly key: string;
   readonly revision: string;

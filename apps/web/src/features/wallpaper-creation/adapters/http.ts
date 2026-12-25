@@ -6,6 +6,7 @@ import {
   type ManagedCandidate,
   type OwnedSources,
   type SourceBatchApi,
+  ServiceUnavailableError,
   SourceIntakeError,
   type WallpaperStatus,
 } from '../index';
@@ -66,30 +67,31 @@ async function request(url: string, init: RequestInit = {}, sourceManagement = f
     );
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(url, { ...init, headers });
-  if (sourceManagement && (response.status === 409 || response.status === 422))
-    throw new Error(
+  const response = await fetch(url, { ...init, headers }).catch((error: unknown) => {
+    if (init.signal?.aborted) throw error;
+    throw new ServiceUnavailableError(error instanceof Error ? error.message : 'Network error');
+  });
+  if (!response.ok) throw responseError(response, sourceManagement);
+  return response;
+}
+function responseError({ status, headers }: Response, sourceManagement: boolean): Error {
+  if (sourceManagement && (status === 409 || status === 422))
+    return new Error(
       'Sources changed or this Source cannot be changed. Review the current Sources and try again.'
     );
-  if (response.status === 409)
-    throw new SourceIntakeError(
+  if (status === 409)
+    return new SourceIntakeError(
       'Sources changed or their current limit was reached. Retry this file against the current set.',
       true
     );
-  if (response.status === 413 || response.status === 422)
-    throw new SourceIntakeError(
-      response.status === 413
-        ? 'Image exceeds the current upload limit.'
-        : 'Asset rejected this image under its current policy.',
-      true
-    );
-  if (!response.ok)
-    throw new Error(
-      response.status === 401
-        ? 'Your session expired. Sign in again.'
-        : 'The upload service is temporarily unavailable. Try again with the same file.'
-    );
-  return response;
+  if (status === 413) return new SourceIntakeError('Image exceeds the current upload limit.', true);
+  if (status === 422)
+    return new SourceIntakeError('Asset rejected this image under its current policy.', true);
+  if (status === 401) return new Error('Your session expired. Sign in again.');
+  const message = 'The upload service is temporarily unavailable. Try again with the same file.';
+  return [429, 502, 503, 504].includes(status)
+    ? new ServiceUnavailableError(message, Number(headers.get('Retry-After')) || undefined)
+    : new Error(message);
 }
 const json = (body: unknown) => ({
   headers: { 'Content-Type': 'application/json' },

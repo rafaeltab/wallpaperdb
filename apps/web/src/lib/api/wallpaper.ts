@@ -1,5 +1,9 @@
 import type { UploadResult } from '@/features/upload-queue';
-import { type CreationApi, uploadFirstSource } from '@/features/wallpaper-creation';
+import {
+  type CreationApi,
+  ServiceUnavailableError,
+  uploadFirstSource,
+} from '@/features/wallpaper-creation';
 export type { UploadResult } from '@/features/upload-queue';
 /** The queue owns the stable request key and the originating session lifetime. */
 export async function uploadWallpaperWithDetails(
@@ -26,7 +30,9 @@ export async function uploadWallpaperWithDetails(
       success: false,
       isDuplicate: false,
       error: {
-        type: 'server',
+        ...(error instanceof ServiceUnavailableError
+          ? { type: 'unavailable', retryAfter: error.retryAfter }
+          : { type: 'server' }),
         message:
           error instanceof Error ? error.message : 'The upload could not be confirmed. Try again.',
       },

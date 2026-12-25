@@ -2,7 +2,12 @@ import { z } from 'zod';
 import { startOwnerProcess } from './owner-process.js';
 
 const published = z.array(
-  z.object({ wallpaperId: z.string(), assetId: z.string(), publishedAt: z.string() })
+  z.object({
+    wallpaperId: z.string(),
+    assetId: z.string(),
+    initialAnalysisSourceId: z.string(),
+    publishedAt: z.string(),
+  })
 );
 
 /** Wallpaper with its real capabilities, database and backfill route. */

@@ -5,7 +5,7 @@ import Fastify from 'fastify';
 export async function serveEmptyOwners() {
   const token = 'gateway-backfill-token-of-more-than-32-characters';
   const app = Fastify();
-  for (const collection of ['profiles', 'wallpapers', 'asset-colors'])
+  for (const collection of ['profiles', 'wallpapers', 'asset-colors', 'wallpaper-assets'])
     registerBackfillRoute(app, { collection, token, read: async () => ({ entities: [] }) });
   const origin = await app.listen({ port: 0, host: '127.0.0.1' });
   return {
@@ -14,6 +14,7 @@ export async function serveEmptyOwners() {
       USER_SERVICE_URL: origin,
       WALLPAPER_SERVICE_URL: origin,
       COLOR_EXTRACTOR_SERVICE_URL: origin,
+      ASSET_PRIVATE_URL: origin,
       GATEWAY_BACKFILL_SERVICE_TOKEN: token,
     },
     close: () => app.close(),

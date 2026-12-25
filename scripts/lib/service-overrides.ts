@@ -47,6 +47,7 @@ export function buildServiceOverrides(): Record<
 			USER_SERVICE_URL: "http://user:3009",
 			WALLPAPER_SERVICE_URL: "http://wallpaper:3010",
 			COLOR_EXTRACTOR_SERVICE_URL: "http://color-extractor:3007",
+			ASSET_PRIVATE_URL: "http://asset:3003",
 			ASSET_PUBLIC_PATH: "/asset",
 			ASSET_PUBLIC_BASE_URL: "",
 		},

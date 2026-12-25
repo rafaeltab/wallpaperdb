@@ -58,6 +58,34 @@ export async function addErasureCommands(
   );
 }
 
+/** Beats every version that a restored service can hold. Asset stores versions as 32-bit integers. */
+const LAST_VERSION = 2 ** 31 - 1;
+
+/** Supersedes all events about the Profile that were not published yet. */
+export async function announceDeletion(
+  tx: DatabaseTransaction,
+  profileId: string,
+  now: Date,
+  metadata: ProfileEventTraceMetadata,
+  version = LAST_VERSION
+) {
+  await tx.delete(outboxEvents).where(eq(outboxEvents.aggregateId, profileId));
+  const event: ProfileDeletedEvent = {
+    eventId: `evt_${ulid()}`,
+    eventType: PROFILE_DELETED_SUBJECT,
+    timestamp: now.toISOString(),
+    profile: { id: profileId, version },
+  };
+  await tx.insert(outboxEvents).values({
+    id: event.eventId,
+    subject: event.eventType,
+    aggregateId: profileId,
+    payload: event,
+    createdAt: now,
+    ...metadata,
+  });
+}
+
 /** Returns the receipt of the erasure, whether it started now or earlier. */
 export async function eraseProfile(
   tx: DatabaseTransaction,
@@ -104,22 +132,7 @@ export async function eraseProfile(
   await eraseAttachments(tx, profileId);
   await tx.delete(profilePictureImports).where(eq(profilePictureImports.profileId, profileId));
   await tx.delete(handleClaims).where(eq(handleClaims.profileId, profileId));
-  // The deletion supersedes snapshots that were not published yet.
-  await tx.delete(outboxEvents).where(eq(outboxEvents.aggregateId, profileId));
   await tx.delete(profiles).where(eq(profiles.id, profileId));
-  const event: ProfileDeletedEvent = {
-    eventId: `evt_${ulid()}`,
-    eventType: PROFILE_DELETED_SUBJECT,
-    timestamp: now.toISOString(),
-    profile: { id: profileId, version: profile.version + 1 },
-  };
-  await tx.insert(outboxEvents).values({
-    id: event.eventId,
-    subject: event.eventType,
-    aggregateId: profileId,
-    payload: event,
-    createdAt: now,
-    ...metadata,
-  });
+  await announceDeletion(tx, profileId, now, metadata, profile.version + 1);
   return receiptId;
 }

@@ -94,6 +94,21 @@ describe('SeaweedFS maintenance', drivenAdapterIntegrationTests, () => {
     expect(await tester.s3.objectExists('first', 'live')).toBe(true);
   });
 
+  it('frees one small erased file in a large volume', async () => {
+    const put = (Key: string, Body: Uint8Array | string) =>
+      tester.s3.getS3Client().send(new PutObjectCommand({ Bucket: 'second', Key, Body }));
+    const holds = async () => {
+      const search = "find /data -name '*.dat' -exec grep -lF erased-text {} +";
+      return (await tester.getS3().container.exec(['sh', '-c', search])).output;
+    };
+    for (let index = 0; index < 60; index++) await put(`live-${index}`, randomBytes(4_000_000));
+    await put('small', 'erased-text');
+    expect(await holds()).toContain('.dat');
+    await put('small', '');
+    expect(await maintain('vacuum')).toMatchObject({ exitCode: 0 });
+    expect(await holds()).toBe('');
+  });
+
   it('fails when the server cannot be reached', async () => {
     expect((await maintain('vacuum', 'localhost:1')).exitCode).not.toBe(0);
   });

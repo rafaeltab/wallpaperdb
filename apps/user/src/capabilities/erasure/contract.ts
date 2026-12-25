@@ -242,7 +242,7 @@ export type ReplayOutcome =
 
 export interface ErasureReplay {
   /** Repeats every erasure in the ledger after a restore, and waits until Wallpaper and Asset have
-   * confirmed. restoredTo is the oldest moment that any database was restored to. The identity
+   * confirmed. restoredTo is the oldest moment that anything was restored to. The identity
    * deletion is repeated too, but not awaited. */
   run(restoredTo: Date): Effect.Effect<ReplayOutcome, ErasureFailure>;
 }

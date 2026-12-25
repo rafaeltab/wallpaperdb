@@ -33,6 +33,7 @@ import {
 import { lifecycleSourceInspectionLayer } from './source-lifecycle.js';
 import { cleanupLayer } from './capabilities/cleanup/index.js';
 import {
+  cleanupLeaseMs,
   cleanupPostgresLayer,
   cleanupWorkerLayer,
   CleanupHealth,
@@ -237,7 +238,7 @@ function authorityComposition(config: Config) {
   const cleanupPersistence = cleanupPostgresLayer({
     databaseUrl: config.databaseUrl,
     ...authority.delivery,
-    leaseMs: authority.sourceOperations.reclamationTimeoutMs + 30000,
+    leaseMs: cleanupLeaseMs(authority.sourceOperations.reclamationTimeoutMs),
   });
   const cleanup = cleanupLayer.pipe(Layer.provide(Layer.merge(cleanupPersistence, sourceStorage)));
   const reclamation = cleanupWorkerLayer(commandOptions).pipe(

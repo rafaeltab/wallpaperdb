@@ -1,4 +1,5 @@
 import { Clock, Effect, Layer } from 'effect';
+import { FENCE_MS } from './implementation.js';
 import {
   ErasureLedgerHistory,
   ErasureReplay,
@@ -8,11 +9,8 @@ import {
 } from './contract.js';
 
 const DAY_MS = 86_400_000;
-/** The same as after an erasure: outlasts the session tokens and late events of the User. */
-const FENCE_MS = 14 * DAY_MS;
-/** Backups live for 14 days. An entry lives for 21, so every entry that an older backup needs may
- * already be gone. */
-const MAX_BACKUP_AGE_MS = 14 * DAY_MS;
+/** An entry lives for 21 days. The last day is left for a replay that is still running. */
+const MAX_RESTORE_AGE_MS = 20 * DAY_MS;
 const POLL_MS = 1_000;
 const WAIT_MS = 600_000;
 
@@ -29,7 +27,7 @@ export const erasureReplayLayer = Layer.effect(
         const refused = (reason: Extract<ReplayOutcome, { _tag: 'Refused' }>['reason']) =>
           ({ _tag: 'Refused', reason }) as const;
         if (restoredTo.getTime() > startedAt) return refused('restored-to-future');
-        if (restoredTo.getTime() < startedAt - MAX_BACKUP_AGE_MS)
+        if (restoredTo.getTime() < startedAt - MAX_RESTORE_AGE_MS)
           return refused('restored-too-far-back');
         const { createdAt, entries } = yield* history.read();
         if (createdAt > restoredTo) return refused('ledger-too-new');

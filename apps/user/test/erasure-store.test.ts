@@ -166,6 +166,17 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1, erasure_commands: 2 });
   });
 
+  it('announces a replayed deletion with a version that nothing restored can beat', async () => {
+    await create('owner', 'ada');
+    const entry = { profileId: 'owner', startedAt: now };
+    for (const _ of [1, 2]) {
+      await run(ErasureStore.use((store) => store.replay(entry, now, now)));
+      expect(
+        await database.sql()`select payload->'profile'->'version' as version from outbox_events`
+      ).toEqual([{ version: 2 ** 31 - 1 }]);
+    }
+  });
+
   it('fences a User without a Profile and announces nothing', async () => {
     await erase();
     expect(await create('owner', 'ada')).toBeNull();

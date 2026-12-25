@@ -27,7 +27,8 @@ lifecycle() {
   done
 }
 
-# The default threshold leaves a volume alone until a third of it is garbage.
+# The default threshold leaves a volume alone until a third of it is garbage. This one finds a single
+# erased byte in the largest volume.
 vacuum() {
   # The shell waits forever for a master that it can't reach, and its exit status hides failures. A
   # vacuum that worked prints nothing, so the volume list must come first.
@@ -35,7 +36,7 @@ vacuum() {
     "http://$SEAWEEDFS_MASTER/dir/status" || return 1
   # SeaweedFS marks overwritten bytes as deleted about a second after the write.
   sleep 10
-  result=$(printf 'lock\nvolume.vacuum -garbageThreshold=0.0001\nunlock\nvolume.list\n' |
+  result=$(printf 'lock\nvolume.vacuum -garbageThreshold=0.000000001\nunlock\nvolume.list\n' |
     timeout 21600 weed shell -master="$SEAWEEDFS_MASTER" 2>&1) || true
   case "$result" in
     Topology*) echo "Vacuum finished" ;;

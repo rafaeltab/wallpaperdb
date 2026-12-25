@@ -39,7 +39,17 @@ const configSchema = z.object({
 
 export type Config = z.infer<typeof configSchema> & { readonly authority?: Authority };
 
+/** The Asset files, for the service and its operator. */
+export const storageSettings = () => ({
+  endpoint: process.env.S3_ENDPOINT,
+  accessKeyId: process.env.S3_ACCESS_KEY_ID,
+  secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+  bucket: process.env.S3_BUCKET ?? 'wallpapers',
+  region: process.env.S3_REGION ?? 'us-east-1',
+});
+
 export function loadConfig(): Config {
+  const storage = storageSettings();
   const nodeEnv = getEnv('NODE_ENV', 'development');
 
   const raw = {
@@ -51,11 +61,11 @@ export function loadConfig(): Config {
     databaseUrl: process.env.DATABASE_URL,
 
     // S3
-    s3Endpoint: process.env.S3_ENDPOINT,
-    s3AccessKeyId: process.env.S3_ACCESS_KEY_ID,
-    s3SecretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-    s3Bucket: getEnv('S3_BUCKET', 'wallpapers'),
-    s3Region: getEnv('S3_REGION', 'us-east-1'),
+    s3Endpoint: storage.endpoint,
+    s3AccessKeyId: storage.accessKeyId,
+    s3SecretAccessKey: storage.secretAccessKey,
+    s3Bucket: storage.bucket,
+    s3Region: storage.region,
 
     // NATS
     natsUrl: process.env.NATS_URL,

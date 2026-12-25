@@ -8,7 +8,7 @@ These steps use the local stack. A deployment runs the same operator scripts in 
 
 ## Before you start
 
-- Use backups that are at most 14 days old. The replay refuses older ones, because the ledger may no longer cover them.
+- Use backups that are at most 14 days old. A replay must finish within 20 days of the backup. After that, the ledger may no longer cover it.
 - Never restore NATS. An older ledger misses the latest erasures, and the replay can't detect that.
 - Never restore OpenSearch. It would show erased Profiles and Wallpapers again.
 
@@ -30,7 +30,7 @@ These steps use the local stack. A deployment runs the same operator scripts in 
 
 ## When the replay fails
 
-- `restored-too-far-back`: The backup is older than 14 days. Use a newer one.
+- `restored-too-far-back`: The backup is older than 20 days. Use a newer one.
 - `ledger-too-new`: The ledger was created after the backup was made, so it can miss erasures. Use a newer backup. There is no override, also not when the ledger is lost.
 - `Unfinished` with `openCommands`: Wallpaper or Asset hasn't confirmed every erasure. Check that both are running.
 - `Unfinished` with `quarantined`: Some cleanup gave up. [Recover it](../apps/asset/README.md#authority-and-recovery) first.
@@ -46,7 +46,7 @@ The replay writes `.restore/unowned-files.json`. It deletes none of the files in
   ```
 
   This checks each file again and skips it if it has an Asset by now.
-- `unrecorded` files belong to a live Asset that doesn't know them. Nothing deletes these. Investigate them.
+- `unrecorded` files belong to a live Asset that doesn't know them, or have an unknown name. Nothing deletes these. Investigate them.
 
 ## Disk space
 

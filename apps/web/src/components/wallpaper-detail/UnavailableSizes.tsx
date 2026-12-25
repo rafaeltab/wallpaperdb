@@ -15,7 +15,7 @@ const problems: Record<DeliveryProblem['kind'], string> = {
   missing: 'The original is no longer available.',
 };
 
-type OriginalRead = ReturnType<typeof useOriginalFacts>;
+export type OriginalRead = ReturnType<typeof useOriginalFacts>;
 
 /** Why there is nothing besides the original, and whether that can change soon. */
 function onlyOriginal({ outcome }: OriginalRead) {

@@ -1,4 +1,5 @@
 import { type Effect, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
 import { expect, it } from 'vitest';
 import { Creation, creationLayer } from '../src/capabilities/creation/index.js';
 import { controlledStore } from './helpers/controlled-store.js';
@@ -13,10 +14,13 @@ function setup() {
       const { kind: _kind, ...publication } = message;
       return [publication];
     });
-  const runtime = ManagedRuntime.make(creationLayer('authors').pipe(Layer.provide(store.layer)));
+  const runtime = ManagedRuntime.make(
+    creationLayer('authors').pipe(Layer.provide(store.layer), Layer.provideMerge(TestClock.layer()))
+  );
   const run = <A, E>(f: (service: Creation['Service']) => Effect.Effect<A, E>) =>
     runtime.runPromise(Creation.use(f));
-  return { run, publications, close: () => runtime.dispose() };
+  const setTime = (time: string) => runtime.runPromise(TestClock.setTime(Date.parse(time)));
+  return { run, setTime, publications, close: () => runtime.dispose() };
 }
 
 it(
@@ -59,7 +63,9 @@ it(
         intentId: 'intent-1',
         occurrenceId: 'acceptance-1',
       };
+      await s.setTime('2040-01-20T00:00:00.000Z');
       expect(await s.run((c) => c.sourceAccepted(confirmation))).toBe('applied');
+      await s.setTime('2040-01-21T00:00:00.000Z');
       expect(await s.run((c) => c.sourceAccepted(confirmation))).toBe('ignored');
       expect(s.publications()).toEqual([
         {
@@ -70,7 +76,7 @@ it(
           initialAnalysisSourceId: 'source-1',
           contributorId: 'creator-1',
           version: 1,
-          publishedAt: expect.any(String),
+          publishedAt: '2040-01-20T00:00:00.000Z',
           causationId: 'acceptance-1',
         },
       ]);

@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
-import { ManagedRuntime } from 'effect';
+import { Cause, Exit, ManagedRuntime } from 'effect';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runOperator } from '../scripts/operator.js';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
 import { publishedOutboxLayer } from '../src/adapters/retention/index.js';
 import { recoverConfirmation } from '../src/adapters/asset-workflow/index.js';
-import { WorkflowDelivery } from '../src/capabilities/creation/index.js';
+import { Creation, WorkflowDelivery } from '../src/capabilities/creation/index.js';
 import { PublishedOutbox } from '../src/capabilities/retention/index.js';
 import { deletionRuntime, deletionStoreContract, erase } from './contracts/deletion-store.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -169,6 +169,25 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
       ...Object(publication?.event.data),
       publishedAt: publication?.event.time,
     });
+  });
+
+  it('treats a published Wallpaper without its facts as a defect, not as an outage', async () => {
+    await using s = setup();
+    const { id } = await s.publish('pg-broken', 'key');
+    await pool.query("UPDATE wallpaper_intents SET state = state - 'publishedAt' WHERE id = $1", [
+      id,
+    ]);
+    try {
+      const listed = await s.runtime.runPromiseExit(
+        Creation.use((c) => c.listPublished({ after: undefined, limit: 1000 }))
+      );
+      expect(Exit.isFailure(listed) && Cause.hasDies(listed.cause)).toBe(true);
+    } finally {
+      await pool.query(
+        `UPDATE wallpaper_intents SET state = state || '{"publishedAt":"2040-01-20T00:00:00.000Z"}' WHERE id = $1`,
+        [id]
+      );
+    }
   });
 
   it('names an erased contributor only in the fence, until it expires', async () => {

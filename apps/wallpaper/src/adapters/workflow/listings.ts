@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import type { WorkflowStorePort } from '../../capabilities/creation/index.js';
 import { wallpaperIntents } from '../../db/schema.js';
-import type { Query } from './database.js';
+import { decide, type Query } from './database.js';
 import { publishedWallpaper } from './messages.js';
 
 export function listings(query: Query): Pick<WorkflowStorePort, 'list' | 'listPublished'> {
@@ -19,8 +19,10 @@ export function listings(query: Query): Pick<WorkflowStorePort, 'list' | 'listPu
           )
           .orderBy(asc(wallpaperIntents.id))
           .limit(limit);
-        return rows.flatMap(({ state }) =>
-          state.state === 'deleted' ? [] : [publishedWallpaper(state)]
+        return decide(() =>
+          rows.flatMap(({ state }) =>
+            state.state === 'deleted' ? [] : [publishedWallpaper(state)]
+          )
         );
       }),
     list: (owner, before) =>

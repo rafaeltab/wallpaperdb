@@ -363,9 +363,9 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
     const { written, asset } = yield* joinAsset(this, this.assetCapabilities, change);
     const { assetId, wallpaperId } = asset;
     if (wallpaperId === undefined) return projectionWrite(written);
-    const joined = asset.terminal
-      ? yield* this.endWallpaper(wallpaperId, asset.deletedAt, change)
-      : yield* this.applyWallpaper({
+    const joined = yield* asset.terminal
+      ? this.endWallpaper(wallpaperId, asset.deletedAt, change)
+      : this.applyWallpaper({
           _tag: 'AssetJoined',
           occurrence: change.occurrence,
           wallpaperId,

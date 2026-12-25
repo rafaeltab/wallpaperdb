@@ -2,12 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Control, Intent } from '@wallpaperdb/factory-capabilities/job';
-import { initialScheduleState } from '@wallpaperdb/factory-capabilities/plan';
-import { records, stateConnection } from '@wallpaperdb/factory-platform';
+import { initialScheduleState, type ScheduleState } from '@wallpaperdb/factory-capabilities/plan';
+import { records, scheduleSchema, stateConnection } from '@wallpaperdb/factory-platform';
 import { drivenAdapterIntegrationTests } from '@wallpaperdb/factory-test-fixtures';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileScheduleStore, fileStore, sqlitePlanningSafety } from '../src/index.js';
 
 let directory: string;
@@ -166,6 +166,92 @@ it(
     expect(Effect.runSync(fileScheduleStore(directory).revision)).toBe(10);
   }
 );
+
+describe('repeated schedule reads', drivenAdapterIntegrationTests, () => {
+  const read = (store: ReturnType<typeof fileScheduleStore>) => Effect.runPromise(store.read());
+  const save = (store: ReturnType<typeof fileScheduleStore>, state: ScheduleState) =>
+    Effect.runPromise(store.save(state));
+
+  it('validates each stored revision once', async () => {
+    const store = fileScheduleStore(directory);
+    await save(store, schedule(0));
+    const parse = vi.spyOn(scheduleSchema, 'parse');
+    try {
+      for (let reads = 0; reads < 20; reads++) expect(await read(store)).toEqual(schedule(0));
+      expect(parse).toHaveBeenCalledTimes(1);
+      await save(fileScheduleStore(directory), schedule(1));
+      parse.mockClear();
+      for (let reads = 0; reads < 20; reads++) expect(await read(store)).toEqual(schedule(1));
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('sees every revision that another writer saves', async () => {
+    const store = fileScheduleStore(directory);
+    const other = fileScheduleStore(directory);
+    const safety = sqlitePlanningSafety(directory);
+    expect(await read(store)).toEqual(initialScheduleState);
+    for (let revision = 0; revision < 6; revision += 2) {
+      expect(await save(other, { ...schedule(revision), concurrency: revision + 1 })).toBe(true);
+      expect(await read(store)).toMatchObject({ revision, concurrency: revision + 1 });
+      const { state } = await Effect.runPromise(safety.read());
+      expect(
+        await Effect.runPromise(
+          safety.commit({
+            expectedVersion: state.version,
+            expectedScheduleRevision: revision,
+            state: { ...state, version: state.version + 1 },
+            schedule: { ...schedule(revision + 1), paused: true },
+          })
+        )
+      ).toBe('saved');
+      expect(await read(store)).toMatchObject({ revision: revision + 1, paused: true });
+    }
+  });
+
+  it('sees restored state that has an older or rewritten newest revision', async () => {
+    const store = fileScheduleStore(directory);
+    await save(store, schedule(0));
+    await save(store, schedule(1));
+    expect(await read(store)).toEqual(schedule(1));
+    const rewritten = { ...schedule(1), concurrency: 9 };
+    stateConnection(directory, (db) =>
+      db.update(records).set({ value: rewritten }).where(eq(records.name, 'schedule-1.json')).run()
+    );
+    expect(await read(store)).toEqual(rewritten);
+    stateConnection(directory, (db) =>
+      db.delete(records).where(eq(records.name, 'schedule-1.json')).run()
+    );
+    expect(await read(store)).toEqual(schedule(0));
+  });
+
+  it('fails while the newest record is unreadable, then reads the next good one', async () => {
+    const store = fileScheduleStore(directory);
+    await save(store, schedule(0));
+    await read(store);
+    writeText('schedule-1.json', '{broken');
+    for (let reads = 0; reads < 2; reads++)
+      expect(await Effect.runPromise(Effect.flip(store.read()))).toMatchObject({
+        _tag: 'Unavailable',
+      });
+    write('schedule-2.json', schedule(2));
+    expect(await read(store)).toEqual(schedule(2));
+  });
+
+  it('refuses changes to the state its callers share', async () => {
+    const store = fileScheduleStore(directory);
+    const admission = { issue: 1, base: 'a'.repeat(40), context: '' };
+    const saved = { ...schedule(0), admissions: [admission] };
+    await save(store, saved);
+    const state = await read(store);
+    expect(() => Object.assign(state, { paused: true })).toThrow(TypeError);
+    expect(() => Object.assign(state.admissions, { 0: undefined })).toThrow(TypeError);
+    expect(() => Object.assign(state.admissions[0], { issue: 2 })).toThrow(TypeError);
+    expect(await read(store)).toEqual(saved);
+  });
+});
 
 it(
   'hands back a job using only its newest control revision',

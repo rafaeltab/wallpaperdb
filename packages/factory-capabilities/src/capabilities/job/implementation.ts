@@ -1,6 +1,12 @@
 import { retryAction, retryStage } from './retry.js';
 import * as messages from './messages.js';
 import { retireLandedExecution } from './landing.js';
+import {
+  releasedStatus,
+  retainedTerminalStatus,
+  retiredStatus,
+  terminalReporting,
+} from './terminal.js';
 import { attemptIndex, attemptIntent, matchesRestart, restartAction } from './restart.js';
 import { Effect, Layer, Random, Option } from 'effect';
 import {
@@ -44,7 +50,12 @@ export const JobLive = Layer.effect(
     const issues = yield* Issues;
     const execution = yield* Execution;
     const policy = Option.getOrUndefined(yield* Effect.serviceOption(AgentReconciliationPolicy));
-    const reporting = Option.getOrUndefined(yield* Effect.serviceOption(JobReporting));
+    const { reporting, observeTerminal } = terminalReporting({
+      store,
+      execution,
+      time,
+      service: Option.getOrUndefined(yield* Effect.serviceOption(JobReporting)),
+    });
     let executionKnown = false;
     const investigate = <A, E, R>(
       intent: Intent,
@@ -375,17 +386,9 @@ export const JobLive = Layer.effect(
           });
         return yield* Effect.gen(function* () {
           const before = yield* store.readControl();
-          const terminal = yield* retainedTerminalStatus({
-            intent,
-            control: before,
-            store,
-            execution,
-            time,
-          });
-          if (terminal) {
-            if (reporting) yield* reporting.observed(generation, terminal);
-            return terminal;
-          }
+          // The job may have become terminal since that was checked.
+          if (yield* retainedTerminalStatus({ intent, control: before, store, execution, time }))
+            return yield* observe(intent, investigationOwned);
           const observed = yield* observeExecution(before);
           const { activeIntent, owningStage, observation, owner } = observed;
           if (owner) observedOwnership = { threadId: owner };
@@ -436,6 +439,19 @@ export const JobLive = Layer.effect(
             })
           )
         );
+      });
+    const observe = (
+      intent: Intent,
+      investigationOwned = false
+    ): Effect.Effect<Extract<Status, { kind: 'job' }>, Unavailable> =>
+      Effect.gen(function* () {
+        const { control, terminal } = yield* observeTerminal(intent);
+        if (terminal) return terminal;
+        const investigateExecution = !investigationOwned && !executionKnown;
+        const work = observeWork(intent, investigationOwned || investigateExecution);
+        if (!investigateExecution) return yield* work;
+        const latest = yield* currentStage(store);
+        return yield* investigate(intent, work, investigationStage(latest, control));
       }).pipe(
         Effect.tapError(() =>
           Effect.sync(() => {
@@ -444,28 +460,6 @@ export const JobLive = Layer.effect(
         ),
         Effect.withSpan('factory.job.observe')
       );
-    const observe = (
-      intent: Intent,
-      investigationOwned = false
-    ): Effect.Effect<Extract<Status, { kind: 'job' }>, Unavailable> =>
-      Effect.gen(function* () {
-        const investigateExecution = !investigationOwned && !executionKnown;
-        const work = observeWork(intent, investigationOwned || investigateExecution);
-        if (!investigateExecution) return yield* work;
-        const control = yield* store.readControl();
-        const latest = yield* currentStage(store);
-        const retained = latest && latest.index >= (control.restart?.index ?? 0) ? latest : null;
-        // A retained delivery identifies a responsibility; an uncertain initial
-        // implementation launch still cannot establish implementation activity.
-        const stage =
-          retained &&
-          (retained.stage !== 'implementation' ||
-            retained.previousRunId !== null ||
-            retained.observedRunId)
-            ? retained.stage
-            : undefined;
-        return yield* investigate(intent, work, stage);
-      });
     const resumeQuestion = (
       intent: Intent,
       command: Extract<import('./contract.js').Resume, { questionId: string }>
@@ -1017,50 +1011,6 @@ export function trustedAuthor(author: string) {
   return ['rafaeltab', 'zero-two-rafaeltab'].includes(author);
 }
 
-function retainedTerminalStatus({
-  intent,
-  control,
-  store,
-  execution,
-  time,
-}: {
-  intent: Intent;
-  control: Control;
-  store: JobStore;
-  execution: Execution;
-  time: Time;
-}): Effect.Effect<ObservedJob | undefined, Unavailable> {
-  return Effect.gen(function* () {
-    if (control.released) return releasedStatus(intent, control, yield* time.now());
-    if (yield* rejectedUnownedLaunch(intent, control, store)) {
-      return {
-        kind: 'job',
-        intent,
-        execution: { kind: 'absent' },
-        elapsedMs: Math.max(0, (yield* time.now()) - intent.createdAt),
-        launchRejected: true,
-      };
-    }
-    if (!control.retirement) return undefined;
-    const activeIntent = attemptIntent(intent, control.restart?.index ?? 0);
-    const status = retiredStatus(
-      { ...intent, branch: activeIntent.branch },
-      control,
-      control.retirement,
-      yield* time.now()
-    );
-    yield* execution.release?.(activeIntent) ?? Effect.void;
-    return status;
-  });
-}
-
-function rejectedUnownedLaunch(intent: Intent, control: Control, store: JobStore) {
-  if (!intent.actionId || control.ownership) return Effect.succeed(false);
-  return (store.launchClaim?.() ?? Effect.succeed('unclaimed')).pipe(
-    Effect.map((claim) => claim === 'rejected')
-  );
-}
-
 function backfillObservedPublication(
   store: JobStore,
   issues: Issues,
@@ -1211,55 +1161,6 @@ function observedDelivery(delivery: Delivery | undefined, ciRepair: boolean): De
   return delivery
     ? { ...delivery, active: delivery.active ?? !delivery.ready, ciRepair: ciRepair || undefined }
     : delivery;
-}
-
-function retiredStatus(
-  intent: Intent,
-  control: import('./contract.js').Control,
-  retirement: NonNullable<import('./contract.js').Control['retirement']>,
-  now: number
-): Extract<import('./contract.js').Status, { kind: 'job' }> {
-  return {
-    kind: 'job',
-    intent,
-    controlRevision: control.revision,
-    stageIndex: retirement.stageIndex,
-    prerequisite: control.prerequisite,
-    publication: control.publication,
-    execution: { kind: 'unverified', ...retirement.execution },
-    elapsedMs: Math.max(0, now - intent.createdAt),
-    delivery: {
-      stage: 'ci',
-      commit: retirement.publication.commit,
-      ready: false,
-      landed: true,
-      active: false,
-      pr: { kind: 'found', ...retirement.publication, ready: false, landed: true },
-    },
-  };
-}
-
-function releasedStatus(
-  intent: Intent,
-  control: import('./contract.js').Control,
-  now: number
-): Extract<import('./contract.js').Status, { kind: 'job' }> {
-  return {
-    kind: 'job',
-    intent,
-    controlRevision: control.revision,
-    execution: { kind: 'absent' },
-    elapsedMs: Math.max(0, now - intent.createdAt),
-    delivery: {
-      stage: control.reconciliation?.pending?.stage ?? 'implementation',
-      commit: control.reconciliation?.pending?.commit ?? intent.base,
-      activity: 'dependency-handback',
-      active: false,
-      ready: false,
-      landed: false,
-      progress: messages.attemptReleased,
-    },
-  };
 }
 
 function retainQuestionClosure(
@@ -1420,4 +1321,16 @@ function currentAnswerRun(
     stageRunOrder(stage, control, run) &&
     (control.answerWait?.index !== stage.index || answerRunCurrent(control.answerWait.run, run))
   );
+}
+
+function investigationStage(latest: StageRequest | null, control: Control) {
+  const retained = latest && latest.index >= (control.restart?.index ?? 0) ? latest : null;
+  // A retained delivery identifies a responsibility; an uncertain initial
+  // implementation launch still cannot establish implementation activity.
+  return retained &&
+    (retained.stage !== 'implementation' ||
+      retained.previousRunId !== null ||
+      retained.observedRunId)
+    ? retained.stage
+    : undefined;
 }

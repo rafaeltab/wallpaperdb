@@ -1,6 +1,6 @@
 import { saveStageControl } from './control.js';
 import { saveHandback } from './handback.js';
-import { newestRecord, newestRevision } from './revisions.js';
+import { newestRecord, newestRevision, sharedNewestRecord } from './revisions.js';
 import { createHash } from 'node:crypto';
 import {
   publisher,
@@ -161,11 +161,11 @@ export function fileScheduleStore(
       Effect.tapError((error) => Effect.logError(error)),
       Effect.withSpan('factory.store.schedule')
     );
+  const newestSchedule = sharedNewestRecord('schedule', scheduleSchema);
   const read = async () =>
     stateConnection(
       directory,
-      (db, namespace) =>
-        newestRecord(db, namespace, 'schedule', scheduleSchema) ?? initialScheduleState
+      (db, namespace) => newestSchedule(db, namespace) ?? initialScheduleState
     );
   return {
     revision: Effect.try({

@@ -284,7 +284,8 @@ function currentPublication(context: ProjectionContext, pr: PullRequest | undefi
       const publication = job.delivery.pr;
       const at = items[`job:${job.intent.id}`]?.observedAt ?? fallback;
       return at !== undefined &&
-        at >= observedAt &&
+        // A landed job is reported once, and landing fixed its publication.
+        (publication.landed || at >= observedAt) &&
         publication.url === metadata.url &&
         publication.base === metadata.comparison.baseRef
         ? [{ at, publication }]

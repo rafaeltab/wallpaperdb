@@ -74,6 +74,10 @@ export function resolveProfilePageSize(
     : { _tag: 'InvalidSearch', reason: messages.profilePageSizeOutOfRange };
 }
 
+function isInvalidSearch(resolved: object | undefined): resolved is InvalidSearch {
+  return resolved !== undefined && '_tag' in resolved;
+}
+
 function wallpaperSelection(
   query: SearchWallpapers,
   limit: number,
@@ -151,10 +155,9 @@ export function catalogueLayer(): Layer.Layer<Catalogue, never, CatalogueRead | 
         const limit = resolvePageSize(query);
         if (typeof limit !== 'number') return limit;
         const color = query.color === undefined ? undefined : resolveColorRanking(query.color);
-        if (color !== undefined && '_tag' in color) return color;
-        const rendition =
-          query.rendition === undefined ? undefined : resolveRendition(query.rendition);
-        if (rendition !== undefined && '_tag' in rendition) return rendition;
+        if (isInvalidSearch(color)) return color;
+        const rendition = resolveRendition(query.rendition);
+        if (isInvalidSearch(rendition)) return rendition;
         const position = yield* decodePosition(
           query.after || query.before,
           color ? validColorWallpaperCursor : validWallpaperCursor

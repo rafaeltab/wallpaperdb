@@ -13,10 +13,11 @@ function shapeRange({ width, height }: { readonly width: number; readonly height
   return { from: (width * 20) / (height * 21), to: (width * 21) / (height * 20) };
 }
 
-export function resolveRendition({
-  coverage,
-  ...characteristics
-}: RenditionFilter): RenditionSelection | InvalidSearch {
+export function resolveRendition(
+  filter: RenditionFilter | undefined
+): RenditionSelection | InvalidSearch | undefined {
+  if (filter === undefined) return undefined;
+  const { coverage, ...characteristics } = filter;
   if (coverage === undefined) return characteristics;
   const { aspectRatio, ...minimum } = coverage;
   if (!validMinimum(minimum.minWidth) || !validMinimum(minimum.minHeight))

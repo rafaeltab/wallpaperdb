@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMuuriLayout, type GridLayoutState } from '@/features/grid-layout/adapters/muuri';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
@@ -10,7 +10,17 @@ function item(id: string, width: number, height: number) {
   return { getElement: () => root, getWidth: () => width, getHeight: () => height };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => vi.restoreAllMocks());
+
+// jsdom does not lay out, so give boxes their styled width, rounded like Firefox to 1/60 px.
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    const width = Math.round(Number.parseFloat(this.style.width) * 60) / 60;
+    return new DOMRect(0, 0, width, 0);
+  });
+});
 
 describe('Muuri layout adapter', drivenAdapterUnitTests, () => {
   it('translates measured DOM items and rereads expansion state with the same layout callback', () => {
@@ -45,8 +55,7 @@ describe('Muuri layout adapter', drivenAdapterUnitTests, () => {
     expect(results[1].styles.height).toBe('65px');
   });
 
-  it('places cards by their styled size, not by what they measure while moving', () => {
-    // Deep in a page, a moving 100.0078125 px card can measure a layout step more or less.
+  it('places cards by the size their styles give them, not by what they measure while moving', () => {
     const moving = [
       item('a', 100.0234375, 20.0078125),
       item('b', 99.9921875, 20),
@@ -71,30 +80,26 @@ describe('Muuri layout adapter', drivenAdapterUnitTests, () => {
     );
   });
 
-  it.each([
-    { devicePixelRatio: 1, expected: 100 },
-    { devicePixelRatio: 2, expected: 100.0078125 },
-  ])(
-    'places cards on the 1/64 device pixel steps of a $devicePixelRatio x screen',
-    ({ devicePixelRatio, expected }) => {
-      vi.stubGlobal('devicePixelRatio', devicePixelRatio);
-      const size = { width: 100.01, height: 20 };
-      const layout = createMuuriLayout(() => ({
-        expandedItemKey: null,
-        viewportCenter: null,
-        marginOffset: 0,
-        itemSizes: new Map([
-          ['a', size],
-          ['b', size],
-        ]),
-      }));
+  it('places cards by the size the browser rounds their styles to', () => {
+    const size = { width: 100.01, height: 20 };
+    const layout = createMuuriLayout(() => ({
+      expandedItemKey: null,
+      viewportCenter: null,
+      marginOffset: 0,
+      itemSizes: new Map([
+        ['a', size],
+        ['b', size],
+      ]),
+    }));
 
-      const placed = vi.fn();
-      layout(null, 1, [item('a', 0, 0), item('b', 0, 0)], 300, 0, placed);
+    const placed = vi.fn();
+    layout(null, 1, [item('a', 0, 0), item('b', 0, 0)], 300, 0, placed);
 
-      expect(placed).toHaveBeenCalledWith(expect.objectContaining({ slots: [0, 0, expected, 0] }));
-    }
-  );
+    expect(placed).toHaveBeenCalledWith(
+      expect.objectContaining({ slots: [0, 0, 100 + 1 / 60, 0] })
+    );
+    expect(document.body).toBeEmptyDOMElement();
+  });
 
   it('handles missing identity elements and an empty grid', () => {
     const layout = createMuuriLayout(() => ({

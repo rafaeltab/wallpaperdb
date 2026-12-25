@@ -162,14 +162,10 @@ function fixture(t: TestContext): Fixture {
 	}
 	copyFileSync(join(repository, "Makefile"), join(root, "Makefile"));
 	for (const file of ["local-e2e.sh", "local-e2e.ts"] as const) {
-		try {
-			copyFileSync(
-				join(repository, "scripts", file),
-				join(root, "scripts", file),
-			);
-		} catch {
-			/* Red before implementation. */
-		}
+		copyFileSync(
+			join(repository, "scripts", file),
+			join(root, "scripts", file),
+		);
 	}
 	for (const name of [
 		"test-utils",
@@ -196,7 +192,8 @@ function fixture(t: TestContext): Fixture {
 	);
 	writeFileSync(
 		join(root, "turbo"),
-		`${fakeCommandPrelude}fs.appendFileSync('calls.jsonl', JSON.stringify(['turbo', ...args]) + '\\n');
+		`${fakeCommandPrelude}if (args.includes('build:hdr-toolchain')) process.exit(0);
+fs.appendFileSync('calls.jsonl', JSON.stringify(['turbo', ...args]) + '\\n');
 if (args.includes('--dry=json')) {
   const selected = args.filter(x => x.startsWith('--filter=@')).map(x => x.slice(9));
   console.log(JSON.stringify({ tasks: (selected.length ? selected : ['@wallpaperdb/web-e2e', '@wallpaperdb/test-utils', '@wallpaperdb/testcontainers']).map(name => ({package: name, task: 'test:e2e', command: 'test'})) }));

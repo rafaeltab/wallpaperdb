@@ -81,7 +81,7 @@ TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
 .PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-summary \
         format lint lint-fix check-types check check-package run docker-status docker-run verify-start verify-doctor verify-drive verify-stop boat-start boat-sync boat-run boat-forward boat-stop \
-        infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs \
+        infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs hdr-toolchain \
         migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
         coverage coverage-tasks coverage-summary crap check-crap \
         worktree-remove ci clean toolchain
@@ -110,6 +110,7 @@ ifneq ($(strip $(PACKAGE)),)
 	@$(TURBO) run dev $(FILTER)
 else
 	@scripts/check-infra.sh || (echo "Start infrastructure with: make infra-start" && exit 1)
+	@$(HDR_TOOLCHAIN)
 	@$(APPS_COMPOSE) watch
 endif
 
@@ -182,6 +183,7 @@ docker-run: ## Queue another Docker experiment (requires ARGS='command arguments
 	@node scripts/docker-validation.ts --label experiment -- $(ARGS)
 
 verify-start: ## Build and start a disposable verification stack on this worktree's ports
+	@$(HDR_TOOLCHAIN)
 	@node scripts/verify.ts start
 
 verify-doctor: ## Check that the verification stack is ours, current, and ready
@@ -247,13 +249,24 @@ infra-reset: ## Delete infrastructure data after confirmation
 infra-logs: ## Follow infrastructure logs
 	@$(INFRA_COMPOSE) --profile '*' logs -f
 
+# The Asset development image copies the bundle instead of compiling it, so every image build
+# restores it from the Turbo cache first, or compiles it once when the cache has none.
+# Its output goes to stderr because `apps-build ARGS=--print` writes the build plan to stdout.
+HDR_TOOLCHAIN = $(TURBO) run build:hdr-toolchain --filter=@wallpaperdb/asset >&2
+ASSET_IMAGE_BUNDLE = $(if $(or $(filter --no-build,$(ARGS)),$(filter-out asset,$(SERVICE))),,$(HDR_TOOLCHAIN))
+
+hdr-toolchain: ## Build or restore the native HDR tool bundle of the Asset images
+	@$(HDR_TOOLCHAIN)
+
 apps-start: ## Build and start app containers (optional SERVICE)
+	@$(ASSET_IMAGE_BUNDLE)
 	@$(APPS_COMPOSE) up -d $(if $(strip $(ARGS)),$(ARGS),--build) $(SERVICE)
 
 apps-stop: ## Stop apps; tear down app stack when SERVICE is omitted
 	@$(APPS_COMPOSE) $(if $(SERVICE),stop $(SERVICE),--profile '*' down)
 
 apps-build: ## Build development app images (optional SERVICE)
+	@$(ASSET_IMAGE_BUNDLE)
 	@$(APPS_COMPOSE) build $(ARGS) $(SERVICE)
 
 apps-logs: ## Follow app logs (optional SERVICE)

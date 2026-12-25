@@ -801,14 +801,14 @@ async function main() {
 		let failure: unknown;
 		try {
 			phase = "browser preflight";
-			const buildTimeout = seconds("E2E_BUILD_TIMEOUT", 1200);
-			const readyTimeout = seconds("E2E_READY_TIMEOUT", 240);
+			const readyIn = seconds("E2E_READY_TIMEOUT", 240);
 			await preflightBrowser();
 			phase = "current-checkout image build";
+			await run("make", ["hdr-toolchain"]);
 			await run("docker", compose("apps", "build"), {
-				timeout: buildTimeout,
+				timeout: seconds("E2E_BUILD_TIMEOUT", 1200),
 			});
-			const deadline = Date.now() + readyTimeout;
+			const deadline = Date.now() + readyIn;
 			phase = "infrastructure startup";
 			await run(
 				"docker",

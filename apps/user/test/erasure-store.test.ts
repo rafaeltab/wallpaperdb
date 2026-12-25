@@ -101,9 +101,9 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   });
 
   it('leaves the Profile ID only in the fence and the deletion announcement', async () => {
-    await create('owner', 'ada', 'https://img.clerk.com/private');
+    await create('owner', 'lina', 'https://img.clerk.com/private');
     await create('other', 'grace');
-    for (const handle of ['ada-two', 'ada-three'])
+    for (const handle of ['lina-two', 'lina-three'])
       await run(
         ProfileStore.use((store) =>
           store.transact({ profileId: 'owner', now, handle }, () => ({
@@ -124,7 +124,7 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     await erase();
 
     expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1, outbox_events: 1 });
-    expect(await rowsMentioning('ada')).toEqual({});
+    expect(await rowsMentioning('lina')).toEqual({});
     expect(await rowsMentioning('img.clerk.com')).toEqual({});
     expect(
       await sql`select subject, published_at, payload->'profile' as profile from outbox_events where aggregate_id = 'owner'`

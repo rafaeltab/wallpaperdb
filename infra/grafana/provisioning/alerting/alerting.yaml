@@ -175,7 +175,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum by (transition) (increase({__name__=~"(wallpaper|asset)_workflow_transitions_total",outcome=~"failed|retry|retry-recorded|quarantined.*"}[5m]))
+              expr: sum by (transition) (increase({__name__=~"(wallpaper|asset)_workflow_transitions_total",outcome=~"failed|retry|retry-recorded|unpublishable|quarantined.*"}[5m]))
               instant: true
               range: false
               intervalMs: 1000

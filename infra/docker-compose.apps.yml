@@ -54,6 +54,8 @@ services:
       target: ${NODE_APP_BUILD_TARGET:-development}
     # New indices fill from these services before Gateway becomes ready.
     depends_on:
+      asset:
+        condition: service_healthy
       user:
         condition: service_healthy
       wallpaper:

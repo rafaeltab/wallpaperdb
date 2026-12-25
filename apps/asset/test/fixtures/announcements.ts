@@ -95,8 +95,7 @@ export async function announcingAssets(
     runtime,
     sources,
     outbox,
-    create: async () => {
-      const id = `asset_${randomUUID()}`;
+    create: async (id = `asset_${randomUUID()}`) => {
       await pool.query(
         `INSERT INTO owned_assets (id, application_id, asset_type, owner_namespace, owner_subject)
          VALUES ($1, 'wallpaper', 'wallpaper', 'clerk', 'owner')`,

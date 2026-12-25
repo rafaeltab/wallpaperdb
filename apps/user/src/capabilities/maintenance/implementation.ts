@@ -16,7 +16,7 @@ import {
 
 const publishedRetentionMs = 7 * 86_400_000;
 /** The oldest event can be much newer than the publications that left the history before it. Those
- * can have stayed 7 days (#1372), then 14 in quarantine, then 7 in a retry. */
+ * can have stayed 7 days, then 14 in quarantine, then 7 in a retry. */
 const replayMs = 28 * 86_400_000;
 
 /** Each workflow owns a cursor, but shares the rule that failed rows must not
@@ -94,15 +94,12 @@ export const maintenanceLayer = (policy: { retentionDays: number }) =>
           )
         ),
         forgetDeletedWallpapers: Effect.fn('profiles.forget-deleted-wallpapers')(() =>
-          history
-            .oldest()
-            .pipe(
-              Effect.flatMap((oldest) =>
-                oldest
-                  ? store.forgetDeletedWallpapers(new Date(oldest.getTime() - replayMs))
-                  : Effect.void
-              )
-            )
+          Effect.gen(function* () {
+            // An empty history can still have publications in quarantine.
+            const oldest = yield* history.oldest();
+            const from = oldest?.getTime() ?? (yield* Clock.currentTimeMillis);
+            yield* store.forgetDeletedWallpapers(new Date(from - replayMs));
+          })
         ),
         cleanupEvents: Effect.fn('profiles.cleanup-events')((now, isStopping = () => false) =>
           cleanupEvents(

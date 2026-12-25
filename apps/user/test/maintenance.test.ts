@@ -333,8 +333,13 @@ it(
         runtime.runPromise(Maintenance.use((service) => service.forgetDeletedWallpapers()));
       await forget();
       oldest = null;
+      const empty = Date.now();
       await forget();
-      expect(cutoffs).toEqual([new Date('2030-01-01T00:00:00.000Z')]);
+      const [oldestCutoff, emptyCutoff] = cutoffs;
+      expect(oldestCutoff).toEqual(new Date('2030-01-01T00:00:00.000Z'));
+      const day = 86_400_000;
+      expect(emptyCutoff?.getTime()).toBeGreaterThanOrEqual(empty - 28 * day);
+      expect(emptyCutoff?.getTime()).toBeLessThanOrEqual(Date.now() - 28 * day);
     } finally {
       await runtime.dispose();
     }

@@ -37,6 +37,7 @@ export class ControlledProfiles implements ProjectionStore, TombstoneStore {
       return expired.length;
     });
   }
+  removeEndedAssetsUntil = () => Effect.succeed(0);
   read(id: string): Effect.Effect<Profile | null> {
     return Effect.sync(() => {
       const document = this.documents.get(id);

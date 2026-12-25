@@ -12,13 +12,20 @@ export const backfillRequestSchema = z
   .strict();
 export type BackfillRequest = z.infer<typeof backfillRequestSchema>;
 
+/** A decimal string lets an owner's revision exceed the safe integers of JavaScript. It has at most
+ * 18 digits, so it fits a signed 64-bit integer. Compare it numerically, never as text. */
+const revision = z.union([
+  z.number().int().positive().safe(),
+  z.string().regex(/^[1-9][0-9]{0,17}$/),
+]);
+
 export const backfillPageSchema = z.object({
   entities: z.array(
     z
       .object({
         id: entityId,
         /** Grows with every change to the entity, including its deletion. */
-        revision: z.number().int().positive().safe(),
+        revision,
         snapshot: z.unknown(),
       })
       .refine((entity) => entity.snapshot !== undefined, "The snapshot is missing")
@@ -30,7 +37,7 @@ export type BackfillPage = z.infer<typeof backfillPageSchema>;
 
 export interface BackfillEntity {
   readonly id: string;
-  readonly revision: number;
+  readonly revision: number | string;
   readonly snapshot: unknown;
 }
 

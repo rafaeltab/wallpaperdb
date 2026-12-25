@@ -22,6 +22,7 @@ export const assetCapabilitiesIndexMapping = {
     terminal: { type: 'boolean' },
     revision: { type: 'long' },
     deletedAt: { type: 'date' },
+    announcedAt: { type: 'date' },
     snapshot: { type: 'object', enabled: false },
   },
 };
@@ -32,9 +33,12 @@ const liveAsset = Schema.Struct({
   wallpaperId: Schema.optionalKey(Schema.NonEmptyString),
   terminal: Schema.Literal(false),
   snapshot: Schema.optionalKey(assetSnapshot),
+  /** When Asset announced the snapshot. Records from before this field existed lack it. */
+  announcedAt: Schema.optionalKey(timestamp),
 });
-/** Outlasts the Wallpaper document, so replayed events never restore an ended Asset's Wallpaper or
- * colors. It has no revision when the Wallpaper's deletion came before the terminal snapshot. */
+/** Outlasts the Wallpaper's tombstone and every older event, so that none restores an ended Asset's
+ * Wallpaper or colors. It has no revision when the Wallpaper's deletion came before the terminal
+ * snapshot. */
 const endedAsset = Schema.Struct({
   assetId: Schema.NonEmptyString,
   wallpaperId: Schema.optionalKey(Schema.NonEmptyString),
@@ -74,8 +78,10 @@ function next(current: AssetRecord, change: AssetChange, now: string): AssetReco
       : null;
   const { snapshot } = change;
   if (!snapshot.terminal)
-    return supersedes(snapshot, current.snapshot) ? { ...current, snapshot } : null;
-  const { snapshot: _removed, ...identity } = current;
+    return supersedes(snapshot, current.snapshot)
+      ? { ...current, snapshot, announcedAt: change.occurrence.occurredAt }
+      : null;
+  const { snapshot: _snapshot, announcedAt: _announcedAt, ...identity } = current;
   return { ...identity, terminal: true, revision: snapshot.revision, deletedAt: now };
 }
 

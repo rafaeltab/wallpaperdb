@@ -227,22 +227,27 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       })
     );
   });
-  readonly removeStoredUntil = Effect.fn('catalogue.storage.remove-tombstones')((instant: string) =>
-    measure(
-      'remove_tombstones',
-      Effect.gen({ self: this }, function* () {
-        const result = yield* this.request(() =>
-          this.client.deleteByQuery({
-            // Every index listed here stores when a tombstone was created as `deletedAt`.
-            index: [this.indices.profiles, this.indices.wallpapers],
-            body: expiredTombstones(instant),
-            conflicts: 'proceed',
-            refresh: true,
-          })
-        );
-        return (yield* removalResponse(result.body)).deleted;
-      })
-    ).pipe(Effect.mapError((cause) => new TombstonesUnavailable({ cause })))
+  readonly removeStoredUntil = (instant: string) =>
+    this.removeDeletedUntil([this.indices.profiles, this.indices.wallpapers], instant);
+  readonly removeEndedAssetsUntil = (instant: string) =>
+    this.removeDeletedUntil([this.indices.assetCapabilities], instant);
+  /** Each index must store as `deletedAt` when a tombstone was created. */
+  private readonly removeDeletedUntil = Effect.fn('catalogue.storage.remove-tombstones')(
+    (index: string[], instant: string) =>
+      measure(
+        'remove_tombstones',
+        Effect.gen({ self: this }, function* () {
+          const result = yield* this.request(() =>
+            this.client.deleteByQuery({
+              index,
+              body: expiredTombstones(instant),
+              conflicts: 'proceed',
+              refresh: true,
+            })
+          );
+          return (yield* removalResponse(result.body)).deleted;
+        })
+      ).pipe(Effect.mapError((cause) => new TombstonesUnavailable({ cause })))
   );
   private readonly applyWallpaper = Effect.fnUntraced(function* (
     this: SearchProjection,
@@ -316,6 +321,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       publication: { version, profileId },
       assetId,
       snapshot: asset.snapshot,
+      announcedAt: asset.announcedAt,
     });
     const colored = yield* this.applyAssetColors(change);
     return projectionWrite(written || published || colored);
@@ -337,6 +343,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
           wallpaperId,
           assetId,
           snapshot: asset.snapshot,
+          announcedAt: asset.announcedAt,
         });
     return projectionWrite(written || forgotten || joined);
   });

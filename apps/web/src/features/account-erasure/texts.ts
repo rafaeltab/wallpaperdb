@@ -2,7 +2,7 @@ import type { ErasureReceipt } from './receipt';
 
 /**
  * PROVISIONAL (#1375, #1376): how long a receipt can be read, and that the date for remaining
- * copies is unknown until #1372 and #1377, still await confirmation. Keep every text that depends
+ * copies is unknown until #1538, still await confirmation. Keep every text that depends
  * on them here.
  */
 export const receiptLifetime =

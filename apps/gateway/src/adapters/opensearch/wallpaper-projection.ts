@@ -114,6 +114,8 @@ interface AssetJoined {
   readonly publication?: { readonly version: number; readonly profileId: string };
   readonly assetId: string;
   readonly snapshot?: AssetSnapshot;
+  /** The snapshot can be newer than the occurrence that completes the join. */
+  readonly announcedAt?: string;
 }
 export type WallpaperChange = AssetJoined | AssetColorsJoined;
 
@@ -179,12 +181,18 @@ function advance(
   }
 }
 
+const isoTime = (time: string) => DateTime.formatIso(DateTime.makeUnsafe(time));
+
 export function nextWallpaper(
   current: StoredWallpaper | null,
   change: WallpaperChange
 ): LiveWallpaper | null {
   if (current !== null && 'deleted' in current) return null;
-  const changedAt = DateTime.formatIso(DateTime.makeUnsafe(change.occurrence.occurredAt));
+  const changedAt = isoTime(change.occurrence.occurredAt);
+  const announcedAt =
+    change._tag === 'AssetJoined' && change.announcedAt !== undefined
+      ? isoTime(change.announcedAt)
+      : changedAt;
   const snapshot: LiveWallpaper = current ?? {
     wallpaperId: change.wallpaperId,
     updatedAt: changedAt,
@@ -193,7 +201,7 @@ export function nextWallpaper(
   return (
     advanced && {
       ...snapshot,
-      updatedAt: [snapshot.updatedAt, changedAt].sort()[1],
+      updatedAt: [snapshot.updatedAt, changedAt, announcedAt].sort()[2],
       ...advanced,
     }
   );

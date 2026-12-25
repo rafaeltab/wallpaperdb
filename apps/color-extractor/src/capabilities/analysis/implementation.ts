@@ -14,6 +14,8 @@ import {
 
 /** Each transaction holds a lock for every Asset in it. */
 const batchSize = 500;
+/** An event can stay 7 days in its stream, then 14 in quarantine, then 7 in the stream again. */
+const deletionRetentionMs = 28 * 86_400_000;
 
 export const deletedAssetsLayer = Layer.effect(
   DeletedAssets,
@@ -27,6 +29,12 @@ export const deletedAssetsLayer = Layer.effect(
           forgotten += yield* records.forget(assetIds.slice(start, start + batchSize), now);
         }
         return forgotten;
+      }),
+      sweep: Effect.fn('color-analysis.sweep-deletions')(function* () {
+        const until = new Date((yield* Clock.currentTimeMillis) - deletionRetentionMs);
+        const removed = yield* records.removeDeletionsUntil(until);
+        yield* Effect.annotateCurrentSpan('colors.deletions.removed', removed);
+        return removed;
       }),
       measured: Effect.fn('color-analysis.measured')(() => records.assets()),
     });

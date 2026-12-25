@@ -5,6 +5,7 @@ export {
   AssetAnalysisInputAcceptedSchema,
 } from "./asset-analysis-input.js";
 export {
+  AnnouncedAssetCapabilitiesSchema,
   ASSET_CAPABILITIES_MAX_BYTES,
   ASSET_CAPABILITIES_SUBJECT,
   type AssetCapabilities,
@@ -66,6 +67,11 @@ export {
   type ErasureLedgerEntry,
   ErasureLedgerEntrySchema,
 } from "./erasure-ledger.js";
+export {
+  DOMAIN_EVENT_RETENTION_MS,
+  domainEventRetention,
+  type EventRetention,
+} from "./event-retention.js";
 export {
   PROFILE_CREATED_SUBJECT,
   type ProfileCreatedEvent,

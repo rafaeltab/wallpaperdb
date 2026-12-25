@@ -39,6 +39,7 @@ export function createGatewayTester(
         USER_SERVICE_URL: 'http://user.example.test',
         WALLPAPER_SERVICE_URL: 'http://wallpaper.example.test',
         COLOR_EXTRACTOR_SERVICE_URL: 'http://color-extractor.example.test',
+        ASSET_PRIVATE_URL: 'http://asset-private.example.test',
         CURSOR_SECRET: 'gateway-test-secret-at-least-thirty-two-characters',
       };
       config = { ...loadConfig(environment), ...options.configOverrides };

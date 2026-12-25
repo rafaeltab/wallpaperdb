@@ -34,6 +34,12 @@ import {
   analysisInputExecutionLayer,
   registerAnalysisInputRoutes,
 } from './analysis-inputs.js';
+import {
+  BackfillExecution,
+  type BackfillOptions,
+  backfillExecutionOf,
+  registerCapabilitiesBackfill,
+} from './backfill.js';
 import type { FirstSources } from '../capabilities/first-sources/index.js';
 import {
   FirstSourceExecution,
@@ -190,7 +196,8 @@ const bulkGenerationExecutionLayer = Layer.effect(
     };
   })
 );
-interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary> {
+interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary>
+  extends BackfillOptions {
   readonly firstSourceServices?: Layer.Layer<FirstSources, EFirst>;
   readonly analysisInputServices?: Layer.Layer<AnalysisInputs, EAnalysis>;
   readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
@@ -242,6 +249,7 @@ function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst
         run: () => Promise.reject(new Error('Bulk generation is not configured')),
       });
   return Layer.mergeAll(
+    backfillExecutionOf(options),
     authorExecution,
     sourceExecution,
     temporaryPictureExecution,
@@ -489,6 +497,7 @@ export async function createHttpApp<
         await runtime.runPromise(AnalysisInputExecution),
         options.analysisServiceToken
       );
+    await registerCapabilitiesBackfill(app, options, () => runtime.runPromise(BackfillExecution));
     if (options.sourceServices) {
       const execution = await runtime.runPromise(SourceExecution);
       registerSourceRoutes(app, execution);

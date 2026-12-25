@@ -63,3 +63,23 @@ export interface ReannouncementPort {
 export class Reannouncement extends Context.Service<Reannouncement, ReannouncementPort>()(
   'wallpaperdb.asset.announcements.Reannouncement'
 ) {}
+
+export interface AnnouncedSnapshot {
+  readonly snapshot: CapabilitySnapshot;
+  /** The time its announcement carries. */
+  readonly announcedAt: string;
+}
+/** Reads what projections were last told about each Asset. */
+export interface AnnouncedCapabilitiesPort {
+  /** The newest announced snapshot of at most `limit` Assets, in a stable ID order after the Asset
+   * `after`. Each comes from one consistent state. Deleted Assets are included with
+   * their terminal snapshot. An Asset that was never announced is left out. */
+  readonly list: (page: {
+    readonly after: string | undefined;
+    readonly limit: number;
+  }) => Effect.Effect<readonly AnnouncedSnapshot[], AnnouncementFailure>;
+}
+export class AnnouncedCapabilities extends Context.Service<
+  AnnouncedCapabilities,
+  AnnouncedCapabilitiesPort
+>()('wallpaperdb.asset.announcements.AnnouncedCapabilities') {}

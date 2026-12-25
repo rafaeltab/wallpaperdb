@@ -18,8 +18,8 @@ function send(reply: FastifyReply, status: number, name: string, title: string) 
 const failed = (reply: FastifyReply) =>
   send(reply, 503, 'erasure-unavailable', 'Erasure unavailable');
 
-/** Null until every stream, quarantine and backup that can hold a copy has an age limit (#1372,
- * #1377). A date before that would be untrue. */
+/** Null until every stream, quarantine and backup that can hold a copy has an age limit
+ * (#1538). A date before that would be untrue. */
 const copiesExpireAt: string | null = null;
 
 /** Says only what each service confirmed. Nothing confirms the search index, and Asset doesn't

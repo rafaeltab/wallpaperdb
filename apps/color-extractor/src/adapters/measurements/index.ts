@@ -1,6 +1,6 @@
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { ColorMeasurementsSchema } from '@wallpaperdb/events';
-import { and, asc, desc, eq, gt, max, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, lte, max, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
@@ -135,6 +135,13 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
               return new Set(removed.map(({ assetId }) => assetId)).size;
             })
           ),
+        removeDeletionsUntil: (until) =>
+          run('remove-deletions', async () => {
+            const { rowCount } = await db
+              .delete(deletedAssets)
+              .where(lte(deletedAssets.deletedAt, until));
+            return rowCount ?? 0;
+          }),
         assets: () =>
           run('assets', async () => {
             const rows = await db

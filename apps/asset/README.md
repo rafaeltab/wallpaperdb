@@ -38,6 +38,8 @@ A longer limit doesn't save old creations: Asset rejects a creation issued more 
 
 You can also raise the 14-day limit of `USER_QUARANTINE` and `COLOR_EXTRACTOR_QUARANTINE`, but not to exactly 30 days. That was the former limit, so their services lower it to 14 at the next start. They warn about any other longer limit and refuse to start with a shorter one.
 
+Never recover a message that is more than 28 days old into the `WALLPAPER` or `ASSET` stream. By then, Gateway and User have forgotten which Wallpapers and Assets were deleted, so a deleted Wallpaper could come back.
+
 ## Processing and storage limits
 
 Sharp runs inspection, rendition and materialization work in child processes, so cancellation and deadlines can stop native work. Each Asset service process has one limiter that keeps capacity for foreground intake and delivery. Its limits apply per process, so every replica adds its own. The Color Extractor runs outside this limiter.

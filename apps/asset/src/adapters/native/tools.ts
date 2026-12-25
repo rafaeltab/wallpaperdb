@@ -24,8 +24,8 @@ export class NativeToolError extends Error {
  * from: its sources, patches, build script and the packages that decide the generated code.
  * A bundle that records another revision or other inputs is a different build, so its paths
  * stay unqualified. */
-const hdrToolchainRevision = 'hdr-toolchain-2';
-const hdrToolchainInputs = 'c539352d263d1714fe476bfed4c0f672c897546ed38cb49308a845a8c4eb45fe';
+const hdrToolchainRevision = 'hdr-toolchain-3';
+const hdrToolchainInputs = '568ebbad44774aab1f7241c8968f3ba8dc051137b41357654fbebdbe9c8919d0';
 
 export interface HdrToolchain {
   readonly revision: typeof hdrToolchainRevision;

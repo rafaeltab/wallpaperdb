@@ -1,0 +1,277 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pictureStorage } from '@/features/picture-editor/adapters/storage';
+import type { Profile } from '@/lib/api/user';
+import { drivenAdapterUnitTests } from '../helpers/tags';
+
+const profile: Profile = {
+  id: 'user_ada',
+  handle: 'ada',
+  displayName: 'Ada',
+  biographyMarkdown: '',
+  pictureAssetId: 'asset_one',
+  pictureImportStatus: 'complete',
+  version: 4,
+  pictureUploadLimits: { maxBytes: 5242880, maxPixels: 16000000, maxDecodedBytes: 536870912 },
+  createdAt: '2026-07-12T12:00:00.000Z',
+  updatedAt: '2026-07-12T12:00:00.000Z',
+};
+const asset = { assetId: 'asset_one', sourceSetRevision: '9007199254740993' };
+const picture = new Blob(['picture'], { type: 'image/webp' });
+const tokenProvider = async () => 'token';
+
+interface Call {
+  route: string;
+  headers: Headers;
+  body: unknown;
+}
+type Answer = { status?: number; body?: unknown } | Error;
+
+/** Answers each `METHOD path` with its responses in order, repeating the last one. */
+function serve(routes: Record<string, Answer | Answer[]>) {
+  const calls: Call[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+    const route = `${init.method ?? 'GET'} ${url}`;
+    calls.push({ route, headers: new Headers(init.headers), body: init.body });
+    const answers = routes[route];
+    if (!answers) throw new Error(`Unexpected request: ${route}`);
+    const earlier = calls.filter((call) => call.route === route).length - 1;
+    const answer = Array.isArray(answers)
+      ? answers[Math.min(earlier, answers.length - 1)]
+      : answers;
+    if (answer instanceof Error) throw answer;
+    return new Response(JSON.stringify(answer.body ?? {}), { status: answer.status ?? 200 });
+  });
+  return { calls, routes: () => calls.map(({ route }) => route) };
+}
+const problem = (status: number, reason: string) => ({
+  status,
+  body: { type: `https://wallpaperdb.test/problems/${reason}.md` },
+});
+const candidate = (status: string) => ({ body: { candidateId: 'candidate/1', status } });
+
+const candidates = '/asset/assets/asset_one/source-candidates';
+const replacing = {
+  [`POST ${candidates}`]: candidate('awaiting-bytes'),
+  [`PUT ${candidates}/candidate%2F1/bytes`]: candidate('ready'),
+  [`POST ${candidates}/candidate%2F1/accept`]: candidate('accepted'),
+  [`DELETE ${candidates}/candidate%2F1`]: candidate('cancelled'),
+  'POST /user/profile/me/ensure': { body: profile },
+};
+
+function save(options: { attach?: boolean; signal?: AbortSignal } = {}) {
+  return pictureStorage.save({
+    picture,
+    expectedVersion: 4,
+    asset: options.attach ? null : asset,
+    profile: options.attach ? { ...profile, pictureAssetId: null } : profile,
+    tokenProvider,
+    signal: options.signal ?? new AbortController().signal,
+    onCommit: () => undefined,
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 500 });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('picture policy', drivenAdapterUnitTests, () => {
+  const policy = {
+    policy: {
+      admission: {
+        maxBytes: 1234,
+        squareSize: 256,
+        sourceModels: ['sdr-webp', 'animated-sdr-webp'],
+      },
+      temporaryInput: { maxBytes: 5678 },
+    },
+    revision: '7',
+  };
+
+  it('takes every limit from Asset', async () => {
+    const server = serve({ 'GET /asset/asset-types/picture/policy': { body: policy } });
+    await expect(pictureStorage.policy({ tokenProvider })).resolves.toMatchObject({
+      output: { width: 256, height: 256 },
+      maxOutputBytes: 1234,
+      maxTemporaryInputBytes: 5678,
+      animation: { available: true },
+    });
+    expect(server.calls[0].headers.get('Authorization')).toBe('Bearer token');
+  });
+
+  it('turns animation off when Asset does not admit it', async () => {
+    const admission = { ...policy.policy.admission, sourceModels: ['sdr-webp'] };
+    serve({
+      'GET /asset/asset-types/picture/policy': {
+        body: { policy: { ...policy.policy, admission } },
+      },
+    });
+    await expect(pictureStorage.policy({ tokenProvider })).resolves.toMatchObject({
+      animation: { available: false },
+    });
+  });
+
+  it.each([
+    null,
+    {},
+    { policy: { ...policy.policy, temporaryInput: undefined } },
+    { policy: { ...policy.policy, admission: { ...policy.policy.admission, maxBytes: 0 } } },
+    { policy: { ...policy.policy, admission: { ...policy.policy.admission, squareSize: '512' } } },
+    { policy: { ...policy.policy, admission: { ...policy.policy.admission, sourceModels: [] } } },
+  ])('refuses an incomplete policy instead of inventing limits: %j', async (body) => {
+    serve({ 'GET /asset/asset-types/picture/policy': { body } });
+    await expect(pictureStorage.policy({ tokenProvider })).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+  });
+
+  it('asks for a new sign-in without a token', async () => {
+    const server = serve({});
+    await expect(pictureStorage.policy({ tokenProvider: async () => null })).rejects.toThrow(
+      'Sign in again'
+    );
+    expect(server.calls).toEqual([]);
+  });
+});
+
+describe('saved picture', drivenAdapterUnitTests, () => {
+  it('reads the revision that a replacement has to match', async () => {
+    serve({
+      'GET /asset/assets/asset_one/sources': {
+        body: { sourceSetRevision: '9007199254740993', candidates: [] },
+      },
+    });
+    await expect(pictureStorage.asset('asset_one', { tokenProvider })).resolves.toEqual(asset);
+  });
+
+  it('reports an Asset that no longer exists', async () => {
+    serve({ 'GET /asset/assets/asset_one/sources': { status: 404 } });
+    await expect(pictureStorage.asset('asset_one', { tokenProvider })).rejects.toMatchObject({
+      kind: 'missing',
+    });
+  });
+});
+
+describe('saving a picture', drivenAdapterUnitTests, () => {
+  it('replaces the whole Source set at the revision the edit started from', async () => {
+    const server = serve(replacing);
+    await expect(save()).resolves.toMatchObject({ pictureAssetId: 'asset_one', version: 4 });
+    expect(server.routes()).toEqual([
+      `POST ${candidates}`,
+      `PUT ${candidates}/candidate%2F1/bytes`,
+      `POST ${candidates}/candidate%2F1/accept`,
+      'POST /user/profile/me/ensure',
+    ]);
+    const intent = JSON.stringify({
+      operation: 'replace-set',
+      expectedSourceSetRevision: '9007199254740993',
+    });
+    const [propose, upload, accept] = server.calls;
+    expect(propose.body).toBe(intent);
+    expect(propose.headers.get('Idempotency-Key')).toBeTruthy();
+    expect(upload.body).toBe(picture);
+    expect(upload.headers.get('Content-Type')).toBe('application/octet-stream');
+    expect(accept.body).toBe(intent);
+    expect(accept.headers.get('X-Correlation-Id')).toBeTruthy();
+  });
+
+  it('attaches a first picture through User and names the same Source to both services', async () => {
+    const attachments = '/user/profile/me/picture-attachments';
+    const attachment = (state: string, assetId: string | null = 'asset_one') => ({
+      body: { attachmentId: 'attachment_1', state, assetId },
+    });
+    const server = serve({
+      ...replacing,
+      [`POST ${attachments}`]: attachment('creating-asset', null),
+      [`GET ${attachments}/attachment_1`]: [
+        attachment('awaiting-source'),
+        attachment('accepting-source'),
+        attachment('attached'),
+      ],
+      [`PUT ${attachments}/attachment_1/first-source`]: attachment('accepting-source'),
+    });
+    await expect(save({ attach: true })).resolves.toMatchObject({ pictureAssetId: 'asset_one' });
+    const sent = (route: string) => server.calls.find((call) => call.route === route);
+    expect(sent(`POST ${attachments}`)?.body).toBe(JSON.stringify({ expectedVersion: 4 }));
+    const source = JSON.parse(String(sent(`PUT ${attachments}/attachment_1/first-source`)?.body));
+    expect(source).toEqual({
+      candidateId: 'candidate/1',
+      intentId: sent(`POST ${candidates}/candidate%2F1/accept`)?.headers.get('X-Correlation-Id'),
+    });
+  });
+
+  it.each([
+    { reason: 'source-set-conflict', status: 409, kind: 'conflict' },
+    { reason: 'encoded-size-limit', status: 413, kind: 'rejected' },
+    { reason: 'unsupported-source', status: 422, kind: 'rejected' },
+    { reason: 'not-found', status: 404, kind: 'missing' },
+    { reason: 'unavailable', status: 503, kind: 'unavailable' },
+  ])('reports $status $reason as $kind and withdraws the upload', async (failure) => {
+    const server = serve({
+      ...replacing,
+      [`PUT ${candidates}/candidate%2F1/bytes`]: problem(failure.status, failure.reason),
+    });
+    await expect(save()).rejects.toMatchObject({ kind: failure.kind });
+    expect(server.routes().at(-1)).toBe(`DELETE ${candidates}/candidate%2F1`);
+  });
+
+  it('withdraws unfinished uploads when Asset allows no more', async () => {
+    const server = serve({
+      ...replacing,
+      [`POST ${candidates}`]: [problem(409, 'candidate-count-limit'), candidate('awaiting-bytes')],
+      'GET /asset/assets/asset_one/sources': {
+        body: {
+          sourceSetRevision: '1',
+          candidates: [
+            { candidateId: 'left', status: 'ready' },
+            { candidateId: 'saved', status: 'accepted' },
+          ],
+        },
+      },
+      [`DELETE ${candidates}/left`]: candidate('cancelled'),
+    });
+    await save();
+    expect(server.routes()).toContain(`DELETE ${candidates}/left`);
+    expect(server.routes()).not.toContain(`DELETE ${candidates}/saved`);
+  });
+
+  it('treats a refused withdrawal as proof that the picture was saved', async () => {
+    serve({
+      ...replacing,
+      [`POST ${candidates}/candidate%2F1/accept`]: new TypeError('Network lost'),
+      [`DELETE ${candidates}/candidate%2F1`]: problem(409, 'already-accepted'),
+    });
+    await expect(save()).resolves.toMatchObject({ pictureAssetId: 'asset_one' });
+  });
+
+  it('stops the upload when cancelled', async () => {
+    const cancel = new AbortController();
+    const server = serve(replacing);
+    const upstream = fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (url.endsWith('/bytes')) {
+        cancel.abort();
+        init.signal?.throwIfAborted();
+      }
+      return upstream(url, init);
+    });
+    await expect(save({ signal: cancel.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(server.routes()).toEqual([`POST ${candidates}`, `DELETE ${candidates}/candidate%2F1`]);
+  });
+
+  it('succeeds with the expected Profile when only its refresh fails', async () => {
+    serve({ ...replacing, 'POST /user/profile/me/ensure': { status: 503 } });
+    await expect(save()).resolves.toEqual(profile);
+  });
+
+  it('reports a conflict when the Profile already shows another picture', async () => {
+    serve({
+      ...replacing,
+      'POST /user/profile/me/ensure': { body: { ...profile, pictureAssetId: 'asset_two' } },
+    });
+    await expect(save()).rejects.toMatchObject({ kind: 'conflict' });
+  });
+});

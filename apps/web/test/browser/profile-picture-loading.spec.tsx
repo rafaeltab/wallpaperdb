@@ -1,20 +1,23 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen } from '@testing-library/react';
+import type {} from '@vitest/browser-playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cdp, page } from 'vitest/browser';
-import type {} from '@vitest/browser-playwright';
 import { ProfilePicture } from '../../src/components/profile/profile-picture';
+import { profileQueryKey } from '../../src/features/profile-management/adapters/query';
+import type { Profile } from '../../src/lib/api/user';
 import '../../src/index.css';
 import { componentTests } from '../helpers/tags';
 
 const DELAYED_IMAGE_PREFIX = '/__test__/delayed-image/';
 
-function createFixturePng(): Promise<Blob> {
+function createFixturePng(color = 'coral'): Promise<Blob> {
   const canvas = document.createElement('canvas');
   canvas.width = 32;
   canvas.height = 32;
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Missing fixture canvas');
-  context.fillStyle = 'coral';
+  context.fillStyle = color;
   context.fillRect(0, 0, 32, 32);
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -171,5 +174,65 @@ describe('an Asset picture after the viewport crosses a breakpoint', componentTe
     expect(status()).toBe('Loading profile picture');
     await release(token, picture);
     await expect.poll(loadedWidth, { timeout: 5000 }).toBe('104');
+  });
+});
+
+describe('an Asset picture that is replaced at the same URL', componentTests, () => {
+  const owner: Profile = {
+    id: 'ada',
+    handle: 'ada',
+    displayName: 'Ada Lovelace',
+    biographyMarkdown: '',
+    pictureAssetId: 'asset_1',
+    pictureImportStatus: 'complete',
+    version: 1,
+    pictureUploadLimits: { maxBytes: 5242880, maxPixels: 16000000, maxDecodedBytes: 536870912 },
+    createdAt: '2026-07-12T12:00:00.000Z',
+    updatedAt: '2026-07-12T12:00:00.000Z',
+  };
+  async function serve(url: string, color: string) {
+    const response = await fetch(url, { method: 'PUT', body: await createFixturePng(color) });
+    expect(response.status).toBe(204);
+  }
+  /** The color each displayed picture paints, once it is ready. */
+  function colors() {
+    return screen
+      .queryAllByAltText<HTMLImageElement>("Ada Lovelace's profile picture")
+      .map((image) => {
+        if (getComputedStyle(image).opacity !== '1') return 'loading';
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Missing canvas');
+        context.drawImage(image, 0, 0);
+        return Array.from(context.getImageData(1, 1, 1, 1).data.slice(0, 3)).join();
+      });
+  }
+  const red = '255,0,0';
+  const blue = '0,0,255';
+
+  it('shows the new picture in every slot, also in one that opens later', async () => {
+    const base = `/__test__/replaceable-image/${crypto.randomUUID()}`;
+    vi.stubEnv('VITE_ASSET_URL', base);
+    await serve(base, 'rgb(255, 0, 0)');
+    const client = new QueryClient();
+    client.setQueryData(profileQueryKey(owner.id), owner, { updatedAt: 1000 });
+    const pictures = (...places: string[]) => (
+      <QueryClientProvider client={client}>
+        <ProfilePicture profile={owner} slot="menu" />
+        {places.map((place) => (
+          <ProfilePicture key={place} profile={owner} />
+        ))}
+      </QueryClientProvider>
+    );
+    const view = render(pictures('page'));
+    await expect.poll(colors).toEqual([red, red]);
+
+    await serve(base, 'rgb(0, 0, 255)');
+    act(() => {
+      client.setQueryData(profileQueryKey(owner.id), { ...owner }, { updatedAt: 2000 });
+    });
+    await expect.poll(colors).toEqual([blue, blue]);
+    view.rerender(pictures('page', 'preview'));
+    await expect.poll(colors).toEqual([blue, blue, blue]);
   });
 });

@@ -1,13 +1,5 @@
 import { getAuthToken } from '@/lib/auth/token-provider';
 
-export interface PicturePolicy {
-  output: { width: number; height: number; mimeType: 'image/webp'; colorSpace: 'srgb' };
-  maxOutputBytes: number;
-  acceptedSourceFormats: string[];
-  animation: { available: boolean };
-  encoding: { staticQuality: number; animationQuality: number };
-}
-
 export interface ProfileAlias {
   handle: string;
   claimGeneration: number;
@@ -96,48 +88,10 @@ interface PictureCommandOptions {
   tokenProvider?: () => Promise<string | null>;
 }
 
-interface UploadPictureOptions extends PictureCommandOptions {
-  picture: File;
-}
-
 export function createUserApiClient({ baseUrl, tokenProvider }: UserApiClientOptions) {
   const normalizedBaseUrl = baseUrl.replace(/\/+$/, '');
 
   return {
-    async picturePolicy(options: EnsureProfileOptions = {}): Promise<PicturePolicy> {
-      const token = await (options.tokenProvider ?? tokenProvider)();
-      if (!token) throw new UserApiError('Authentication token is not ready', 401);
-      const response = await fetch(`${normalizedBaseUrl}/profile/me/picture-policy`, {
-        headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-        signal: options.signal,
-      });
-      if (!response.ok) throw await userApiError(response);
-      const policy: unknown = await response.json();
-      if (!isPicturePolicy(policy))
-        throw new UserApiError('User API returned malformed picture rules', 502);
-      return policy;
-    },
-    async uploadPicture(options: UploadPictureOptions): Promise<Profile> {
-      const token = await (options.tokenProvider ?? tokenProvider)();
-      if (!token) throw new UserApiError('Authentication token is not ready', 401);
-      const form = new FormData();
-      form.set('picture', options.picture);
-      form.set('expectedVersion', String(options.expectedVersion));
-
-      const response = await fetch(`${normalizedBaseUrl}/profile/me/picture`, {
-        method: 'PUT',
-        headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-        body: form,
-      });
-      if (!response.ok) throw await userApiError(response);
-      const profile: unknown = await response.json();
-      if (!isProfile(profile)) throw new UserApiError('User API returned a malformed Profile', 502);
-      if (options.expectedProfileId && profile.id !== options.expectedProfileId) {
-        throw new UserApiError('User API returned a Profile for another User', 502);
-      }
-      return profile;
-    },
-
     async removePicture(options: PictureCommandOptions): Promise<Profile> {
       const token = await (options.tokenProvider ?? tokenProvider)();
       if (!token) throw new UserApiError('Authentication token is not ready', 401);
@@ -353,42 +307,6 @@ function isResponseObject(value: unknown): value is Record<string, unknown> {
 
 function isPositiveSafeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
-function isPictureOutput(output: Record<string, unknown>): boolean {
-  return (
-    isPositiveSafeInteger(output.width) &&
-    isPositiveSafeInteger(output.height) &&
-    output.mimeType === 'image/webp' &&
-    output.colorSpace === 'srgb'
-  );
-}
-
-function isAcceptedFormatList(formats: unknown): boolean {
-  return (
-    Array.isArray(formats) &&
-    formats.length > 0 &&
-    formats.every((format) => typeof format === 'string')
-  );
-}
-
-function isPictureQuality(value: unknown): boolean {
-  return isPositiveSafeInteger(value) && value <= 100;
-}
-
-function isPicturePolicy(value: unknown): value is PicturePolicy {
-  if (!isResponseObject(value)) return false;
-  const { output, animation, encoding } = value;
-  if (!isResponseObject(output) || !isResponseObject(animation) || !isResponseObject(encoding))
-    return false;
-  return (
-    isPictureOutput(output) &&
-    isPositiveSafeInteger(value.maxOutputBytes) &&
-    isAcceptedFormatList(value.acceptedSourceFormats) &&
-    typeof animation.available === 'boolean' &&
-    isPictureQuality(encoding.staticQuality) &&
-    isPictureQuality(encoding.animationQuality)
-  );
 }
 
 function hasPictureUploadLimits(value: unknown): boolean {

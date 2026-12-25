@@ -1,4 +1,6 @@
+import { pictureGeneration, showsCurrentPicture } from '@/components/profile/reused-picture';
 import {
+  isPictureAsset,
   profileInitials,
   profileFallbackColor,
   projectionRetryDelay,
@@ -37,6 +39,7 @@ export function ProfilePicture({ profile, slot = 'profile' }: ProfilePictureProp
       key={`${profile.id}:${resolved.pictureId ?? ''}:${refreshedAt}:${publicVersion}`}
       profile={resolved}
       slot={slot}
+      refreshedAt={refreshedAt}
     />
   );
 }
@@ -63,7 +66,7 @@ type PictureStatus = 'loading' | 'waiting' | 'ready' | 'unavailable';
 function usePictureLoad(pictureId: string | null) {
   const [status, setStatus] = useState<PictureStatus>('loading');
   const [retries, setRetries] = useState(0);
-  const [reloads, setReloads] = useState(0);
+  const [element, setElement] = useState(() => ({ reloads: 0, generation: pictureGeneration() }));
   const pending = Boolean(pictureId) && (status === 'loading' || status === 'waiting');
 
   useEffect(() => {
@@ -104,7 +107,7 @@ function usePictureLoad(pictureId: string | null) {
   return {
     status,
     /** Changes when the picture needs a new image element. */
-    reloads,
+    element,
     decoded: () => setStatus((current) => (current === 'loading' ? 'ready' : current)),
     failed: () =>
       setStatus((current) =>
@@ -115,7 +118,7 @@ function usePictureLoad(pictureId: string | null) {
           : current
       ),
     reload: () => {
-      setReloads((count) => count + 1);
+      setElement(({ reloads }) => ({ reloads: reloads + 1, generation: pictureGeneration() }));
       setRetries(0);
       setStatus('loading');
     },
@@ -125,36 +128,46 @@ function usePictureLoad(pictureId: string | null) {
 function ProfilePictureLoad({
   profile,
   slot,
+  refreshedAt,
 }: {
   profile: ReturnType<typeof resolveProfilePicture>;
   slot: ProfilePictureSlot;
+  refreshedAt: number;
 }) {
   const { pictureId } = profile;
   const pictureClassName = cn(
     'flex shrink-0 items-center justify-center rounded-full text-white',
     slotClassNames[slot]
   );
-  const { status, reloads, decoded, failed, reload } = usePictureLoad(pictureId);
+  const { status, element, decoded, failed, reload } = usePictureLoad(pictureId);
   const accessibleName = `${profile.displayName}'s profile picture`;
 
   if (pictureId && status !== 'unavailable') {
     const ready = status === 'ready';
     const image = (
       <img
-        key={reloads}
+        key={element.reloads}
         ref={(image) => {
           if (!image) return;
           if (ready) return watchSelectedWidth(image, reload);
           let active = true;
           const loaded = () => {
-            void image.decode().then(
-              () => {
-                if (active) decoded();
-              },
-              () => {
-                if (active) failed();
-              }
-            );
+            void image
+              .decode()
+              .then(
+                () =>
+                  !isPictureAsset(pictureId) || showsCurrentPicture(image.currentSrc, refreshedAt)
+              )
+              .then(
+                (current) => {
+                  if (!active) return;
+                  if (current) decoded();
+                  else reload();
+                },
+                () => {
+                  if (active) failed();
+                }
+              );
           };
           if (image.complete && image.naturalWidth > 0) loaded();
           else image.addEventListener('load', loaded, { once: true });
@@ -167,7 +180,12 @@ function ProfilePictureLoad({
           'absolute inset-0 size-full rounded-full object-cover',
           !ready && 'opacity-0'
         )}
-        {...profilePictureImage(pictureId, slot, import.meta.env.VITE_ASSET_URL || '/asset')}
+        {...profilePictureImage(
+          pictureId,
+          slot,
+          import.meta.env.VITE_ASSET_URL || '/asset',
+          element.generation
+        )}
         alt={accessibleName}
         aria-hidden="true"
         onError={failed}

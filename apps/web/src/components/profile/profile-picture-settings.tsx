@@ -9,11 +9,15 @@ import {
   type Ref,
   type RefObject,
 } from 'react';
-import type { PictureCrop, PictureEditorSnapshot } from '@/features/picture-editor';
+import type { PictureCrop, PictureEditorSnapshot, PicturePolicy } from '@/features/picture-editor';
 import { usePictureEditor } from '@/features/picture-editor/adapters/react';
 import { ProfilePictureCrop } from '@/components/profile/profile-picture-crop';
 import { ProfileActionButton } from '@/components/profile/profile-action-button';
 import { ProfileDialog } from '@/components/profile/profile-dialog';
+import {
+  pictureControlState,
+  type selectedPictureCrop,
+} from '@/components/profile/picture-control-state';
 import { ProfilePicture } from '@/components/profile/profile-picture';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
@@ -27,7 +31,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import type { PicturePolicy, Profile } from '@/lib/api/user';
+import type { Profile } from '@/lib/api/user';
 import { cn } from '@/lib/utils';
 
 export function ProfilePictureSettings({
@@ -44,8 +48,18 @@ export function ProfilePictureSettings({
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
   const removeOpener = useRef<HTMLButtonElement>(null);
-  const { editor, state, policyQuery, policy, policyReady, refreshing, writing, saving } =
-    usePictureEditor(profile, tokenProvider);
+  const {
+    editor,
+    state,
+    policy,
+    policyReady,
+    policyFailed,
+    policyLoading,
+    reloadPolicy,
+    refreshing,
+    writing,
+    saving,
+  } = usePictureEditor(profile, tokenProvider);
   const { open, error: feedback, recovery, processing, removeVersion } = state;
   const { crop, hasCrop, pickerDisabled, controlsBusy, recoveryRequired, initialRetry, stage } =
     pictureControlState({ state, refreshing, writing, saving, policyReady });
@@ -171,7 +185,7 @@ export function ProfilePictureSettings({
               processing={processing}
               writing={writing}
               dragging={dragging}
-              policyError={policyQuery.isError}
+              policyError={policyFailed}
               onSelect={selectPicture}
               onCropChange={editor.setCrop}
             />
@@ -180,16 +194,17 @@ export function ProfilePictureSettings({
               importing={importing}
               processing={processing}
               saving={saving}
+              saveCancellable={state.saveCancellable}
               feedback={feedback}
               recovery={recovery}
               initialRetry={initialRetry}
-              policyError={policyQuery.isError}
-              policyRetryDisabled={refreshing || writing || policyQuery.isFetching}
+              policyError={policyFailed}
+              policyRetryDisabled={refreshing || writing || policyLoading}
               pictureRetryDisabled={pictureRetryDisabled}
               refreshDisabled={controlsBusy}
               refreshing={refreshing}
               onCancel={editor.cancel}
-              onRetryPolicy={() => void policyQuery.refetch()}
+              onRetryPolicy={reloadPolicy}
               onRetryPicture={() => void editor.apply(policyReady ? policy : undefined)}
               onRefresh={() => void editor.refresh()}
             />
@@ -322,43 +337,6 @@ function PictureSourceControls({
   );
 }
 
-function pictureControlState({
-  state,
-  refreshing,
-  writing,
-  saving,
-  policyReady,
-}: {
-  state: PictureEditorSnapshot<File, Blob>;
-  refreshing: boolean;
-  writing: boolean;
-  saving: boolean;
-  policyReady: boolean;
-}) {
-  const { selection, processing, recovery } = state;
-  const crop = selectedPictureCrop(selection);
-  const hasCrop = Boolean(crop);
-  return {
-    crop,
-    hasCrop,
-    pickerDisabled: refreshing || writing || !policyReady,
-    controlsBusy: refreshing || writing || processing,
-    recoveryRequired: recovery === 'required',
-    initialRetry: Boolean(selection && !hasCrop && !processing && !saving),
-    stage: pictureStage(hasCrop, processing, saving),
-  };
-}
-
-function selectedPictureCrop(selection: PictureEditorSnapshot<File, Blob>['selection']) {
-  return selection?.source && selection.crop && selection.previewUrl
-    ? { source: selection.source, crop: selection.crop, previewUrl: selection.previewUrl }
-    : undefined;
-}
-
-function pictureStage(hasCrop: boolean, processing: boolean, saving: boolean): number {
-  return saving || (hasCrop && processing) ? 3 : hasCrop ? 2 : 1;
-}
-
 function PictureSourcePicker({
   buttonRef,
   dragging,
@@ -415,6 +393,7 @@ function PictureFeedback({
   importing,
   processing,
   saving,
+  saveCancellable,
   feedback,
   recovery,
   initialRetry,
@@ -432,6 +411,7 @@ function PictureFeedback({
   importing: boolean;
   processing: boolean;
   saving: boolean;
+  saveCancellable: boolean;
   feedback: PictureEditorSnapshot<File, Blob>['error'];
   recovery: PictureEditorSnapshot<File, Blob>['recovery'];
   initialRetry: boolean;
@@ -454,6 +434,7 @@ function PictureFeedback({
         importing={importing}
         processing={processing}
         saving={saving}
+        saveCancellable={saveCancellable}
         onCancel={onCancel}
       />
       {policyError && (
@@ -494,12 +475,14 @@ function PictureWorkStatus({
   importing,
   processing,
   saving,
+  saveCancellable,
   onCancel,
 }: {
   profile: Profile;
   importing: boolean;
   processing: boolean;
   saving: boolean;
+  saveCancellable: boolean;
   onCancel: () => void;
 }) {
   return (
@@ -520,12 +503,12 @@ function PictureWorkStatus({
           <output className="min-w-0 flex-1">
             {processing ? 'Processing picture…' : 'Saving picture…'}
           </output>
-          {processing && (
+          {(processing || saveCancellable) && (
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Cancel picture processing"
+              aria-label={processing ? 'Cancel picture processing' : 'Cancel saving picture'}
               onClick={onCancel}
             >
               <X className="size-4" aria-hidden="true" />

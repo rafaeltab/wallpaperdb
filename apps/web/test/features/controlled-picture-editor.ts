@@ -6,7 +6,7 @@ import {
   type PictureSource,
 } from '@/features/picture-editor';
 
-export function deferred<T>() {
+function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (cause: Error) => void;
   const promise = new Promise<T>((done, fail) => {
@@ -163,7 +163,7 @@ export async function selectReady(context: ReturnType<typeof setup>) {
 
 export const canonical = new Blob(['processed'], { type: 'image/webp' });
 
-export function required<T>(value: T): NonNullable<T> {
+function required<T>(value: T): NonNullable<T> {
   if (value === null || value === undefined) throw new Error('Expected a required test value');
   return value;
 }

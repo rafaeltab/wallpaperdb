@@ -155,6 +155,9 @@ export function usePictureEditor(profile: Profile, tokenProvider: TokenProvider)
     policyFailed,
     policyLoading,
     reloadPolicy: () => {
+      // The Asset is gone, so only the current Profile knows which picture a save replaces.
+      if (assetQuery.error && changedElsewhere(assetQuery.error))
+        void refresh().catch(() => undefined);
       for (const query of queries) if (query.isError) void query.refetch();
     },
     refreshing,

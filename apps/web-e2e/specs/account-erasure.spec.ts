@@ -76,9 +76,14 @@ test(
         const authorization = request.headers().authorization;
         if (request.url().endsWith("/user/profile/me/erasure"))
           ownerToken = authorization ?? "";
+        // Vite's development server inlines styles, and Chromium ignores the page's referrer
+        // policy for their fonts. They go to the server that already received the address.
+        const inlinedFont =
+          request.resourceType() === "font" &&
+          new URL(request.url()).pathname.startsWith("/web/@fs/");
         requests.push({
           url: request.url(),
-          referer: request.headers().referer ?? "",
+          referer: inlinedFont ? "" : (request.headers().referer ?? ""),
         });
       });
       await dialog

@@ -78,4 +78,4 @@ The stack is heavy. To run it on a $boat sandbox instead of this machine:
 - Uploads finish asynchronously. Public pages read Gateway's projection, which can take a few seconds to catch up. Wait for the element, never for a fixed time.
 - The base user is a shared development Clerk account. Don't change its Profile in ways other runs depend on, and restore anything you change.
 - If a file the stack mounts, such as `infra/nats/.generated.conf`, is missing at start, Docker creates a root-owned directory in its place. Later starts then fail with `EISDIR` or `is a directory`. Remove that directory, for example with `docker run --rm -v "$PWD/infra:/n" alpine rm -r /n/<name>`, and start again.
-- The app has no deletion flow, so uploaded wallpapers stay until `make verify-stop`.
+- Uploaded wallpapers stay until `make verify-stop`. Never use `Delete account` as the base user: it deletes the shared Clerk account.

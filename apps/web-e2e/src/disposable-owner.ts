@@ -10,7 +10,8 @@ type DisposableOwner = {
   readonly setPicture: (png: Buffer) => Promise<void>;
 };
 
-/** A private owner for one browser journey; only its returned Clerk ID is deleted. */
+/** A private owner for one browser journey; only its returned Clerk ID is deleted. The journey may
+ * delete it first. */
 export async function withDisposableOwner<T>(
   env: NodeJS.ProcessEnv,
   run: (owner: DisposableOwner) => Promise<T>,
@@ -29,7 +30,12 @@ export async function withDisposableOwner<T>(
     new Error(
       `Disposable Clerk owner ${operation} failed${status === undefined ? "" : ` (HTTP ${status})`}; external_id=${marker}.`,
     );
-  const request = async (method: string, path: string, body?: unknown) => {
+  const request = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    accepted?: number,
+  ) => {
     let response: Response;
     try {
       response = await fetchImpl(`https://api.clerk.com/v1/users${path}`, {
@@ -49,7 +55,8 @@ export async function withDisposableOwner<T>(
       // Fetch diagnostics and response bodies can contain authorization or credentials.
       throw failure(method);
     }
-    if (!response.ok) throw failure(method, response.status);
+    if (!response.ok && response.status !== accepted)
+      throw failure(method, response.status);
     return response;
   };
   const created = await request("POST", "", {
@@ -95,7 +102,7 @@ export async function withDisposableOwner<T>(
     outcome = { ok: false, error };
   }
   try {
-    await request("DELETE", `/${id}`);
+    await request("DELETE", `/${id}`, undefined, 404);
   } catch (cleanupFailure) {
     if (!outcome.ok) {
       throw new AggregateError(

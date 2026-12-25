@@ -83,6 +83,14 @@ export function measurementRecordsContract(classification: TestOptions, records:
       );
     });
 
+    it('leaves deleted Assets out of the pages', async () => {
+      for (const id of ['swept-1', 'swept-2', 'swept-3', 'swept-4'])
+        await records((store) => store.record(measuredSource(id), red));
+      await records((store) => store.forget(['swept-1', 'swept-3'], deletedAt));
+      const remaining = await records((store) => store.newest({ after: 'swept-0', limit: 2 }));
+      expect(remaining.map(({ assetId }) => assetId)).toEqual(['swept-2', 'swept-4']);
+    });
+
     it('never answers for another Source or another Asset', async () => {
       await records((store) => store.record(measuredSource('scoped'), red));
       expect(

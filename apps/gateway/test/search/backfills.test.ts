@@ -1,6 +1,7 @@
 import { Client } from '@opensearch-project/opensearch';
 import { it } from '@effect/vitest';
 import { Context, Effect, Layer } from 'effect';
+import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect } from 'vitest';
 import {
   openSearchLayer,
@@ -28,8 +29,9 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
       assetCapabilitiesIndex: search.index(`asset-capabilities_${number}`),
     };
   };
+  /** Startup retries in real time, for example while another test file creates the run records. */
   const open = (options: OpenSearchGatewayOptions) =>
-    Layer.build(openSearchLayer(options)).pipe(
+    TestClock.withLive(Layer.build(openSearchLayer(options))).pipe(
       Effect.map((services) => Context.get(services, BackfillStore))
     );
   const refusal = (options: OpenSearchGatewayOptions) =>

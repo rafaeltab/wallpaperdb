@@ -313,19 +313,24 @@ export function sourceStorageLayer(options: Options) {
         ...options,
         stagedBudget,
         claim: claimTransfer,
-        get,
       });
       const inspection: MandatoryInspectionPort = {
         inspect: (id, policy) =>
           Effect.suspend(() => {
             const deadlineAt = Date.now() + inspectionTimeoutMs;
-            let started = false;
+            let arrived = false;
+            const open = async (signal: AbortSignal) => {
+              arrived = false;
+              const body = await get(candidateKey(id), signal);
+              return body.once('end', () => {
+                arrived = true;
+              });
+            };
             return native
               .run(
                 'foreground',
                 Effect.uninterruptibleMask((restore) =>
                   Effect.gen(function* () {
-                    started = true;
                     const { admission } = policy;
                     let opened: { body: Readable; release: () => void } | undefined;
                     const closeOpened = Effect.sync(() => {
@@ -339,10 +344,7 @@ export function sourceStorageLayer(options: Options) {
                           const release = claimTransfer();
                           const deadline = AbortSignal.timeout(remainingMs);
                           try {
-                            const body = await get(
-                              candidateKey(id),
-                              AbortSignal.any([signal, deadline])
-                            );
+                            const body = await open(AbortSignal.any([signal, deadline]));
                             body.once('close', release);
                             opened = { body, release };
                             return opened;
@@ -365,7 +367,7 @@ export function sourceStorageLayer(options: Options) {
                       );
                       if (inspected.kind !== 'avif') return inspected;
                       yield* closeOpened;
-                      return yield* restore(inspectAvif(admission, candidateKey(id)));
+                      return yield* restore(inspectAvif(admission, open));
                     }).pipe(Effect.ensuring(closeOpened));
                   })
                 )
@@ -387,8 +389,8 @@ export function sourceStorageLayer(options: Options) {
                       new SourceFailure({
                         operation: 'inspect-mandatory',
                         cause: 'timeout',
-                        // Bytes that never got a slot are not at fault.
-                        bound: started ? 'deadline' : 'capacity',
+                        // Until all bytes arrived, the wait was for a slot or for storage.
+                        bound: arrived ? 'deadline' : 'capacity',
                       })
                     ),
                 }),

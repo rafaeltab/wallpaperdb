@@ -50,7 +50,6 @@ interface HdrInspectionOptions {
   readonly stagingDir?: string | undefined;
   /** Claims one storage transfer and returns its release. */
   readonly claim: () => () => void;
-  readonly get: (key: string, signal: AbortSignal) => Promise<Readable>;
 }
 
 /** Opens the candidate bytes again; the caller's first read only identified the container. */
@@ -194,13 +193,13 @@ function inspectHdrAvifCandidate(run: HdrInspection) {
 export function hdrAvifInspection(options: HdrInspectionOptions) {
   return Effect.promise(() => openHdrToolchain(options.hdrToolchainDir)).pipe(
     Effect.map(
-      (toolchain) => (admission: Admission, key: string) =>
+      (toolchain) => (admission: Admission, open: OpenCandidate) =>
         toolchain
           ? inspectHdrAvifCandidate({
               ...options,
               toolchain,
               admission,
-              open: (signal) => options.get(key, signal),
+              open,
             })
           : Effect.succeed({
               kind: 'rejected' as const,

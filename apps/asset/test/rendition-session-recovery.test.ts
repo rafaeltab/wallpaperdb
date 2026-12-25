@@ -5,7 +5,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { Cause, Effect, Exit, Fiber, Layer, ManagedRuntime, Scope } from 'effect';
+import { Cause, Effect, Exit, Fiber, Layer, Logger, ManagedRuntime, Scope } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initialNativeLimits, nativeWorkLayer } from '../src/adapters/native/index.js';
@@ -102,6 +102,7 @@ async function openAsset(
     readonly beforeBytes?: (sourceId: string, readIndex: number) => Promise<unknown>;
     readonly materialized?: Readonly<Record<string, Buffer>>;
     readonly hdrToolchainDir?: string;
+    readonly warnings?: string[];
   } = {}
 ) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'rendition-recovery-'));
@@ -109,57 +110,69 @@ async function openAsset(
   const readsBySource: string[] = [];
   let closedReads = 0;
   let materializedReads = 0;
+  const captureWarnings = options.warnings
+    ? Logger.layer([
+        Logger.make(({ message }) => {
+          options.warnings?.push(String(message));
+        }),
+      ])
+    : Layer.empty;
   const runtime = ManagedRuntime.make(
-    renditionProcessorLayer({
-      timeoutMs: options.timeoutMs ?? 30000,
-      stagingDir,
-      ...(options.hdrToolchainDir ? { hdrToolchainDir: options.hdrToolchainDir } : {}),
-    }).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          nativeWorkLayer({ ...initialNativeLimits, maxBackgroundFiles: 1 }),
-          Layer.succeed(MaterializedBytes, {
-            put: () => Effect.die('unused'),
-            read: (_assetId, input) => {
-              const body = options.materialized?.[input.materializedId];
-              if (!body)
-                return Effect.fail(
-                  new SourceFailure({ operation: 'read-materialized', cause: null })
-                );
-              return Effect.sync(() => {
-                materializedReads++;
-                return {
-                  bytes: Readable.from([body]),
-                  close: () => Effect.void,
-                  closed: Effect.void,
-                };
-              });
-            },
-            reclaim: () => Effect.die('unused'),
-          }),
-          Layer.succeed(SourceBytes, {
-            put: () => Effect.die('unused'),
-            prepare: () => Effect.die('unused'),
-            read: (sourceId) => {
-              const body = sources[sourceId];
-              if (!body)
-                return Effect.fail(new SourceFailure({ operation: 'read-original', cause: null }));
-              return Effect.sync(() => {
-                const index = readsBySource.push(sourceId);
-                return {
-                  bytes: (async function* () {
-                    await options.beforeBytes?.(sourceId, index);
-                    yield body;
-                  })(),
-                  close: () =>
-                    Effect.sync(() => {
-                      closedReads++;
-                    }),
-                  closed: Effect.void,
-                };
-              });
-            },
-          })
+    Layer.merge(
+      captureWarnings,
+      renditionProcessorLayer({
+        timeoutMs: options.timeoutMs ?? 30000,
+        stagingDir,
+        ...(options.hdrToolchainDir ? { hdrToolchainDir: options.hdrToolchainDir } : {}),
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            nativeWorkLayer({ ...initialNativeLimits, maxBackgroundFiles: 1 }),
+            Layer.succeed(MaterializedBytes, {
+              put: () => Effect.die('unused'),
+              read: (_assetId, input) => {
+                const body = options.materialized?.[input.materializedId];
+                if (!body)
+                  return Effect.fail(
+                    new SourceFailure({ operation: 'read-materialized', cause: null })
+                  );
+                return Effect.sync(() => {
+                  materializedReads++;
+                  return {
+                    bytes: Readable.from([body]),
+                    close: () => Effect.void,
+                    closed: Effect.void,
+                  };
+                });
+              },
+              reclaim: () => Effect.die('unused'),
+            }),
+            Layer.succeed(SourceBytes, {
+              put: () => Effect.die('unused'),
+              prepare: () => Effect.die('unused'),
+              read: (sourceId) => {
+                const body = sources[sourceId];
+                if (!body)
+                  return Effect.fail(
+                    new SourceFailure({ operation: 'read-original', cause: null })
+                  );
+                return Effect.sync(() => {
+                  const index = readsBySource.push(sourceId);
+                  return {
+                    bytes: (async function* () {
+                      await options.beforeBytes?.(sourceId, index);
+                      yield body;
+                    })(),
+                    close: () =>
+                      Effect.sync(() => {
+                        closedReads++;
+                      }),
+                    closed: Effect.void,
+                  };
+                });
+              },
+            })
+          )
         )
       )
     )
@@ -222,7 +235,7 @@ describe('rendition session recovery and isolation', drivenAdapterIntegrationTes
 
     const cancelled = asset.runtime.runFork(asset.process(storedJob(bytes, size, 600)));
     await replacementReading;
-    // Wait until the replacement worker has spawned alongside the stalled Source read.
+    // Wait until the replacement worker spawns beside the stalled Source read.
     await vi.waitFor(() => expect(workers().filter((pid) => pid !== first)).toHaveLength(1), {
       timeout: 10000,
       interval: 5,
@@ -233,7 +246,7 @@ describe('rendition session recovery and isolation', drivenAdapterIntegrationTes
     expect(await asset.staged()).toEqual([]);
     expect(asset.closedReads()).toBe(2);
 
-    // The single background limiter permit returned and a fresh worker serves the next size.
+    // Single background permit returned; a fresh worker serves the next size.
     expect(await asset.render(storedJob(bytes, size, 300))).toMatch(/^[a-f0-9]{64}$/);
     expect(asset.reads()).toHaveLength(3);
     await asset.close();
@@ -253,7 +266,7 @@ describe('rendition session recovery and isolation', drivenAdapterIntegrationTes
     if (!first) throw new Error('Expected session worker');
 
     const recovered = asset.render(target);
-    // Job 2 creates its own directory beside the session's before linking and sending to the worker.
+    // Job 2 creates its own directory beside the session's before sending to the worker.
     await vi.waitFor(async () => expect(await asset.staged()).toHaveLength(2), {
       timeout: 10000,
       interval: 2,
@@ -265,10 +278,8 @@ describe('rendition session recovery and isolation', drivenAdapterIntegrationTes
     expect(after).toHaveLength(1);
     expect(after).not.toContain(first);
     expect(await asset.staged()).toHaveLength(1);
-    // 1 for alone(), 1 for initial session worker, 1 for replacement worker.
     expect(asset.reads()).toHaveLength(3);
 
-    // Subsequent size reuses the replacement worker with the single background permit intact.
     expect(await asset.render(storedJob(bytes, large, 300))).toMatch(/^[a-f0-9]{64}$/);
     expect(workers()).toEqual(after);
     expect(asset.reads()).toHaveLength(3);
@@ -298,10 +309,8 @@ describe('rendition session recovery and isolation', drivenAdapterIntegrationTes
     expect(Cause.squash(exit.cause)).toMatchObject({ bound: 'deadline' });
     expect(workers()).toEqual([]);
     expect(await asset.staged()).toEqual([]);
-    // No replacement worker or extra Source read was started after timeout interruption.
     expect(asset.reads()).toHaveLength(1);
 
-    // The single background limiter permit returned for subsequent sizes.
     expect(await asset.render(storedJob(bytes, large, 100))).toMatch(/^[a-f0-9]{64}$/);
     expect(asset.reads()).toHaveLength(2);
     await asset.close();
@@ -452,6 +461,84 @@ describe('rendition session recovery and isolation', drivenAdapterIntegrationTes
       'source_hdr_avif',
     ]);
 
+    await asset.close();
+    expect(workers()).toEqual([]);
+    expect(await asset.staged()).toEqual([]);
+  });
+
+  it('rejects a job whose Source digest differs from the worker already held for that Source', async () => {
+    const size = { width: 1200, height: 800 };
+    const bytes = await photo(size.width, size.height);
+    const asset = await openAsset({ source_recovery: bytes });
+
+    expect(await asset.render(storedJob(bytes, size, 300))).toMatch(/^[a-f0-9]{64}$/);
+    const bad = storedJob(bytes, size, 600);
+    const mismatched: RenditionProcessingJob = {
+      ...bad,
+      sourceFacts: { ...bad.sourceFacts, digest: '0'.repeat(64) },
+    };
+    const exit = await asset.runtime.runPromiseExit(asset.process(mismatched));
+    if (!Exit.isFailure(exit)) throw new Error('Expected mismatched digest rejection');
+    expect(Cause.squash(exit.cause)).toMatchObject({ persistent: true });
+    expect(workers()).toEqual([]);
+    expect(await asset.staged()).toEqual([]);
+  });
+
+  it('releases the worker when the Asset scope closes while a job is starting', async () => {
+    const size = { width: 1200, height: 800 };
+    const bytes = await photo(size.width, size.height);
+    let stagingStarted!: () => void;
+    let resumeStaging!: () => void;
+    const staging = new Promise<void>((resolve) => {
+      stagingStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      resumeStaging = resolve;
+    });
+    const asset = await openAsset(
+      { source_recovery: bytes },
+      {
+        beforeBytes: () => {
+          stagingStarted();
+          return gate;
+        },
+      }
+    );
+
+    const running = asset.runtime.runPromiseExit(asset.process(storedJob(bytes, size, 300)));
+    await staging;
+    await vi.waitFor(() => expect(workers()).toHaveLength(1), { timeout: 10000, interval: 5 });
+    await asset.close();
+    resumeStaging();
+    const exit = await running;
+    if (Exit.isSuccess(exit) && exit.value.kind === 'processed') {
+      await Effect.runPromise(exit.value.close());
+    }
+    expect(workers()).toEqual([]);
+    expect(await asset.staged()).toEqual([]);
+  });
+
+  it('replaces an idle worker that already exited without rendering to it', async () => {
+    const size = { width: 1200, height: 800 };
+    const bytes = await photo(size.width, size.height);
+    const warnings: string[] = [];
+    const asset = await openAsset({ source_recovery: bytes }, { warnings });
+    const next = storedJob(bytes, size, 600);
+    const expected = await asset.alone(next);
+
+    expect(await asset.render(storedJob(bytes, size, 300))).toMatch(/^[a-f0-9]{64}$/);
+    const [first] = workers();
+    if (!first) throw new Error('Expected session worker');
+    process.kill(first, 'SIGSEGV');
+    await vi.waitFor(
+      () => {
+        expect(() => process.kill(first, 0)).toThrow();
+      },
+      { timeout: 10000, interval: 5 }
+    );
+
+    expect(await asset.render(next)).toBe(expected);
+    expect(warnings.some((line) => line.includes('Reused rendition worker failed'))).toBe(false);
     await asset.close();
     expect(workers()).toEqual([]);
     expect(await asset.staged()).toEqual([]);

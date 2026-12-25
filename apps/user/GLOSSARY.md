@@ -48,12 +48,16 @@ Published event details expire after the configured rolling retention window (30
 _Avoid_: Event-sourced Profile, permanent history
 
 **User erasure**:
-The permanent removal of a User's Profile, Handle aliases, Profile events, pictures, Wallpapers, Assets and Clerk identity. It is complete once Wallpaper, Asset and Clerk have confirmed their part. The User can request it here or delete their account in Clerk.
+The permanent removal of a User's Profile, Handle aliases, Profile events, pictures, Wallpapers, Assets and Clerk identity. It is complete once Wallpaper, Asset and Clerk have confirmed their part and the Erasure ledger has its closing entry. The User can request it here or delete their account in Clerk.
 _Avoid_: Account deletion, deactivation
 
 **Erasure fence**:
 The Profile ID kept after a User erasure so that late requests and events cannot bring the Profile back.
 _Avoid_: Tombstone, erased Profile
+
+**Erasure ledger**:
+The Profile IDs of recent User erasures, kept outside every database backup so that a restore can erase them again.
+_Avoid_: Suppression list, erasure log
 
 **Erasure receipt**:
 The progress of one User erasure, which names nobody.

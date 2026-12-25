@@ -82,7 +82,7 @@ TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 .PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-summary \
         format lint lint-fix check-types check check-package run docker-status docker-run verify-start verify-doctor verify-drive verify-stop boat-start boat-sync boat-run boat-forward boat-stop \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs hdr-toolchain \
-        migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
+        restore-replay restore-purge-unowned migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
         coverage coverage-tasks coverage-summary crap check-crap \
         worktree-remove ci clean toolchain
 
@@ -271,6 +271,24 @@ apps-build: ## Build development app images (optional SERVICE)
 
 apps-logs: ## Follow app logs (optional SERVICE)
 	@$(APPS_COMPOSE) logs -f $(SERVICE)
+
+REPORT ?= .restore/unowned-files.json
+SEAWEEDFS_VACUUM = $(INFRA_COMPOSE) run --rm --no-deps --entrypoint /scripts/maintain.sh seaweedfs-maintenance vacuum
+
+restore-replay: ## Erase erased Users again after a database restore (requires RESTORED_TO; optional REPORT)
+	$(if $(strip $(RESTORED_TO)),,$(error restore-replay requires RESTORED_TO, the time of the oldest restored backup, e.g. RESTORED_TO=2026-01-31T04:00:00Z))
+	@running="$$($(APPS_COMPOSE) ps --status running --quiet caddy)" || exit 1; \
+		[ -z "$$running" ] || { echo "Stop Caddy first. Visitors could see erased data: make apps-stop SERVICE=caddy" >&2; exit 1; }
+	@$(APPS_COMPOSE) exec -T user pnpm --silent run erasure:operator replay --restored-to '$(RESTORED_TO)'
+	@$(APPS_COMPOSE) exec -T asset pnpm --silent run authority:operator reconcile --report /tmp/unowned-files.json
+	@umask 077; mkdir -p "$(dir $(REPORT))" && $(APPS_COMPOSE) exec -T asset cat /tmp/unowned-files.json > "$(REPORT)"
+	@$(SEAWEEDFS_VACUUM)
+	@echo "Restore replay complete. Files without an Asset: $(REPORT)"
+
+restore-purge-unowned: ## Delete the reported files that still have no Asset (optional REPORT)
+	@$(APPS_COMPOSE) exec -T asset sh -c 'umask 077; cat > /tmp/purge-files.json' < "$(REPORT)"
+	@$(APPS_COMPOSE) exec -T asset pnpm --silent run authority:operator purge-unowned --report /tmp/purge-files.json
+	@$(SEAWEEDFS_VACUUM)
 
 migrate: ## Apply database migrations (optional PACKAGE)
 	@$(TURBO) run db:migrate $(FILTER)

@@ -20,12 +20,12 @@ The [development authority setup](scripts/development-authority.ts) keeps existi
 
 Only the Creating application can delete a whole Asset. Owner erasure is the exception: an application with the `erase-owner` operation deletes an Owner's Assets from every application. Grant it only to User. Credential rotation must keep an application's identity.
 
-An authority file from before `erase-owner` keeps working without it. To let User erase Owners:
+Asset refuses to start on an authority file without `erasureLedger`. To upgrade a file and let User erase Owners:
 
-1. Add `erase-owner` to `applications.user.allowedOperations`. In development, `make install` does this.
+1. Add the `erasureLedger` logins, and add `erase-owner` to `applications.user.allowedOperations`. Give User its ledger login. In development, `make install` does all of this.
 2. Reload NATS with the broker configuration generated from the file.
 3. Run the operator script with `provision`, then with `activate`.
-4. Restart Asset.
+4. Restart Asset, then User.
 
 Exhausted Source confirmations, cleanup and inspection wait for an operator to recover them with the [operator script](scripts/operator.ts). No Owner route can recover them. Until `recover-cleanup` succeeds, quarantined cleanup keeps its bytes and the Owner's identity, even after that Owner's erasure was confirmed.
 

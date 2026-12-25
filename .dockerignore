@@ -26,6 +26,7 @@ apps/wallpaper/.workflow.json
 apps/user/.workflow.json
 infra/nats/.generated.conf
 infra/.operator-inbox.json
+.restore
 
 # Agent / local sandbox artifacts (can contain nested worktrees and gigabytes of data)
 .sandcastle

@@ -10,8 +10,11 @@
       "extends": false,
       "cache": true,
       "dependsOn": ["build", "^build"],
-      "inputs": ["$TURBO_DEFAULT$", "!README.md"],
+      "inputs": ["$TURBO_DEFAULT$", "!README.md", "$TURBO_ROOT$/infra/seaweedfs/**"],
       "outputs": ["coverage/all/**"]
+    },
+    "test:integration": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/infra/seaweedfs/**"]
     },
     "test:unit": {
       "dependsOn": ["build", "^build"],

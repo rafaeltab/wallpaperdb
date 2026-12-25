@@ -130,8 +130,12 @@ function rejectedPicture(reason: string | undefined): PictureSaveError {
         'rejected',
         'This picture is damaged and cannot be saved. Choose another picture.'
       );
-    case 'unsupported-source-model':
     case 'geometry-limit':
+      return new PictureSaveError(
+        'rejected',
+        'This picture is too large or its animation is too long to process. Your edit is still here. Choose a smaller or shorter picture.'
+      );
+    case 'unsupported-source-model':
       return new PictureSaveError(
         'rejected',
         'This kind of picture cannot be saved. Choose another picture.'

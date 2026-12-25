@@ -37,6 +37,10 @@ beforeEach(async () => {
   vi.mocked(openPictureSource).mockClear();
   vi.spyOn(pictureStorage, 'policy').mockResolvedValue(picturePolicy);
   vi.spyOn(pictureStorage, 'save').mockRejectedValue(new Error('Nothing should be uploaded.'));
+  await openEditor();
+});
+
+async function openEditor() {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -45,7 +49,7 @@ beforeEach(async () => {
   );
   await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
   await expect.element(page.getByLabelText('Choose picture', { exact: true })).toBeEnabled();
-});
+}
 afterEach(() => {
   cleanup();
   client.clear();
@@ -72,7 +76,7 @@ const selected = () => page.getByRole('img', { name: 'Selected avatar' });
 const alertText = () => screen.queryByRole('alert')?.textContent;
 
 it.each([
-  { file: 'profile-hdr/animated-pq.avif', message: 'do not support this kind of HDR picture' },
+  { file: 'profile-hdr/animated-hlg.avif', message: 'This kind of HDR picture is not supported' },
   {
     file: 'profile-jpeg-colors/apple_gainmap_old.jpg',
     message: 'do not support this kind of HDR picture',
@@ -97,8 +101,8 @@ it(
     zoom.focus();
     await userEvent.keyboard('{ArrowRight}');
     const edit = { zoom: zoom.value, preview: selected().element().getAttribute('src') };
-    await drop('../fixtures/profile-hdr/animated-pq.avif');
-    await expect.poll(alertText).toContain('do not support this kind of HDR picture');
+    await drop('../fixtures/profile-hdr/animated-hlg.avif');
+    await expect.poll(alertText).toContain('This kind of HDR picture is not supported');
     expect(zoom.isConnected).toBe(true);
     expect({ zoom: zoom.value, preview: selected().element().getAttribute('src') }).toEqual(edit);
     await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
@@ -110,7 +114,7 @@ it('scrolls to the refusal when the open edit fills the dialog', uiCompositionTe
   await page.viewport(1280, 720);
   await drop('../../../web-e2e/fixtures/profile-small.png');
   await expect.element(selected()).toBeVisible();
-  await drop('../fixtures/profile-hdr/animated-pq.avif');
+  await drop('../fixtures/profile-hdr/animated-hlg.avif');
   await expect.element(page.getByRole('alert')).toBeInViewport({ ratio: 1 });
 });
 
@@ -198,3 +202,38 @@ it('refuses more pixels than Asset can crop', uiCompositionTests, async () => {
   await expect.poll(alertText).toContain('more than 16 million pixels');
   expect(selected().query()).toBeNull();
 });
+
+const animatedPq = '../fixtures/profile-hdr/animated-pq.avif';
+
+it('frames an animated PQ picture and saves the original', uiCompositionTests, async () => {
+  await drop(animatedPq);
+  await expect.element(selected()).toBeVisible();
+  await userEvent.click(page.getByRole('button', { name: 'Apply', exact: true }));
+  await expect.poll(() => vi.mocked(pictureStorage.save).mock.calls.length).toBe(1);
+  const [command] = vi.mocked(pictureStorage.save).mock.calls[0];
+  const original = await (await fetch(fixtures[animatedPq])).arrayBuffer();
+  expect(new Uint8Array(await command.picture.arrayBuffer())).toEqual(new Uint8Array(original));
+  expect(command.region).toBeDefined();
+});
+
+it.each([
+  { name: 'frames', animation: { maxFrames: 2, maxPixels: 50000000 } },
+  { name: 'pixels over all frames', animation: { maxFrames: 10000, maxPixels: 100 } },
+])(
+  'refuses an animation with more $name than Asset processes and keeps the edit',
+  uiCompositionTests,
+  async ({ animation }) => {
+    cleanup();
+    vi.mocked(pictureStorage.policy).mockResolvedValue({
+      ...picturePolicy,
+      temporaryInput: { ...picturePolicy.temporaryInput, animation },
+    });
+    await openEditor();
+    await drop('../../../web-e2e/fixtures/profile-small.png');
+    await expect.element(selected()).toBeVisible();
+    const preview = selected().element().getAttribute('src');
+    await drop(animatedPq);
+    await expect.poll(alertText).toContain('animation is too long or too large: 3 frames');
+    expect(selected().element().getAttribute('src')).toBe(preview);
+  }
+);

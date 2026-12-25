@@ -45,10 +45,14 @@ const avif8Thresholds = {
   luminanceFloorNits: 0.1,
 };
 
-async function cropper(maxAnimationFrames = 10000, maxAnimationPixels = 50000000) {
+async function cropper(
+  maxAnimationFrames = 10000,
+  maxAnimationPixels = 50000000,
+  maxStagedBytes = 268435456
+) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'hdr-anim-crop-'));
   scratch.push(stagingDir);
-  const stagedBudget = createStagedByteBudget(268435456);
+  const stagedBudget = createStagedByteBudget(maxStagedBytes);
   const runtime = ManagedRuntime.make(
     pictureCropLayer({
       timeoutMs: 60000,
@@ -358,6 +362,64 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       expect(tooTight.stagedBudget.usedBytes()).toBe(0);
     } finally {
       await tooTight.runtime.dispose();
+    }
+  });
+
+  it('tells an animation that needs more scratch than the whole budget from a busy budget', async () => {
+    const frames = [1, 2, 3, 4].map((seed) => makeNoisyFrame(64, 64, seed));
+    const body = await encodeAnimatedAvif(frames, {
+      primaries: 9,
+      transfer: 16,
+      matrix: 0,
+      bits: 10,
+      alpha: true,
+      timescale: 1000,
+      durations: [100, 100, 100, 100],
+      repetitionCount: 1,
+    });
+    const job = () => ({
+      bytes: (async function* () {
+        yield body;
+      })(),
+      facts: {
+        model: 'animated-hdr-pq-avif',
+        mimeType: 'image/avif',
+        width: 64,
+        height: 64,
+        hasAlpha: true,
+        orientation: 1,
+        animation: { frames: 4, loop: 2, delaysMs: [100, 100, 100, 100] },
+        byteLength: body.length,
+        digest: createHash('sha256').update(body).digest('hex'),
+      },
+      region: fullSquare,
+      size: 512,
+      maxOutputBytes: 1048576,
+    });
+    // One filtered 512 x 512 frame reserves about 2 MiB, so four never fit in 6 MiB.
+    const small = await cropper(10000, 50000000, 6 * 1048576);
+    const shared = await cropper(10000, 50000000, 20 * 1048576);
+    try {
+      expect(await small.runtime.runPromise(PictureCrop.use((port) => port.crop(job())))).toEqual({
+        kind: 'processing-limit-exceeded',
+      });
+      const others = shared.stagedBudget.reserve(16 * 1048576);
+      expect(
+        await shared.runtime.runPromise(
+          PictureCrop.use((port) => port.crop(job())).pipe(Effect.flip)
+        )
+      ).toMatchObject({ bound: 'capacity' });
+      others?.();
+      expect(
+        await shared.runtime.runPromise(PictureCrop.use((port) => port.crop(job())))
+      ).toMatchObject({ kind: 'cropped' });
+      for (const { stagedBudget, stagingDir } of [small, shared]) {
+        expect(stagedBudget.usedBytes()).toBe(0);
+        expect(await readdir(stagingDir)).toEqual([]);
+      }
+    } finally {
+      await small.runtime.dispose();
+      await shared.runtime.dispose();
     }
   });
 

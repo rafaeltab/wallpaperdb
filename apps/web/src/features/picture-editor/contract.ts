@@ -44,6 +44,8 @@ export interface PictureSelectionPolicy {
     readonly formats: readonly string[];
     readonly maxBytes: number;
     readonly maxPixels: number;
+    /** An animation also has to stay within these, over all its frames. */
+    readonly animation: { readonly maxFrames: number; readonly maxPixels: number };
   };
 }
 
@@ -140,7 +142,7 @@ export interface PictureEditorDependencies<Input, Bytes> {
   openHdrSource: (
     file: Input,
     signal: AbortSignal,
-    limits: { readonly maxPixels: number }
+    limits: PictureSelectionPolicy['temporaryInput']
   ) => Promise<PictureSource<Bytes>>;
   previews: { create: (preview: Bytes) => string; release: (url: string) => void };
 }

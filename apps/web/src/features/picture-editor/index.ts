@@ -4,6 +4,7 @@ export type {
   PictureDecodedLimits,
   PictureEncodingPolicy,
   PicturePolicy,
+  PictureSelectionPolicy,
   PictureAsset,
   PictureSource,
   LocalPictureSource,

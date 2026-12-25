@@ -106,7 +106,7 @@ function flags(info: string) {
 
 /** Reads the container facts `avifdec --info` prints. Anything it does not state is unknown,
  * which no caller treats as a default. */
-export function parseAvifInfo(info: string): AvifInfo | undefined {
+function parseAvifInfo(info: string): AvifInfo | undefined {
   const resolution = /^(\d+)x(\d+)$/.exec(field(info, 'Resolution') ?? '');
   const codes = integers(info, [
     'Bit Depth',
@@ -167,7 +167,7 @@ export function hdrAvifEncoding(info: AvifInfo | undefined): HdrAvifEncoding | u
 }
 
 /** Classifies little-endian 16-bit alpha as the encoder stores it: rounded to the coded depth. */
-export function codedAlphaCoverage(bits: number) {
+function codedAlphaCoverage(bits: number) {
   const max = 2 ** bits - 1;
   let opaque = true;
   let binary = true;
@@ -201,11 +201,11 @@ const ownExit = (cause: unknown) =>
 
 /** Reading container facts writes nothing, so a tool that exits on its own there rejects the
  * bytes, and does so again on every retry. A killed tool does not. */
-export const avifUnreadable = (cause: unknown) => ownExit(cause) !== undefined;
+const avifUnreadable = (cause: unknown) => ownExit(cause) !== undefined;
 
 /** The decode also writes an intermediate, so only its stated decode error blames the bytes;
  * a full disk or failed allocation is a host fault. */
-export function avifUndecodable(cause: unknown) {
+function avifUndecodable(cause: unknown) {
   const diagnostics = ownExit(cause)?.diagnostics ?? '';
   return diagnostics.includes('Failed to decode') && !diagnostics.includes('memory');
 }

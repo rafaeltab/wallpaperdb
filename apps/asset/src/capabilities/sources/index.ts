@@ -53,8 +53,6 @@ export {
 export {
   PictureCrop,
   type PictureCropJob,
-  type PictureCropPixels,
-  type PictureCropPort,
   type PictureCropRegion,
   type PictureCropResult,
 } from './contract/picture-crop.js';

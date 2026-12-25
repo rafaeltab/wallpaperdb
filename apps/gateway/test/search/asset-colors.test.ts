@@ -5,6 +5,7 @@ import type { ProjectionChange } from '../../src/capabilities/projection/index.j
 import prototype from '../helpers/color-reference.js';
 import { announced, deleted, published } from '../helpers/capabilities.js';
 import { measuredAsset } from '../helpers/colors.js';
+import { holdFirstWrite } from '../helpers/held-writes.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import {
   acquireSearchFixture,
@@ -177,15 +178,24 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     expect(await stored(id)).toBeUndefined();
   });
 
-  it('leaves no colors behind when a deletion races with them', async () => {
-    const ids = Array.from({ length: 12 }, (_, index) => `raced-${index}`);
-    await Promise.all(
-      ids.map(async (id) => {
-        await record(reference(id));
-        await Promise.all([record(colors(id)), record(deleted(id)), record(colors(id))]);
-        expect(await colorRecords(id)).toBe(0);
-      })
-    );
+  it.each([
+    ['its Wallpaper is deleted', deleted],
+    ['the Asset ends', terminal],
+  ])('removes colors that were being written when %s', async (name, end) => {
+    const id = `overtaken-${name.length}`;
+    const proxy = await holdFirstWrite(search.options.url, search.options.assetColorsIndex);
+    const slow = await acquireSearchFixture({ ...search.options, url: proxy.url });
+    try {
+      const writing = Effect.runPromise(slow.project.record(colors(id)));
+      await proxy.held;
+      await record(end(id));
+      proxy.release();
+      expect(await writing).toEqual({ _tag: 'Ignored' });
+      expect(await colorRecords(id)).toBe(0);
+    } finally {
+      await slow.dispose();
+      await proxy.close();
+    }
   });
 
   it('removes colors that a failed attempt left behind once their event is redelivered', async () => {

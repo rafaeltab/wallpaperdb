@@ -94,7 +94,7 @@ it(
   drivingAdapterUnitTests,
   () => {
     expect(translateEvent('profile.updated', new Uint8Array([255]))).toBeUndefined();
-    expect(translateEvent('wallpaper.uploaded', encode(profileUpdated))).toBeUndefined();
+    expect(translateEvent('wallpaper.unknown', encode(profileUpdated))).toBeUndefined();
     expect(translateEvent('wallpaper.variant.uploaded', encode(profileUpdated))).toBeUndefined();
     const header = headers();
     header.set('ce-source', 'https://wallpaperdb/user');

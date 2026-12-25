@@ -269,15 +269,6 @@ export const ownershipConsumerLayer = (options: EventsOptions) =>
       const service = yield* EventsBroker;
       const maintenance = yield* Maintenance;
       yield* ensureQuarantine(service);
-      const legacy = yield* ownershipSubscription(
-        service,
-        maintenance,
-        options,
-        options.stream,
-        'user-wallpaper-ownership',
-        'wallpaper.uploaded'
-      );
-      // An independent cursor replays retained publications already skipped by the legacy filter.
       const published = yield* ownershipSubscription(
         service,
         maintenance,
@@ -296,7 +287,7 @@ export const ownershipConsumerLayer = (options: EventsOptions) =>
       );
       return ConsumerHealth.of({
         check: () =>
-          Effect.all([legacy.check(), published.check(), capabilities.check()]).pipe(
+          Effect.all([published.check(), capabilities.check()]).pipe(
             Effect.map((checks) => checks.every(Boolean))
           ),
       });

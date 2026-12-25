@@ -30,25 +30,6 @@ import { serviceCompositionTests } from './helpers/tags.js';
 type Release = () => unknown | Promise<unknown>;
 const occurred = '2030-01-01T00:00:00.000Z';
 const wallpaperView = z.object({ wallpaperId: z.string(), assetId: z.string().nullable() });
-const legacy = {
-  eventId: 'legacy-publication',
-  eventType: 'wallpaper.uploaded',
-  timestamp: occurred,
-  wallpaper: {
-    id: 'wlpr_legacy',
-    userId: 'owner',
-    fileType: 'image',
-    mimeType: 'image/png',
-    fileSizeBytes: 8,
-    width: 2,
-    height: 2,
-    aspectRatio: 1,
-    uploadedAt: occurred,
-    storageBucket: 'legacy-only',
-    storageKey: 'legacy-only',
-    originalFilename: 'legacy.png',
-  },
-};
 
 async function publicationServer(
   databaseUrl: string,
@@ -119,7 +100,7 @@ async function publicationServer(
 }
 
 it(
-  'replays actual Wallpaper publication into private Biography ownership and preserves legacy authorization and Profile concurrency',
+  'replays actual Wallpaper publication into private Biography ownership and preserves Profile concurrency',
   serviceCompositionTests,
   async () => {
     const releases: Release[] = [];
@@ -205,12 +186,6 @@ it(
       await protectedManager.consumers.add('ASSET_RESULTS', {
         durable_name: 'results_wallpaper',
         filter_subject: 'asset.results.wallpaper',
-        ack_policy: AckPolicy.Explicit,
-      });
-      // Preserve the deployed legacy durable, including a cursor beyond the new publication.
-      await manager.consumers.add('WALLPAPER', {
-        durable_name: 'user-wallpaper-ownership',
-        filter_subject: 'wallpaper.uploaded',
         ack_policy: AckPolicy.Explicit,
       });
       const url = await publicationServer(`${base}/wallpaper`, natsUrl, defer);
@@ -325,18 +300,6 @@ it(
           initialAnalysisSourceId: 'source_biography',
         },
       });
-      await connection
-        .jetstream()
-        .publish('wallpaper.uploaded', JSON.stringify({ ...legacy, eventId: 'already-processed' }));
-      const old = await connection
-        .jetstream()
-        .consumers.get('WALLPAPER', 'user-wallpaper-ownership');
-      const prior = await old.next({ expires: 1000 });
-      if (!prior) throw new Error('Missing legacy cursor fixture');
-      await prior.ackAck();
-      expect(
-        (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).ack_floor.stream_seq
-      ).toBeGreaterThan(published.seq);
 
       const databaseAdapter = databaseLayer({ databaseUrl: `${base}/user` });
       const profileAdapter = profileStoreLayer(profilePolicy).pipe(Layer.provide(databaseAdapter));
@@ -383,30 +346,16 @@ it(
         expect(await user.runPromise(Profiles.use((p) => p.ensure({ profileId })))).toMatchObject({
           _tag: 'Success',
         });
-      await connection.jetstream().publish('wallpaper.uploaded', JSON.stringify(legacy));
-      const legacyBiography = '![Legacy](wallpaper:wlpr_legacy)';
+      const biography = `![New](wallpaper:${wallpaper.wallpaperId})`;
       await expect
         .poll(() =>
           user.runPromise(
             Profiles.use((p) =>
-              p.updateDetails({ profileId: 'owner' }, { biographyMarkdown: legacyBiography }, 1)
+              p.updateDetails({ profileId: 'owner' }, { biographyMarkdown: biography }, 1)
             )
           )
         )
-        .toMatchObject({
-          _tag: 'Success',
-          profile: { version: 2, biographyMarkdown: legacyBiography },
-        });
-      const biography = `![New](wallpaper:${wallpaper.wallpaperId})\n\n${legacyBiography}`;
-      await expect
-        .poll(() =>
-          user.runPromise(
-            Profiles.use((p) =>
-              p.updateDetails({ profileId: 'owner' }, { biographyMarkdown: biography }, 2)
-            )
-          )
-        )
-        .toMatchObject({ _tag: 'Success', profile: { version: 3, biographyMarkdown: biography } });
+        .toMatchObject({ _tag: 'Success', profile: { version: 2, biographyMarkdown: biography } });
       expect(
         await user.runPromise(
           Profiles.use((p) =>
@@ -420,14 +369,13 @@ it(
       ).toMatchObject({ _tag: 'Rejected', reason: 'unavailable-biography-wallpaper' });
       expect(
         await user.runPromise(
-          Profiles.use((p) => p.updateDetails({ profileId: 'owner' }, { displayName: 'stale' }, 2))
+          Profiles.use((p) => p.updateDetails({ profileId: 'owner' }, { displayName: 'stale' }, 1))
         )
       ).toMatchObject({ _tag: 'Rejected', reason: 'version-conflict' });
       await user.dispose();
       user = ManagedRuntime.make(userLayer);
       await user.runPromise(ConsumerHealth);
       const replay = await connection.jetstream().publish('wallpaper.published', published.data);
-      await connection.jetstream().publish('wallpaper.uploaded', JSON.stringify(legacy));
       await expect
         .poll(
           async () =>
@@ -437,12 +385,7 @@ it(
               )
             ).rows
         )
-        .toEqual(
-          [
-            { wallpaper_id: wallpaper.wallpaperId, profile_id: 'owner' },
-            { wallpaper_id: 'wlpr_legacy', profile_id: 'owner' },
-          ].sort((a, b) => a.wallpaper_id.localeCompare(b.wallpaper_id))
-        );
+        .toEqual([{ wallpaper_id: wallpaper.wallpaperId, profile_id: 'owner' }]);
       // Observe durable completion after restart before checking that replay changed no Profile state.
       await expect
         .poll(async () => {
@@ -455,7 +398,7 @@ it(
         .toBe(true);
       expect(
         await user.runPromise(ProfileStore.use((p) => p.read('owner', new Date())))
-      ).toMatchObject({ version: 3, biographyMarkdown: biography });
+      ).toMatchObject({ version: 2, biographyMarkdown: biography });
       expect(
         await user.runPromise(ProfileStore.use((p) => p.read('foreign', new Date())))
       ).toMatchObject({ version: 1, biographyMarkdown: '' });

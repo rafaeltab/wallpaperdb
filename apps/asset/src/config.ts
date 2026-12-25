@@ -46,7 +46,7 @@ export function loadConfig(): Config {
 
   const raw = {
     // Server
-    port: parseIntEnv(process.env.PORT, 3003), // Different port from ingestor (3001) and docs (3002)
+    port: parseIntEnv(process.env.PORT, 3003),
     nodeEnv,
 
     // Database

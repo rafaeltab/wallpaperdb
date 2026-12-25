@@ -30,7 +30,6 @@ const reserved = new Set([
   'graphql',
   'help',
   'health',
-  'ingestor',
   'login',
   'asset',
   'openapi',

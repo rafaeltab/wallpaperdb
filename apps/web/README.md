@@ -17,7 +17,7 @@ React and TanStack Router provide the application and its navigation. TanStack Q
 
 Profile edits go to the owning User service; public pages read Gateway's projection, which can take a moment to catch up.
 
-Local static Profile picture sources follow [Ingestor's dimension admission limits](../ingestor/src/capabilities/ingestion/implementation.ts) to bound decoding before canonical reduction. The [browser source inspector](src/features/picture-editor/adapters/source.ts) checks headers before starting either decoder. Asset's picture policy sets the limits of the processed upload.
+Local static Profile picture sources are bounded to 20,000 pixels per side and 100 megapixels before canonical reduction. The [browser source inspector](src/features/picture-editor/adapters/source.ts) checks headers before starting either decoder. Asset's picture policy sets the limits of the processed upload.
 
 Unqualified HDR sources must not silently become SDR uploads. [ADR 0009](../../docs/adr/0009-process-temporary-hdr-profile-picture-sources-in-media.md) assigns HDR processing to Asset, whose inspection stays authoritative. The [confirmed source policy](https://github.com/rafaeltab/wallpaperdb/issues/270#issuecomment-5902621514) requires classification before SDR normalization.
 

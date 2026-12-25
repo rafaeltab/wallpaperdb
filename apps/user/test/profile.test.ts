@@ -7,7 +7,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import type { WallpaperUploadedEvent } from '@wallpaperdb/events';
 import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/testcontainers';
 import type { FastifyInstance } from 'fastify';
 import postgres from 'postgres';
@@ -171,28 +170,24 @@ describe('Profile production composition', serviceCompositionTests, () => {
     eventId = `evt_${wallpaperId}`
   ) {
     const now = new Date().toISOString();
-    const event: WallpaperUploadedEvent = {
-      eventId,
-      eventType: 'wallpaper.uploaded',
-      timestamp: now,
-      wallpaper: {
-        id: wallpaperId,
-        userId: profileId,
-        fileType: 'image',
-        mimeType: 'image/png',
-        fileSizeBytes: 100,
-        width: 10,
-        height: 10,
-        aspectRatio: 1,
-        storageKey: `${wallpaperId}.png`,
-        storageBucket: 'wallpapers',
-        originalFilename: 'owned.png',
-        uploadedAt: now,
+    const event = {
+      specversion: '1.0',
+      source: 'https://wallpaperdb/wallpaper',
+      id: eventId,
+      type: 'wallpaper.published',
+      time: now,
+      datacontenttype: 'application/json',
+      data: {
+        wallpaperId,
+        contributorId: profileId,
+        assetId: `ast_${wallpaperId}`,
+        firstSourceId: `src_${wallpaperId}`,
+        initialAnalysisSourceId: `src_${wallpaperId}`,
       },
     };
     await nats
       .jetstream()
-      .publish(event.eventType, new TextEncoder().encode(JSON.stringify(event)));
+      .publish('wallpaper.published', new TextEncoder().encode(JSON.stringify(event)));
   }
 
   it('expires acknowledged Profile events through the retention capability', async () => {
@@ -272,29 +267,7 @@ describe('Profile production composition', serviceCompositionTests, () => {
       retryable: true,
     });
     expect((await request('user_1')).json()).toEqual(original);
-    const now = new Date().toISOString();
-    const event: WallpaperUploadedEvent = {
-      eventId: 'evt_owned_wallpaper',
-      eventType: 'wallpaper.uploaded',
-      timestamp: now,
-      wallpaper: {
-        id: 'wlpr_owned',
-        userId: original.id,
-        fileType: 'image',
-        mimeType: 'image/png',
-        fileSizeBytes: 100,
-        width: 10,
-        height: 10,
-        aspectRatio: 1,
-        storageKey: 'wlpr_owned.png',
-        storageBucket: 'wallpapers',
-        originalFilename: 'owned.png',
-        uploadedAt: now,
-      },
-    };
-    await nats
-      .jetstream()
-      .publish(event.eventType, new TextEncoder().encode(JSON.stringify(event)));
+    await publishBiographyWallpaper('wlpr_owned', original.id, 'evt_owned_wallpaper');
     const saved = await vi.waitFor(
       async () => {
         const response = await save();

@@ -1,4 +1,4 @@
-export type { QueuedFile, UploadResponse, UploadResult } from './contract';
+export type { QueuedFile, UploadResult } from './contract';
 export { MAX_FILES_PER_BATCH } from './contract';
 export { createUploadQueue } from './workflow';
 

@@ -3,7 +3,7 @@ import {
   DockerTesterBuilder,
   NatsTesterBuilder,
 } from '@wallpaperdb/test-utils';
-import { uploadEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
+import { publicationEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import {
@@ -55,7 +55,7 @@ afterAll(async () => {
   await runtime?.dispose();
   await tester.destroy();
 });
-it.each(uploadEnvelopeConformance())(
+it.each(publicationEnvelopeConformance())(
   '$name',
   drivingAdapterIntegrationTests,
   async ({ payload, metadata, accepted: valid, expected }) => {
@@ -65,12 +65,12 @@ it.each(uploadEnvelopeConformance())(
     const priorQuarantine = (await manager.streams.info('USER_QUARANTINE')).state.messages;
     const ack = await connection
       .jetstream()
-      .publish('wallpaper.uploaded', payload, { headers: metadata });
+      .publish('wallpaper.published', payload, { headers: metadata });
     await expect
       .poll(
         async () =>
-          (await manager.consumers.info('WALLPAPER', 'user-wallpaper-ownership')).ack_floor
-            .stream_seq
+          (await manager.consumers.info('WALLPAPER', 'user-wallpaper-publication-ownership'))
+            .ack_floor.stream_seq
       )
       .toBe(ack.seq);
     expect(accepted.length - prior).toBe(valid ? 1 : 0);

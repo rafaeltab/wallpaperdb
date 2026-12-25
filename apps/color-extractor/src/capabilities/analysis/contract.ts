@@ -82,6 +82,8 @@ export interface MeasurementRecords {
   /** Removes every measurement of these Assets and refuses new ones, in one transaction. Assets
    * without measurements are refused too. Returns how many Assets had measurements. */
   forget(assetIds: readonly string[], now: Date): Effect.Effect<number, ExtractionUnavailable>;
+  /** Stops refusing Assets that were deleted at `until` or earlier. Returns how many those were. */
+  removeDeletionsUntil(until: Date): Effect.Effect<number, ExtractionUnavailable>;
   assets(): Effect.Effect<readonly string[], ExtractionUnavailable>;
   /** The measurement with the highest revision of each Asset, in a stable order of Asset IDs. */
   newest(page: AssetPage): Effect.Effect<readonly AssetMeasurement[], ExtractionUnavailable>;
@@ -113,6 +115,9 @@ export interface DeletedAssets {
   /** The analyses of these Assets are over: their measurements go, and none come back. Repeating it
    * is safe, also for an Asset that was never measured. Returns how many Assets had measurements. */
   forget(assetIds: readonly string[]): Effect.Effect<number, ExtractionUnavailable>;
+  /** Removes what is kept about deleted Assets, once no event from before their deletion can arrive.
+   * Returns how many Assets that were. */
+  sweep(): Effect.Effect<number, ExtractionUnavailable>;
   /** The Assets whose owners a restored database has to ask. */
   measured(): Effect.Effect<readonly string[], ExtractionUnavailable>;
 }

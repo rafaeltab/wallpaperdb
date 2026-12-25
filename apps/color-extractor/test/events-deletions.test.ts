@@ -57,6 +57,7 @@ it(
         Layer.provide(
           Layer.succeed(DeletedAssets, {
             measured: () => Effect.die('unused'),
+            sweep: () => Effect.die('unused'),
             forget: (assetIds) =>
               Effect.suspend(() => {
                 if (assetIds.includes('unlucky') && failures-- > 0)

@@ -8,7 +8,7 @@ import type {
 /** In-memory records that keep the first measurement of each Source. */
 export function controlledMeasurements() {
   const assets = new Map<string, Map<string, RecordedMeasurement>>();
-  const deleted = new Set<string>();
+  const deleted = new Map<string, Date>();
   const keyOf = (source: MeasuredSource) =>
     JSON.stringify([source.sourceId, source.algorithmRevision]);
   const find: MeasurementRecords['find'] = (source) =>
@@ -24,10 +24,16 @@ export function controlledMeasurements() {
       kept.set(keyOf(source), first);
       return first;
     });
-  const forget: MeasurementRecords['forget'] = (assetIds) =>
+  const forget: MeasurementRecords['forget'] = (assetIds, now) =>
     Effect.sync(() => {
-      for (const id of assetIds) deleted.add(id);
+      for (const id of assetIds) if (!deleted.has(id)) deleted.set(id, now);
       return assetIds.filter((id) => assets.delete(id)).length;
+    });
+  const removeDeletionsUntil: MeasurementRecords['removeDeletionsUntil'] = (until) =>
+    Effect.sync(() => {
+      const old = [...deleted].filter(([, deletedAt]) => deletedAt <= until);
+      for (const [id] of old) deleted.delete(id);
+      return old.length;
     });
   const newest: MeasurementRecords['newest'] = ({ after, limit }) =>
     Effect.sync(() =>
@@ -43,5 +49,12 @@ export function controlledMeasurements() {
           return [{ ...measurement, assetId, sourceId, measuredAt: '2026-12-24T10:00:00.000Z' }];
         })
     );
-  return { find, record, forget, assets: () => Effect.sync(() => [...assets.keys()]), newest };
+  return {
+    find,
+    record,
+    forget,
+    removeDeletionsUntil,
+    assets: () => Effect.sync(() => [...assets.keys()]),
+    newest,
+  };
 }

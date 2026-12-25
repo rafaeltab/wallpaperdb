@@ -41,7 +41,7 @@ export type PictureCropResult =
   | { readonly kind: 'unsupported-source-model' }
   | { readonly kind: 'output-limit-exceeded' };
 
-export interface PictureCropPort {
+interface PictureCropPort {
   /** Whether a picture with these verified facts can be cropped by the running build. */
   readonly supports: (facts: SourceFacts) => boolean;
   /** Crops a region of the upright picture into a square that keeps its range, gamut, coded

@@ -52,7 +52,7 @@ export const withoutHdrModels = (policy: SourcePolicy): SourcePolicy => ({
   ...policy,
   admission: {
     ...policy.admission,
-    sourceModels: policy.admission.sourceModels.filter((model) => !model.startsWith('hdr-')),
+    sourceModels: policy.admission.sourceModels.filter((model) => !/^(animated-)?hdr-/.test(model)),
   },
 });
 export const describePolicy = (

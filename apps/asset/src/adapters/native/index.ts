@@ -1,5 +1,6 @@
 export {
   type AvifInfo,
+  animatedHdrPqAvifEncoding,
   avifTools,
   cicpPrimaries,
   cicpTransfers,
@@ -12,6 +13,13 @@ export {
   hdrTransferOf,
   stageBounded,
 } from './avif.js';
+export {
+  type AvifAnimation,
+  type AvifAnimationHeader,
+  avifRepetitionArg,
+  combineAlphaCoverage,
+  durationsToDelaysMs,
+} from './avif-sequence.js';
 export {
   type ActiveNative,
   nativeWorkerPath,

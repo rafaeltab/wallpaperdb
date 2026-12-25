@@ -12,6 +12,7 @@ import {
 } from '../../capabilities/sources/index.js';
 import {
   type ActiveNative,
+  animatedHdrPqAvifEncoding,
   avifTools,
   decodedPngBytes,
   type HdrAvifEncoding,
@@ -22,6 +23,7 @@ import {
   runNativeChild,
   stageBounded,
 } from '../native/index.js';
+import { transformAnimatedHdrAvif, transformAnimatedHdrAvifToWebp } from './hdr-avif-animation.js';
 import { hdrResizeFilterGraph, hdrToSdrFilterGraph, sdrCodings } from './hdr-avif-filters.js';
 
 class HdrAvifError extends Error {
@@ -146,9 +148,13 @@ function hdrAvifSteps(run: Omit<HdrAvifTransform, 'encoding'>) {
     });
     if (staged.byteLength !== byteLength || staged.digest !== digest)
       return yield* persistent(new HdrAvifError('Input bytes differ from their facts'));
-    const source = planned(hdrAvifEncoding(yield* tools.info(paths.source, true)), run);
+    const info = yield* tools.info(paths.source, true);
+    const parsed =
+      info && info.frames > 1 ? animatedHdrPqAvifEncoding(info) : hdrAvifEncoding(info);
+    const source = planned(parsed, run);
     if (!source) return yield* persistent(new HdrAvifError('Input is not the qualified model'));
-    yield* tools.decode(paths.source, paths.decoded);
+    if (source.info.frames > 1) yield* tools.decodeFrame(paths.source, 0, paths.decoded);
+    else yield* tools.decode(paths.source, paths.decoded);
     yield* tools.ffmpeg([
       '-filter_complex_threads',
       threads,
@@ -283,6 +289,7 @@ interface HdrAvifRun
   readonly toSdr: boolean;
   /** The module of the WebP worker, for a job that writes SDR WebP instead of AVIF. */
   readonly webpWorker?: string;
+  readonly reserveExtra?: (bytes: number) => (() => void) | null;
 }
 
 /** sRGB primaries and transfer with the BT.601 matrix, as SDR AVIF is commonly signaled. */
@@ -309,9 +316,43 @@ const jobGeometry = (job: RenditionProcessingJob) => (source: HdrAvifEncoding) =
   framing: resampledFraming(job.framing),
 });
 
-/** Maps a static HDR AVIF Source to an 8-bit sRGB-gamut WebP for one Rendition job. */
+/** Maps a static or animated HDR AVIF Source to an 8-bit sRGB-gamut WebP for one Rendition job. */
 function processHdrAvifToWebp(run: HdrAvifRun, worker: string) {
   const geometry = jobGeometry(run.job);
+  if (run.job.motion === 'animated') {
+    return transformAnimatedHdrAvifToWebp({
+      ...run,
+      worker,
+      width: run.job.width,
+      height: run.job.height,
+      operation: 'resize-rendition',
+      expected: run.job.sourceFacts,
+      accepts: () => true,
+      graph: (source) => hdrToSdrFilterGraph(geometry(source), sdrCodings.gamma22in8),
+    }).pipe(
+      Effect.map((result) => {
+        if ('limitExceeded' in result) return { limitExceeded: true as const };
+        const { written } = result;
+        return {
+          facts: {
+            width: written.width,
+            height: written.height,
+            format: 'webp' as const,
+            mimeType: 'image/webp' as const,
+            byteLength: written.byteLength,
+            digest: written.digest,
+            motion: 'animated' as const,
+            range: 'sdr' as const,
+            gamut: 'srgb' as const,
+            depth: { kind: 'single' as const, bits: 8 },
+            alpha: result.alpha,
+            orientation: 1,
+            animation: written.animation,
+          },
+        };
+      })
+    );
+  }
   return transformHdrAvifToWebp({
     ...run,
     worker,
@@ -343,42 +384,81 @@ function processHdrAvifToWebp(run: HdrAvifRun, worker: string) {
   );
 }
 
-/** Resizes a static HDR AVIF Source for one Rendition job, keeping its transfer or mapping it
- * to SDR, and reports the facts of the bytes it wrote, read back from the encoded file instead
- * of assumed. */
+function encodedAvifFacts(
+  encoded: {
+    readonly orientedWidth: number;
+    readonly orientedHeight: number;
+    readonly transfer: number;
+    readonly primaries: number;
+    readonly bits: number;
+    readonly alpha: 'absent' | 'straight' | 'premultiplied';
+    readonly orientation: number;
+  },
+  result: {
+    readonly byteLength: number;
+    readonly digest: string;
+    readonly alpha: 'opaque' | 'binary' | 'fractional';
+  },
+  animation?: {
+    readonly frames: number;
+    readonly loop: number;
+    readonly delaysMs: number[];
+  }
+) {
+  return {
+    facts: {
+      width: encoded.orientedWidth,
+      height: encoded.orientedHeight,
+      format: 'avif' as const,
+      mimeType: 'image/avif' as const,
+      byteLength: result.byteLength,
+      digest: result.digest,
+      motion: animation ? ('animated' as const) : ('static' as const),
+      range: writtenRange(encoded.transfer),
+      gamut: encoded.primaries === 1 ? ('srgb' as const) : (hdrGamutOf(encoded.primaries) ?? null),
+      depth: { kind: 'single' as const, bits: encoded.bits },
+      alpha: encoded.alpha === 'absent' ? ('opaque' as const) : result.alpha,
+      orientation: encoded.orientation,
+      ...(animation ? { animation } : {}),
+    },
+  };
+}
+
+/** Resizes a static or animated HDR AVIF Source for one Rendition job, keeping its transfer or
+ * mapping it to SDR, and reports the facts of the bytes it wrote, read back from the encoded
+ * file instead of assumed. */
 export function processHdrAvif(run: HdrAvifRun) {
   const { job, toSdr } = run;
   if (run.webpWorker) return processHdrAvifToWebp(run, run.webpWorker);
   const geometry = jobGeometry(job);
-  return transformHdrAvif({
+  const common = {
     ...run,
     operation: 'resize-rendition',
     expected: job.sourceFacts,
-    accepts: (source) => toSdr || (source.gamut === job.gamut && source.bits === run.bits),
-    graph: (source) =>
+    accepts: (source: HdrAvifEncoding) =>
+      toSdr || (source.gamut === job.gamut && source.bits === run.bits),
+    graph: (source: HdrAvifEncoding) =>
       toSdr ? hdrToSdrFilterGraph(geometry(source)) : hdrResizeFilterGraph(geometry(source)),
     ...(toSdr ? { encoding: { bits: run.bits, cicp: srgbCicp, fullRange: true } } : {}),
-  }).pipe(
-    Effect.map((result) => {
-      if (result.limitExceeded) return { limitExceeded: true as const };
-      const { encoded } = result;
-      return {
-        facts: {
-          width: encoded.orientedWidth,
-          height: encoded.orientedHeight,
-          format: 'avif' as const,
-          mimeType: 'image/avif' as const,
-          byteLength: result.byteLength,
-          digest: result.digest,
-          motion: 'static' as const,
-          range: writtenRange(encoded.transfer),
-          gamut:
-            encoded.primaries === 1 ? ('srgb' as const) : (hdrGamutOf(encoded.primaries) ?? null),
-          depth: { kind: 'single' as const, bits: encoded.bits },
-          alpha: encoded.alpha === 'absent' ? ('opaque' as const) : result.alpha,
-          orientation: encoded.orientation,
-        },
-      };
-    })
+  };
+  if (job.motion === 'animated') {
+    return transformAnimatedHdrAvif(common).pipe(
+      Effect.map((result) =>
+        'limitExceeded' in result
+          ? { limitExceeded: true as const }
+          : encodedAvifFacts(result.encoded, result, {
+              frames: result.encoded.frames,
+              loop: result.animation.loop,
+              delaysMs: [...result.animation.delaysMs],
+            })
+      )
+    );
+  }
+  return transformHdrAvif(common).pipe(
+    Effect.map((result) =>
+      result.limitExceeded
+        ? { limitExceeded: true as const }
+        : encodedAvifFacts(result.encoded, result)
+    )
   );
 }

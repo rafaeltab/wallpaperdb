@@ -5,7 +5,7 @@ import {
   type InspectionOutcome,
   SupplementaryInspector,
 } from '../../capabilities/inspection/index.js';
-import { SourceBytes } from '../../capabilities/sources/index.js';
+import { type RenditionLimits, SourceBytes } from '../../capabilities/sources/index.js';
 import { NativeWork, nativeWorkerPath, openHdrToolchain, runNativeChild } from '../native/index.js';
 import { inspectHdrAvifSource } from './hdr-avif.js';
 
@@ -55,6 +55,7 @@ interface Options {
   /** Scratch bytes of HDR inspection count against this shared budget. */
   readonly stagedBudget?: { readonly reserve: (bytes: number) => (() => void) | null };
   readonly stagingDir?: string;
+  readonly animationLimits?: Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
 }
 /** Whether the current fiber already holds this inspector's background slot. */
 const Reserved = Context.Reference<boolean>('wallpaperdb.asset.inspection.NativeSlotReserved', {
@@ -111,6 +112,7 @@ export function supplementaryInspectorLayer(options: Options) {
                   toolchain: hdr,
                   facts: work.facts,
                   input: opened.bytes,
+                  animationLimits: options.animationLimits,
                   reserve: options.stagedBudget?.reserve ?? (() => () => undefined),
                   stagingDir: options.stagingDir,
                 }).pipe(Effect.ensuring(opened.close()));

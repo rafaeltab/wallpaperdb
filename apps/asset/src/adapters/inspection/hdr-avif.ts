@@ -3,10 +3,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Data, Effect } from 'effect';
 import { InspectionFailure, type InspectionOutcome } from '../../capabilities/inspection/index.js';
-import { maxHdrSourcePixels, type SourceFacts } from '../../capabilities/sources/index.js';
 import {
+  initialRenditionLimits,
+  maxHdrSourcePixels,
+  type RenditionLimits,
+  type SourceFacts,
+} from '../../capabilities/sources/index.js';
+import {
+  animatedHdrPqAvifEncoding,
   avifTools,
+  combineAlphaCoverage,
   decodedPngBytes,
+  type HdrAvifEncoding,
   type HdrToolchain,
   hdrAvifEncoding,
   stageBounded,
@@ -14,10 +22,13 @@ import {
 
 class Uninspectable extends Data.TaggedError('HdrAvifUninspectable') {}
 
+type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
+
 interface HdrSupplementaryInspection {
   readonly toolchain: HdrToolchain;
   readonly facts: SourceFacts;
   readonly input: AsyncIterable<Uint8Array>;
+  readonly animationLimits?: AnimationLimits | undefined;
   /** Reserves scratch bytes, or returns nothing when the shared budget is exhausted. */
   readonly reserve: (bytes: number) => (() => void) | null;
   readonly stagingDir?: string | undefined;
@@ -26,13 +37,43 @@ interface HdrSupplementaryInspection {
 const failed = (cause: unknown) =>
   new InspectionFailure({ operation: 'inspect-supplementary', cause });
 
-/** Reads range, gamut, coded depth and alpha coverage of a static PQ or HLG AVIF Source with
- * the pinned HDR tools. Alpha coverage needs the decoded picture, which counts against the
- * staged budget together with the Source bytes. */
+const withinSequenceBounds = (facts: SourceFacts, limits: AnimationLimits) => {
+  const frames = facts.animation?.frames ?? 1;
+  return (
+    facts.width * facts.height <= maxHdrSourcePixels &&
+    frames <= limits.maxAnimationFrames &&
+    frames * facts.width * facts.height <= limits.maxAnimationPixels
+  );
+};
+
+function scanAlphaAcrossFrames(
+  tools: ReturnType<typeof avifTools<Uninspectable | InspectionFailure>>,
+  source: string,
+  decoded: string,
+  encoding: HdrAvifEncoding
+) {
+  if (encoding.info.alpha === 'absent') return Effect.succeed('opaque' as const);
+  return Effect.gen(function* () {
+    let coverage: 'opaque' | 'binary' | 'fractional' = 'opaque';
+    for (let index = 0; index < encoding.info.frames; index++) {
+      if (encoding.info.frames > 1) yield* tools.decodeFrame(source, index, decoded);
+      else yield* tools.decode(source, decoded);
+      const frame = yield* tools.alphaCoverage(decoded, encoding.bits);
+      coverage = combineAlphaCoverage(coverage, frame);
+      if (coverage === 'fractional') return coverage;
+    }
+    return coverage;
+  });
+}
+
+/** Reads range, gamut, coded depth and alpha coverage of a static PQ/HLG or animated PQ AVIF
+ * Source with the pinned HDR tools. Alpha coverage scans every frame until fractional alpha is
+ * observed, using one decoded frame of scratch space at a time. */
 export function inspectHdrAvifSource(
   run: HdrSupplementaryInspection
 ): Effect.Effect<InspectionOutcome, InspectionFailure> {
   const { facts } = run;
+  const limits = run.animationLimits ?? initialRenditionLimits;
   const tools = avifTools({
     toolchain: run.toolchain,
     threads: 1,
@@ -42,7 +83,7 @@ export function inspectHdrAvifSource(
   });
   return Effect.scoped(
     Effect.gen(function* () {
-      if (facts.width * facts.height > maxHdrSourcePixels) return yield* new Uninspectable();
+      if (!withinSequenceBounds(facts, limits)) return yield* new Uninspectable();
       const scratch = facts.byteLength + decodedPngBytes(facts.width, facts.height);
       const release = run.reserve(scratch);
       if (!release) return yield* failed('staged-bytes-limit');
@@ -62,15 +103,17 @@ export function inspectHdrAvifSource(
       // Immutable Source bytes must match their verified intake facts exactly.
       if (staged.byteLength !== facts.byteLength || staged.digest !== facts.digest)
         return yield* failed('Source bytes differ from their facts');
-      const encoding = hdrAvifEncoding(yield* tools.info(source, true));
+      const info = yield* tools.info(source, true);
+      const encoding =
+        info && info.frames > 1 ? animatedHdrPqAvifEncoding(info) : hdrAvifEncoding(info);
       if (!encoding) return yield* new Uninspectable();
-      const decoded = join(dir, 'decoded.png');
-      const alpha =
-        encoding.info.alpha === 'absent'
-          ? ('opaque' as const)
-          : yield* tools
-              .decode(source, decoded)
-              .pipe(Effect.andThen(tools.alphaCoverage(decoded, encoding.bits)));
+      if (
+        encoding.info.frames > limits.maxAnimationFrames ||
+        encoding.info.frames * encoding.info.width * encoding.info.height >
+          limits.maxAnimationPixels
+      )
+        return yield* new Uninspectable();
+      const alpha = yield* scanAlphaAcrossFrames(tools, source, join(dir, 'decoded.png'), encoding);
       return {
         kind: 'inspected',
         facts: {

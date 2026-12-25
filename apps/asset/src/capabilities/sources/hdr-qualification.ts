@@ -4,6 +4,7 @@ import type {
   QualifiedRenditionTarget,
   RenditionAlpha,
   RenditionGamut,
+  RenditionMotion,
   RenditionPotentialInput,
   RenditionProcessingJob,
   RenditionQualification,
@@ -11,9 +12,14 @@ import type {
   SourceFacts,
   SupplementaryFacts,
 } from './contract.js';
-import { animated, effectiveAlpha, requestedFormat } from './proportional-geometry.js';
-import { motionOf, requestedMotion } from './rendition-motion.js';
 import { gainMapBaseQualification } from './gain-map-qualification.js';
+import { animated, effectiveAlpha, requestedFormat } from './proportional-geometry.js';
+import {
+  type AnimationLimits,
+  animationWithinLimits,
+  motionOf,
+  requestedMotion,
+} from './rendition-motion.js';
 import { defaultRenditionQualification } from './rendition-qualification.js';
 
 type HdrBits = 8 | 10 | 12;
@@ -30,29 +36,41 @@ interface HdrAvifSource {
   readonly gamut: RenditionGamut;
   readonly bits: HdrBits;
   readonly alpha: RenditionAlpha;
+  readonly animated: boolean;
 }
 
 /** The largest Source the HDR tools decode. A decoded 16-bit picture takes eight bytes per
  * pixel of scratch space and more in memory, so this bounds both until they are measured. */
 export const maxHdrSourcePixels = 16777216;
 
-/** Container rotation and mirroring are applied once by the decoder, so any orientation runs. */
-const staticAvif = (facts: SourceFacts) =>
-  facts.mimeType === 'image/avif' &&
-  !animated(facts) &&
-  facts.width * facts.height <= maxHdrSourcePixels;
+const validAvifAnimation = (facts: SourceFacts) =>
+  facts.model === 'animated-hdr-pq-avif' &&
+  facts.animation !== undefined &&
+  facts.animation.frames >= 2 &&
+  facts.animation.delaysMs.length === facts.animation.frames;
 
-/** A static single-layer PQ or HLG AVIF with complete facts. */
+/** Container rotation and mirroring are applied once by the decoder, so any orientation runs. */
+const supportedAvif = (facts: SourceFacts) =>
+  facts.mimeType === 'image/avif' &&
+  facts.width * facts.height <= maxHdrSourcePixels &&
+  (!animated(facts) || validAvifAnimation(facts));
+
+const animatedAvif = (facts: SourceFacts) =>
+  facts.mimeType === 'image/avif' &&
+  facts.width * facts.height <= maxHdrSourcePixels &&
+  validAvifAnimation(facts);
+
+/** A static PQ/HLG AVIF or animated PQ AVIF with complete facts. */
 function hdrAvifSource(
   facts: SourceFacts,
   supplementary: SupplementaryFacts | null
 ): HdrAvifSource | undefined {
-  if (!staticAvif(facts) || supplementary?.range !== 'hdr') return undefined;
+  if (!supportedAvif(facts) || supplementary?.range !== 'hdr') return undefined;
   const { gamut, depth } = supplementary;
   const alpha = effectiveAlpha(facts, supplementary);
   if (!gamut || !hdrGamuts.has(gamut) || depth?.kind !== 'single' || !alpha) return undefined;
   const bits = hdrBits.find((supported) => supported === depth.bits);
-  return bits ? { gamut, bits, alpha } : undefined;
+  return bits ? { gamut, bits, alpha, animated: animated(facts) } : undefined;
 }
 
 function keepsDepth(target: QualifiedRenditionTarget, bits: HdrBits) {
@@ -64,22 +82,27 @@ function keepsDepth(target: QualifiedRenditionTarget, bits: HdrBits) {
 /** AVIF keeps every alpha coverage, so only an opaque composite changes Source alpha. */
 const keepsAlpha = (target: QualifiedRenditionTarget) => target.transparency.kind !== 'background';
 
+const motionAllowed = (src: HdrAvifSource, motion: RenditionMotion) =>
+  motion === 'static' || src.animated;
+
 function qualifyHdrAvif({
   source,
   supplementary,
   target,
 }: RenditionQualificationInput): QualifiedRenditionPath | undefined {
   const src = hdrAvifSource(source.facts, supplementary);
-  if (!src || target.exactGeometry || !hdrFramings.has(target.framing)) return undefined;
-  if (target.format !== 'avif' || target.motion !== 'static' || target.range !== 'hdr')
+  if (!src || !hdrFramings.has(target.framing) || !motionAllowed(src, target.motion))
     return undefined;
+  // Static extraction from an animated Source changes motion even at the Source's exact size.
+  if (target.exactGeometry && !(src.animated && target.motion === 'static')) return undefined;
+  if (target.format !== 'avif' || target.range !== 'hdr') return undefined;
   if (target.gamut !== src.gamut || !keepsDepth(target, src.bits) || !keepsAlpha(target))
     return undefined;
   return {
     path: 'hdr-resize',
     format: 'avif',
     mimeType: 'image/avif',
-    motion: 'static',
+    motion: target.motion,
     range: 'hdr',
     gamut: src.gamut,
     depth: { kind: 'single', bits: src.bits },
@@ -103,10 +126,10 @@ function sdrDepth(target: QualifiedRenditionTarget, format: SdrFormat): HdrBits 
   return requested.kind === 'single' && requested.bits === bits ? bits : undefined;
 }
 
-const sdrOutput = (format: SdrFormat, alpha: RenditionAlpha) =>
+const sdrOutput = (format: SdrFormat, alpha: RenditionAlpha, motion: RenditionMotion) =>
   ({
     format,
-    motion: 'static',
+    motion,
     range: 'sdr',
     gamut: 'srgb',
     depth: { kind: 'single', bits: sdrBits[format] },
@@ -122,14 +145,15 @@ const qualifyHdrToSdr =
   }: RenditionQualificationInput): QualifiedRenditionPath | undefined => {
     const src = hdrAvifSource(source.facts, supplementary);
     // Tone mapping changes the picture at any size, so the Source's own geometry runs too.
-    if (!src || !hdrFramings.has(target.framing)) return undefined;
-    if (target.format !== format || target.motion !== 'static') return undefined;
-    if (target.range !== 'sdr' || target.gamut !== 'srgb' || !keepsAlpha(target)) return undefined;
-    if (!sdrDepth(target, format)) return undefined;
+    if (!src || !hdrFramings.has(target.framing) || !motionAllowed(src, target.motion))
+      return undefined;
+    if (target.format !== format || target.range !== 'sdr') return undefined;
+    if (target.gamut !== 'srgb' || !keepsAlpha(target) || !sdrDepth(target, format))
+      return undefined;
     return {
       path: 'hdr-to-sdr',
       mimeType: sdrMimeTypes[format],
-      ...sdrOutput(format, src.alpha),
+      ...sdrOutput(format, src.alpha, target.motion),
       gamutOperation: 'convert',
       alphaOperation: { kind: 'keep' },
     };
@@ -166,10 +190,14 @@ const keptTransparency: ReadonlySet<RenditionPotentialInput['request']['transpar
   'preserve',
 ]);
 
-function mayKeepEncoding({ request, reference }: RenditionPotentialInput, format: SdrFormat) {
+const pendingMotion = ({ request, source, reference }: RenditionPotentialInput) =>
+  requestedMotion(request.motion, motionOf(source.facts), motionOf(reference.facts));
+
+function mayKeepEncoding(input: RenditionPotentialInput, format: SdrFormat) {
+  const { request, source, reference } = input;
   if (requestedFormat(request, 'avif', reference.facts) !== format) return false;
-  if (requestedMotion(request.motion, 'static', motionOf(reference.facts)) !== 'static')
-    return false;
+  const motion = pendingMotion(input);
+  if (motion === 'animated' && !animatedAvif(source.facts)) return false;
   return keptTransparency.has(request.transparency);
 }
 
@@ -177,15 +205,17 @@ function mayKeepEncoding({ request, reference }: RenditionPotentialInput, format
  * resolved as the whole proportional frame. */
 function mayRunHdrAvif(input: RenditionPotentialInput, format: SdrFormat = 'avif'): boolean {
   const { source, sourceSup, target } = input;
-  if (!staticAvif(source.facts)) return false;
+  if (!supportedAvif(source.facts)) return false;
   if (sourceSup && !hdrAvifSource(source.facts, sourceSup)) return false;
   if (target.framing !== 'exact' && !hdrFramings.has(target.framing)) return false;
   return mayKeepEncoding(input, format);
 }
 
-/** Exact geometry with the same encoding is the Source itself. */
+/** Exact geometry with the same encoding is the Source itself, except static extraction of an
+ * animated Source. */
 const mayQualifyHdrAvif = (input: RenditionPotentialInput) =>
-  !input.target.exact &&
+  (!input.target.exact ||
+    (animatedAvif(input.source.facts) && pendingMotion(input) === 'static')) &&
   mayRunHdrAvif(input) &&
   mayKeepRange(input) &&
   mayKeepGamut(input) &&
@@ -210,43 +240,52 @@ const mayQualifyHdrToSdr = (format: SdrFormat) => (input: RenditionPotentialInpu
   mayMapToSrgb(input) &&
   mayWriteSdrDepth(input, format);
 
+const offeredMotions = (
+  facts: SourceFacts,
+  src: HdrAvifSource,
+  limits: AnimationLimits
+): readonly RenditionMotion[] =>
+  src.animated && animationWithinLimits(facts, limits) ? ['static', 'animated'] : ['static'];
+
 const hdrToSdrQualification = (format: SdrFormat): RenditionQualification => ({
   qualify: qualifyHdrToSdr(format),
   mayQualify: mayQualifyHdrToSdr(format),
-  outputs: (facts, supplementary) => {
+  outputs: (facts, supplementary, limits) => {
     const src = hdrAvifSource(facts, supplementary);
-    return src ? [sdrOutput(format, src.alpha)] : [];
+    if (!src) return [];
+    return offeredMotions(facts, src, limits).map((motion) => sdrOutput(format, src.alpha, motion));
   },
 });
 
 function hdrAvifOutputs(
   facts: SourceFacts,
-  supplementary: SupplementaryFacts | null
+  supplementary: SupplementaryFacts | null,
+  limits: AnimationLimits
 ): readonly QualifiedOutput[] {
   const src = hdrAvifSource(facts, supplementary);
   if (!src) return [];
-  return [
-    {
-      format: 'avif',
-      motion: 'static',
-      range: 'hdr',
-      gamut: src.gamut,
-      depth: { kind: 'single', bits: src.bits },
-      alpha: src.alpha,
-    },
-  ];
+  return offeredMotions(facts, src, limits).map((motion) => ({
+    format: 'avif',
+    motion,
+    range: 'hdr',
+    gamut: src.gamut,
+    depth: { kind: 'single', bits: src.bits },
+    alpha: src.alpha,
+  }));
 }
 
-/** Qualification of the native same-transfer HDR path: a static PQ or HLG AVIF Source resized,
- * cropped or stretched into an AVIF with the same transfer, gamut, coded depth and alpha. */
+/** Qualification of the native same-transfer HDR path: a static PQ/HLG or animated PQ AVIF
+ * Source resized, cropped, stretched or frame-extracted into an AVIF with the same transfer,
+ * gamut, coded depth and alpha. */
 export const hdrAvifQualification: RenditionQualification = {
   qualify: qualifyHdrAvif,
   mayQualify: mayQualifyHdrAvif,
   outputs: hdrAvifOutputs,
 };
 
-/** Qualification of the native HDR to SDR path: a static PQ or HLG AVIF Source tone mapped into
- * a 12-bit sRGB AVIF with the same alpha, at the same geometry the same-transfer path offers. */
+/** Qualification of the native HDR to SDR path: a static PQ/HLG or animated PQ AVIF Source
+ * tone mapped into a 12-bit sRGB AVIF with the same alpha, at the same geometry the
+ * same-transfer path offers. */
 export const hdrToSdrAvifQualification = hdrToSdrQualification('avif');
 
 /** The same grade as an 8-bit lossless WebP whose samples use a 2.2 power transfer. */
@@ -283,20 +322,23 @@ export const processorQualification = (hdrTools: boolean): RenditionQualificatio
       )
     : combinedQualification(defaultRenditionQualification, gainMapBaseQualification);
 
-const writesStatic = (job: RenditionProcessingJob, format: SdrFormat) =>
+const jobMotionAllowed = (job: RenditionProcessingJob) =>
+  job.motion === 'static' || (job.motion === 'animated' && animatedAvif(job.sourceFacts));
+
+const writesHdrOutput = (job: RenditionProcessingJob, format: SdrFormat) =>
   job.format === format &&
-  job.motion === 'static' &&
+  jobMotionAllowed(job) &&
   job.alphaOperation.kind === 'keep' &&
   !job.storedProfile;
 
 const keepsJobEncoding = (job: RenditionProcessingJob) =>
-  writesStatic(job, 'avif') &&
+  writesHdrOutput(job, 'avif') &&
   job.range === 'hdr' &&
   hdrGamuts.has(job.gamut) &&
   job.gamutOperation === 'keep';
 
 const mapsJobToSdr = (job: RenditionProcessingJob, format: SdrFormat) =>
-  writesStatic(job, format) &&
+  writesHdrOutput(job, format) &&
   job.range === 'sdr' &&
   job.gamut === 'srgb' &&
   job.gamutOperation === 'convert';
@@ -312,7 +354,7 @@ const keepsJobGeometry = (job: RenditionProcessingJob) =>
 
 /** The coded depth of a job the same-transfer HDR path runs, or nothing for any other job. */
 export function qualifiedHdrJobDepthBits(job: RenditionProcessingJob): HdrBits | undefined {
-  if (job.path !== 'hdr-resize' || job.input || !staticAvif(job.sourceFacts)) return undefined;
+  if (job.path !== 'hdr-resize' || job.input || !supportedAvif(job.sourceFacts)) return undefined;
   if (!keepsJobEncoding(job) || !keepsJobGeometry(job)) return undefined;
   const depth = job.depth;
   return depth.kind === 'single' ? hdrBits.find((bits) => bits === depth.bits) : undefined;
@@ -323,7 +365,7 @@ export function qualifiedHdrJobDepthBits(job: RenditionProcessingJob): HdrBits |
 export function qualifiedHdrToSdrJob(
   job: RenditionProcessingJob
 ): { readonly format: SdrFormat; readonly bits: HdrBits } | undefined {
-  if (job.path !== 'hdr-to-sdr' || job.input || !staticAvif(job.sourceFacts)) return undefined;
+  if (job.path !== 'hdr-to-sdr' || job.input || !supportedAvif(job.sourceFacts)) return undefined;
   const format = (['avif', 'webp'] as const).find((candidate) => mapsJobToSdr(job, candidate));
   if (!format || !keepsJobGeometry(job)) return undefined;
   const bits = sdrBits[format];

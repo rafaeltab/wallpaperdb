@@ -131,11 +131,147 @@ export function encodeAvif(signal: Raster, encoding: AvifEncoding): Promise<Buff
   });
 }
 
+export interface AnimatedAvifEncoding extends Omit<AvifEncoding, 'frames'> {
+  readonly timescale: number;
+  readonly durations: readonly number[];
+  readonly repetitionCount: 'infinite' | number;
+}
+
+/** Encodes distinct nonlinear signal frames in [0, 1] as an animated AVIF sequence. */
+export function encodeAnimatedAvif(
+  frames: readonly Raster[],
+  encoding: AnimatedAvifEncoding
+): Promise<Buffer> {
+  return inScratch(async (dir) => {
+    const frameArgs: string[] = [];
+    for (let index = 0; index < frames.length; index++) {
+      const signal = frames[index];
+      const duration = encoding.durations[index];
+      if (!signal || duration === undefined) throw new Error('Mismatched animation frame');
+      const raw = Buffer.alloc(signal.width * signal.height * (encoding.alpha ? 8 : 6));
+      let offset = 0;
+      for (let i = 0; i < signal.data.length; i += 4)
+        for (let ch = 0; ch < (encoding.alpha ? 4 : 3); ch++) {
+          const value = Math.min(1, Math.max(0, signal.data[i + ch] ?? 0));
+          offset = raw.writeUInt16LE(Math.round(value * 65535), offset);
+        }
+      const rawPath = join(dir, `raw-${index}`);
+      const pngPath = join(dir, `frame-${index}.png`);
+      await writeFile(rawPath, raw);
+      await run(tool('ffmpeg'), [
+        '-v',
+        'error',
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        encoding.alpha ? 'rgba64le' : 'rgb48le',
+        '-s',
+        `${signal.width}x${signal.height}`,
+        '-i',
+        rawPath,
+        '-frames:v',
+        '1',
+        pngPath,
+      ]);
+      frameArgs.push('--duration', String(duration), pngPath);
+    }
+    const xmp = join(dir, 'private.xmp');
+    const exif = join(dir, 'private.exif');
+    if (encoding.privateMetadata) {
+      await writeFile(xmp, privateXmp);
+      await writeFile(exif, privateExif());
+    }
+    await run(tool('avifenc'), [
+      '-c',
+      'aom',
+      '-j',
+      '1',
+      '-s',
+      '8',
+      '-q',
+      '100',
+      '--qalpha',
+      '100',
+      '-y',
+      encoding.chroma ?? '444',
+      '-d',
+      String(encoding.bits),
+      '--cicp',
+      `${encoding.primaries}/${encoding.transfer}/${encoding.matrix}`,
+      '-r',
+      encoding.fullRange === false ? 'limited' : 'full',
+      '--timescale',
+      String(encoding.timescale),
+      '--repetition-count',
+      String(encoding.repetitionCount),
+      ...(encoding.privateMetadata ? ['--xmp', xmp, '--exif', exif] : []),
+      ...(encoding.clli ? ['--clli', encoding.clli.join(',')] : []),
+      ...(encoding.irot === undefined ? [] : ['--irot', String(encoding.irot)]),
+      ...(encoding.imir === undefined ? [] : ['--imir', String(encoding.imir)]),
+      ...frameArgs,
+      join(dir, 'sequence.avif'),
+    ]);
+    return readFile(join(dir, 'sequence.avif'));
+  });
+}
+
 export interface DecodedAvif {
   /** What `avifdec --info` prints about the container. */
   readonly info: string;
   /** Nonlinear signal samples in [0, 1], decoded by dav1d. */
   readonly signal: Raster;
+}
+
+/** Decodes every frame of an animated AVIF with dav1d, independently of the encoder. */
+export function decodeAnimatedAvif(
+  bytes: Uint8Array
+): Promise<{ readonly info: string; readonly frames: readonly Raster[] }> {
+  return inScratch(async (dir) => {
+    const path = join(dir, 'sequence.avif');
+    await writeFile(path, bytes);
+    const { stdout: info } = await run(tool('avifdec'), ['-j', '1', '-c', 'dav1d', '--info', path]);
+    const count = Number(/,\s*(\d+) frames?\s*$/m.exec(info)?.[1] ?? 1);
+    const frames: Raster[] = [];
+    for (let index = 0; index < count; index++) {
+      const png = join(dir, `out-${index}.png`);
+      await run(tool('avifdec'), [
+        '-j',
+        '1',
+        '-c',
+        'dav1d',
+        '-d',
+        '16',
+        '--index',
+        String(index),
+        path,
+        png,
+      ]);
+      const { stdout: probe } = await run(tool('avifdec'), [
+        '-j',
+        '1',
+        '-c',
+        'dav1d',
+        '--index',
+        String(index),
+        '--info',
+        path,
+      ]);
+      const rawSize = /Resolution\s*:\s*(\d+)x(\d+)/.exec(probe);
+      if (!rawSize) throw new Error('Decoder reported no resolution');
+      const turned = /^\s*\* irot \(Rotation\)\s*:\s*[13]\s*$/m.test(probe);
+      const width = Number(turned ? rawSize[2] : rawSize[1]);
+      const height = Number(turned ? rawSize[1] : rawSize[2]);
+      const { stdout } = await run(
+        tool('ffmpeg'),
+        ['-v', 'error', '-i', png, '-f', 'rawvideo', '-pix_fmt', 'rgba64le', 'pipe:1'],
+        { encoding: 'buffer', maxBuffer: width * height * 8 + 1024 }
+      );
+      const data = new Float64Array(width * height * 4);
+      for (let i = 0; i < data.length; i++) data[i] = stdout.readUInt16LE(i * 2) / 65535;
+      frames.push({ width, height, data });
+    }
+    return { info, frames };
+  });
 }
 
 /** Decodes an AVIF with dav1d, independently of the AOM encoder that wrote it. */

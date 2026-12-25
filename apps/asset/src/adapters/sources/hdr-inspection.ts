@@ -4,13 +4,17 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Data, Effect } from 'effect';
 import {
+  initialRenditionLimits,
   maxHdrSourcePixels,
+  type RenditionLimits,
   type SourceFacts,
   SourceFailure,
 } from '../../capabilities/sources/index.js';
 import {
   type AvifInfo,
+  animatedHdrPqAvifEncoding,
   avifTools,
+  type HdrAvifEncoding,
   type HdrToolchain,
   hdrAvifEncoding,
   openHdrToolchain,
@@ -34,9 +38,12 @@ interface Admission {
   readonly squareSize?: number | undefined;
 }
 
+type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
+
 interface HdrInspectionOptions {
   /** The pinned HDR toolchain bundle. Without the qualified build no AVIF is admitted. */
   readonly hdrToolchainDir?: string | undefined;
+  readonly animationLimits?: AnimationLimits | undefined;
   readonly stagedBudget: StagedByteBudget;
   readonly stagingDir?: string | undefined;
   /** Claims one storage transfer and returns its release. */
@@ -55,10 +62,13 @@ interface HdrInspection extends HdrInspectionOptions {
 
 const failed = (cause: unknown) => new SourceFailure({ operation: 'inspect-mandatory', cause });
 
-const withinGeometry = (info: AvifInfo, admission: Admission) =>
+const withinGeometry = (info: AvifInfo, admission: Admission, limits: AnimationLimits) =>
   info.orientedWidth <= admission.maxAxis &&
   info.orientedHeight <= admission.maxAxis &&
-  info.width * info.height <= Math.min(admission.maxPixels, maxHdrSourcePixels);
+  info.width * info.height <= Math.min(admission.maxPixels, maxHdrSourcePixels) &&
+  (info.frames === 1 ||
+    (info.frames <= limits.maxAnimationFrames &&
+      info.frames * info.width * info.height <= limits.maxAnimationPixels));
 
 /** A canonical picture is exactly the square, upright and free of embedded metadata. */
 const canonical = (info: AvifInfo, squareSize: number) =>
@@ -68,21 +78,45 @@ const canonical = (info: AvifInfo, squareSize: number) =>
   !info.exif &&
   !info.xmp;
 
-function admit(info: AvifInfo | undefined, admission: Admission) {
+function admit(
+  info: AvifInfo | undefined,
+  admission: Admission,
+  limits: AnimationLimits
+): HdrAvifEncoding | Rejected {
   if (!info) return new Rejected({ reason: 'invalid-image' });
-  const encoding = hdrAvifEncoding(info);
+  const encoding = info.frames > 1 ? animatedHdrPqAvifEncoding(info) : hdrAvifEncoding(info);
   if (!encoding) return new Rejected({ reason: 'unsupported-source-model' });
-  if (!withinGeometry(info, admission)) return new Rejected({ reason: 'geometry-limit' });
+  if (!withinGeometry(info, admission, limits)) return new Rejected({ reason: 'geometry-limit' });
   if (admission.squareSize !== undefined && !canonical(info, admission.squareSize))
     return new Rejected({ reason: 'noncanonical-picture' });
   return encoding;
 }
 
+function buildAvifFacts(
+  admitted: HdrAvifEncoding,
+  staged: { readonly digest: string; readonly byteLength: number },
+  animation?: SourceFacts['animation']
+): SourceFacts {
+  const { info, transfer } = admitted;
+  return {
+    model: animation ? 'animated-hdr-pq-avif' : `hdr-${transfer}-avif`,
+    mimeType: 'image/avif',
+    width: info.orientedWidth,
+    height: info.orientedHeight,
+    hasAlpha: info.alpha !== 'absent',
+    orientation: info.orientation,
+    ...(animation ? { animation } : {}),
+    digest: staged.digest,
+    byteLength: staged.byteLength,
+  };
+}
+
 /** Mandatory inspection of an AVIF candidate with the pinned HDR tools: container facts, the
- * admitted static PQ or HLG model, policy geometry, then one complete decode. Decoded pixels
- * are discarded, so only the candidate bytes count against the staged budget. */
+ * admitted static PQ/HLG or animated PQ model, policy geometry, then a complete decode of
+ * every frame. Decoded pixels are discarded, so only candidate bytes count against staging. */
 function inspectHdrAvifCandidate(run: HdrInspection) {
   const { admission, toolchain } = run;
+  const limits = run.animationLimits ?? initialRenditionLimits;
   const tools = avifTools({
     toolchain,
     threads: 1,
@@ -126,22 +160,22 @@ function inspectHdrAvifCandidate(run: HdrInspection) {
         catch: failed,
       });
       if (staged.exceeded) return yield* new Rejected({ reason: 'encoded-size-limit' });
-      const admitted = admit(yield* tools.info(source, true), admission);
+      const admitted = admit(yield* tools.info(source, true), admission, limits);
       if (admitted instanceof Rejected) return yield* admitted;
+      if (admitted.info.frames > 1) {
+        const full = yield* tools.sequenceInfo(source, true);
+        if (!full?.animation || full.frames !== admitted.info.frames)
+          return yield* new Rejected({ reason: 'invalid-image' });
+        const animation = {
+          frames: full.frames,
+          loop: full.animation.loop,
+          delaysMs: full.animation.delaysMs,
+        };
+        return { kind: 'verified' as const, facts: buildAvifFacts(admitted, staged, animation) };
+      }
       yield* Effect.tryPromise({ try: () => symlink('/dev/null', discarded), catch: failed });
       yield* tools.decode(source, discarded);
-      const { info, transfer } = admitted;
-      const facts: SourceFacts = {
-        model: `hdr-${transfer}-avif`,
-        mimeType: 'image/avif',
-        width: info.orientedWidth,
-        height: info.orientedHeight,
-        hasAlpha: info.alpha !== 'absent',
-        orientation: info.orientation,
-        digest: staged.digest,
-        byteLength: staged.byteLength,
-      };
-      return { kind: 'verified' as const, facts };
+      return { kind: 'verified' as const, facts: buildAvifFacts(admitted, staged) };
     })
   ).pipe(
     Effect.catchTag('HdrAvifRejected', (rejected) =>

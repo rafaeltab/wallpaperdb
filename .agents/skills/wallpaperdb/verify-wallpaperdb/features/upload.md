@@ -25,7 +25,3 @@ Preconditions:
 - **Completion.** `upload-progress-status` reads `Upload complete` and `upload-progress-percent` reads `100%`. `upload-failed-count` and `retry-failed-button` are absent. Wait up to 60 seconds.
 - **Receipt.** Before picking the file, start `page.waitForResponse` for a `POST` ending in `/wallpaper/wallpapers` with status `202`. Its JSON body has the creation's `wallpaperId`, which starts with `wlp_`.
 - **Second view.** Also before picking the file, wait for the page's own `GET /wallpaper/wallpapers/<wallpaperId>` poll to return `state: "published"`. That proves processing finished, not only the transfer.
-
-## Gotchas
-
-- Wallpapers uploaded here reach the gallery, but the details page still says `Wallpaper not found`.

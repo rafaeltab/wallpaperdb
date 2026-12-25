@@ -15,7 +15,6 @@ const explanations: Record<DeliveryProblem['kind'], string> = {
   missing: 'The original is no longer available.',
 };
 
-/** The known facts about the original that is offered for download. */
 export function OriginalCard({ asset }: { asset: IdentifiedWallpaperAsset }) {
   const { facts, problem, retrying, retry } = useOriginalFacts(asset.id);
   const { width, height } = facts ?? wallpaperImage(asset);

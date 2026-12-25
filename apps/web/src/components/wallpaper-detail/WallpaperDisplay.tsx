@@ -6,9 +6,6 @@ import type { WallpaperAsset } from '@/lib/graphql/types';
 /** Enough for a Wallpaper that fills a 4K screen. */
 const largestWidth = 3840;
 
-/**
- * Displays a wallpaper at maximum size.
- */
 export function WallpaperDisplay({ asset }: { asset: WallpaperAsset }) {
   const delivery = useWallpaperImage(asset, largestWidth);
   const { width, height, ready, trouble } = delivery;

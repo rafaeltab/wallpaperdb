@@ -1,5 +1,5 @@
 import { request } from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
+import { type AddressInfo, connect, type Socket } from 'node:net';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { AuthorAuthentication } from '../src/adapters/authors/index.js';
@@ -10,6 +10,7 @@ import {
   SourceFailure,
   type SourceOutcome,
   Sources,
+  type SourcesPort,
   TemporaryPictures,
   type TemporaryPicturesPort,
 } from '../src/capabilities/sources/index.js';
@@ -35,7 +36,10 @@ const candidate = (status: Candidate['status']): SourceOutcome => ({
     temporary: { region },
   },
 });
-const http = (port: Partial<TemporaryPicturesPort>) => {
+const http = (
+  port: Partial<TemporaryPicturesPort>,
+  uploadSource: SourcesPort['upload'] = unused
+) => {
   const authentication = Layer.succeed(AuthorAuthentication, {
     verify: (header) =>
       Effect.succeed(header === 'Bearer owner' ? { namespace: 'clerk', subject: 'owner' } : null),
@@ -60,7 +64,7 @@ const http = (port: Partial<TemporaryPicturesPort>) => {
           list: unused,
           create: unused,
           status: unused,
-          upload: unused,
+          upload: uploadSource,
           cancel: unused,
           accept: unused,
           original: unused,
@@ -275,3 +279,46 @@ it.each([
     }
   }
 );
+
+it('still closes a connection that stalls on another route after ten seconds', {
+  ...drivingAdapterIntegrationTests,
+  timeout: 20000,
+}, async () => {
+  const app = await http({}, (_owner, _assetId, _candidateId, bytes) =>
+    Effect.tryPromise({
+      try: async () => {
+        for await (const _chunk of bytes);
+        return candidate('ready');
+      },
+      catch: (cause) => new SourceFailure({ operation: 'receive-bytes', cause }),
+    })
+  );
+  try {
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as AddressInfo;
+    const started = performance.now();
+    await new Promise<void>((resolve, reject) => {
+      const socket = connect(port, '127.0.0.1', () => {
+        socket.write(
+          [
+            `PUT ${path}/bytes HTTP/1.1`,
+            'Host: asset',
+            `Authorization: ${headers.authorization}`,
+            'Content-Type: application/octet-stream',
+            'Content-Length: 100',
+            '',
+            'the first bytes',
+          ].join('\r\n')
+        );
+      });
+      socket.resume();
+      socket.once('close', () => resolve());
+      socket.once('error', reject);
+    });
+    const silentMs = performance.now() - started;
+    expect(silentMs).toBeGreaterThan(9000);
+    expect(silentMs).toBeLessThan(15000);
+  } finally {
+    await app.close();
+  }
+});

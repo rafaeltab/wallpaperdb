@@ -21,8 +21,11 @@ export function DownloadPanel({ asset, open, onOpenChange, refresh }: DownloadPa
   const [selection, setSelection] = useState<DownloadSelection>({ target: originalTarget });
   const { progress, start, reset } = useDownload();
 
-  // An open panel shows the failure itself.
-  const unseen = progress.phase === 'failed' && !open;
+  const [submitted, setSubmitted] = useState<DownloadSelection>();
+
+  // The panel only shows how a download ended beside the choices it was started with.
+  const shown = open && submitted === selection;
+  const unseen = progress.phase === 'failed' && !shown;
   useEffect(() => {
     if (unseen) toast.error('Failed to download wallpaper');
   }, [unseen]);
@@ -62,8 +65,10 @@ export function DownloadPanel({ asset, open, onOpenChange, refresh }: DownloadPa
               reset();
               setSelection(next);
             }}
-            progress={progress}
+            progress={shown || progress.phase === 'running' ? progress : { phase: 'idle' }}
             onDownload={async (url) => {
+              if (progress.phase === 'running') return;
+              setSubmitted(selection);
               const problem = await start(url);
               if (problem?.kind === 'unsupported') refresh();
             }}

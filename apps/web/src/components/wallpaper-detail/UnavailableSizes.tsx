@@ -58,11 +58,15 @@ export function UnavailableSizes({ original, options, retry }: UnavailableSizesP
     );
   }
   const sizes = [currentDeviceSize(), ...deviceSizes.flatMap((group) => group.sizes)];
-  if (!options.largest || !sizes.some((size) => options.outcome(size).kind === 'enlarges'))
-    return null;
+  const kinds = new Set(sizes.map((size) => options.outcome(size).kind));
   return (
-    <p className="text-xs text-muted-foreground">
-      Too large: this picture is {sizeText(options.largest)}, and it is never enlarged.
-    </p>
+    <div className="space-y-1 text-xs text-muted-foreground empty:hidden">
+      {options.largest && kinds.has('enlarges') && (
+        <p>Too large: this picture is {sizeText(options.largest)}, and it is never enlarged.</p>
+      )}
+      {kinds.has('unsupported') && (
+        <p>Unavailable: this size can't be made in this color and format.</p>
+      )}
+    </div>
   );
 }

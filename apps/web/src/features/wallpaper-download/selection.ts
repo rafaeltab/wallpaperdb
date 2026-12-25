@@ -12,6 +12,11 @@ import {
   offersFor,
 } from './offers';
 
+interface AnnouncedAsset {
+  readonly url: string;
+  readonly capabilities: readonly DetailedAssetCapability[];
+}
+
 /** What the visitor asked for. Anything left out follows the original. */
 export interface EncodingRequest {
   readonly color?: string;
@@ -75,7 +80,7 @@ function outcomeOf(
 /** Everything a visitor can choose, from what Asset announces. The format follows the color, and
  * never the other way around: an incompatible format must not turn HDR into SDR. */
 export function downloadOptions(
-  asset: { readonly url: string; readonly capabilities: readonly DetailedAssetCapability[] },
+  asset: AnnouncedAsset,
   original: Original,
   request: EncodingRequest
 ): DownloadOptions {

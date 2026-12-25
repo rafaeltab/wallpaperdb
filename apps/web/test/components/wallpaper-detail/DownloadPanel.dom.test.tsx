@@ -182,8 +182,48 @@ describe('Download panel', componentTests, () => {
     await user.selectOptions(color, 'HDR · Display P3 (original)');
     expect(format).toHaveDisplayValue('AVIF');
     expect(summary(panel)).toHaveTextContent(
-      "JPEG isn't available with this choice. The download is now HDR · Display P3 (original) as AVIF."
+      "JPEG isn't available with this choice. Color and format are now HDR · Display P3 (original) as AVIF."
     );
+  });
+
+  it('describes only the original after switching back to it', async () => {
+    metadata.mockImplementation(async () => Response.json(hdrFacts));
+    const { user, panel } = await openPanel(hdrCapabilities);
+    await waitFor(() => expect(size(panel, '1920 × 1080')).toBeEnabled());
+    await user.click(size(panel, '1920 × 1080'));
+    const color = panel.getByRole('combobox', { name: 'Color' });
+    await user.selectOptions(color, 'SDR · sRGB');
+    await user.selectOptions(panel.getByRole('combobox', { name: 'Format' }), 'JPEG');
+    await user.selectOptions(color, 'HDR · Display P3 (original)');
+    await user.click(size(panel, /Original/));
+    expect(summary(panel)?.textContent).toBe('3000 × 2000 · AVIF · Unchanged');
+  });
+
+  it('explains sizes beyond what Asset can make', async () => {
+    const { panel } = await openPanel([qualified('JPG', [photo], {}, { maxHeight: 1000 })]);
+    expect(await panel.findByRole('radio', { name: '1920 × 1080 Unavailable' })).toBeDisabled();
+    expect(
+      panel.getByText("Unavailable: this size can't be made in this color and format.")
+    ).toBeInTheDocument();
+    expect(size(panel, '1080 × 1920')).toBeEnabled();
+  });
+
+  it('never reports a download beside other choices', async () => {
+    const { user, panel } = await openPanel();
+    await waitFor(() => expect(size(panel, '1920 × 1080')).toBeEnabled());
+    let answer: (response: Response) => void = () => {};
+    delivery.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await user.click(submit(panel));
+    await user.click(size(panel, '1920 × 1080'));
+    await act(async () => answer(picture('asset_a.jpg')));
+    await waitFor(() => expect(saved).toEqual(['asset_a.jpg']));
+    expect(panel.queryByText('Saved.')).not.toBeInTheDocument();
+
+    await user.click(submit(panel));
+    await user.click(size(panel, '1080 × 1920'));
+    await act(async () => answer(problem(500, 'processing-failed')));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(panel.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('keeps a size that a new color has no picture for, but refuses to download it', async () => {

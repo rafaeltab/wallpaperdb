@@ -18,7 +18,6 @@ export type {
   SearchProfiles,
   SearchSelection,
   SearchWallpapers,
-  Variant,
   Wallpaper,
 } from './contract.js';
 export { Catalogue, CatalogueCursors, CatalogueRead, CatalogueUnavailable } from './contract.js';

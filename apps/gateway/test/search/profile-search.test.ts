@@ -11,6 +11,7 @@ import {
   createSearchFixture,
   searchSetupTimeout,
 } from '../search-fixture.js';
+import { announced, published } from '../helpers/capabilities.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
@@ -225,15 +226,8 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
       ['same-name-wallpaper', 'other-profile'],
       ['prefix-wallpaper', `${selected.id}-extra`],
     ]) {
-      await Effect.runPromise(
-        project.record({
-          _tag: 'WallpaperUploaded',
-          wallpaperId,
-          profileId,
-          uploadedAt: timestamp,
-          occurrence: { source: 'wallpaperdb/wallpaper', id: wallpaperId, occurredAt: timestamp },
-        })
-      );
+      await Effect.runPromise(project.record({ ...published(wallpaperId, timestamp), profileId }));
+      await Effect.runPromise(project.record(announced(`asset-${wallpaperId}`, '1')));
     }
     const selectedId = (await search('skyartis')).entries[0].profile.id;
     await publish({ ...selected, handle: 'eveningartist', version: 2 });

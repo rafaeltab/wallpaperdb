@@ -120,7 +120,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
         const result = yield* getDocument(this, this.wallpapers, id);
         if (result === null) return null;
         const { userId, asset } = (yield* partialWallpaperResponse(result))._source;
-        if (userId === undefined || asset?.deliverable === false) return null;
+        if (userId === undefined || asset?.deliverable !== true) return null;
         return toWallpaper((yield* wallpaperResponse(result))._source);
       })
     )
@@ -296,7 +296,6 @@ class SearchProjection implements CatalogueRead, ProjectionStore {
   readonly apply = Effect.fn('catalogue.storage.project')((change: ProjectionChange) => {
     const operation = {
       WallpaperUploaded: 'upsert',
-      VariantAvailable: 'add_variant',
       ColorsMeasured: 'add_color_utilities',
       WallpaperPublished: 'publish',
       AssetCapabilitiesAnnounced: 'join_asset_capabilities',

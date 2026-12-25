@@ -21,7 +21,6 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
     } as const;
     inbound.wallpaperOutcome = {
       ...wallpaper,
-      variants: [],
       asset: {
         id: 'asset/a',
         capabilities: [
@@ -49,12 +48,11 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
       },
     };
     const response = await query(
-      `{getWallpaper(wallpaperId:"wlpr_a"){variants{url} asset{id url capabilities{kind format motion range gamut depth{kind bits baseBits mapBits} alpha coverage{width height limits{maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits}}}}}}`
+      `{getWallpaper(wallpaperId:"wlpr_a"){asset{id url capabilities{kind format motion range gamut depth{kind bits baseBits mapBits} alpha coverage{width height limits{maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits}}}}}}`
     );
     expect(response.body).toEqual({
       data: {
         getWallpaper: {
-          variants: [],
           asset: {
             id: 'asset/a',
             url: 'http://asset:3000/assets/asset%2Fa',
@@ -121,7 +119,7 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
   };
   it('answers the details page about an Asset with every capability at the default limits', async () => {
     const { query, inbound } = await setup();
-    inbound.wallpaperOutcome = { ...wallpaper, variants: [], asset: largestAsset };
+    inbound.wallpaperOutcome = { ...wallpaper, asset: largestAsset };
     const response = await query(`{getWallpaper(wallpaperId:"wlp_a"){
       wallpaperId profileId uploadedAt updatedAt
       profile{id version handle displayName picture{id} canonicalPath}

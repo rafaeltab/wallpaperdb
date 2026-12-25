@@ -54,7 +54,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('translates filters, legacy identity, pagination and color targets into the inbound query', async () => {
     const { query, inbound } = await setup();
     const response = await query(
-      `{ searchWallpapers(filter:{profileId:"profile_a",userId:"ignored",variants:{width:1920,height:1080}},sort:{color:{mode:PROPORTIONS,quality:STRICT,targets:[{color:"#FF0000",percent:20},{name:NEAR_NEUTRAL,percent:0}]}},first:2,after:"cursor") {edges{node{wallpaperId}}pageInfo{hasNextPage hasPreviousPage startCursor endCursor}} }`
+      `{ searchWallpapers(filter:{profileId:"profile_a",userId:"ignored"},sort:{color:{mode:PROPORTIONS,quality:STRICT,targets:[{color:"#FF0000",percent:20},{name:NEAR_NEUTRAL,percent:0}]}},first:2,after:"cursor") {edges{node{wallpaperId}}pageInfo{hasNextPage hasPreviousPage startCursor endCursor}} }`
     );
     expect(response.status).toBe(200);
     expect(response.body.errors).toBeUndefined();
@@ -63,7 +63,6 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
         operation: 'search',
         input: {
           profileId: 'profile_a',
-          variants: { width: 1920, height: 1080 },
           color: {
             mode: 'proportions',
             quality: 'strict',
@@ -178,29 +177,30 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('maps deprecated userId to the local Profile identifier and translates nullable inputs', async () => {
     const { query, inbound } = await setup();
     const response = await query(
-      `{searchWallpapers(filter:{userId:"legacy",variants:{width:null}},sort:null,first:null,last:3,before:"before",after:null){edges{node{userId profileId}}}}`
+      `{searchWallpapers(filter:{userId:"legacy",rendition:null},sort:null,first:null,last:3,before:"before",after:null){edges{node{userId profileId}}}}`
     );
     expect(response.body.data.searchWallpapers.edges).toEqual([
       { node: { userId: 'profile_a', profileId: 'profile_a' } },
     ]);
     expect(inbound.calls[0]).toMatchObject({
-      input: { profileId: 'legacy', last: 3, before: 'before', variants: { width: undefined } },
+      input: { profileId: 'legacy', last: 3, before: 'before', rendition: undefined },
     });
   });
-  it('returns every public wallpaper and variant field and builds the fallback asset URL', async () => {
+  it('returns every public wallpaper field and builds the fallback asset URL', async () => {
     const { query, inbound } = await setup();
     const response = await query(
-      `{getWallpaper(wallpaperId:"wlpr_a"){wallpaperId profileId userId uploadedAt updatedAt asset{id} variants{width height aspectRatio format fileSizeBytes createdAt url}}}`
+      `{getWallpaper(wallpaperId:"wlpr_a"){wallpaperId profileId userId uploadedAt updatedAt asset{id url}}}`
     );
     expect(response.body.data.getWallpaper).toEqual({
-      ...wallpaper,
+      wallpaperId: wallpaper.wallpaperId,
+      profileId: wallpaper.profileId,
       userId: 'profile_a',
-      variants: [
-        {
-          ...wallpaper.variants[0],
-          url: 'http://asset:3000/wallpapers/wlpr_a?w=1920&h=1080&format=image/webp',
-        },
-      ],
+      uploadedAt: wallpaper.uploadedAt,
+      updatedAt: wallpaper.updatedAt,
+      asset: {
+        id: 'asset_a',
+        url: 'http://asset:3000/assets/asset_a',
+      },
     });
     expect(inbound.calls).toEqual([{ operation: 'wallpaper', input: 'wlpr_a' }]);
   });
@@ -218,46 +218,35 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     [{ 'x-forwarded-proto': ',', 'x-forwarded-host': ',' }, 'http://asset:3000'],
   ])('resolves asset URLs from parsed request headers %j', async (headers, base) => {
     const { query } = await setup();
-    const response = await query('{getWallpaper(wallpaperId:"wlpr_a"){variants{url}}}', headers);
-    expect(response.body.data.getWallpaper.variants[0].url).toBe(
-      `${base}/wallpapers/wlpr_a?w=1920&h=1080&format=image/webp`
-    );
+    const response = await query('{getWallpaper(wallpaperId:"wlpr_a"){asset{url}}}', headers);
+    expect(response.body.data.getWallpaper.asset.url).toBe(`${base}/assets/asset_a`);
   });
   it('prioritizes configured public asset URL and normalizes its trailing slash', async () => {
     const { query } = await setup({ assetPublicBaseUrl: 'https://cdn.example/assets///' });
-    const response = await query('{getWallpaper(wallpaperId:"wlpr_a"){variants{url}}}', {
+    const response = await query('{getWallpaper(wallpaperId:"wlpr_a"){asset{url}}}', {
       origin: 'https://ignored.example',
     });
-    expect(response.body.data.getWallpaper.variants[0].url).toContain(
-      'https://cdn.example/assets/wallpapers/'
+    expect(response.body.data.getWallpaper.asset.url).toBe(
+      'https://cdn.example/assets/assets/asset_a'
     );
   });
   it('normalizes a relative public asset path', async () => {
     const { query } = await setup({ assetPublicPath: 'images/' });
-    const response = await query('{getWallpaper(wallpaperId:"wlpr_a"){variants{url}}}', {
+    const response = await query('{getWallpaper(wallpaperId:"wlpr_a"){asset{url}}}', {
       origin: 'https://public.example',
     });
-    expect(response.body.data.getWallpaper.variants[0].url).toContain(
-      'https://public.example/images/wallpapers/'
+    expect(response.body.data.getWallpaper.asset.url).toBe(
+      'https://public.example/images/assets/asset_a'
     );
   });
   it('supports resolver execution without a request context and array header values', async () => {
     const { graphql } = await setup();
-    const parent = {
-      ...wallpaper.variants[0],
-      wallpaperId: 'wlpr_a',
-      width: 1920,
-      height: 1080,
-      aspectRatio: 16 / 9,
-      format: 'image/webp',
-      fileSizeBytes: 1234,
-      createdAt: timestamp,
-    };
-    expect(graphql.resolvers.Variant.url(parent, {}, {})).toContain(
-      'http://asset:3000/wallpapers/'
+    const parent = { id: 'asset_a' };
+    expect(graphql.resolvers.WallpaperAsset.url(parent, {}, {})).toBe(
+      'http://asset:3000/assets/asset_a'
     );
     expect(
-      graphql.resolvers.Variant.url(
+      graphql.resolvers.WallpaperAsset.url(
         parent,
         {},
         {
@@ -271,7 +260,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
           },
         }
       )
-    ).toContain('https://first.example/asset/wallpapers/');
+    ).toBe('https://first.example/asset/assets/asset_a');
   });
   it('returns Profiles by ID and Handle, public picture and canonical path', async () => {
     const { query, inbound } = await setup();
@@ -551,7 +540,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('rejects structurally invalid non-color resolver arguments without leaking library details', async () => {
     const { graphql, inbound } = await setup();
     await expect(
-      graphql.resolvers.Query.searchWallpapers({}, { filter: { variants: { width: 'secret' } } })
+      graphql.resolvers.Query.searchWallpapers({}, { filter: { rendition: { format: 'secret' } } })
     ).rejects.toMatchObject({
       message: 'Invalid query arguments',
       extensions: { code: 'BAD_USER_INPUT' },

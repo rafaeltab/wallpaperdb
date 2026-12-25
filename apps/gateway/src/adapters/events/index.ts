@@ -181,11 +181,6 @@ const subscriptions = [
   { stream: 'WALLPAPER', subject: 'wallpaper.uploaded', durable: 'gateway-wallpaper-uploaded' },
   {
     stream: 'WALLPAPER',
-    subject: 'wallpaper.variant.available',
-    durable: 'gateway-wallpaper-variant-available',
-  },
-  {
-    stream: 'WALLPAPER',
     subject: 'wallpaper.colors.extracted',
     durable: 'gateway-wallpaper-colors-extracted',
   },

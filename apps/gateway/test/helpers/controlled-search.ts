@@ -9,21 +9,9 @@ export function wallpaperMapping() {
   const properties: Record<string, Record<string, unknown>> = {
     wallpaperId: { type: 'keyword' },
     userId: { type: 'keyword' },
-    variants: {
-      type: 'nested',
-      properties: {
-        width: { type: 'integer' },
-        height: { type: 'integer' },
-        aspectRatio: { type: 'float' },
-        format: { type: 'keyword' },
-        fileSizeBytes: { type: 'long' },
-        createdAt: { type: 'date' },
-      },
-    },
     colorReady: { type: 'keyword' },
     colorSnapshot: { type: 'object', enabled: false },
     colorOrder: { type: 'keyword', index: false },
-    variantOrder: { type: 'object', enabled: false },
     uploadedAt: { type: 'date' },
     updatedAt: { type: 'date' },
     utilities: {

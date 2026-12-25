@@ -12,6 +12,7 @@ import {
   createSearchFixture,
   searchSetupTimeout,
 } from '../search-fixture.js';
+import { deliverableAssetDocument as assetFor } from '../helpers/capabilities.js';
 import utilitiesReference from '../helpers/color-reference.js';
 import { rankingCases as references } from '../helpers/color-ranking.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
@@ -26,28 +27,26 @@ const referenceQuery = Schema.decodeUnknownSync(
   })
 );
 const timestamp = '2026-09-30T00:00:00.000Z';
-const variant = {
-  width: 1920,
-  height: 1080,
-  aspectRatio: 1920 / 1080,
-  format: 'image/png',
-  fileSizeBytes: 1,
-  createdAt: timestamp,
-};
+const rendition = { format: 'png' as const, coverage: { minWidth: 1920, minHeight: 1080 } };
 const filters = [
   { exists: { field: 'userId' } },
+  { term: { 'asset.deliverable': true } },
   { term: { userId: 'ranking' } },
-  { term: { colorReady: COLOR_UTILITY_VERSION } },
   {
     nested: {
-      path: 'variants',
+      path: 'asset.outputs',
       query: {
         bool: {
-          must: [{ term: { 'variants.width': 1920 } }, { term: { 'variants.height': 1080 } }],
+          filter: [
+            { term: { 'asset.outputs.format': 'png' } },
+            { range: { 'asset.outputs.width': { gte: 1920 } } },
+            { range: { 'asset.outputs.height': { gte: 1080 } } },
+          ],
         },
       },
     },
   },
+  { term: { colorReady: COLOR_UTILITY_VERSION } },
 ];
 
 describe('Native wallpaper search port contract', drivenAdapterIntegrationTests, () => {
@@ -57,7 +56,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
   const selection = (color = references[0].ranking): SearchSelection => ({
     color,
     profileId: 'ranking',
-    variantFilters: { width: 1920, height: 1080 },
+    rendition,
     size: 100,
     sortOrder: 'desc',
   });
@@ -79,7 +78,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         body: {
           wallpaperId: id,
           userId: 'ranking',
-          variants: [variant],
+          asset: assetFor(id),
           uploadedAt: timestamp,
           updatedAt: timestamp,
           colorReady: COLOR_UTILITY_VERSION,
@@ -100,11 +99,8 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     await index('incompatible', highBank, { colorReady: 'other-version' });
     await index('outside-profile', highBank, { userId: 'outside' });
     await index('missing-contributor', highBank, { userId: undefined });
-    await index('outside-variant', highBank, {
-      variants: [
-        { ...variant, height: 720 },
-        { ...variant, width: 800 },
-      ],
+    await index('outside-rendition', highBank, {
+      asset: assetFor('outside-rendition', 800, 720),
     });
     await client.indices.refresh({ index: fixture.options.wallpaperIndex });
   }, searchSetupTimeout);
@@ -208,7 +204,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       body: {
         wallpaperId: id,
         userId: 'ranking',
-        variants: [variant],
+        asset: assetFor(id),
         uploadedAt: timestamp,
         updatedAt: timestamp,
         colorReady: COLOR_UTILITY_VERSION,
@@ -252,7 +248,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         body: {
           wallpaperId: id,
           userId: 'ranking',
-          variants: [variant],
+          asset: assetFor(id),
           uploadedAt: timestamp,
           updatedAt: timestamp,
           colorReady: COLOR_UTILITY_VERSION,
@@ -318,11 +314,8 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
                   body.hits.hits[0]._source.colorReady = 'older-utility-version';
                 if (fault.includes('wrong-profile'))
                   body.hits.hits[0]._source.userId = 'outside-profile';
-                if (fault.includes('split-variants'))
-                  body.hits.hits[0]._source.variants = [
-                    { ...variant, height: 720 },
-                    { ...variant, width: 800 },
-                  ];
+                if (fault.includes('wrong-rendition'))
+                  body.hits.hits[0]._source.asset = assetFor('wrong-rendition', 800, 720);
                 if (fault === 'sort') body.hits.hits[0].sort[1] = 'different';
                 if (fault.startsWith('order')) body.hits.hits.reverse();
                 if (fault.startsWith('stale')) body.hits.hits[0] = firstHit;
@@ -405,7 +398,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       'missing-ready',
       'incompatible-ready',
       'wrong-profile',
-      'split-variants',
+      'wrong-rendition',
       'sort',
       'order',
       'order-asc',
@@ -464,7 +457,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       if (!proxied) throw new Error('Expected an acquired proxy fixture');
       const uncolored: SearchSelection = {
         profileId: 'ranking',
-        variantFilters: { width: 1920, height: 1080 },
+        rendition,
         size: 3,
         sortOrder: 'asc',
       };
@@ -491,7 +484,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         if (!proxied) throw new Error('Expected an acquired proxy fixture');
         const uncolored: SearchSelection = {
           profileId: 'ranking',
-          variantFilters: { width: 1920, height: 1080 },
+          rendition,
           size: 100,
           sortOrder,
         };
@@ -514,13 +507,13 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       }
     );
 
-    it.each(['wrong-profile', 'split-variants'] as const)(
+    it.each(['wrong-profile', 'wrong-rendition'] as const)(
       'rejects a non-color hit with %s despite a matching ID and cursor',
       async (selectedFault) => {
         if (!proxied) throw new Error('Expected an acquired proxy fixture');
         const uncolored: SearchSelection = {
           profileId: 'ranking',
-          variantFilters: { width: 1920, height: 1080 },
+          rendition,
           size: 100,
           sortOrder: 'asc',
         };

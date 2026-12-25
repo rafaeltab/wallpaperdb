@@ -43,9 +43,7 @@ const fieldCosts: Record<string, number> = {
   'Query.searchWallpapers': 10,
   'Query.searchProfiles': 10,
   'Query.getWallpaper': 5,
-  'Wallpaper.variants': 5,
   'Profile.wallpapers': 10,
-  'Variant.url': 1,
 };
 const introspectionFields = new Map(
   [SchemaMetaFieldDef, TypeMetaFieldDef, TypeNameMetaFieldDef].map((field) => [field.name, field])
@@ -99,9 +97,7 @@ function connectionPageSize(
 function childMultiplier(name: string, connectionSize: number | undefined): number {
   return name === 'WallpaperConnection.edges' || name === 'ProfileConnection.edges'
     ? (connectionSize ?? 1)
-    : name === 'Wallpaper.variants' ||
-        name === 'WallpaperAsset.capabilities' ||
-        name === 'AssetCoverage.limits'
+    : name === 'WallpaperAsset.capabilities' || name === 'AssetCoverage.limits'
       ? 5
       : 1;
 }
@@ -203,10 +199,7 @@ class QueryInspection {
     }
     this.fields.add(node.name.value);
     if (node.alias) this.aliases++;
-    this.complexity +=
-      multiplicity *
-      (fieldCosts[name] ?? 1) *
-      (pageSize ?? (name === 'Wallpaper.variants' ? 5 : 1));
+    this.complexity += multiplicity * (fieldCosts[name] ?? 1) * (pageSize ?? 1);
     this.error = this.checkLimits(depth);
     if (this.error) return;
     const type = getNamedType(field.type);

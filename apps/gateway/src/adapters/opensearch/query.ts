@@ -2,16 +2,14 @@ import type { SearchSelection } from '../../capabilities/catalogue/index.js';
 import { COLOR_UTILITY_VERSION } from '../../capabilities/catalogue/index.js';
 import { outputQuery } from './rendition-filter.js';
 
-function eligibility({ profileId, rendition, variantFilters, color }: SearchSelection) {
-  const filter: unknown[] = [{ exists: { field: 'userId' } }];
+function eligibility({ profileId, rendition, color }: SearchSelection) {
+  const filter: unknown[] = [
+    { exists: { field: 'userId' } },
+    { term: { 'asset.deliverable': true } },
+  ];
   if (profileId) filter.push({ term: { userId: profileId } });
   const output = rendition && outputQuery(rendition);
   if (output) filter.push(output);
-  const variantTerms = Object.entries(variantFilters ?? {}).flatMap(([field, value]) =>
-    value === undefined ? [] : [{ term: { [`variants.${field}`]: value } }]
-  );
-  if (variantTerms.length > 0)
-    filter.push({ nested: { path: 'variants', query: { bool: { must: variantTerms } } } });
   if (color) filter.push({ term: { colorReady: COLOR_UTILITY_VERSION } });
   return filter;
 }
@@ -26,7 +24,6 @@ export function searchBody(selection: SearchSelection) {
       'asset.deliverable',
       'asset.revision',
       'asset.snapshot',
-      'variants',
       'uploadedAt',
       'updatedAt',
       ...(color ? ['colorReady'] : []),
@@ -37,7 +34,6 @@ export function searchBody(selection: SearchSelection) {
           ? [{ constant_score: { filter: { match_all: {} }, boost: 0 } }]
           : [{ match_all: {} }],
         filter: eligibility(selection),
-        must_not: [{ term: { 'asset.deliverable': false } }],
         ...(color
           ? {
               should: color.utilities.map(({ key, multiplicity }) => ({

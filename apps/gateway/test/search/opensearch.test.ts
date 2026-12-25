@@ -9,7 +9,6 @@ import type {
   ColorDescriptor,
   SearchBatch,
   SearchSelection,
-  Variant,
   Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
 import type {
@@ -20,24 +19,16 @@ import {
   colorUtilityFields,
   COLOR_UTILITY_VERSION,
 } from '../../src/capabilities/catalogue/index.js';
+import { announced, originalOnly, published } from '../helpers/capabilities.js';
 import { measuredColors, colorFixture } from '../helpers/colors.js';
 import {
   acquireSearchFixture,
   createSearchFixture,
   searchSetupTimeout,
 } from '../search-fixture.js';
-import { wallpaper } from '../helpers/catalogue.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
-const variant: Variant = {
-  width: 1920,
-  height: 1080,
-  aspectRatio: 1920 / 1080,
-  format: 'image/jpeg',
-  fileSizeBytes: 1000,
-  createdAt: timestamp,
-};
 const occurrence = (id: string, time = timestamp) => ({
   source: 'wallpaperdb/test',
   id,
@@ -67,22 +58,12 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   async function record(change: ProjectionChange) {
     return Effect.runPromise(project.record(change));
   }
-  async function upload(id: string, owner = id) {
-    return record({
-      _tag: 'WallpaperUploaded',
-      wallpaperId: id,
-      profileId: owner,
-      uploadedAt: timestamp,
-      occurrence: occurrence(`upload-${id}`),
-    });
-  }
-  async function addVariant(id: string, value = variant, time = timestamp) {
-    return record({
-      _tag: 'VariantAvailable',
-      wallpaperId: id,
-      variant: value,
-      occurrence: occurrence(`variant-${id}-${value.width}`, time),
-    });
+  async function publish(id: string, owner = id) {
+    const first = await record({ ...published(id, timestamp), profileId: owner });
+    const second = await record(announced(`asset-${id}`, '1'));
+    return first._tag === 'Completed' || second._tag === 'Completed'
+      ? ({ _tag: 'Completed' } as const)
+      : ({ _tag: 'Ignored' } as const);
   }
   async function addColors(id: string, descriptor: ColorDescriptor = colors, time = timestamp) {
     return record({ ...measuredColors(id, time), descriptor });
@@ -140,7 +121,6 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const mapping = structuredClone(required.body[searchFixture.options.wallpaperIndex].mappings);
     mapping.properties.uploadedAt.format = format;
     mapping.properties.updatedAt.format = format;
-    mapping.properties.variants.properties.createdAt.format = format;
     try {
       await client.indices.create({
         index,
@@ -155,7 +135,6 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
         body: {
           wallpaperId: 'iso-date-probe',
           userId: 'owner',
-          variants: [variant],
           uploadedAt: timestamp,
           updatedAt: timestamp,
         },
@@ -174,19 +153,10 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
             occurrence: occurrence('iso-date-upload'),
           })
         );
-        await Effect.runPromise(
-          compatible.project.record({
-            _tag: 'VariantAvailable',
-            wallpaperId: 'iso-date-projection',
-            variant,
-            occurrence: occurrence('iso-date-variant'),
-          })
-        );
         const stored = await client.get({ index, id: 'iso-date-projection' });
         expect(stored.body._source).toMatchObject({
           uploadedAt: timestamp,
           updatedAt: timestamp,
-          variants: [{ createdAt: timestamp }],
         });
       } finally {
         await compatible.dispose();
@@ -196,19 +166,15 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     }
   });
 
-  it.each(['uploadedAt', 'updatedAt', 'variants.createdAt'] as const)(
+  it.each(['uploadedAt', 'updatedAt'] as const)(
     'rejects an existing %s date mapping that cannot parse ISO timestamps',
     async (field) => {
-      const index = searchFixture.index(`epoch-millis-${field.replace('.', '-').toLowerCase()}`);
+      const index = searchFixture.index(`epoch-millis-${field.toLowerCase()}`);
       const required = await client.indices.getMapping({
         index: searchFixture.options.wallpaperIndex,
       });
       const mapping = structuredClone(required.body[searchFixture.options.wallpaperIndex].mappings);
-      const dateField =
-        field === 'variants.createdAt'
-          ? mapping.properties.variants.properties.createdAt
-          : mapping.properties[field];
-      dateField.format = 'epoch_millis';
+      mapping.properties[field].format = 'epoch_millis';
       try {
         await client.indices.create({
           index,
@@ -224,7 +190,6 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
             body: {
               wallpaperId: 'iso-date-probe',
               userId: 'owner',
-              variants: [variant],
               uploadedAt: timestamp,
               updatedAt: timestamp,
             },
@@ -253,9 +218,14 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   );
 
   it('publishes a wallpaper and makes the completed write immediately readable', async () => {
-    expect(await upload('published')).toEqual({ _tag: 'Completed' });
-    const expected = { ...wallpaper('published'), profileId: 'published' };
-    expect(await get('published')).toEqual(expected);
+    expect(await publish('published')).toEqual({ _tag: 'Completed' });
+    expect(await get('published')).toMatchObject({
+      wallpaperId: 'published',
+      profileId: 'published',
+      asset: { id: 'asset-published' },
+      uploadedAt: timestamp,
+      updatedAt: timestamp,
+    });
   });
 
   it('keeps projection and read outcomes authoritative when metric recording fails', async () => {
@@ -265,21 +235,19 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       },
     });
     try {
-      expect(await upload('telemetry-failure')).toEqual({ _tag: 'Completed' });
+      expect(await publish('telemetry-failure')).toEqual({ _tag: 'Completed' });
       expect((await get('telemetry-failure'))?.wallpaperId).toBe('telemetry-failure');
       expect((await search({ profileId: 'telemetry-failure' })).entries).toHaveLength(1);
-      expect(await upload('telemetry-failure')).toEqual({ _tag: 'Ignored' });
+      expect(await publish('telemetry-failure')).toEqual({ _tag: 'Ignored' });
     } finally {
       metrics.disable();
     }
   });
 
-  it('retains enrichment when an upload is replayed', async () => {
-    await upload('replayed');
-    await addVariant('replayed');
+  it('retains enrichment when a publication is replayed', async () => {
+    await publish('replayed');
     await addColors('replayed');
-    expect(await upload('replayed')).toEqual({ _tag: 'Ignored' });
-    expect(await get('replayed')).toMatchObject({ variants: [variant] });
+    expect(await publish('replayed')).toEqual({ _tag: 'Ignored' });
     const persisted = await client.get({
       index: searchFixture.index('wallpapers'),
       id: 'replayed',
@@ -287,70 +255,21 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     expect(persisted.body._source.colorSnapshot.descriptor).toEqual(colors);
   });
 
-  it('durably retains enrichment arriving before upload and hides unfinished wallpapers from readers', async () => {
-    await Promise.all([addVariant('out-of-order'), addColors('out-of-order')]);
+  it('durably retains enrichment arriving before publication and hides unfinished wallpapers from readers', async () => {
+    await addColors('out-of-order');
     expect(await get('out-of-order')).toBeNull();
     const before = await search({ size: 100 });
     expect(before.entries).toHaveLength(before.total);
     expect(before.entries.some((entry) => entry.wallpaper.wallpaperId === 'out-of-order')).toBe(
       false
     );
-    await upload('out-of-order');
-    expect(await get('out-of-order')).toMatchObject({ variants: [variant] });
+    await publish('out-of-order');
+    expect((await get('out-of-order'))?.asset.id).toBe('asset-out-of-order');
     expect((await search({ profileId: 'out-of-order' })).entries).toHaveLength(1);
   });
 
-  it('deduplicates variant replay using its stable dimensions and format', async () => {
-    await upload('variant-replay');
-    await addVariant('variant-replay');
-    expect(await addVariant('variant-replay')).toEqual({ _tag: 'Ignored' });
-    expect(await get('variant-replay')).toMatchObject({ variants: [variant] });
-  });
-
-  it('merges concurrent distinct variants and complete color data atomically', async () => {
-    await upload('concurrent');
-    expect(
-      await Promise.all([
-        addVariant('concurrent'),
-        addVariant('concurrent', { ...variant, width: 2560, height: 1440, format: 'image/webp' }),
-        addColors('concurrent'),
-      ])
-    ).toEqual([{ _tag: 'Completed' }, { _tag: 'Completed' }, { _tag: 'Completed' }]);
-    expect((await get('concurrent'))?.variants).toHaveLength(2);
-    expect((await search({ profileId: 'concurrent' })).entries).toHaveLength(1);
-  });
-
-  it('ignores older variant snapshots and advances updatedAt with event occurrence', async () => {
-    await upload('variant-order');
-    const current = { ...variant, fileSizeBytes: 2000 };
-    await addVariant('variant-order', current, '2026-02-01T00:00:00.000Z');
-    expect(await addVariant('variant-order')).toEqual({ _tag: 'Ignored' });
-    expect(await get('variant-order')).toMatchObject({
-      variants: [current],
-      updatedAt: '2026-02-01T00:00:00.000Z',
-    });
-  });
-
-  it('replaces a variant with a newer snapshot without changing variant count', async () => {
-    await upload('variant-replace');
-    await addVariant('variant-replace');
-    const current = { ...variant, fileSizeBytes: 2000 };
-    await addVariant('variant-replace', current, '2026-02-01T00:00:00.000Z');
-    expect((await get('variant-replace'))?.variants).toEqual([current]);
-  });
-
-  it('preserves different formats at the same dimensions', async () => {
-    await upload('same-dimensions');
-    const png = { ...variant, format: 'image/png' };
-    await Promise.all([addVariant('same-dimensions'), addVariant('same-dimensions', png)]);
-    expect((await get('same-dimensions'))?.variants).toEqual(
-      expect.arrayContaining([variant, png])
-    );
-    expect((await get('same-dimensions'))?.variants).toHaveLength(2);
-  });
-
   it('retains the newer color snapshot when older extraction is replayed', async () => {
-    await upload('color-order');
+    await publish('color-order');
     const current = measuredColors('color-order', timestamp, 'dark-red').descriptor;
     await addColors('color-order', current, '2026-02-01T00:00:00.000Z');
     expect(await addColors('color-order')).toEqual({ _tag: 'Ignored' });
@@ -362,45 +281,36 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
 
   it.each([false, true])(
-    'orders same-millisecond colors and variants precisely (newer first: %s)',
+    'orders same-millisecond colors precisely (newer first: %s)',
     async (newerFirst) => {
       const id = `precise-${newerFirst}`;
-      await upload(id);
+      await publish(id);
       const oldOccurrence = occurrence('z-older', '2026-01-01T00:00:00.1231Z');
       const newOccurrence = occurrence('a-newer', '2026-01-01T00:00:00.1239Z');
       const newerColors = measuredColors('precise', timestamp, 'dark-red').descriptor;
-      const newerVariant = { ...variant, fileSizeBytes: 2000 };
       const events: ProjectionChange[] = [
         {
           ...measuredColors(id),
           occurrence: oldOccurrence,
           descriptor: colors,
         },
-        { _tag: 'VariantAvailable', wallpaperId: id, occurrence: oldOccurrence, variant },
         {
           ...measuredColors(id),
           occurrence: newOccurrence,
           descriptor: newerColors,
         },
-        {
-          _tag: 'VariantAvailable',
-          wallpaperId: id,
-          occurrence: newOccurrence,
-          variant: newerVariant,
-        },
       ];
       for (const event of newerFirst ? [...events].reverse() : events) await record(event);
       for (const event of events) expect(await record(event)).toEqual({ _tag: 'Ignored' });
-      expect((await get(id))?.variants).toEqual([newerVariant]);
       expect((await get(id))?.updatedAt).toBe('2026-01-01T00:00:00.123Z');
       const persisted = await client.get({ index: searchFixture.index('wallpapers'), id });
       expect(persisted.body._source.colorSnapshot.descriptor).toEqual(newerColors);
     }
   );
 
-  it('preserves newer enrichment timestamp when the initial upload arrives late', async () => {
-    await addVariant('late-upload', variant, '2026-02-01T00:00:00.000Z');
-    await upload('late-upload');
+  it('preserves newer enrichment timestamp when publication arrives late', async () => {
+    await addColors('late-upload', colors, '2026-02-01T00:00:00.000Z');
+    await publish('late-upload');
     expect((await get('late-upload'))?.updatedAt).toBe('2026-02-01T00:00:00.000Z');
   });
 
@@ -408,41 +318,12 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     expect(await get('missing')).toBeNull();
   });
 
-  it('filters by profile and requires all variant constraints to match the same variant', async () => {
-    await upload('nested-match', 'nested');
-    await upload('nested-mismatch', 'nested');
-    await upload('other-owner');
-    await addVariant('nested-match', { ...variant, width: 2560, height: 1440 });
-    await addVariant('nested-mismatch', { ...variant, width: 2560 });
-    await addVariant('nested-mismatch', { ...variant, height: 1440 });
-    await addVariant('other-owner', { ...variant, width: 2560, height: 1440 });
-    const result = await search({
-      profileId: 'nested',
-      variantFilters: {
-        width: 2560,
-        height: 1440,
-      },
-    });
-    expect(result.entries.map((entry) => entry.wallpaper.wallpaperId)).toEqual(['nested-match']);
-    expect(result.total).toBe(1);
-  });
-
-  it('accepts empty and omitted variant filters', async () => {
-    await upload('empty-filter');
-    expect((await search({ profileId: 'empty-filter', variantFilters: {} })).entries).toHaveLength(
-      1
-    );
-    expect(
-      (await search({ profileId: 'empty-filter', variantFilters: { width: undefined } })).entries
-    ).toHaveLength(1);
-  });
-
   it('returns an empty page for unmatched filters', async () => {
     expect(await search({ profileId: 'missing-profile' })).toEqual({ entries: [], total: 0 });
   });
 
   it('paginates in both directions with stable search-after cursors', async () => {
-    for (let index = 0; index < 4; index++) await upload(`pagination-${index}`, 'pagination');
+    for (let index = 0; index < 4; index++) await publish(`pagination-${index}`, 'pagination');
     const first = await search({ profileId: 'pagination', size: 2 });
     expect(first.entries.map((entry) => entry.wallpaper.wallpaperId)).toEqual([
       'pagination-0',
@@ -545,7 +426,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     { mode: 'unavailable' as const, attempts: 1 },
   ])('never marks rejected writes ready and bounds $mode attempts', async ({ mode, attempts }) => {
     const id = `fault-${mode}`;
-    await upload(id);
+    await publish(id);
     const fault = await faultyProjection(id, mode);
     try {
       expect(
@@ -563,7 +444,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
   it('replays an ambiguously acknowledged complete write without another write', async () => {
     const id = 'fault-ambiguous';
-    await upload(id);
+    await publish(id);
     const fault = await faultyProjection(id, 'ambiguous');
     try {
       expect(
@@ -580,7 +461,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
   it('keeps interrupted work ineligible until a complete retry commits', async () => {
     const id = 'fault-interrupted';
-    await upload(id);
+    await publish(id);
     const fault = await faultyProjection(id, 'stall');
     try {
       const pending = Effect.runPromise(
@@ -598,7 +479,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
 
   it('stores every complete utility as indexed float doc values without utility source', async () => {
-    await upload('bank-parity');
+    await publish('bank-parity');
     await addColors('bank-parity');
     expect(await bank('bank-parity')).toEqual(colorFixture.utilities);
     const stored = await client.get({
@@ -615,14 +496,10 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
   it('keeps the entire utility bank after interleaved metadata updates and duplicate colors', async () => {
     await addColors('metadata-bank');
-    await Promise.all([
-      upload('metadata-bank'),
-      addVariant('metadata-bank'),
-      addVariant('metadata-bank', { ...variant, format: 'image/png' }),
-    ]);
+    await Promise.all([publish('metadata-bank'), record(announced('asset-metadata-bank', '2'))]);
     expect(await addColors('metadata-bank')).toEqual({ _tag: 'Ignored' });
     expect(await bank('metadata-bank')).toEqual(colorFixture.utilities);
-    expect((await get('metadata-bank'))?.variants).toHaveLength(2);
+    expect((await get('metadata-bank'))?.asset.id).toBe('asset-metadata-bank');
   });
   it('preserves valid stored timestamp representations and fractional precision', async () => {
     for (const uploadedAt of [
@@ -636,7 +513,17 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
         body: {
           wallpaperId: 'timestamp-representation',
           userId: 'owner',
-          variants: [],
+          asset: {
+            assetId: 'asset-timestamp',
+            deliverable: true,
+            revision: '1',
+            snapshot: {
+              assetId: 'asset-timestamp',
+              revision: '1',
+              terminal: false,
+              ...originalOnly,
+            },
+          },
           uploadedAt,
           updatedAt: timestamp,
         },

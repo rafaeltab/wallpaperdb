@@ -18,8 +18,21 @@ export function wallpaper(id: string): Wallpaper {
   return {
     wallpaperId: id,
     profileId: 'profile_one',
-    asset: null,
-    variants: [],
+    asset: {
+      id: `asset_${id}`,
+      capabilities: [
+        {
+          kind: 'original-only',
+          format: 'png',
+          motion: 'static',
+          range: null,
+          gamut: null,
+          depth: null,
+          alpha: 'opaque',
+          coverage: [{ width: 1600, height: 900, limits: null }],
+        },
+      ],
+    },
     uploadedAt: timestamp,
     updatedAt: timestamp,
   };

@@ -121,24 +121,12 @@ const verifyWallpaperMapping = Effect.fnUntraced(function* (
           properties: Schema.Struct({
             wallpaperId: indexedMappingField('keyword'),
             userId: indexedMappingField('keyword'),
-            variants: Schema.Struct({
-              type: Schema.Literal('nested'),
-              properties: Schema.Struct({
-                width: indexedMappingField('integer'),
-                height: indexedMappingField('integer'),
-                aspectRatio: indexedMappingField('float'),
-                format: indexedMappingField('keyword'),
-                fileSizeBytes: indexedMappingField('long'),
-                createdAt: isoDateMappingField,
-              }),
-            }),
             colorReady: indexedMappingField('keyword'),
             colorSnapshot: disabledMappingObject,
             colorOrder: Schema.Struct({
               type: Schema.Literal('keyword'),
               index: Schema.Literal(false),
             }),
-            variantOrder: disabledMappingObject,
             uploadedAt: isoDateMappingField,
             updatedAt: isoDateMappingField,
             utilities: Schema.Struct({

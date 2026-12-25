@@ -4,7 +4,6 @@ import type {
   ColorDescriptor,
   OutputLimits,
   Profile,
-  Variant,
 } from '../catalogue/index.js';
 
 export interface Occurrence {
@@ -79,12 +78,6 @@ export type ProjectionChange =
       readonly uploadedAt: string;
     }
   | {
-      readonly _tag: 'VariantAvailable';
-      readonly occurrence: Occurrence;
-      readonly wallpaperId: string;
-      readonly variant: Variant;
-    }
-  | {
       readonly _tag: 'ProfilePublished';
       readonly occurrence: Occurrence;
       readonly profile: Profile;
@@ -104,7 +97,7 @@ export type ProjectionWrite =
  * marker commit together with the measurement snapshot. Metadata updates preserve the
  * entire bank, including values unavailable in stored source. Replays never reset
  * enrichment; enrichment before upload is durable but invisible to Catalogue readers.
- * Colors and variants converge by precise occurrence time and identity. Profile
+ * Colors converge by precise occurrence time and identity. Profile
  * snapshots only advance version. Asset colors reach a Wallpaper once both name the same
  * Asset and Source, in either order; the first such colors are final. A published Wallpaper
  * and its Asset's snapshot also meet in either order, and only a higher revision advances the

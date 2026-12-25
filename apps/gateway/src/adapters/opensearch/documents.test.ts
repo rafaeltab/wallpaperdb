@@ -30,7 +30,30 @@ function response(score: number, first = 0.25, second = 0.75) {
           _source: {
             wallpaperId: id,
             userId: 'profile-1',
-            variants: [],
+            asset: {
+              assetId: 'asset-1',
+              deliverable: true as const,
+              revision: '1',
+              snapshot: {
+                assetId: 'asset-1',
+                revision: '1',
+                terminal: false,
+                nativeCoverage: [{ width: 1920, height: 1080 }],
+                limits: [],
+                capabilities: [
+                  {
+                    kind: 'original-only' as const,
+                    format: 'png' as const,
+                    motion: 'static' as const,
+                    range: null,
+                    gamut: null,
+                    depth: null,
+                    alpha: 'opaque' as const,
+                    coverage: [{ nativeIndex: 0, limitsIndex: null }],
+                  },
+                ],
+              },
+            },
             uploadedAt: '2026-09-30T00:00:00Z',
             updatedAt: '2026-09-30T00:00:00Z',
             colorReady: COLOR_UTILITY_VERSION,

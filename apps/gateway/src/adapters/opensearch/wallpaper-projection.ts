@@ -6,13 +6,7 @@ import {
 } from '@wallpaperdb/events';
 import { COLOR_UTILITY_VERSION, encodeColorUtilities } from '../../capabilities/catalogue/index.js';
 import type { AssetSnapshot, ProjectionChange } from '../../capabilities/projection/index.js';
-import {
-  supersedes,
-  timestamp,
-  variantDocument,
-  wallpaperAsset,
-  wallpaperAssetDocument,
-} from './documents.js';
+import { supersedes, timestamp, wallpaperAsset, wallpaperAssetDocument } from './documents.js';
 import { outputDocuments } from './rendition-filter.js';
 
 export const measuredColors = Schema.Struct({
@@ -58,8 +52,6 @@ const liveWallpaper = Schema.Struct({
   uploadedAt: Schema.optionalKey(timestamp),
   updatedAt: timestamp,
   asset: Schema.optionalKey(wallpaperAsset),
-  variants: Schema.Array(variantDocument),
-  variantOrder: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   colorOrder: Schema.optionalKey(Schema.String),
   colorReady: Schema.optionalKey(Schema.Literal(COLOR_UTILITY_VERSION)),
   colorSnapshot: Schema.optionalKey(colorSnapshot),
@@ -111,7 +103,7 @@ interface AssetJoined {
 }
 export type WallpaperChange =
   | AssetJoined
-  | Extract<ProjectionChange, { _tag: 'WallpaperUploaded' | 'VariantAvailable' | 'ColorsMeasured' }>
+  | Extract<ProjectionChange, { _tag: 'WallpaperUploaded' | 'ColorsMeasured' }>
   | AssetColorsJoined;
 
 function comparableOrder(order: string): string {
@@ -154,28 +146,6 @@ function advanceColors(
   };
 }
 
-function advanceVariant(
-  snapshot: LiveWallpaper,
-  { variant }: Extract<WallpaperChange, { _tag: 'VariantAvailable' }>,
-  order: string
-): Pick<LiveWallpaper, 'variants' | 'variantOrder'> | null {
-  const key = JSON.stringify([variant.width, variant.height, variant.format]);
-  const previous = snapshot.variantOrder?.[key];
-  if (previous !== undefined && comparableOrder(previous) >= comparableOrder(order)) return null;
-  return {
-    variants: [
-      ...snapshot.variants.filter(
-        (existing) =>
-          existing.width !== variant.width ||
-          existing.height !== variant.height ||
-          existing.format !== variant.format
-      ),
-      variant,
-    ],
-    variantOrder: { ...snapshot.variantOrder, [key]: order },
-  };
-}
-
 function advanceAsset(
   { userId, asset }: LiveWallpaper,
   { profileId, assetId, snapshot }: AssetJoined,
@@ -211,8 +181,6 @@ function advance(
       return snapshot.userId !== undefined
         ? null
         : { userId: change.profileId, uploadedAt: change.uploadedAt };
-    case 'VariantAvailable':
-      return advanceVariant(snapshot, change, order);
     case 'AssetJoined':
       return advanceAsset(snapshot, change, changedAt);
     case 'AssetColorsJoined':
@@ -229,7 +197,6 @@ export function nextWallpaper(
   const changedAt = DateTime.formatIso(DateTime.makeUnsafe(change.occurrence.occurredAt));
   const snapshot: LiveWallpaper = current ?? {
     wallpaperId: change.wallpaperId,
-    variants: [],
     updatedAt: changedAt,
   };
   const advanced = advance(snapshot, change, changedAt);

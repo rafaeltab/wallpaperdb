@@ -21,9 +21,6 @@ const assetProperties = {
 
 /**
  * Mapping for the wallpapers index
- *
- * Key design decisions:
- * - variants is a nested type for independent querying
  */
 export const wallpapersIndexMapping = {
   addable: assetProperties,
@@ -32,19 +29,6 @@ export const wallpapersIndexMapping = {
   properties: {
     wallpaperId: { type: 'keyword' },
     userId: { type: 'keyword' },
-
-    // Variants as nested objects (independent from parent document)
-    variants: {
-      type: 'nested',
-      properties: {
-        width: { type: 'integer' },
-        height: { type: 'integer' },
-        aspectRatio: { type: 'float' },
-        format: { type: 'keyword' }, // jpeg, png, webp
-        fileSizeBytes: { type: 'long' },
-        createdAt: { type: 'date' },
-      },
-    },
 
     utilities: {
       type: 'object',
@@ -56,7 +40,6 @@ export const wallpapersIndexMapping = {
     colorReady: { type: 'keyword' },
     colorSnapshot: { type: 'object', enabled: false },
     colorOrder: { type: 'keyword', index: false },
-    variantOrder: { type: 'object', enabled: false },
 
     ...assetProperties,
 

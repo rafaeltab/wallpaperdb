@@ -21,7 +21,6 @@ describe('OpenSearch startup configuration', drivenAdapterUnitTests, () => {
 
 describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, () => {
   it.each([
-    { label: 'non-nested variants', field: 'variants', replacement: { type: 'object' } },
     { label: 'nested utility fields', field: 'utilities', replacement: { type: 'nested' } },
     { label: 'disabled utility indexing', field: 'utilities', replacement: { enabled: false } },
     { label: 'dynamic utility fields', field: 'utilities', replacement: { dynamic: true } },
@@ -34,33 +33,12 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
       label: 'a source allowlist dropping measurements and color occurrence metadata',
       field: '_source',
       replacement: {
-        includes: ['wallpaperId', 'userId', 'variants', 'uploadedAt', 'updatedAt'],
-      },
-    },
-    {
-      label: 'a source allowlist dropping variant occurrence metadata',
-      field: '_source',
-      replacement: {
-        includes: [
-          'wallpaperId',
-          'userId',
-          'variants',
-          'uploadedAt',
-          'updatedAt',
-          'colorSnapshot',
-          'colorReady',
-          'colorOrder',
-        ],
+        includes: ['wallpaperId', 'userId', 'uploadedAt', 'updatedAt'],
       },
     },
     {
       label: 'dynamically indexed measurements',
       field: 'colorSnapshot',
-      replacement: { enabled: true },
-    },
-    {
-      label: 'dynamically indexed variant occurrence order',
-      field: 'variantOrder',
       replacement: { enabled: true },
     },
     {
@@ -120,7 +98,35 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
     }
   );
   it('treats malformed persisted data as unavailable rather than asserting it is a wallpaper', async () => {
-    let source: Record<string, unknown> = { wallpaperId: 'malformed', userId: 'malformed' };
+    const validAsset = {
+      assetId: 'asset_malformed',
+      deliverable: true,
+      revision: '1',
+      snapshot: {
+        assetId: 'asset_malformed',
+        revision: '1',
+        terminal: false,
+        nativeCoverage: [{ width: 1600, height: 900 }],
+        limits: [],
+        capabilities: [
+          {
+            kind: 'original-only',
+            format: 'png',
+            motion: 'static',
+            range: null,
+            gamut: null,
+            depth: null,
+            alpha: 'opaque',
+            coverage: [{ nativeIndex: 0, limitsIndex: null }],
+          },
+        ],
+      },
+    };
+    let source: Record<string, unknown> = {
+      wallpaperId: 'malformed',
+      userId: 'malformed',
+      asset: { deliverable: true },
+    };
     await withControlledSearch(
       (request, response) =>
         json(
@@ -155,7 +161,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
         ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
         source = {
           ...source,
-          variants: [],
+          asset: validAsset,
           uploadedAt: '2026-01-01T00:00:00.000Z',
           updatedAt: '2026-01-01T00:00:00.000Z',
         };
@@ -167,7 +173,11 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           total: 1,
           entries: [
             {
-              wallpaper: { wallpaperId: 'malformed', profileId: 'malformed', variants: [] },
+              wallpaper: {
+                wallpaperId: 'malformed',
+                profileId: 'malformed',
+                asset: { id: 'asset_malformed' },
+              },
               cursor: ['malformed'],
             },
           ],
@@ -183,7 +193,30 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           _source: {
             wallpaperId: 'invalid-calendar',
             userId: 'owner',
-            variants: [],
+            asset: {
+              assetId: 'asset_invalid',
+              deliverable: true,
+              revision: '1',
+              snapshot: {
+                assetId: 'asset_invalid',
+                revision: '1',
+                terminal: false,
+                nativeCoverage: [{ width: 1600, height: 900 }],
+                limits: [],
+                capabilities: [
+                  {
+                    kind: 'original-only',
+                    format: 'png',
+                    motion: 'static',
+                    range: null,
+                    gamut: null,
+                    depth: null,
+                    alpha: 'opaque',
+                    coverage: [{ nativeIndex: 0, limitsIndex: null }],
+                  },
+                ],
+              },
+            },
             uploadedAt,
             updatedAt: '2026-01-01T00:00:00.000Z',
           },

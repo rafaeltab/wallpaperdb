@@ -48,19 +48,6 @@ const upload = {
     uploadedAt: timestamp,
   },
 };
-const variant = {
-  ...base,
-  eventType: 'wallpaper.variant.available',
-  variant: {
-    wallpaperId: 'wallpaper-1',
-    width: 1920,
-    height: 1080,
-    aspectRatio: 1920 / 1080,
-    format: 'image/jpeg',
-    fileSizeBytes: 1000,
-    createdAt: timestamp,
-  },
-};
 const colors = {
   ...base,
   eventType: 'wallpaper.colors.extracted',
@@ -144,13 +131,13 @@ function binaryMetadata(event: { eventId: string; eventType: string }, source: s
 describe('Projection event driving adapter contract', drivingAdapterUnitTests, () => {
   it('preserves a binary CloudEvent producer identity at the driving port', async () => {
     const project = new ControlledProjection();
-    const metadata = binaryMetadata(variant, 'https://wallpaperdb/media');
-    expect(await deliver(variant.eventType, variant, project, 1, metadata)).toEqual({
+    const metadata = binaryMetadata(upload, 'https://wallpaperdb/ingestor');
+    expect(await deliver(upload.eventType, upload, project, 1, metadata)).toEqual({
       _tag: 'Completed',
     });
     expect(project.changes[0]?.occurrence).toEqual({
-      source: 'https://wallpaperdb/media',
-      id: variant.eventId,
+      source: 'https://wallpaperdb/ingestor',
+      id: upload.eventId,
       occurredAt: timestamp,
     });
   });
@@ -159,16 +146,16 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     ['ce-specversion', '0.3'],
     ['ce-source', ''],
     ['ce-id', 'other-event'],
-    ['ce-type', 'wallpaper.uploaded'],
+    ['ce-type', 'profile.created'],
     ['ce-time', '2026-01-02T00:00:00.000Z'],
     ['ce-time', 'invalid'],
   ])(
     'rejects an invalid or conflicting binary %s header before applying an event',
     async (name, value) => {
       const project = new ControlledProjection();
-      const metadata = binaryMetadata(variant, 'https://wallpaperdb/media');
+      const metadata = binaryMetadata(upload, 'https://wallpaperdb/ingestor');
       metadata.set(name, value);
-      expect(await deliver(variant.eventType, variant, project, 1, metadata)).toEqual({
+      expect(await deliver(upload.eventType, upload, project, 1, metadata)).toEqual({
         _tag: 'Invalid',
       });
       expect(project.changes).toEqual([]);
@@ -182,23 +169,23 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     ['ce-causationsource', 'https://wallpaperdb/other-cause'],
   ])('rejects conflicting structured and binary %s metadata', async (name, value) => {
     const project = new ControlledProjection();
-    const metadata = binaryMetadata(variant, 'https://wallpaperdb/media');
+    const metadata = binaryMetadata(upload, 'https://wallpaperdb/ingestor');
     metadata.set('ce-correlationid', 'workflow-1');
     metadata.set('ce-causationid', 'cause-1');
     metadata.set('ce-causationsource', 'https://wallpaperdb/ingestor');
     metadata.set(name, value);
     const structured = {
       specversion: '1.0',
-      source: 'https://wallpaperdb/media',
-      id: variant.eventId,
-      type: variant.eventType,
+      source: 'https://wallpaperdb/ingestor',
+      id: upload.eventId,
+      type: upload.eventType,
       time: timestamp,
       correlationid: 'workflow-1',
       causationid: 'cause-1',
       causationsource: 'https://wallpaperdb/ingestor',
-      data: { variant: variant.variant },
+      data: { wallpaper: upload.wallpaper },
     };
-    expect(await deliver(variant.eventType, structured, project, 1, metadata)).toEqual({
+    expect(await deliver(upload.eventType, structured, project, 1, metadata)).toEqual({
       _tag: 'Invalid',
     });
     expect(project.changes).toEqual([]);
@@ -214,26 +201,6 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
         profileId: 'profile-1',
         uploadedAt: timestamp,
         occurrence: { source: 'wallpaperdb/ingestor', id: 'event-1', occurredAt: timestamp },
-      },
-    ]);
-  });
-
-  it('translates variant contracts into a gateway-owned variant snapshot', async () => {
-    const project = new ControlledProjection();
-    await deliver(variant.eventType, variant, project);
-    expect(project.changes).toEqual([
-      {
-        _tag: 'VariantAvailable',
-        wallpaperId: 'wallpaper-1',
-        variant: {
-          width: 1920,
-          height: 1080,
-          aspectRatio: 1920 / 1080,
-          format: 'image/jpeg',
-          fileSizeBytes: 1000,
-          createdAt: timestamp,
-        },
-        occurrence: { source: 'wallpaperdb/media', id: 'event-1', occurredAt: timestamp },
       },
     ]);
   });

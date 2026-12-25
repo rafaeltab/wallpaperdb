@@ -28,7 +28,7 @@ describe('Catalogue capability', capabilityTests, () => {
       total: 3,
     };
     const result = await Effect.runPromise(
-      catalogue.search({ first: 2, profileId: 'profile_one', variants: { width: 1920 } })
+      catalogue.search({ first: 2, profileId: 'profile_one' })
     );
     expect(result).toEqual({
       _tag: 'Found',
@@ -42,9 +42,7 @@ describe('Catalogue capability', capabilityTests, () => {
         },
       },
     });
-    expect(read.selections).toEqual([
-      { size: 3, sortOrder: 'asc', profileId: 'profile_one', variantFilters: { width: 1920 } },
-    ]);
+    expect(read.selections).toEqual([{ size: 3, sortOrder: 'asc', profileId: 'profile_one' }]);
     expect(cursors.values.size).toBe(2);
     if (result._tag !== 'Found') throw new Error('Expected a catalogue page');
     expect(

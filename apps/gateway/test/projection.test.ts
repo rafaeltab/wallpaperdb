@@ -264,16 +264,8 @@ describe('Catalogue projection', capabilityTests, () => {
       )
     ).toEqual(outcome);
   });
-  it('publishes variant and profile snapshots through the transactional port', async () => {
+  it('publishes profile snapshots through the transactional port', async () => {
     const store = new ControlledProjection();
-    const variant = {
-      width: 1920,
-      height: 1080,
-      aspectRatio: 1920 / 1080,
-      format: 'webp',
-      fileSizeBytes: 100,
-      createdAt: occurrence.occurredAt,
-    };
     const profile = {
       id: 'profile',
       handle: 'artist',
@@ -288,22 +280,11 @@ describe('Catalogue projection', capabilityTests, () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const projection = yield* ProjectCatalogue;
-        expect(
-          yield* projection.record({
-            _tag: 'VariantAvailable',
-            occurrence,
-            wallpaperId: 'wallpaper',
-            variant,
-          })
-        ).toEqual({ _tag: 'Completed' });
         expect(yield* projection.record({ _tag: 'ProfilePublished', occurrence, profile })).toEqual(
           { _tag: 'Completed' }
         );
       }).pipe(Effect.provide(layer(store)))
     );
-    expect(store.changes).toEqual([
-      { _tag: 'VariantAvailable', occurrence, wallpaperId: 'wallpaper', variant },
-      { _tag: 'ProfilePublished', occurrence, profile },
-    ]);
+    expect(store.changes).toEqual([{ _tag: 'ProfilePublished', occurrence, profile }]);
   });
 });

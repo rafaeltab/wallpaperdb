@@ -37,6 +37,32 @@ function readFrameImageChunks(bytes: Uint8Array<ArrayBuffer>, view: DataView) {
   return { images, alpha };
 }
 
+function readFrame(bytes: Uint8Array<ArrayBuffer>) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (
+    bytes.length < 12 ||
+    readChunkType(bytes, 0) !== 'RIFF' ||
+    readChunkType(bytes, 8) !== 'WEBP' ||
+    view.getUint32(4, true) + 8 !== bytes.length
+  )
+    throw new Error('This browser cannot encode WebP animation frames.');
+  return readFrameImageChunks(bytes, view);
+}
+
+/** RIFF header, VP8X chunk and ANIM chunk. */
+export const pictureAnimationHeaderBytes = 12 + 18 + 14;
+const frameHeaderBytes = 8;
+const frameControlBytes = 16;
+
+function packagedFrameBytes(images: readonly Uint8Array[]): number {
+  return images.reduce((size, image) => size + image.length, frameHeaderBytes + frameControlBytes);
+}
+
+/** Bytes that an encoded frame adds to a packaged animation. */
+export function pictureAnimationFrameBytes(bytes: Uint8Array<ArrayBuffer>): number {
+  return packagedFrameBytes(readFrame(bytes).images);
+}
+
 /** Full composed frames replace the previous canvas. Only image chunks survive packaging. */
 export function encodePictureAnimation(
   frames: readonly PictureEncodedFrame[],
@@ -66,32 +92,23 @@ export function encodePictureAnimation(
     return result;
   }
   let alpha = false;
+  let size = pictureAnimationHeaderBytes;
   const encoded = frames.flatMap(({ bytes, duration }) => {
     if (!Number.isInteger(duration) || duration < 1 || duration > 0xffffff)
       throw new Error('Picture frame timing cannot be preserved.');
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    if (
-      bytes.length < 12 ||
-      readChunkType(bytes, 0) !== 'RIFF' ||
-      readChunkType(bytes, 8) !== 'WEBP' ||
-      view.getUint32(4, true) + 8 !== bytes.length
-    )
-      throw new Error('This browser cannot encode WebP animation frames.');
-    const frame = readFrameImageChunks(bytes, view);
+    const frame = readFrame(bytes);
     if (frame.alpha) alpha = true;
     const { images } = frame;
-    const control = new Uint8Array(16);
+    const frameBytes = packagedFrameBytes(images);
+    size += frameBytes;
+    const control = new Uint8Array(frameControlBytes);
     word24(control, 6, width - 1);
     word24(control, 9, height - 1);
     word24(control, 12, duration);
     control[15] = 2;
-    const header = new Uint8Array(8);
+    const header = new Uint8Array(frameHeaderBytes);
     header.set([65, 78, 77, 70]);
-    new DataView(header.buffer).setUint32(
-      4,
-      16 + images.reduce((size, bytes) => size + bytes.length, 0),
-      true
-    );
+    new DataView(header.buffer).setUint32(4, frameBytes - frameHeaderBytes, true);
     return [header, control, ...images];
   });
   const extended = new Uint8Array(10);
@@ -103,7 +120,6 @@ export function encodePictureAnimation(
   const body = [chunk('VP8X', extended), chunk('ANIM', controls), ...encoded];
   const header = new Uint8Array(12);
   header.set([82, 73, 70, 70], 0);
-  const size = header.byteLength + body.reduce((size, bytes) => size + bytes.length, 0);
   if (size > maxOutputBytes)
     throw new Error(
       `Processed picture exceeds the ${maxOutputBytes.toLocaleString()} byte limit. Choose another picture.`

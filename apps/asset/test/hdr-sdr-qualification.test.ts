@@ -98,7 +98,13 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
     expect(qualify({ motion: 'animated' })).toBeUndefined();
     expect(qualify({ transparency: { kind: 'background', color: '#000000' } })).toBeUndefined();
     expect(qualify({ framing: 'contain', padding: '#000000' })).toBeUndefined();
-    expect(qualify({ exactGeometry: true })).toBeUndefined();
+  });
+
+  it('maps the Source at its own geometry, where the HDR path would return the Source', () => {
+    const whole = { width: 3840, height: 2160, contentWidth: 3840, contentHeight: 2160 };
+    expect(qualify({ ...whole, exactGeometry: true })?.path).toBe('hdr-to-sdr');
+    expect(may({}, pq10, pq10, 'exact')).toBe(true);
+    expect(runs(whole)).toBe(12);
   });
 
   it('declines Sources outside the qualified model', () => {
@@ -178,7 +184,6 @@ describe('HDR to SDR AVIF qualification', capabilityTests, () => {
     expect(may({ transparency: '#000000' })).toBe(false);
     expect(may({}, { ...pq10, range: 'sdr' })).toBe(false);
     expect(may({}, pq10, pq10, 'contain')).toBe(false);
-    expect(may({}, pq10, pq10, 'exact')).toBe(false);
   });
 
   const job = (changes: Partial<RenditionProcessingJob> = {}): RenditionProcessingJob => ({

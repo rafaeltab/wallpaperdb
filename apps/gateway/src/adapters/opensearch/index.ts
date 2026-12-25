@@ -316,6 +316,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
       publication: { version, profileId },
       assetId,
       snapshot: asset.snapshot,
+      announcedAt: asset.announcedAt,
     });
     const colored = yield* this.applyAssetColors(change);
     return projectionWrite(written || published || colored);
@@ -337,6 +338,7 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
           wallpaperId,
           assetId,
           snapshot: asset.snapshot,
+          announcedAt: asset.announcedAt,
         });
     return projectionWrite(written || forgotten || joined);
   });

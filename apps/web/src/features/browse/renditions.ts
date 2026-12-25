@@ -32,23 +32,26 @@ const chosen = <Option extends { readonly value: string }>(
   options: readonly Option[],
   value: unknown
 ) => options.find((option) => option.value === value);
+const chosenValue = <Option extends { readonly value: string }>(
+  options: readonly Option[],
+  value: unknown
+): Option['value'] | undefined => chosen(options, value)?.value;
 
-function chosenOptions(search: { readonly [C in Characteristic]?: unknown }) {
+function chosenOptions(selection: RenditionSelection) {
   return {
-    format: chosen(RENDITION_OPTIONS.format, search.format),
-    range: chosen(RENDITION_OPTIONS.range, search.range),
-    motion: chosen(RENDITION_OPTIONS.motion, search.motion),
-    transparency: chosen(RENDITION_OPTIONS.transparency, search.transparency),
+    format: chosen(RENDITION_OPTIONS.format, selection.format),
+    range: chosen(RENDITION_OPTIONS.range, selection.range),
+    motion: chosen(RENDITION_OPTIONS.motion, selection.motion),
+    transparency: chosen(RENDITION_OPTIONS.transparency, selection.transparency),
   };
 }
 
 export function parseRenditionSelection(search: Record<string, unknown>): RenditionSelection {
-  const { format, range, motion, transparency } = chosenOptions(search);
   return {
-    format: format?.value,
-    range: range?.value,
-    motion: motion?.value,
-    transparency: transparency?.value,
+    format: chosenValue(RENDITION_OPTIONS.format, search.format),
+    range: chosenValue(RENDITION_OPTIONS.range, search.range),
+    motion: chosenValue(RENDITION_OPTIONS.motion, search.motion),
+    transparency: chosenValue(RENDITION_OPTIONS.transparency, search.transparency),
   };
 }
 

@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,8 @@ let directory: string;
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'asset-capability-code-'));
   await cp('src', join(directory, 'src'), { recursive: true });
+  // The bundler reads how strictly to compile from here.
+  await cp('tsconfig.json', join(directory, 'tsconfig.json'));
   await symlink(join(process.cwd(), 'node_modules'), join(directory, 'node_modules'));
 });
 afterAll(() => rm(directory, { recursive: true, force: true }));
@@ -63,8 +66,21 @@ describe('the capability code of a build', functionalDetailTests, () => {
 
 describe('the rendition code of a build', functionalDetailTests, () => {
   const current = () => renditionCode(process.cwd());
+  const isolated = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter(
+    (file) => file.endsWith('.mts') && file !== 'index.mts'
+  );
+
+  it.each(isolated)('covers the worker %s', async (file) => {
+    const changedCode = await changed(
+      file,
+      (source) => `${source}\nprocess.exitCode = 1;\n`,
+      renditionCode
+    );
+    expect(changedCode).not.toBe(await current());
+  });
+
   it.each([
-    ['an encoder setting', 'adapters/native/output-encoding.ts', 'quality: 90 }', 'quality: 91 }'],
+    ['an encoder setting', 'adapters/image/output-encoding.ts', 'quality: 90 }', 'quality: 91 }'],
     [
       'the check of finished output',
       'capabilities/sources/processing-facts.ts',
@@ -82,7 +98,7 @@ describe('the rendition code of a build', functionalDetailTests, () => {
   });
 
   it.each([
-    ['a comment', 'adapters/native/output-encoding.ts', '\n// Unrelated\n'],
+    ['a comment', 'adapters/image/output-encoding.ts', '\n// Unrelated\n'],
     ['code that encodes nothing', 'http/renditions.ts', '\nexport const unrelated = 1;\n'],
   ])('stays the same when %s changes', async (_name, file, added) => {
     expect(await changed(file, (source) => source + added, renditionCode)).toBe(await current());

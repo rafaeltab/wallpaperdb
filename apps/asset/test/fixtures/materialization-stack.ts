@@ -184,10 +184,14 @@ export async function startMaterializationStack(
     RenditionProcessor,
     Effect.gen(function* () {
       const real = yield* RenditionProcessor;
+      const hooked =
+        (process: typeof real.process): typeof real.process =>
+        (job) =>
+          Effect.promise(() => hooks.beforeProcess(job)).pipe(Effect.andThen(process(job)));
       return RenditionProcessor.of({
         qualification: real.qualification,
-        process: (job) =>
-          Effect.promise(() => hooks.beforeProcess(job)).pipe(Effect.andThen(real.process(job))),
+        process: hooked(real.process),
+        forAsset: (assetId) => real.forAsset(assetId).pipe(Effect.map(hooked)),
       });
     })
   ).pipe(Layer.provide(processor));

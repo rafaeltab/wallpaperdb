@@ -51,6 +51,7 @@ export function sourcesHarness(
           Layer.succeed(RenditionProcessor, {
             qualification: support.qualification ?? defaultRenditionQualification,
             process: () => Effect.die('unused'),
+            forAsset: () => Effect.die('unused'),
           }),
           unusedMaterializedBytesLayer,
           Layer.succeed(MandatoryInspection, {

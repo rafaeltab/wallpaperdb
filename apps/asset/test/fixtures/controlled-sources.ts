@@ -25,6 +25,7 @@ type Change = ReturnType<Parameters<SourceStorePort['transact']>[2]>;
 export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
   qualification: defaultRenditionQualification,
   process: () => Effect.die('unused'),
+  forAsset: () => Effect.die('unused'),
 });
 
 export const unusedMaterializedBytesLayer = Layer.succeed(MaterializedBytes, {
@@ -90,11 +91,21 @@ export function controlledRenditionProcessor(
       job: RenditionProcessingJob
     ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
     readonly onClose?: (key: string) => void;
+    /** Sees each `forAsset` scope open and close. */
+    readonly onAsset?: (event: 'open' | 'close', assetId: string) => void;
   } = {}
 ): RenditionProcessorPort {
   const qualification = options.qualification ?? defaultRenditionQualification;
-  return {
+  const port: RenditionProcessorPort = {
     qualification,
+    forAsset: (assetId) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          options.onAsset?.('open', assetId);
+          return port.process;
+        }),
+        () => Effect.sync(() => options.onAsset?.('close', assetId))
+      ),
     process: (job) => {
       options.onJob?.(job);
       if (qualification === defaultRenditionQualification && !qualifiedJobDepthBits(job))
@@ -134,6 +145,7 @@ export function controlledRenditionProcessor(
       });
     },
   };
+  return port;
 }
 
 export function controlledSources(

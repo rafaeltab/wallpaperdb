@@ -1491,7 +1491,7 @@ describe('Sources.deliver', capabilityTests, () => {
               Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
               unusedMaterializedBytesLayer,
               Layer.succeed(RenditionProcessor, {
-                qualification: defaultRenditionQualification,
+                ...controlledRenditionProcessor(),
                 process: (job) =>
                   Effect.succeed({
                     kind: 'processed',

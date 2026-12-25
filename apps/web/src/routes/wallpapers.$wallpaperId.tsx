@@ -146,7 +146,7 @@ function WallpaperDetailContent({ wallpaperId }: { wallpaperId: string }) {
             {asset ? (
               <WallpaperDisplay key={asset.url} asset={asset} />
             ) : (
-              <p className="text-sm text-muted-foreground">This image is no longer available.</p>
+              <p className="text-sm text-muted-foreground">This image isn't available here.</p>
             )}
           </div>
 

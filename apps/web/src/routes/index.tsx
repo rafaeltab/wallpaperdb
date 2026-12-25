@@ -4,10 +4,12 @@ import { ArrowLeft, ImageOff, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useBrowseFilterPanel } from '@/components/browse-filter-panel-context';
 import { ColorFilter } from '@/components/color-filter';
+import { FilterChoice } from '@/components/filter-choice';
 import { GraphQLError } from '@/components/graphql-error';
 import { WallpaperGridSkeleton } from '@/components/grid';
 import { LoadMoreTrigger } from '@/components/LoadMoreTrigger';
 import { ProfileFilter } from '@/components/profile/profile-filter';
+import { RenditionFilter } from '@/components/rendition-filter';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -16,18 +18,16 @@ import { useWallpaperInfiniteQuery } from '@/hooks/useWallpaperInfiniteQuery';
 import type { ListedWallpaper } from '@/lib/graphql/types';
 import {
   BROWSE_ASPECT_RATIO_OPTIONS,
-  BROWSE_FORMAT_OPTIONS,
   type BrowseAspectRatioPresetValue,
-  type BrowseAspectRatioValue,
-  type BrowseFormatValue,
   type BrowseSearchState,
   buildWallpaperFilter,
   buildWallpaperSort,
   getAspectRatioBadgeLabel,
   getAspectRatioFilterValue,
   getAspectRatioLabel,
-  getFormatBadgeLabel,
+  hasBrowseFilters,
   parseBrowseSearch,
+  renditionBadgeLabels,
   updateBrowseSearch,
   resolveClosestAspectRatioPreset,
 } from '@/features/browse';
@@ -42,8 +42,11 @@ export const Route = createFileRoute('/')({
   validateSearch: parseBrowseSearch,
 });
 
+type BrowseFilterChanges = Parameters<typeof updateBrowseSearch>[1];
+
 export function HomePage() {
-  const { after, color, colors, format, aspectRatio, profileId } = Route.useSearch();
+  const search = Route.useSearch();
+  const { after, color, colors, aspectRatio } = search;
   const navigate = useNavigate();
   const { isOpen, homeNavigationVersion } = useBrowseFilterPanel();
   const deviceAspectRatioPreset = useDeviceAspectRatioPreset();
@@ -66,9 +69,8 @@ export function HomePage() {
   } = useWallpaperInfiniteQuery({
     initialCursor: after ?? null,
     filter: buildWallpaperFilter(
-      format,
-      getAspectRatioFilterValue(aspectRatio, deviceAspectRatioPreset),
-      profileId
+      search,
+      getAspectRatioFilterValue(aspectRatio, deviceAspectRatioPreset)
     ),
     sort: buildWallpaperSort(colors ?? color),
   });
@@ -77,48 +79,18 @@ export function HomePage() {
     fetchNextPage();
   }, [fetchNextPage]);
 
-  const handleProfileChange = useCallback(
-    (nextProfileId?: string) => {
+  const handleFilterChange = useCallback(
+    (changes: BrowseFilterChanges) => {
       void navigate({
         to: '/',
-        search: (previous: BrowseSearchState) =>
-          updateBrowseSearch(previous, { profileId: nextProfileId }),
+        search: (previous: BrowseSearchState) => updateBrowseSearch(previous, changes),
       });
     },
     [navigate]
   );
-
-  const handleFormatChange = useCallback(
-    (nextFormat?: BrowseFormatValue) => {
-      void navigate({
-        to: '/',
-        search: (previous: BrowseSearchState) =>
-          updateBrowseSearch(previous, { format: nextFormat }),
-      });
-    },
-    [navigate]
-  );
-
-  const handleAspectRatioChange = useCallback(
-    (nextAspectRatio?: BrowseAspectRatioValue) => {
-      void navigate({
-        to: '/',
-        search: (previous: BrowseSearchState) =>
-          updateBrowseSearch(previous, { aspectRatio: nextAspectRatio }),
-      });
-    },
-    [navigate]
-  );
-
-  const handleColorChange = useCallback(
-    (next: ColorPreference[]) => {
-      void navigate({
-        to: '/',
-        search: (previous: BrowseSearchState) => updateBrowseSearch(previous, { colors: next }),
-      });
-    },
-    [navigate]
-  );
+  const handleClearFilters = useCallback(() => {
+    void navigate({ to: '/', search: {} });
+  }, [navigate]);
   const wallpapers = data?.pages.flatMap((page) => page.edges.map((edge) => edge.node)) ?? [];
   const feed = feedPresentation({
     error: queryError,
@@ -133,21 +105,17 @@ export function HomePage() {
       <BrowseFilterPanel
         key={homeNavigationVersion}
         isOpen={isOpen}
+        search={search}
         preferences={preferences}
-        onColorChange={handleColorChange}
-        selectedFormat={format}
-        selectedAspectRatio={aspectRatio}
-        selectedProfileId={profileId}
-        onProfileChange={handleProfileChange}
         deviceAspectRatioPreset={deviceAspectRatioPreset}
-        onFormatChange={handleFormatChange}
-        onAspectRatioChange={handleAspectRatioChange}
+        onChange={handleFilterChange}
+        onClear={handleClearFilters}
       />
       <WallpaperFeed
         feed={feed}
         wallpapers={wallpapers}
         hasCursor={Boolean(after)}
-        hasFilters={Boolean(profileId || format || aspectRatio || preferences.length)}
+        hasFilters={hasBrowseFilters(search)}
         isLoading={isLoading}
         isFetchingNextPage={isFetchingNextPage}
         isFetching={isFetching}
@@ -222,106 +190,49 @@ function WallpaperFeed({
 }
 
 function BrowseFilterPanel({
-  preferences,
-  onColorChange,
   isOpen,
-  selectedFormat,
-  selectedAspectRatio,
-  selectedProfileId,
-  onProfileChange,
+  search,
+  preferences,
   deviceAspectRatioPreset,
-  onFormatChange,
-  onAspectRatioChange,
+  onChange,
+  onClear,
 }: {
-  preferences: readonly ColorPreference[];
-  onColorChange: (value: ColorPreference[]) => void;
   isOpen: boolean;
-  selectedFormat?: BrowseFormatValue;
-  selectedAspectRatio?: BrowseAspectRatioValue;
-  selectedProfileId?: string;
-  onProfileChange: (profileId?: string) => void;
+  search: BrowseSearchState;
+  preferences: readonly ColorPreference[];
   deviceAspectRatioPreset: BrowseAspectRatioPresetValue;
-  onFormatChange: (format?: BrowseFormatValue) => void;
-  onAspectRatioChange: (aspectRatio?: BrowseAspectRatioValue) => void;
+  onChange: (changes: BrowseFilterChanges) => void;
+  onClear: () => void;
 }) {
+  const { aspectRatio, profileId } = search;
   return (
     <section className="border-b bg-muted/20 px-4 py-3">
       <div className="mx-auto flex max-w-6xl flex-col gap-3">
-        {isOpen || selectedProfileId ? (
+        {isOpen || profileId ? (
           <ProfileFilter
-            profileId={selectedProfileId}
-            onChange={onProfileChange}
+            profileId={profileId}
+            onChange={(next) => onChange({ profileId: next })}
             collapsed={!isOpen}
           />
         ) : null}
         {isOpen ? (
           <div className="flex flex-col gap-4">
-            <ColorFilter value={preferences} onChange={onColorChange} />
-
-            <div className="flex flex-col gap-2">
-              <div>
-                <p className="text-sm font-medium text-foreground">Format</p>
-                <p className="text-muted-foreground text-xs">
-                  Limit results to a specific wallpaper file type.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {BROWSE_FORMAT_OPTIONS.map((option) => {
-                  const isSelected = option.value === (selectedFormat ?? 'any');
-
-                  return (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant={isSelected ? 'secondary' : 'outline'}
-                      size="sm"
-                      onClick={() =>
-                        onFormatChange(option.value === 'any' ? undefined : option.value)
-                      }
-                      aria-pressed={isSelected}
-                    >
-                      {option.label}
-                    </Button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div>
-                <p className="text-sm font-medium text-foreground">Aspect ratio</p>
-                <p className="text-muted-foreground text-xs">
-                  Match results to common display and crop shapes.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {BROWSE_ASPECT_RATIO_OPTIONS.map((option) => {
-                  const isSelected = option.value === (selectedAspectRatio ?? 'any');
-
-                  return (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant={isSelected ? 'secondary' : 'outline'}
-                      size="sm"
-                      onClick={() =>
-                        onAspectRatioChange(option.value === 'any' ? undefined : option.value)
-                      }
-                      aria-pressed={isSelected}
-                    >
-                      {option.value === 'device'
-                        ? getAspectRatioLabel(option.value, deviceAspectRatioPreset)
-                        : option.label}
-                    </Button>
-                  );
-                })}
-              </div>
-            </div>
+            <ColorFilter value={preferences} onChange={(colors) => onChange({ colors })} />
+            <RenditionFilter value={search} onChange={onChange} />
+            <FilterChoice
+              label="Aspect ratio"
+              options={BROWSE_ASPECT_RATIO_OPTIONS.map(({ value }) => ({
+                value,
+                label: getAspectRatioLabel(value, deviceAspectRatioPreset),
+              }))}
+              value={aspectRatio}
+              onChange={(next) => onChange({ aspectRatio: next })}
+            />
           </div>
         ) : null}
 
-        {!isOpen && (preferences.length || selectedFormat || selectedAspectRatio) ? (
-          <div className="flex flex-wrap gap-2">
+        {isOpen ? null : (
+          <div className="flex flex-wrap gap-2 empty:hidden">
             {preferences.map((target, index) => (
               <Badge key={target.color ?? target.name} variant="outline">
                 <span
@@ -334,15 +245,22 @@ function BrowseFilterPanel({
                 {target.percent !== undefined && ` · ${target.percent}%`}
               </Badge>
             ))}
-            {selectedFormat ? (
-              <Badge variant="outline">{getFormatBadgeLabel(selectedFormat)}</Badge>
-            ) : null}
-            {selectedAspectRatio ? (
+            {renditionBadgeLabels(search).map((label) => (
+              <Badge key={label} variant="outline">
+                {label}
+              </Badge>
+            ))}
+            {aspectRatio ? (
               <Badge variant="outline">
-                {getAspectRatioBadgeLabel(selectedAspectRatio, deviceAspectRatioPreset)}
+                {getAspectRatioBadgeLabel(aspectRatio, deviceAspectRatioPreset)}
               </Badge>
             ) : null}
           </div>
+        )}
+        {hasBrowseFilters(search) ? (
+          <Button type="button" variant="ghost" size="sm" className="self-start" onClick={onClear}>
+            Clear all filters
+          </Button>
         ) : null}
       </div>
     </section>

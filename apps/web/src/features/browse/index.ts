@@ -1,26 +1,26 @@
 export {
-  BROWSE_FORMAT_OPTIONS,
   BROWSE_ASPECT_RATIO_OPTIONS,
   parseBrowseSearch,
   buildWallpaperFilter,
   buildAspectRatioFilter,
   buildWallpaperSort,
   getColorBadgeLabel,
-  getFormatBadgeLabel,
   getAspectRatioBadgeLabel,
   getAspectRatioLabel,
   getDeviceAspectRatioOptionLabel,
   resolveClosestAspectRatioPreset,
   getAspectRatioFilterValue,
+  hasBrowseFilters,
   updateBrowseSearch,
   normalizeProfileSearch,
 } from './filters';
 export type {
-  BrowseFormatValue,
   BrowseAspectRatioValue,
   BrowseAspectRatioPresetValue,
   BrowseSearchState,
 } from './filters';
+export { RENDITION_OPTIONS, renditionBadgeLabels } from './renditions';
+export type { RenditionSelection } from './renditions';
 export {
   MATCH_PREFERENCES,
   MATCH_LABELS,

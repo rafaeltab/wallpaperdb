@@ -1,63 +1,13 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  RouterProvider,
-} from '@tanstack/react-router';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  BrowseFilterPanelProvider,
-  useBrowseFilterPanel,
-} from '@/components/browse-filter-panel-context';
-import { SearchBar } from '@/components/search-bar';
-import { parseBrowseSearch } from '@/features/browse';
-import { HomePage } from '@/routes/index';
 import { triggerIntersection } from '../setup';
+import { renderBrowse } from '../helpers/browse';
 import { uiCompositionTests } from '../helpers/tags';
-
-function BrowseLayout() {
-  const { isOpen, toggle } = useBrowseFilterPanel();
-  return (
-    <>
-      <SearchBar showFilterToggle isFilterPanelOpen={isOpen} onToggleFilters={toggle} />
-      <Outlet />
-    </>
-  );
-}
 
 interface GraphQLRequest {
   operationName: string;
   variables: Record<string, unknown>;
-}
-
-function renderBrowse(initialEntry: string) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const rootRoute = createRootRoute({
-    component: () => (
-      <BrowseFilterPanelProvider>
-        <BrowseLayout />
-      </BrowseFilterPanelProvider>
-    ),
-  });
-  const browseRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/',
-    component: HomePage,
-    validateSearch: parseBrowseSearch,
-  });
-  const history = createMemoryHistory({ initialEntries: [initialEntry] });
-  const router = createRouter({ routeTree: rootRoute.addChildren([browseRoute]), history });
-  const view = render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
-  );
-  return { router, view, queryClient };
 }
 
 describe('Profile filter navigation', uiCompositionTests, () => {
@@ -82,7 +32,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
       )
     );
     const user = userEvent.setup();
-    const { router, view, queryClient } = renderBrowse('/?format=png&after=old_cursor');
+    const { router, close } = renderBrowse('/?format=png&after=old_cursor');
     try {
       await user.click(await screen.findByRole('button', { name: 'Toggle filters' }));
       await user.click(screen.getByRole('button', { name: 'Add color or feature' }));
@@ -96,8 +46,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
         })
       );
     } finally {
-      view.unmount();
-      queryClient.clear();
+      close();
     }
   });
 
@@ -105,7 +54,8 @@ describe('Profile filter navigation', uiCompositionTests, () => {
     const requests: GraphQLRequest[] = [];
     const filter = {
       profileId: 'user_Ada',
-      variants: { format: 'image/png', aspectRatio: 16 / 9 },
+      rendition: { format: 'PNG' },
+      variants: { aspectRatio: 16 / 9 },
     };
     const sort = {
       color: { targets: [{ color: '#FF0000', mode: 'VIBE', quality: 'FAVORITE' }] },
@@ -167,7 +117,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
       })
     );
     const user = userEvent.setup();
-    const { router, view, queryClient } = renderBrowse(
+    const { router, close } = renderBrowse(
       '/?profileId=user_Ada&format=png&aspectRatio=16-9&after=old_cursor'
     );
     try {
@@ -233,8 +183,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
         screen.queryByRole('button', { name: 'Wallpaper ranked_first' })
       ).not.toBeInTheDocument();
     } finally {
-      view.unmount();
-      queryClient.clear();
+      close();
     }
   });
 
@@ -267,7 +216,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
       })
     );
     const user = userEvent.setup();
-    const { router, view, queryClient } = renderBrowse('/?format=png&after=old_cursor');
+    const { router, close } = renderBrowse('/?format=png&after=old_cursor');
     try {
       await user.click(await screen.findByRole('button', { name: 'Toggle filters' }));
       await user.type(await screen.findByRole('searchbox', { name: 'Profile' }), 'countess');
@@ -287,7 +236,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
           variables: {
             first: 20,
             after: null,
-            filter: { variants: { format: 'image/png' }, profileId: 'user_Ada' },
+            filter: { rendition: { format: 'PNG' }, profileId: 'user_Ada' },
           },
         })
       );
@@ -308,12 +257,11 @@ describe('Profile filter navigation', uiCompositionTests, () => {
       await waitFor(() =>
         expect(requests.at(-1)).toEqual({
           operationName: 'SearchWallpapers',
-          variables: { first: 20, after: null, filter: { variants: { format: 'image/png' } } },
+          variables: { first: 20, after: null, filter: { rendition: { format: 'PNG' } } },
         })
       );
     } finally {
-      view.unmount();
-      queryClient.clear();
+      close();
     }
   });
 
@@ -337,9 +285,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
       )
     );
     const user = userEvent.setup();
-    const { router, view, queryClient } = renderBrowse(
-      '/?profileId=user_Ada&format=png&after=old_cursor'
-    );
+    const { router, close } = renderBrowse('/?profileId=user_Ada&format=png&after=old_cursor');
     try {
       await user.click(await screen.findByRole('link', { name: 'Go to beginning' }));
       await waitFor(() =>
@@ -352,8 +298,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
         await screen.findByRole('button', { name: 'Clear Profile filter' })
       ).toBeInTheDocument();
     } finally {
-      view.unmount();
-      queryClient.clear();
+      close();
     }
   });
 
@@ -376,7 +321,7 @@ describe('Profile filter navigation', uiCompositionTests, () => {
         })
       );
       const user = userEvent.setup();
-      const { router, view, queryClient } = renderBrowse('/?profileId=user_Ada&format=png');
+      const { router, close } = renderBrowse('/?profileId=user_Ada&format=png');
       try {
         await waitFor(() => expect(wallpaperRequests).toHaveLength(1));
         if (state === 'failed') {
@@ -388,14 +333,13 @@ describe('Profile filter navigation', uiCompositionTests, () => {
         await waitFor(() => expect(router.state.location.search).toEqual({ format: 'png' }));
         await waitFor(() =>
           expect(wallpaperRequests.at(-1)?.variables).toEqual({
-            filter: { variants: { format: 'image/png' } },
+            filter: { rendition: { format: 'PNG' } },
             first: 20,
             after: null,
           })
         );
       } finally {
-        view.unmount();
-        queryClient.clear();
+        close();
       }
     }
   );

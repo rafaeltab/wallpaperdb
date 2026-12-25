@@ -63,7 +63,16 @@ export interface WallpaperConnection {
 
 export interface WallpaperFilter {
   profileId?: string;
+  rendition?: RenditionFilter;
   variants?: VariantFilter;
+}
+
+/** One deliverable output must have all of these. */
+export interface RenditionFilter {
+  format?: AssetCapability['format'];
+  motion?: 'STATIC' | 'ANIMATED';
+  range?: NonNullable<AssetCapability['range']>;
+  transparency?: 'OPAQUE' | 'TRANSPARENT';
 }
 
 export interface WallpaperSort {
@@ -113,7 +122,6 @@ export interface VariantFilter {
   width?: number;
   height?: number;
   aspectRatio?: number;
-  format?: string;
 }
 
 export interface ProfilePicture {

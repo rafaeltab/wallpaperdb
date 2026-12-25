@@ -373,7 +373,6 @@ test(
         expect(delivered.status()).toBe(200);
         expect(delivered.headers()["content-type"]).toBe("image/webp");
         expect((await delivered.body()).equals(last.bytes)).toBe(true);
-        await assertAnimation(publicPage, await delivered.body());
 
         await expect
           .poll(
@@ -392,6 +391,7 @@ test(
           )
           .toEqual([picturePath]);
         await expect(profilePictureImage(publicPage)).toHaveCSS("opacity", "1");
+        await assertAnimation(publicPage, await delivered.body());
         const displayedColors = new Set<string>();
         await expect
           .poll(

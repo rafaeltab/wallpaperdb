@@ -232,6 +232,7 @@ describe('saving a picture that Asset has to crop', capabilityTests, () => {
   it.each([
     { reason: 'encoded-size-limit', kind: 'rejected', message: 'too large to save' },
     { reason: 'invalid-image', kind: 'rejected', message: 'damaged' },
+    { reason: 'unsupported-source-model', kind: 'rejected', message: 'Choose another picture' },
     { reason: 'temporary-input-expired', kind: 'unavailable', message: 'took too long' },
     { reason: 'noncanonical-picture', kind: 'rejected', message: 'current picture rules' },
   ])('explains a crop refused for $reason', async ({ reason, kind, message }) => {

@@ -33,6 +33,7 @@ import {
   type SourceStorePort,
   type SourcePublication,
   type SourceAcceptanceOutboxPort,
+  temporaryInputExpiry,
 } from '../../capabilities/sources/index.js';
 import {
   assetConfiguration,
@@ -245,10 +246,7 @@ async function persistCandidateChanges(
       });
     if (prior?.status === candidate.status) continue;
     const context = cleanupContext ?? candidate.context;
-    const inputExpiry = Math.min(
-      Date.parse(candidate.expiresAt),
-      Date.parse(candidate.temporaryExpiresAt ?? candidate.expiresAt)
-    );
+    const inputExpiry = temporaryInputExpiry(candidate);
     const inputDue = new Date(terminal ? Math.min(Date.now(), inputExpiry) : inputExpiry);
     await tx
       .insert(sourceCleanup)

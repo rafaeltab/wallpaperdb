@@ -1,8 +1,13 @@
-import { controlledBytes } from './fixtures/controlled-bytes.js';
+import { controlledBytes, controlledCandidateBytes } from './fixtures/controlled-bytes.js';
 import { sourceBytesContract } from './contracts/source-bytes.js';
 import { materializedBytesContract } from './contracts/materialized-bytes.js';
+import { temporaryPictureBytesContract } from './contracts/temporary-picture-bytes.js';
 sourceBytesContract(drivenAdapterUnitTests, async () => ({
   port: controlledBytes(),
+  close: async () => {},
+}));
+temporaryPictureBytesContract(drivenAdapterUnitTests, async () => ({
+  ...controlledCandidateBytes(),
   close: async () => {},
 }));
 import { controlledLifecycle } from './fixtures/controlled-lifecycle.js';

@@ -130,6 +130,12 @@ function rejectedPicture(reason: string | undefined): PictureSaveError {
         'rejected',
         'This picture is damaged and cannot be saved. Choose another picture.'
       );
+    case 'unsupported-source-model':
+    case 'geometry-limit':
+      return new PictureSaveError(
+        'rejected',
+        'This kind of picture cannot be saved. Choose another picture.'
+      );
     case 'candidate-expired':
     case 'temporary-input-expired':
       return new PictureSaveError(

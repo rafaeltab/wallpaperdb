@@ -16,7 +16,9 @@ import {
   SourceFailure,
   type SourcePolicy,
   type SourceUpload,
+  temporaryInputExpiry,
 } from './contract.js';
+import { withoutHdrModels } from './policy.js';
 
 class UploadCancelledError extends Data.TaggedError('UploadCancelledError')<{
   readonly message: string;
@@ -63,6 +65,8 @@ function reserve(found: Candidate, digest: string, temporary: boolean, now: numb
   if (found.status === 'inspecting' && Boolean(found.temporary) !== temporary)
     return reject('candidate-intent-conflict');
   if (Date.parse(found.expiresAt) <= now) return refuse(found, 'candidate-expired');
+  if (temporary && temporaryInputExpiry(found) <= now)
+    return refuse(found, 'temporary-input-expired');
   found.digest = digest;
   found.status = 'inspecting';
   if (temporary) found.temporary = {};
@@ -134,7 +138,9 @@ export function candidateUpload({
 
 export const sourceUpload: UploadPurpose = {
   temporary: false,
-  admits: (policy) => policy,
+  // Canonical pictures take HDR only as Asset's own crop, which carries nothing private.
+  admits: (policy) =>
+    policy.admission.squareSize === undefined ? policy : withoutHdrModels(policy),
   settle: (found, facts) => {
     found.facts = facts;
     found.status = 'ready';

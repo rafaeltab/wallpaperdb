@@ -18,6 +18,7 @@ import {
   type SourceFacts,
   type SourcePolicy,
   SourceStore,
+  temporaryInputExpiry,
 } from './contract.js';
 import { maxHdrSourcePixels } from './hdr-qualification.js';
 import { resolvePictureCrop } from './picture-crop.js';
@@ -40,16 +41,13 @@ const temporaryPolicy = (policy: SourcePolicy): SourcePolicy | undefined =>
 const sameRegion = (a: PictureCropRegion, b: PictureCropRegion) =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
-const expiry = ({ temporaryExpiresAt, expiresAt }: Candidate) =>
-  Math.min(Date.parse(temporaryExpiresAt ?? expiresAt), Date.parse(expiresAt));
-
 function reserveCrop(found: Candidate, region: PictureCropRegion, now: number) {
   const { facts, region: prior } = found.temporary ?? {};
   if (!facts || !['awaiting-crop', 'ready', 'accepted'].includes(found.status))
     return reject('candidate-not-ready');
   if (prior && !sameRegion(prior, region)) return reject('candidate-crop-conflict');
   if (found.status !== 'awaiting-crop') return result(found);
-  if (expiry(found) <= now) return refuse(found, 'temporary-input-expired');
+  if (temporaryInputExpiry(found) <= now) return refuse(found, 'temporary-input-expired');
   if (!resolvePictureCrop(facts, region)) return reject('invalid-crop');
   found.temporary = { facts, region };
   return result(found);

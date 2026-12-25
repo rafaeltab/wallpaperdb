@@ -7,6 +7,7 @@ import { Availability } from '../src/capabilities/availability/index.js';
 import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import {
   type Candidate,
+  initialSourcePolicies,
   SourceFailure,
   type SourceOutcome,
   Sources,
@@ -274,6 +275,20 @@ it.each([
       expect(status).toBe(200);
       expect(app.server.timeout).toBeGreaterThan(0);
       expect(idleLimits).toEqual([0]);
+    } finally {
+      await app.close();
+    }
+  }
+);
+
+it(
+  'gives the largest temporary picture time to arrive at 4 Mbit/s',
+  drivingAdapterUnitTests,
+  async () => {
+    const app = await http({});
+    try {
+      const bits = initialSourcePolicies.picture.temporaryInput.maxBytes * 8;
+      expect(app.server.requestTimeout).toBeGreaterThan((bits / 4_000_000) * 1000);
     } finally {
       await app.close();
     }

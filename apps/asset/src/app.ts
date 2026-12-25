@@ -57,6 +57,7 @@ import {
   resolveRenditionLimits,
   sourcesLayer,
   temporaryPicturesLayer,
+  withoutHdrModels,
 } from './capabilities/sources/index.js';
 import { firstSourcesLayer } from './capabilities/first-sources/index.js';
 import { makeMaterializationLayer } from './capabilities/materialization/index.js';
@@ -173,14 +174,23 @@ function authorityComposition(config: Config) {
     stagedBudget,
     ...hdrTools,
   }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));
+  // Without the HDR tools nothing HDR can be admitted, so Asset must not offer it either.
+  const types = config.hdrToolchainDir
+    ? authority.assetTypes
+    : Object.fromEntries(
+        Object.entries(authority.assetTypes).map(([type, policy]) => [
+          type,
+          withoutHdrModels(policy),
+        ])
+      );
   const sources = sourcesLayer({
     revision: authority.identity,
-    types: authority.assetTypes,
+    types,
     readLifetimeMs: authority.sourceOperations.readLifetimeMs,
     renditionLimits: authority.renditionProcessing,
     reuseQualityGate: authority.renditionReuse,
   }).pipe(Layer.provide(Layer.mergeAll(sourcePersistence, sourceStorage, renditionProcessor)));
-  const temporaryPictures = temporaryPicturesLayer({ types: authority.assetTypes }).pipe(
+  const temporaryPictures = temporaryPicturesLayer({ types }).pipe(
     Layer.provide(
       Layer.mergeAll(
         sourcePersistence,

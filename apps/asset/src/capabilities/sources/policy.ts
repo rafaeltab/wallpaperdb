@@ -48,6 +48,13 @@ export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): Re
     maxAnimationPixels: input.maxAnimationPixels ?? initialRenditionLimits.maxAnimationPixels,
   };
 }
+export const withoutHdrModels = (policy: SourcePolicy): SourcePolicy => ({
+  ...policy,
+  admission: {
+    ...policy.admission,
+    sourceModels: policy.admission.sourceModels.filter((model) => !model.startsWith('hdr-')),
+  },
+});
 export const describePolicy = (
   policy: SourcePolicy,
   { revision }: { readonly revision: string },

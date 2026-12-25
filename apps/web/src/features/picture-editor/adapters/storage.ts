@@ -122,6 +122,15 @@ function picturePolicy(value: unknown): PicturePolicy {
   };
 }
 
+const stopped = 'Saving stopped before it finished. Your edit is still here. Try again.';
+/** Problems that end a save without saying anything about the picture. */
+const interruptions: Record<string, string> = {
+  'processing-busy':
+    'Other pictures are being processed right now. Your edit is still here. Try again in a moment.',
+  'candidate-not-ready': stopped,
+  'candidate-expired': stopped,
+};
+
 function requestError(status: number, reason: string): PictureSaveError {
   if (status === 401)
     return new PictureSaveError('unavailable', 'Your session expired. Sign in again.');
@@ -130,11 +139,8 @@ function requestError(status: number, reason: string): PictureSaveError {
       'unavailable',
       'The connection was lost or is too slow. Your edit is still here. Try again.'
     );
-  if (status === 503 && reason === 'processing-busy')
-    return new PictureSaveError(
-      'unavailable',
-      'Other pictures are being processed right now. Your edit is still here. Try again in a moment.'
-    );
+  if (Object.hasOwn(interruptions, reason))
+    return new PictureSaveError('unavailable', interruptions[reason]);
   if (status === 404)
     return new PictureSaveError('missing', 'Your saved picture is no longer available.');
   if (status === 409 && reason === 'candidate-count-limit')
@@ -143,11 +149,6 @@ function requestError(status: number, reason: string): PictureSaveError {
     return new PictureSaveError(
       'conflict',
       'Your saved picture changed before this one was saved.'
-    );
-  if (reason === 'candidate-not-ready' || reason === 'candidate-expired')
-    return new PictureSaveError(
-      'unavailable',
-      'Saving stopped before it finished. Your edit is still here. Try again.'
     );
   if (status === 413 || status === 422)
     return new PictureSaveError(

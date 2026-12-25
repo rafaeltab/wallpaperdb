@@ -138,15 +138,16 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     file: Input,
     { temporaryInput }: PictureSelectionPolicy,
     signal: AbortSignal
-  ): Promise<{ refusal: string } | { refusal: null; opened: PictureSource<Bytes> | null }> {
+  ): Promise<{ refusal: string | null; opened: PictureSource<Bytes> | null }> {
+    const refused = (refusal: string) => ({ refusal, opened: null });
     let recognized: RecognizedPicture;
     try {
       recognized = await dependencies.recognize(file, signal);
     } catch {
-      return { refusal: 'Unable to read this picture. Choose it again.' };
+      return refused('Unable to read this picture. Choose it again.');
     }
     const refusal = pictureRefusal(recognized, file.size, temporaryInput);
-    if (refusal) return { refusal };
+    if (refusal) return refused(refusal);
     if (recognized.kind !== 'hdr' || signal.aborted) return { refusal: null, opened: null };
     try {
       return {
@@ -154,20 +155,12 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
         opened: await dependencies.openHdrSource(file, signal, temporaryInput),
       };
     } catch (cause) {
-      return {
-        refusal:
-          (cause instanceof Error && cause.message) ||
-          'Unable to open this picture. Choose it again.',
-      };
+      return refused(
+        (cause instanceof Error && cause.message) || 'Unable to open this picture. Choose it again.'
+      );
     }
   }
-  /** Leaves a framed edit alone until the file is known to replace it. */
-  async function admit(
-    file: Input,
-    policy: PictureSelectionPolicy
-  ): Promise<{ opened: PictureSource<Bytes> | null } | null> {
-    const originatingSession = session;
-    const framed = Boolean(state.selection?.source);
+  function startReading(framed: boolean): Operation {
     recognition?.abort();
     const controller = dependencies.createOperation();
     if (framed) update({ refusal: null });
@@ -177,8 +170,17 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       update({ processing: true });
     }
     recognition = controller;
-    const result = await read(file, policy, controller.signal);
-    const opened = result.refusal === null ? result.opened : null;
+    return controller;
+  }
+  /** Leaves a framed edit alone until the file is known to replace it. */
+  async function admit(
+    file: Input,
+    policy: PictureSelectionPolicy
+  ): Promise<{ opened: PictureSource<Bytes> | null } | null> {
+    const originatingSession = session;
+    const framed = Boolean(state.selection?.source);
+    const controller = startReading(framed);
+    const { opened, ...result } = await read(file, policy, controller.signal);
     if (controller.signal.aborted || !current(originatingSession)) {
       opened?.dispose();
       return null;

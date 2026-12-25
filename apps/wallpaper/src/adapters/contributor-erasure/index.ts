@@ -173,20 +173,15 @@ export function contributorErasureLayer(options: Options, connectToBroker = conn
       const start = Effect.fnUntraced(function* (
         name: string,
         idleMs: number,
-        work: Effect.Effect<boolean, { readonly operation: string; readonly cause: unknown }>
+        work: Effect.Effect<boolean, unknown>
       ) {
         const healthy = yield* Ref.make(true);
         const fiber = yield* Effect.gen(function* () {
           while (yield* Ref.get(accepting)) {
             const outcome = yield* work.pipe(
               Effect.map((busy) => ({ busy, succeeded: true })),
-              Effect.catch(({ operation, cause }) =>
-                Effect.logError('Contributor erasure iteration failed', {
-                  worker: name,
-                  operation,
-                  cause,
-                }).pipe(Effect.as({ busy: false, succeeded: false }))
-              )
+              // The adapter that failed already logged the cause.
+              Effect.catch(() => Effect.succeed({ busy: false, succeeded: false }))
             );
             yield* Ref.set(healthy, outcome.succeeded);
             if (!outcome.busy) yield* Effect.sleep(outcome.succeeded ? idleMs : options.pollMs);

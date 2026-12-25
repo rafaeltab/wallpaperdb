@@ -21,12 +21,14 @@ type Tombstone = { readonly storedAt: string };
 class ControlledStore implements ProjectionStore, TombstoneStore {
   private readonly documents = new Map<string, Wallpaper | Tombstone>();
   private readonly colors = new Set<string>();
+  private readonly endedAssets = new Set<string>();
   apply = Effect.fn('test.wallpapers.apply')(function* (
     this: ControlledStore,
     change: ProjectionChange
   ): Effect.fn.Return<ProjectionWrite> {
     if (change._tag === 'AssetCapabilitiesAnnounced') return { _tag: 'Applied' };
     if (change._tag === 'AssetColorsMeasured') {
+      if (this.endedAssets.has(change.assetId)) return { _tag: 'Unchanged' };
       const key = `${change.assetId}:${change.sourceId}`;
       if (this.colors.has(key)) return { _tag: 'Unchanged' };
       this.colors.add(key);
@@ -36,8 +38,10 @@ class ControlledStore implements ProjectionStore, TombstoneStore {
     const id = change.wallpaperId;
     const current = this.documents.get(id);
     if (current !== undefined && 'storedAt' in current) return { _tag: 'Unchanged' };
-    if (change._tag === 'WallpaperDeleted')
+    if (change._tag === 'WallpaperDeleted') {
+      this.endedAssets.add(change.assetId);
       this.documents.set(id, { storedAt: DateTime.formatIso(yield* DateTime.now) });
+    }
     if (change._tag === 'WallpaperPublished')
       this.documents.set(id, {
         wallpaperId: id,

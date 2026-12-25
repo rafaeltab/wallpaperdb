@@ -33,24 +33,36 @@ const liveAsset = Schema.Struct({
   terminal: Schema.Literal(false),
   snapshot: Schema.optionalKey(assetSnapshot),
 });
-/** Outlasts the Wallpaper document, so replayed events never restore an ended Asset's Wallpaper. */
+/** Outlasts the Wallpaper document, so replayed events never restore an ended Asset's Wallpaper or
+ * colors. It has no revision when the Wallpaper's deletion came before the terminal snapshot. */
 const endedAsset = Schema.Struct({
   assetId: Schema.NonEmptyString,
   wallpaperId: Schema.optionalKey(Schema.NonEmptyString),
   terminal: Schema.Literal(true),
-  revision: Schema.NonEmptyString,
+  revision: Schema.optionalKey(Schema.NonEmptyString),
   deletedAt: timestamp,
 });
 const assetRecord = Schema.Union([liveAsset, endedAsset]);
 type AssetRecord = typeof assetRecord.Type;
 
-const decode = Schema.decodeUnknownEffect(
+const storedFields = {
+  _index: Schema.NonEmptyString,
+  _id: Schema.NonEmptyString,
+  _seq_no: Schema.Int,
+  _primary_term: Schema.Int,
+};
+const decode = Schema.decodeUnknownEffect(Schema.Struct({ ...storedFields, _source: assetRecord }));
+/** An Asset must also end when this version can no longer read what it could deliver. */
+const decodeEndable = Schema.decodeUnknownEffect(
   Schema.Struct({
-    _index: Schema.NonEmptyString,
-    _id: Schema.NonEmptyString,
-    _seq_no: Schema.Int,
-    _primary_term: Schema.Int,
-    _source: assetRecord,
+    ...storedFields,
+    _source: Schema.Union([
+      endedAsset,
+      Schema.Struct({
+        assetId: Schema.NonEmptyString,
+        wallpaperId: Schema.optionalKey(Schema.NonEmptyString),
+      }),
+    ]),
   })
 );
 
@@ -162,6 +174,33 @@ export function withPictureHdr<T extends Pick<Profile, 'pictureAssetId'>>(
   return hdr ? { ...profile, pictureHdr: hdr } : profile;
 }
 
+/** Ends the Asset of a deleted Wallpaper, whether or not Asset has announced its end yet. */
+export const endAsset = Effect.fn('catalogue.storage.end-asset')(function* (
+  storage: SearchStorage,
+  index: string,
+  {
+    assetId,
+    wallpaperId,
+    deletedAt,
+  }: { readonly assetId: string; readonly wallpaperId: string; readonly deletedAt: string }
+) {
+  const { written } = yield* writeConditionally(storage, {
+    index,
+    id: assetId,
+    decode: decodeEndable,
+    identifies: (stored) => stored.assetId === assetId,
+    next: (current) =>
+      current !== null && 'terminal' in current
+        ? null
+        : {
+            assetId,
+            wallpaperId: current?.wallpaperId ?? wallpaperId,
+            terminal: true as const,
+            deletedAt,
+          },
+  });
+  return written;
+});
 export const assetEnded = Effect.fnUntraced(function* (
   storage: SearchStorage,
   index: string,

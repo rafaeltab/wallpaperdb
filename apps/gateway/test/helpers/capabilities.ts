@@ -116,3 +116,18 @@ export function deliverableAssetDocument(id: string, width = 1920, height = 1080
     ],
   };
 }
+
+export function deleted(
+  wallpaperId: string
+): Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }> {
+  return {
+    _tag: 'WallpaperDeleted',
+    wallpaperId,
+    assetId: `asset-${wallpaperId}`,
+    occurrence: {
+      source: 'https://wallpaperdb/wallpaper',
+      id: `deleted-${wallpaperId}`,
+      occurredAt: time,
+    },
+  };
+}

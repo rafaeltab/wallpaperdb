@@ -264,7 +264,12 @@ function toChange(event: LegacyEvent, occurrence: Occurrence): ProjectionChange 
         provenance: event.provenance,
       };
     case 'wallpaper.deleted':
-      return { _tag: 'WallpaperDeleted', occurrence, wallpaperId: event.wallpaperId };
+      return {
+        _tag: 'WallpaperDeleted',
+        occurrence,
+        wallpaperId: event.wallpaperId,
+        assetId: event.assetId,
+      };
     case 'profile.created':
     case 'profile.updated':
       return { _tag: 'ProfilePublished', occurrence, profile: { ...event.profile } };

@@ -31,11 +31,6 @@ import {
 } from '../search-fixture.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
-const occurrence = (id: string, time = timestamp) => ({
-  source: 'wallpaperdb/test',
-  id,
-  occurredAt: time,
-});
 const colors = colorFixture.descriptor;
 
 describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () => {
@@ -96,6 +91,7 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
   const deletion = (id: string): ProjectionChange => ({
     _tag: 'WallpaperDeleted',
     wallpaperId: id,
+    assetId: `asset-${id}`,
     occurrence: occurrence(`deleted-${id}`),
   });
   async function record(change: ProjectionChange) {

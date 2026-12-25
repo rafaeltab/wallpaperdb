@@ -1,33 +1,30 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { readdir } from 'node:fs/promises';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
-import { hdrToSdrFilterGraph } from '../src/adapters/sources/hdr-avif-filters.js';
 import {
   RenditionProcessor,
   type RenditionProcessingJob,
 } from '../src/capabilities/sources/index.js';
-import {
-  compareAppearance,
-  cropCenter,
-  decodeTransfer,
-  mapColor,
-  type Raster,
-  resample,
-} from './fixtures/hdr-color.js';
+import { compareAppearance } from './fixtures/hdr-color.js';
 import {
   type Chart,
   chartSource,
   createRuntime,
-  drain,
-  hdrScratchDir,
   job,
   removeHdrScratch,
 } from './fixtures/hdr-processing.js';
-import { decodeAvif, hdrToolchainDir } from './fixtures/hdr-tools.js';
+import { decodeAvif } from './fixtures/hdr-tools.js';
+import {
+  chartLight,
+  codes,
+  gammaDecoded,
+  processed,
+  resampledLight,
+  sdrGeometries,
+  srgbEncode,
+  unroundedGrade,
+} from './fixtures/sdr-grade.js';
 import {
   evaluateSdrToneMap,
   referenceSrgb,
@@ -56,105 +53,6 @@ const webpJob = (
   depth: { kind: 'single', bits: 8 },
 });
 
-const geometries = [
-  { name: 'proportional', width: 57, height: 38, framing: 'proportional' },
-  { name: 'cover', width: 40, height: 40, framing: 'cover' },
-  { name: 'fill', width: 40, height: 48, framing: 'fill' },
-] as const;
-
-/** The Source resampled in display-linear light, as the reference for a changed geometry. */
-function resampled(light: Raster, geometry: (typeof geometries)[number]) {
-  if (geometry.framing !== 'cover') return resample(light, geometry.width, geometry.height);
-  const scale = Math.max(geometry.width / light.width, geometry.height / light.height);
-  const scaled = resample(
-    light,
-    Math.max(geometry.width, Math.round(light.width * scale)),
-    Math.max(geometry.height, Math.round(light.height * scale))
-  );
-  return cropCenter(scaled, geometry.width, geometry.height);
-}
-
-const srgbEncode = (linear: number) =>
-  linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055;
-
-/** The 8-bit codes of a WebP as written, without applying its profile. */
-async function codes(bytes: Buffer) {
-  const { data, info } = await sharp(bytes)
-    .keepIccProfile()
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  return { data, width: info.width, height: info.height };
-}
-
-/** The picture a reader sees when it decodes the codes with a 2.2 power, as the sRGB signal
- * the checks compare. */
-async function gammaDecoded(bytes: Buffer): Promise<Raster> {
-  const { data, width, height } = await codes(bytes);
-  const signal = new Float64Array(data.length);
-  for (let i = 0; i < data.length; i += 4) {
-    for (let ch = 0; ch < 3; ch++) signal[i + ch] = srgbEncode(((data[i + ch] ?? 0) / 255) ** 2.2);
-    signal[i + 3] = (data[i + 3] ?? 0) / 255;
-  }
-  return { width, height, data: signal };
-}
-
-const run = promisify(execFile);
-const tool = (name: string) => join(hdrToolchainDir, 'bin', name);
-
-/** The grade of the WebP path before it is rounded to 8 bits: the same decoder and the same
- * filter graph, written at 16 bits. Returns the 2.2 power signal in [0, 1]. */
-async function unroundedGrade(body: Buffer, chart: Chart, width: number, height: number) {
-  const dir = await hdrScratchDir('hdr-webp-control-');
-  await writeFile(join(dir, 'source.avif'), body);
-  await run(tool('avifdec'), [
-    '-c',
-    'dav1d',
-    '-d',
-    '16',
-    join(dir, 'source.avif'),
-    join(dir, 'decoded.png'),
-  ]);
-  const graph = hdrToSdrFilterGraph(
-    {
-      transfer: chart.transfer,
-      gamut: chart.gamut,
-      alpha: false,
-      sourceWidth: width,
-      sourceHeight: height,
-      width,
-      height,
-      framing: 'proportional',
-    },
-    { transfer: 4, bits: 16 }
-  );
-  const { stdout } = await run(
-    tool('ffmpeg'),
-    [
-      '-v',
-      'error',
-      '-i',
-      join(dir, 'decoded.png'),
-      '-filter_complex',
-      graph,
-      '-map',
-      '[out]',
-      '-frames:v',
-      '1',
-      '-f',
-      'rawvideo',
-      '-pix_fmt',
-      'rgb48le',
-      'pipe:1',
-    ],
-    { encoding: 'buffer', maxBuffer: width * height * 6 + 1024 }
-  );
-  return Float64Array.from(
-    { length: width * height * 3 },
-    (_, i) => stdout.readUInt16LE(i * 2) / 65535
-  );
-}
-
 interface IccTag {
   readonly type: string;
   readonly body: Buffer;
@@ -174,17 +72,6 @@ function iccTags(profile: Buffer) {
 }
 const fixedAt = (body: Buffer, offset: number) => body.readInt32BE(offset) / 65536;
 
-async function process(
-  runtime: Awaited<ReturnType<typeof createRuntime>>['runtime'],
-  request: RenditionProcessingJob
-) {
-  const result = await runtime.runPromise(RenditionProcessor.use((p) => p.process(request)));
-  if (result.kind !== 'processed') throw new Error(`Expected processed ${request.sourceId}`);
-  const bytes = await drain(result.bytes);
-  await runtime.runPromise(result.closed);
-  return { facts: result.facts, bytes };
-}
-
 const charts: Chart[] = (['pq', 'hlg'] as const).flatMap((transfer) =>
   (['p3', 'rec2020'] as const).flatMap((gamut) =>
     ([8, 10, 12] as const).flatMap((bits) =>
@@ -192,9 +79,6 @@ const charts: Chart[] = (['pq', 'hlg'] as const).flatMap((transfer) =>
     )
   )
 );
-const toLight = (signal: Raster, chart: Chart) =>
-  mapColor(signal, (rgb) => decodeTransfer(chart.transfer, chart.gamut, rgb));
-
 describe('native HDR to SDR WebP processing', drivenAdapterIntegrationTests, () => {
   it.each(charts)(
     'maps $bits-bit $transfer $gamut alpha=$alpha to an 8-bit WebP within the SDR limits',
@@ -202,10 +86,10 @@ describe('native HDR to SDR WebP processing', drivenAdapterIntegrationTests, () 
       const { runtime, stagingDir } = await createRuntime();
       try {
         const body = await chartSource(chart);
-        const source = toLight((await decodeAvif(body)).signal, chart);
-        for (const geometry of geometries) {
+        const source = chartLight((await decodeAvif(body)).signal, chart);
+        for (const geometry of sdrGeometries) {
           const id = `${chart.transfer}-${chart.gamut}-${chart.bits}-${chart.alpha}-${geometry.name}`;
-          const { facts, bytes } = await process(runtime, webpJob(id, body, chart, geometry));
+          const { facts, bytes } = await processed(runtime, webpJob(id, body, chart, geometry));
           expect(facts, id).toEqual({
             width: geometry.width,
             height: geometry.height,
@@ -231,7 +115,7 @@ describe('native HDR to SDR WebP processing', drivenAdapterIntegrationTests, () 
           expect(bytes.includes('HDR-FIXTURE-PRIVATE'), id).toBe(false);
           expect(bytes.includes('GPSLatitude'), id).toBe(false);
           const appearance = compareAppearance(
-            srgbToRec2020Light(referenceSrgb(resampled(source, geometry), chart.gamut)),
+            srgbToRec2020Light(referenceSrgb(resampledLight(source, geometry), chart.gamut)),
             srgbToRec2020Light(await gammaDecoded(bytes)),
             'rec2020',
             sdrThresholds
@@ -258,7 +142,7 @@ describe('native HDR to SDR WebP processing', drivenAdapterIntegrationTests, () 
       const { runtime } = await createRuntime();
       try {
         const body = await chartSource(chart);
-        const source = toLight((await decodeAvif(body)).signal, chart);
+        const source = chartLight((await decodeAvif(body)).signal, chart);
         const { width, height } = source;
         const control = await unroundedGrade(body, chart, width, height);
         const signal = new Float64Array(width * height * 4).fill(1);
@@ -272,7 +156,7 @@ describe('native HDR to SDR WebP processing', drivenAdapterIntegrationTests, () 
           referenceSrgb(source, chart.gamut)
         );
         expect(measured.failures, JSON.stringify(measured.measurements)).toEqual([]);
-        const { bytes } = await process(
+        const { bytes } = await processed(
           runtime,
           webpJob('control', body, chart, { width, height, framing: 'proportional' })
         );
@@ -297,7 +181,7 @@ describe('native HDR to SDR WebP processing', drivenAdapterIntegrationTests, () 
     const { runtime } = await createRuntime();
     try {
       const body = await chartSource(chart);
-      const { bytes } = await process(
+      const { bytes } = await processed(
         runtime,
         webpJob('profile', body, chart, { width: 96, height: 64, framing: 'proportional' })
       );

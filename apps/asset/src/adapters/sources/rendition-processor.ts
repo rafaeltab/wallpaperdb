@@ -111,8 +111,12 @@ type JobPath =
       readonly bits: 8 | 10 | 12;
       readonly toSdr: boolean;
       readonly webp: boolean;
+      readonly still?: 'jpg' | 'png';
       readonly toolchain: HdrToolchain;
     };
+
+/** A still's depth comes from its format, so the AVIF depth of its path is not read. */
+const hdrStill = { kind: 'hdr-avif', bits: 8, toSdr: true, webp: false } as const;
 
 const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp' | 'avif' | 'gif'>> = {
   'image/jpeg': 'jpg',
@@ -202,6 +206,7 @@ export function renditionProcessorLayer(options: Options) {
           : storage.read(job.sourceId, job.assetId, lifetimeMs);
       const workerPath = nativeWorkerPath('rendition-worker', import.meta.url);
       const hdrWebpWorkerPath = nativeWorkerPath('hdr-webp-worker', import.meta.url);
+      const hdrStillWorkerPath = nativeWorkerPath('hdr-sdr-still-worker', import.meta.url);
       const gainMapBaseWorkerPath = nativeWorkerPath('gain-map-base-worker', import.meta.url);
       const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
       const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
@@ -211,9 +216,12 @@ export function renditionProcessorLayer(options: Options) {
         if (!hdrToolchain) return undefined;
         const kept = qualifiedHdrJobDepthBits(job);
         const mapped = kept ? undefined : qualifiedHdrToSdrJob(job);
-        const bits = kept ?? mapped?.bits;
+        const format = mapped?.format;
+        if (format === 'jpg' || format === 'png')
+          return { ...hdrStill, still: format, toolchain: hdrToolchain };
+        const bits = kept ?? (mapped?.bits === 16 ? undefined : mapped?.bits);
         if (!bits) return undefined;
-        const webp = mapped?.format === 'webp';
+        const webp = format === 'webp';
         return { kind: 'hdr-avif', bits, toSdr: !kept, webp, toolchain: hdrToolchain };
       };
       const stagedBudget =
@@ -284,6 +292,7 @@ export function renditionProcessorLayer(options: Options) {
               bits: path.bits,
               toSdr: path.toSdr,
               ...(path.webp ? { webpWorker: hdrWebpWorkerPath } : {}),
+              ...(path.still ? { still: { format: path.still, worker: hdrStillWorkerPath } } : {}),
               dir,
               input,
               maxOutputBytes,

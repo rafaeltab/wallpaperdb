@@ -64,6 +64,7 @@ it(
       'inspect-worker',
       'rendition-worker',
       'hdr-webp-worker',
+      'hdr-sdr-still-worker',
       'gain-map-base-worker',
       'supplementary-worker',
     ])

@@ -61,8 +61,12 @@ interface HdrAvifTransform {
 }
 
 interface HdrWebpTransform extends Omit<HdrAvifTransform, 'encoding'> {
-  /** The module of the isolated worker that encodes the WebP. */
+  /** The module of the isolated worker that encodes the still. */
   readonly worker: string;
+  /** What the worker is told to write, for a worker that writes more than one format. */
+  readonly format?: 'jpg' | 'png';
+  /** The depth alpha coverage is read at. */
+  readonly alphaBits: 8 | 16;
 }
 
 interface OutputEncoding {
@@ -254,10 +258,11 @@ function transformHdrAvifToWebp(run: HdrWebpTransform) {
   const steps = hdrAvifSteps(run);
   return Effect.gen(function* () {
     const source = yield* steps.filtered;
-    const coverage = yield* steps.coverage(source, 8);
+    const coverage = yield* steps.coverage(source, run.alphaBits);
     const written = yield* runNativeChild({
       path: run.worker,
       argument: JSON.stringify({
+        ...(run.format ? { format: run.format } : {}),
         inputPath: steps.paths.filtered,
         outputPath: steps.paths.output,
         maxOutputBytes: run.maxOutputBytes,
@@ -284,6 +289,8 @@ interface HdrAvifRun
   readonly toSdr: boolean;
   /** The module of the WebP worker, for a job that writes SDR WebP instead of AVIF. */
   readonly webpWorker?: string;
+  /** The format and worker module of a job that writes an SDR JPEG or PNG still instead. */
+  readonly still?: { readonly format: 'jpg' | 'png'; readonly worker: string };
   readonly reserveExtra?: (bytes: number) => (() => void) | null;
 }
 
@@ -310,6 +317,49 @@ const jobGeometry = (job: RenditionProcessingJob) => (source: HdrAvifEncoding) =
   height: job.height,
   framing: resampledFraming(job.framing),
 });
+
+const stillOutputs = {
+  webp: { coding: sdrCodings.gamma22in8, mimeType: 'image/webp' },
+  jpg: { coding: sdrCodings.gamma22in8, mimeType: 'image/jpeg' },
+  png: { coding: sdrCodings.srgb16, mimeType: 'image/png' },
+} as const;
+
+/** Maps an HDR AVIF Source, or the first frame of an animated one, to an sRGB-gamut still. */
+function processHdrAvifToStill(run: HdrAvifRun, format: 'webp' | 'jpg' | 'png', worker: string) {
+  const geometry = jobGeometry(run.job);
+  const { coding, mimeType } = stillOutputs[format];
+  return transformHdrAvifToWebp({
+    ...run,
+    worker,
+    ...(format === 'webp' ? {} : { format }),
+    alphaBits: coding.bits,
+    operation: 'resize-rendition',
+    expected: run.job.sourceFacts,
+    accepts: () => true,
+    graph: (source) => hdrToSdrFilterGraph(geometry(source), coding),
+  }).pipe(
+    Effect.map((result) => {
+      if ('limitExceeded' in result) return { limitExceeded: true as const };
+      const { written } = result;
+      return {
+        facts: {
+          width: written.width,
+          height: written.height,
+          format,
+          mimeType,
+          byteLength: written.byteLength,
+          digest: written.digest,
+          motion: 'static' as const,
+          range: 'sdr' as const,
+          gamut: 'srgb' as const,
+          depth: { kind: 'single' as const, bits: coding.bits },
+          alpha: result.alpha,
+          orientation: 1,
+        },
+      };
+    })
+  );
+}
 
 /** Maps a static or animated HDR AVIF Source to an 8-bit sRGB-gamut WebP for one Rendition job. */
 function processHdrAvifToWebp(run: HdrAvifRun, worker: string) {
@@ -348,35 +398,7 @@ function processHdrAvifToWebp(run: HdrAvifRun, worker: string) {
       })
     );
   }
-  return transformHdrAvifToWebp({
-    ...run,
-    worker,
-    operation: 'resize-rendition',
-    expected: run.job.sourceFacts,
-    accepts: () => true,
-    graph: (source) => hdrToSdrFilterGraph(geometry(source), sdrCodings.gamma22in8),
-  }).pipe(
-    Effect.map((result) => {
-      if ('limitExceeded' in result) return { limitExceeded: true as const };
-      const { written } = result;
-      return {
-        facts: {
-          width: written.width,
-          height: written.height,
-          format: 'webp' as const,
-          mimeType: 'image/webp' as const,
-          byteLength: written.byteLength,
-          digest: written.digest,
-          motion: 'static' as const,
-          range: 'sdr' as const,
-          gamut: 'srgb' as const,
-          depth: { kind: 'single' as const, bits: 8 },
-          alpha: result.alpha,
-          orientation: 1,
-        },
-      };
-    })
-  );
+  return processHdrAvifToStill(run, 'webp', worker);
 }
 
 function encodedAvifFacts(
@@ -424,6 +446,7 @@ function encodedAvifFacts(
  * file instead of assumed. */
 export function processHdrAvif(run: HdrAvifRun) {
   const { job, toSdr } = run;
+  if (run.still) return processHdrAvifToStill(run, run.still.format, run.still.worker);
   if (run.webpWorker) return processHdrAvifToWebp(run, run.webpWorker);
   const geometry = jobGeometry(job);
   const common = {

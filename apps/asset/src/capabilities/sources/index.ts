@@ -81,6 +81,8 @@ export {
   qualifiedHdrJobDepthBits,
   qualifiedHdrToSdrJob,
   hdrToSdrAvifQualification,
+  hdrToSdrJpegQualification,
+  hdrToSdrPngQualification,
   hdrToSdrWebpQualification,
 } from './hdr-qualification.js';
 export {

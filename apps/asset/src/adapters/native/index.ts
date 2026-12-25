@@ -65,4 +65,5 @@ export {
   type HdrToolchain,
   openHdrToolchain,
 } from './tools.js';
+export { jpegWithProfile, pngWithSrgbSignal } from './still-color-signal.js';
 export { createWebpAnimationWriter, webpStillWithProfile } from './webp-animation.js';

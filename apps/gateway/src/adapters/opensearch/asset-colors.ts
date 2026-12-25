@@ -60,14 +60,9 @@ function next(current: AssetColors | null, change: AssetColorChange): AssetColor
       ? { ...document, wallpaperId: change.wallpaperId }
       : null;
   const { revision, descriptor, provenance, occurrence } = change;
-  const newer =
-    document.measured === undefined
-      ? true
-      : document.measured.revision === undefined
-        ? revision > 1 &&
-          Date.parse(occurrence.occurredAt) > Date.parse(document.measured.occurrence.occurredAt)
-        : revision > document.measured.revision;
-  return newer ? { ...document, measured: { revision, descriptor, provenance, occurrence } } : null;
+  return document.measured === undefined || revision > versionOf(document.measured.revision)
+    ? { ...document, measured: { revision, descriptor, provenance, occurrence } }
+    : null;
 }
 
 /**

@@ -359,6 +359,20 @@ async function ensureImmutableSources(
   }
 }
 
+async function persistReadProtection(
+  tx: SourceTransaction,
+  assetId: string,
+  protection: SourceChange['readProtection']
+) {
+  if (!protection) return;
+  await tx.insert(sourceReads).values({
+    id: protection.readId,
+    assetId,
+    sourceId: protection.sourceId,
+    expiresAt: new Date(protection.expiresAt),
+  });
+}
+
 export function sourcePostgresLayer(options: Options) {
   return Layer.effectContext(
     Effect.gen(function* () {
@@ -466,15 +480,7 @@ export function sourcePostgresLayer(options: Options) {
                   });
                 return changed;
               });
-              if (changed.readProtection) {
-                const protection = changed.readProtection;
-                await tx.insert(sourceReads).values({
-                  id: protection.readId,
-                  assetId,
-                  sourceId: protection.sourceId,
-                  expiresAt: new Date(protection.expiresAt),
-                });
-              }
+              await persistReadProtection(tx, assetId, changed.readProtection);
               if (changed.state && asset) {
                 const cleanupIdentity = { assetId, applicationId: asset.applicationId };
                 await persistCandidateChanges(

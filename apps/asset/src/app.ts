@@ -53,7 +53,11 @@ import {
 } from './adapters/announcements/index.js';
 import { analysisInputPostgresLayer } from './adapters/analysis-inputs/index.js';
 import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
-import { resolveRenditionLimits, sourcesLayer } from './capabilities/sources/index.js';
+import {
+  resolveRenditionLimits,
+  sourcesLayer,
+  temporaryPicturesLayer,
+} from './capabilities/sources/index.js';
 import { firstSourcesLayer } from './capabilities/first-sources/index.js';
 import { makeMaterializationLayer } from './capabilities/materialization/index.js';
 import {
@@ -77,6 +81,7 @@ import {
 } from './adapters/inspection/index.js';
 import {
   createStagedByteBudget,
+  pictureCropLayer,
   sourcePostgresLayer,
   sourceStorageLayer,
   renditionProcessorLayer,
@@ -98,6 +103,7 @@ function authorityComposition(config: Config) {
       }),
       authors: undefined,
       sourceAuthors: undefined,
+      pictureAuthors: undefined,
       firstSources: undefined,
       inspection: undefined,
       bulkGeneration: undefined,
@@ -174,6 +180,19 @@ function authorityComposition(config: Config) {
     renditionLimits: authority.renditionProcessing,
     reuseQualityGate: authority.renditionReuse,
   }).pipe(Layer.provide(Layer.mergeAll(sourcePersistence, sourceStorage, renditionProcessor)));
+  const temporaryPictures = temporaryPicturesLayer({ types: authority.assetTypes }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        sourcePersistence,
+        sourceStorage,
+        pictureCropLayer({
+          timeoutMs: authority.renditionProcessing.timeoutMs,
+          stagedBudget,
+          ...hdrTools,
+        }).pipe(Layer.provide(native))
+      )
+    )
+  );
   const firstSources = firstSourcesLayer({
     applicationId: 'user',
     assetType: 'picture',
@@ -326,10 +345,12 @@ function authorityComposition(config: Config) {
   );
   const authors = Layer.merge(inspectedLifecycle, authentication);
   const sourceAuthors = Layer.merge(sources, authentication);
+  const pictureAuthors = Layer.merge(temporaryPictures, authentication);
   return {
     operations,
     authors,
     sourceAuthors,
+    pictureAuthors,
     firstSources,
     inspection,
     bulkGeneration,
@@ -474,6 +495,7 @@ export async function createApp(
       ...options,
       authorServices: authority.authors,
       sourceServices: authority.sourceAuthors,
+      temporaryPictureServices: authority.pictureAuthors,
       firstSourceServices: authority.firstSources,
       firstSourceServiceToken: config.firstSourceServiceToken,
       inspectionServices: authority.inspection,

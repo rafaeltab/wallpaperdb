@@ -69,6 +69,7 @@ it(
                 kind: 'policy',
                 policy: initialSourcePolicies.wallpaper,
                 animation: { maxFrames: 100, maxPixels: 5000000 },
+                temporaryInput: { maxPixels: 16777216 },
                 revision: 'revision-1',
               }),
             list: (_owner, _asset, cursor) => {
@@ -142,6 +143,7 @@ it(
         revision: 'revision-1',
         policy: { maxCandidates: 2 },
         animation: { maxFrames: 100, maxPixels: 5000000 },
+        temporaryInput: { maxPixels: 16777216 },
       });
       const saved = await app.inject({
         url: '/assets/asset_1/sources',

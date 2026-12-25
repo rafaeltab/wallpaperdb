@@ -203,3 +203,41 @@ it(
     }
   }
 );
+
+it.each([
+  {
+    name: 'adds HDR to pictures that accept the former SDR list',
+    before: ['sdr-webp', 'animated-sdr-webp'],
+    after: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'],
+  },
+  {
+    name: 'leaves a list the developer chose alone',
+    before: ['sdr-webp'],
+    after: ['sdr-webp'],
+  },
+])(
+  'upgrades existing picture models: $name',
+  drivingAdapterIntegrationTests,
+  async ({ before, after }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'asset-dev-hdr-'));
+    const options = {
+      issuer: 'https://selected.clerk.accounts.dev',
+      ingress: 'http://localhost:8970',
+    };
+    try {
+      await configureDevelopment(directory, options);
+      const path = join(directory, 'apps/asset/.authority.json');
+      const initial = readAuthority(path);
+      const existing = JSON.parse(await readFile(path, 'utf8'));
+      existing.assetTypes.picture.admission.sourceModels = before;
+      await writeFile(path, JSON.stringify(existing));
+      await configureDevelopment(directory, options);
+      const configured = readAuthority(path);
+      expect(configured.assetTypes.picture?.admission.sourceModels).toEqual(after);
+      expect(configured.assetTypes.wallpaper).toEqual(initial.assetTypes.wallpaper);
+      expect(configured.broker).toEqual(initial.broker);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);

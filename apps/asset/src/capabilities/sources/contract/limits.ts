@@ -48,5 +48,7 @@ export interface DescribedPolicy {
   readonly policy: SourcePolicy;
   /** An animated Source above either limit is accepted, but has no animated Renditions. */
   readonly animation: { readonly maxFrames: number; readonly maxPixels: number };
+  /** The largest temporary picture that can be cropped, next to the policy's byte limit. */
+  readonly temporaryInput: { readonly maxPixels: number };
   readonly revision: string;
 }

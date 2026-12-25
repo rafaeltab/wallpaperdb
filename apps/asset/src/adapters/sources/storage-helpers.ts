@@ -22,6 +22,7 @@ export class Bounded extends Data.TaggedError('SourceStorageBounded')<{
 export const bounded = (bound: Bounded['bound'], cause: unknown) => new Bounded({ bound, cause });
 
 export const candidateKey = (id: string) => `asset-layout-1/private/candidates/${id}/input`;
+export const cropKey = (id: string) => `asset-layout-1/private/candidates/${id}/canonical`;
 export const sourceKey = (asset: string, source: string) =>
   `asset-layout-1/assets/${asset}/sources/${source}/original`;
 export function materializedKey(asset: string, materializedId: string) {

@@ -6,6 +6,12 @@ import type {
   QualifiedPathKind,
   StoredProfile,
 } from './contract/materialized.js';
+import type {
+  Candidate,
+  CandidateIntent,
+  CandidatePart,
+  SourceFacts,
+} from './contract/candidates.js';
 import type { SourceFailure } from './contract/failure.js';
 import type { AcceptedAnalysisInput } from './contract/analysis-input.js';
 import type {
@@ -16,27 +22,12 @@ import type {
   RenditionRange,
 } from './contract/characteristics.js';
 export * from './contract/materialized.js';
+export * from './contract/candidates.js';
 export * from './contract/characteristics.js';
 export * from './contract/failure.js';
 export * from './contract/analysis-input.js';
 import type { DescribedPolicy, SourcePolicy } from './contract/limits.js';
 export * from './contract/limits.js';
-export interface SourceFacts {
-  readonly model: string;
-  readonly mimeType: string;
-  readonly width: number;
-  readonly height: number;
-  readonly byteLength: number;
-  readonly digest: string;
-  readonly animation?: {
-    readonly frames: number;
-    readonly loop: number;
-    readonly delaysMs: readonly number[];
-  };
-  readonly hasAlpha?: boolean;
-  readonly orientation?: number;
-}
-/** The one list of selector values shared by the parser, types and published schema. */
 export const renditionSelectors = {
   format: ['jpg', 'png', 'webp', 'avif', 'gif', 'preserve', 'inherit'],
   fit: ['inside', 'contain', 'cover', 'fill'],
@@ -263,34 +254,6 @@ export class RenditionProcessor extends Context.Service<
   RenditionProcessor,
   RenditionProcessorPort
 >()('wallpaperdb.asset.sources.RenditionProcessor') {}
-export type SourceOperation = 'add' | 'replace-one' | 'replace-set';
-export interface CandidateIntent {
-  readonly operation: SourceOperation;
-  readonly expectedSourceSetRevision: string;
-  readonly targetSourceId?: string;
-  readonly context?: CommandContext;
-}
-export interface Candidate extends CandidateIntent {
-  readonly candidateId: string;
-  readonly sourceId: string;
-  readonly idempotencyKey: string;
-  status:
-    | 'awaiting-bytes'
-    | 'inspecting'
-    | 'ready'
-    | 'accepting'
-    | 'accepted'
-    | 'rejected'
-    | 'cancelled';
-  readonly expiresAt: string;
-  readonly orphanExpiresAt: string;
-  readonly temporaryExpiresAt?: string;
-  readonly layout: 'asset-layout-1';
-  digest?: string;
-  facts?: SourceFacts;
-  reason?: string;
-  sourceSetRevision?: string;
-}
 /** A stored Generated rendition of one Source. It is recorded only after its bytes are durable,
  * with the actual facts of those bytes and the encoding profile that produced them. */
 export interface MaterializedRendition {
@@ -412,7 +375,8 @@ export interface SourceBytesPort {
     candidateId: string,
     sourceId: string,
     assetId: string,
-    facts: SourceFacts
+    facts: SourceFacts,
+    part?: CandidatePart
   ) => Effect.Effect<void, SourceFailure>;
   readonly read: (
     sourceId: string,

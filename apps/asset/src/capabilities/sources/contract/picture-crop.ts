@@ -1,14 +1,6 @@
 import { Context, type Effect } from 'effect';
-import type { SourceFacts, SourceFailure } from '../contract.js';
-
-/** A crop as fractions of the picture as displayed, after its orientation is applied: `x` and
- * `y` locate the top-left corner, and all four lie within 0 to 1. */
-export interface PictureCropRegion {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
+import type { PictureCropRegion, SourceFacts } from './candidates.js';
+import type { SourceFailure } from './failure.js';
 
 /** The whole displayed pixels a crop keeps. */
 export interface PictureCropPixels {

@@ -28,27 +28,24 @@ import { capabilityTests } from './helpers/tags.js';
 const owner = { namespace: 'clerk', subject: 'owner' };
 const intent = { operation: 'add' as const, expectedSourceSetRevision: '0' };
 
-it(
-  'exposes the active policy only to valid owners and configured asset types',
-  capabilityTests,
-  async () => {
-    const f = fixture();
-    try {
-      const read = (type: string, subject = owner.subject) =>
-        f.call((s) => s.policy({ ...owner, subject }, type));
-      expect(await read('wallpaper')).toEqual({
-        kind: 'policy',
-        policy: initialSourcePolicies.wallpaper,
-        animation: { maxFrames: 10000, maxPixels: 50000000 },
-        revision: 'one',
-      });
-      expect(await read('toString')).toEqual({ kind: 'unavailable' });
-      expect(await read('wallpaper', '')).toEqual({ kind: 'unavailable' });
-    } finally {
-      await f.close();
-    }
+it('exposes the active policy to owners of configured types', capabilityTests, async () => {
+  const f = fixture();
+  try {
+    const read = (type: string, subject = owner.subject) =>
+      f.call((s) => s.policy({ ...owner, subject }, type));
+    expect(await read('wallpaper')).toEqual({
+      kind: 'policy',
+      policy: initialSourcePolicies.wallpaper,
+      animation: { maxFrames: 10000, maxPixels: 50000000 },
+      temporaryInput: { maxPixels: 16777216 },
+      revision: 'one',
+    });
+    expect(await read('toString')).toEqual({ kind: 'unavailable' });
+    expect(await read('wallpaper', '')).toEqual({ kind: 'unavailable' });
+  } finally {
+    await f.close();
   }
-);
+});
 
 it(
   'records private temporary-input expiry separately and preserves it through configuration replay',

@@ -1,8 +1,9 @@
 import { Effect } from 'effect';
-import type {
-  BackfillRecord,
-  BackfillRun,
-  BackfillStore,
+import {
+  type BackfillRecord,
+  type BackfillRun,
+  type BackfillStore,
+  BackfillStoreUnavailable,
 } from '../../src/capabilities/backfill/index.js';
 
 interface Entry extends BackfillRecord {
@@ -13,10 +14,20 @@ interface Entry extends BackfillRecord {
 
 export class ControlledBackfillStore implements BackfillStore {
   private readonly entries = new Map<string, Entry>();
+  available = true;
+  caughtUp = false;
   constructor(readonly required: readonly string[]) {}
 
+  private access<A>(operation: () => A) {
+    return Effect.suspend(() =>
+      this.available
+        ? Effect.sync(operation)
+        : Effect.fail(new BackfillStoreUnavailable({ cause: 'controlled' }))
+    );
+  }
+
   records(sources: readonly string[]) {
-    return Effect.sync(() => {
+    return this.access(() => {
       const records = new Map<string, BackfillRecord>();
       for (const source of sources) {
         const entry = this.entries.get(source);
@@ -28,7 +39,7 @@ export class ControlledBackfillStore implements BackfillStore {
     });
   }
   claim(source: string, run: Parameters<BackfillStore['claim']>[1]) {
-    return Effect.sync(() => {
+    return this.access(() => {
       const entry = this.entries.get(source);
       if (entry?.run.state === 'running' && entry.reportedAt > run.abandonedBefore) return false;
       this.entries.set(source, {
@@ -45,7 +56,7 @@ export class ControlledBackfillStore implements BackfillStore {
     { id, now, pages, facts }: Parameters<BackfillStore['report']>[1],
     result?: Parameters<BackfillStore['report']>[2]
   ) {
-    return Effect.sync(() => {
+    return this.access(() => {
       const entry = this.entries.get(source);
       if (entry?.id !== id || entry.run.state !== 'running') return false;
       const run: BackfillRun = {
@@ -65,13 +76,9 @@ export class ControlledBackfillStore implements BackfillStore {
       return true;
     });
   }
-  markCaughtUp(sources: readonly string[], now: string) {
-    return Effect.sync(() => {
-      for (const source of sources) {
-        const entry = this.entries.get(source);
-        if (entry?.completedAt !== undefined && entry.caughtUpAt === undefined)
-          this.entries.set(source, { ...entry, caughtUpAt: now });
-      }
+  markCaughtUp() {
+    return this.access(() => {
+      this.caughtUp = true;
     });
   }
 }

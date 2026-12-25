@@ -30,7 +30,11 @@ export class BackfillStoreUnavailable extends Schema.TaggedError<BackfillStoreUn
   { cause: Schema.Defect() }
 ) {}
 
-export type BackfillFailure = 'source-unavailable' | 'catalogue-unavailable' | 'rejected-fact';
+export type BackfillFailure =
+  | 'source-unavailable'
+  | 'catalogue-unavailable'
+  | 'rejected-fact'
+  | 'internal-error';
 
 export interface BackfillProgress {
   readonly pages: number;
@@ -49,8 +53,6 @@ export interface BackfillRecord {
   readonly run?: BackfillRun;
   /** When a run last completed. A later run doesn't clear it. */
   readonly completedAt?: string;
-  /** When the live projection had first caught up after a completed run. */
-  readonly caughtUpAt?: string;
 }
 
 /** Remembers runs for as long as the catalogue they fill. Replicas share it, and each operation is
@@ -58,6 +60,9 @@ export interface BackfillRecord {
 export interface BackfillStore {
   /** The sources without which this catalogue is incomplete, fixed when it was created. */
   readonly required: readonly string[];
+  /** Whether the live projection had caught up with this catalogue when the store was opened. A
+   * catalogue that was filled before this was remembered counts as caught up. */
+  readonly caughtUp: boolean;
   records(
     sources: readonly string[]
   ): Effect.Effect<ReadonlyMap<string, BackfillRecord>, BackfillStoreUnavailable>;
@@ -72,10 +77,7 @@ export interface BackfillStore {
     run: { readonly id: string; readonly now: string } & BackfillProgress,
     result?: { readonly failure?: BackfillFailure }
   ): Effect.Effect<boolean, BackfillStoreUnavailable>;
-  markCaughtUp(
-    sources: readonly string[],
-    now: string
-  ): Effect.Effect<void, BackfillStoreUnavailable>;
+  markCaughtUp(now: string): Effect.Effect<void, BackfillStoreUnavailable>;
 }
 
 export const BackfillStore = Context.Service<BackfillStore>(

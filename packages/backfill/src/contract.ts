@@ -12,25 +12,20 @@ export const backfillRequestSchema = z
   .strict();
 export type BackfillRequest = z.infer<typeof backfillRequestSchema>;
 
-export const backfillPageSchema = z
-  .object({
-    entities: z.array(
-      z
-        .object({
-          id: entityId,
-          /** Grows with every change to the entity, including its deletion. */
-          revision: z.number().int().positive().safe(),
-          snapshot: z.unknown(),
-        })
-        .refine((entity) => entity.snapshot !== undefined, "The snapshot is missing")
-    ),
-    /** Absent on the last page. Callers treat it as opaque. */
-    nextCursor: entityId.optional(),
-  })
-  .refine(
-    (page) => page.nextCursor === undefined || page.entities.length > 0,
-    "Only a page with entities can continue"
-  );
+export const backfillPageSchema = z.object({
+  entities: z.array(
+    z
+      .object({
+        id: entityId,
+        /** Grows with every change to the entity, including its deletion. */
+        revision: z.number().int().positive().safe(),
+        snapshot: z.unknown(),
+      })
+      .refine((entity) => entity.snapshot !== undefined, "The snapshot is missing")
+  ),
+  /** Absent on the last page. Callers treat it as opaque. */
+  nextCursor: entityId.optional(),
+});
 export type BackfillPage = z.infer<typeof backfillPageSchema>;
 
 export interface BackfillEntity {

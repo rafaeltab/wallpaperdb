@@ -37,12 +37,14 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
 
   it('reads the pages of an owner that follows the contract', async () => {
     const ids = Array.from({ length: 101 }, (_, index) => `user-${String(index).padStart(3, '0')}`);
-    const origin = await profilesOwner(async ({ after, limit }) =>
-      ids
-        .filter((id) => after === undefined || id > after)
-        .slice(0, limit)
-        .map((id) => ({ id, revision: 7, snapshot: {} }))
-    );
+    const origin = await profilesOwner(async ({ after, limit }) => {
+      const rest = ids.filter((id) => after === undefined || id > after);
+      const read = rest.slice(0, limit);
+      return {
+        entities: read.map((id) => ({ id, revision: 7, snapshot: {} })),
+        ...(rest.length > limit ? { nextCursor: read[limit - 1] } : {}),
+      };
+    });
     const { name, read } = source(`${origin}/`);
     expect(name).toBe('profiles');
     const first = await Effect.runPromise(read(undefined));
@@ -54,7 +56,7 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
   });
 
   it('reports a refused credential by status', async () => {
-    const origin = await profilesOwner(async () => []);
+    const origin = await profilesOwner(async () => ({ entities: [] }));
     expect((await failure(origin, 'x'.repeat(40))).cause).toEqual({
       category: 'response',
       status: 401,
@@ -71,9 +73,9 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
   });
 
   it('refuses a snapshot it cannot translate without repeating it', async () => {
-    const origin = await profilesOwner(async () => [
-      { id: 'private-id', revision: 1, snapshot: 'broken' },
-    ]);
+    const origin = await profilesOwner(async () => ({
+      entities: [{ id: 'private-id', revision: 1, snapshot: 'broken' }],
+    }));
     const error = await failure(origin);
     expect(error.cause).toEqual({ category: 'invalid-snapshot' });
     expect(JSON.stringify(error)).not.toContain('private-id');
@@ -94,13 +96,15 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
   });
 
   it('reports why an owner cannot be reached', async () => {
-    const origin = await profilesOwner(async () => []);
+    const origin = await profilesOwner(async () => ({ entities: [] }));
     await Promise.all(owners.splice(0).map((owner) => owner.close()));
     expect((await failure(origin)).cause).toEqual({ category: 'transport', code: 'ECONNREFUSED' });
   });
 
   it('does not hide a defect in the translation', async () => {
-    const origin = await profilesOwner(async () => [{ id: 'user', revision: 1, snapshot: {} }]);
+    const origin = await profilesOwner(async () => ({
+      entities: [{ id: 'user', revision: 1, snapshot: {} }],
+    }));
     const defect = new Error('broken translation');
     const { read } = httpBackfillSource(
       {

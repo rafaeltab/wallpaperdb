@@ -25,8 +25,15 @@ describe("Backfill route", drivingAdapterUnitTests, () => {
       token: "token" in options ? options.token : token,
       read:
         options.read ??
-        (async ({ after, limit }) =>
-          profiles.filter(({ id }) => after === undefined || id > after).slice(0, limit)),
+        (async ({ after, limit }) => {
+          const rest = profiles.filter(({ id }) => after === undefined || id > after);
+          const entities = rest.slice(0, limit);
+          const last = entities.at(-1);
+          return {
+            entities,
+            ...(rest.length > limit && last ? { nextCursor: last.id } : {}),
+          };
+        }),
     });
     return (payload: unknown, headers: Record<string, string> = { authorization }) =>
       app.inject({
@@ -55,11 +62,23 @@ describe("Backfill route", drivingAdapterUnitTests, () => {
     expect(last).toEqual({ entities: [{ id: "e", revision: 5, snapshot: { name: "Profile e" } }] });
   });
 
-  it("ends with an empty page when the last page was exactly full", async () => {
-    const request = owner();
-    const full = (await request({ limit: 5 })).json();
-    expect(full.nextCursor).toBe("e");
-    expect((await request({ limit: 5, cursor: "e" })).json()).toEqual({ entities: [] });
+  it("continues after a short or empty page until the owner ends the collection", async () => {
+    // The owner leaves out `b`, `c` and `d` after it read them.
+    const request = owner({
+      read: async ({ after }) => {
+        if (after === undefined) return { entities: [profiles[0]], nextCursor: "b" };
+        return after === "b" ? { entities: [], nextCursor: "d" } : { entities: [profiles[4]] };
+      },
+    });
+    expect((await request({ limit: 2 })).json()).toEqual({
+      entities: [profiles[0]],
+      nextCursor: "b",
+    });
+    expect((await request({ limit: 2, cursor: "b" })).json()).toEqual({
+      entities: [],
+      nextCursor: "d",
+    });
+    expect((await request({ limit: 2, cursor: "d" })).json()).toEqual({ entities: [profiles[4]] });
   });
 
   it.each([
@@ -70,7 +89,7 @@ describe("Backfill route", drivingAdapterUnitTests, () => {
     const request = owner({
       read: async () => {
         reads++;
-        return [];
+        return { entities: [] };
       },
     });
     const response = await request({ limit: 2 }, headers);
@@ -121,7 +140,14 @@ describe("Backfill route", drivingAdapterUnitTests, () => {
       ],
     ],
   ])("does not serve a page with %s", async (_case, entities) => {
-    const response = await owner({ read: async () => entities })({ limit: 2, cursor: "0" });
+    const response = await owner({ read: async () => ({ entities }) })({ limit: 2, cursor: "0" });
+    expect(response.statusCode).toBe(503);
+  });
+
+  it("does not serve a page that continues where it started", async () => {
+    const response = await owner({
+      read: async () => ({ entities: [], nextCursor: "b" }),
+    })({ limit: 2, cursor: "b" });
     expect(response.statusCode).toBe(503);
   });
 
@@ -138,7 +164,7 @@ describe("Backfill route", drivingAdapterUnitTests, () => {
       read: async ({ signal }) => {
         started(signal);
         await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-        return [];
+        return { entities: [] };
       },
     });
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
@@ -166,7 +192,7 @@ describe("Backfill page", drivingAdapterUnitTests, () => {
     { entities: [{ id: "", revision: 1, snapshot: {} }] },
     { entities: [{ id: "a", revision: "1", snapshot: {} }] },
     { entities: [{ id: "a", revision: 1 }] },
-    { entities: [], nextCursor: "a" },
+    { entities: [], nextCursor: "" },
     { nextCursor: "a" },
   ])("rejects %j", (page) => {
     expect(backfillPageSchema.safeParse(page).success).toBe(false);

@@ -53,7 +53,10 @@ const buildMetadata = Schema.Struct({
   projectionVersion: Schema.Int,
   requiredBackfills: Schema.Array(Schema.String),
 });
-export type IndexBuild = typeof buildMetadata.Type;
+export type IndexBuild = typeof buildMetadata.Type & {
+  /** False for an index from before this metadata existed. */
+  readonly recorded: boolean;
+};
 
 export interface IndexPlan {
   readonly name: string;
@@ -76,14 +79,12 @@ function decodeBuild(name: string, body: unknown): Option.Option<IndexBuild> {
       }),
     })
   )(body).pipe(
-    Option.map(
-      (indices) =>
-        indices[name].mappings._meta?.wallpaperdb ?? {
-          id: name,
-          projectionVersion: 1,
-          requiredBackfills: [],
-        }
-    )
+    Option.map((indices): IndexBuild => {
+      const build = indices[name].mappings._meta?.wallpaperdb;
+      return build === undefined
+        ? { id: name, projectionVersion: 1, requiredBackfills: [], recorded: false }
+        : { ...build, recorded: true };
+    })
   );
 }
 
@@ -135,7 +136,7 @@ export const ensureIndex = Effect.fn('catalogue.storage.ensure-index')(function*
     );
     return build;
   }
-  const build: IndexBuild = {
+  const build: typeof buildMetadata.Type = {
     id: randomUUID(),
     projectionVersion: plan.projectionVersion,
     requiredBackfills: plan.backfills,

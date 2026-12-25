@@ -40,7 +40,8 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
           .slice(0, limit)
           .map(([id, revision]) => ({ id, revision, snapshot: {} }));
         await beforeAnswer();
-        return entities;
+        const next = entities.length === limit ? entities.at(-1)?.id : undefined;
+        return { entities, ...(next === undefined ? {} : { nextCursor: next }) };
       },
     });
     const origin = await owner.listen({ port: 0, host: '127.0.0.1' });
@@ -95,7 +96,7 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
 
   it('opens a new version once it is complete and rolls back without restoring erased Profiles', async () => {
     const v1 = await start(version(1, 'old'));
-    expect((await v1.ready()).statusCode).toBe(200);
+    await expect.poll(async () => (await v1.ready()).statusCode, { timeout: 15_000 }).toBe(200);
     await publish('profile.created', profile('kept', 1));
     await publish('profile.created', profile('erased', 1));
     await expect.poll(() => v1.found('kept'), { timeout: 10_000 }).toBe(true);
@@ -162,6 +163,16 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     expect(owner.reads()).toBe(1);
   });
 
+  it('opens a new version without backfills only after it handled the retained events', async () => {
+    const ids = Array.from({ length: 200 }, (_, index) => `retained-${index}`);
+    await Promise.all(ids.map((id) => publish('profile.created', profile(id, 1))));
+    const gateway = await start(version(3, 'no_backfills'));
+    await expect
+      .poll(async () => (await gateway.ready()).statusCode, { timeout: 15_000, interval: 10 })
+      .toBe(200);
+    expect(await Promise.all(ids.map((id) => gateway.found(id)))).toEqual(ids.map(() => true));
+  });
+
   it('opens a fresh first version without an operator', async () => {
     const { collection } = await serveOwner(new Map());
     const gateway = await start(version(1, 'fresh'), [collection]);
@@ -172,7 +183,9 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
 
   it('stays ready when a backfill is registered for its existing index', async () => {
     const config = version(1, 'existing');
-    await (await start(config)).app.close();
+    const first = await start(config);
+    await expect.poll(async () => (await first.ready()).statusCode, { timeout: 15_000 }).toBe(200);
+    await first.app.close();
     const profiles = new Map([['missed', 1]]);
     const { collection, reads } = await serveOwner(profiles);
     const gateway = await start(config, [collection]);

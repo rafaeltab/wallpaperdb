@@ -81,6 +81,19 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
     })
   );
 
+  it.effect('remembers per index that the live events caught up', () =>
+    Effect.gen(function* () {
+      const options = catalogue();
+      const first = yield* open(options);
+      expect(first.caughtUp).toBe(false);
+      expect((yield* open(options)).caughtUp).toBe(false);
+      yield* first.markCaughtUp('2026-01-01T00:00:00.000Z');
+      expect((yield* open(options)).caughtUp).toBe(true);
+      const recreated = { ...options, profileIndex: catalogue().profileIndex };
+      expect((yield* open(recreated)).caughtUp).toBe(false);
+    })
+  );
+
   it.effect('refuses to start on an index of another projection version', () =>
     Effect.gen(function* () {
       const first = catalogue();
@@ -111,10 +124,21 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
     Effect.gen(function* () {
       const options = { ...catalogue(), backfills: profiles };
       const client = new Client({ node: options.url });
-      yield* Effect.promise(() => client.indices.create({ index: options.profileIndex }));
+      const { wallpaperIndex, profileIndex } = options;
+      yield* open({ ...catalogue(), wallpaperIndex });
+      const { body } = yield* Effect.promise(() =>
+        client.indices.getMapping({ index: wallpaperIndex })
+      );
+      yield* Effect.promise(() => client.indices.delete({ index: wallpaperIndex }));
+      const { _meta, ...mappings } = body[wallpaperIndex].mappings;
+      yield* Effect.promise(() =>
+        client.indices.create({ index: wallpaperIndex, body: { mappings } })
+      );
+      yield* Effect.promise(() => client.indices.create({ index: profileIndex }));
       yield* Effect.promise(() => client.close());
       const store = yield* open(options);
       expect(store.required).toEqual([]);
+      expect(store.caughtUp).toBe(true);
       const run = { id: 'a', now: '2026-01-01T00:00:00.000Z' };
       expect(yield* store.claim('profiles', { ...run, abandonedBefore: run.now })).toBe(true);
       const error = yield* refusal({

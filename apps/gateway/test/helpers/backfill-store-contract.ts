@@ -71,8 +71,6 @@ export function backfillStoreContract(acquire: Effect.Effect<BackfillStore, unkn
         facts: 5,
       };
       expect(yield* record(store)).toEqual({ run: completed, completedAt: at('02:00') });
-      yield* store.markCaughtUp(['profiles'], at('03:00'));
-      yield* store.markCaughtUp(['profiles'], at('04:00'));
       yield* store.claim('profiles', claim('second', at('05:00')));
       yield* store.report(
         'profiles',
@@ -89,7 +87,6 @@ export function backfillStoreContract(acquire: Effect.Effect<BackfillStore, unkn
           facts: 0,
         },
         completedAt: at('02:00'),
-        caughtUpAt: at('03:00'),
       });
       expect(yield* store.claim('profiles', claim('third', at('07:00')))).toBe(true);
       expect((yield* record(store))?.run).toEqual({
@@ -98,15 +95,6 @@ export function backfillStoreContract(acquire: Effect.Effect<BackfillStore, unkn
         pages: 0,
         facts: 0,
       });
-    })
-  );
-
-  it.effect('does not mark an incomplete source as caught up', () =>
-    Effect.gen(function* () {
-      const store = yield* acquire;
-      yield* store.claim('profiles', claim('a', at('01:00')));
-      yield* store.markCaughtUp(['profiles'], at('02:00'));
-      expect(yield* record(store)).not.toHaveProperty('caughtUpAt');
     })
   );
 }

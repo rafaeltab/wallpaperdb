@@ -134,12 +134,14 @@ const matchesBaseGeometry = (job: RenditionProcessingJob) =>
   job.width <= job.sourceFacts.width &&
   job.height <= job.sourceFacts.height;
 
+const matchesBaseStorage = (job: RenditionProcessingJob) =>
+  !job.input && (job.storedProfile === undefined || job.storedProfile === 'sdr-hq-1');
+
 /** Whether the authored-base path runs a job: whole-frame output no larger than the Source. */
 export function qualifiedGainMapBaseJob(job: RenditionProcessingJob): boolean {
   return (
     job.path === 'embedded-sdr-base' &&
-    !job.input &&
-    !job.storedProfile &&
+    matchesBaseStorage(job) &&
     staticJpeg(job.sourceFacts) &&
     matchesBaseOutput(job) &&
     matchesBaseDepth(job) &&

@@ -154,6 +154,19 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
     expect(rejection(withMapSegment(iso, 0xe1, ultraHdrXmp('5.622376', '')))).toBe(
       'unsupported-source-model'
     );
+    // Non-zero HDRCapacityMin disagrees with the ISO fixture's zero base headroom.
+    expect(
+      rejection(
+        withMapSegment(
+          iso,
+          0xe1,
+          ultraHdrXmp(
+            '5.622376',
+            'hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0" hdrgm:HDRCapacityMin="2.0"'
+          )
+        )
+      )
+    ).toBe('unsupported-source-model');
     // A truncated ISO segment on the gain-map image alongside Ultra HDR XMP is unusable.
     expect(
       rejection(

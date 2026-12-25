@@ -36,6 +36,9 @@ const occurrence = (id: string, time = timestamp) => ({
 });
 const colors = colorFixture.descriptor;
 
+const measured = (id: string, ...rest: [time?: string, color?: 'dark-red']) =>
+  measuredAsset(`asset-${id}`, `source-${id}`, ...rest);
+
 describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, () => {
   const searchFixture = createSearchFixture();
   let adapter: OpenSearchGateway;
@@ -66,7 +69,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       : ({ _tag: 'Ignored' } as const);
   }
   async function addColors(id: string, descriptor: ColorDescriptor = colors, time = timestamp) {
-    return record({ ...measuredAsset(`asset-${id}`, `source-${id}`, time), descriptor });
+    return record({ ...measured(id, time), descriptor });
   }
   async function bank(id: string) {
     const fields: Record<string, number> = {};
@@ -271,8 +274,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
 
   it('retains the first Default Source color snapshot when another measurement is replayed', async () => {
     await publish('color-order');
-    const current = measuredAsset('asset-color-order', 'source-color-order', timestamp, 'dark-red')
-      .descriptor;
+    const current = measured('color-order', timestamp, 'dark-red').descriptor;
     await addColors('color-order', current, '2026-02-01T00:00:00.000Z');
     expect(await addColors('color-order')).toEqual({ _tag: 'Ignored' });
     const persisted = await client.get({
@@ -404,9 +406,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const fault = await faultyProjection(id, mode);
     try {
       expect(
-        await Effect.runPromise(
-          Effect.flip(fault.project.record(measuredAsset(`asset-${id}`, `source-${id}`)))
-        )
+        await Effect.runPromise(Effect.flip(fault.project.record(measured(id))))
       ).toMatchObject({ _tag: 'ProjectionUnavailable' });
       expect(fault.writes()).toBe(attempts);
       const stored = await client.get({ index: searchFixture.options.wallpaperIndex, id });
@@ -424,14 +424,10 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const fault = await faultyProjection(id, 'ambiguous');
     try {
       expect(
-        await Effect.runPromise(
-          Effect.flip(fault.project.record(measuredAsset(`asset-${id}`, `source-${id}`)))
-        )
+        await Effect.runPromise(Effect.flip(fault.project.record(measured(id))))
       ).toMatchObject({ _tag: 'ProjectionUnavailable' });
       expect(await bank(id)).toEqual(colorFixture.utilities);
-      expect(
-        await Effect.runPromise(fault.project.record(measuredAsset(`asset-${id}`, `source-${id}`)))
-      ).toEqual({
+      expect(await Effect.runPromise(fault.project.record(measured(id)))).toEqual({
         _tag: 'Ignored',
       });
       expect(fault.writes()).toBe(1);
@@ -445,9 +441,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const fault = await faultyProjection(id, 'stall');
     try {
       const pending = Effect.runPromise(
-        fault.project
-          .record(measuredAsset(`asset-${id}`, `source-${id}`))
-          .pipe(Effect.timeout('200 millis'), Effect.result)
+        fault.project.record(measured(id)).pipe(Effect.timeout('200 millis'), Effect.result)
       );
       await expect.poll(fault.writes).toBe(1);
       expect((await pending)._tag).toBe('Failure');

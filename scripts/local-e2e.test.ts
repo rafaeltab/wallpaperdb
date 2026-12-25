@@ -477,14 +477,9 @@ process.exit(Number(process.env.TEST_AUTHORITY_EXIT || 0));
 		join(f.root, "compose.json"),
 		JSON.stringify({
 			services: Object.fromEntries(
-				[
-					"web",
-					"user",
-					"gateway",
-					"asset",
-					"tags",
-					"color-extractor",
-				].map((name) => [name, { environment }]),
+				["web", "user", "gateway", "asset", "tags", "color-extractor"].map(
+					(name) => [name, { environment }],
+				),
 			),
 		}),
 	);

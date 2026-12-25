@@ -992,9 +992,7 @@ it.each(['single', 'chunked'])(
   'preserves repeated CloudEvent values through %s quarantine and replay',
   drivingAdapterIntegrationTests,
   async (mode) => {
-    const fixture = envelopeCases().find(
-      (entry) => entry.name === 'repeated binary source'
-    );
+    const fixture = envelopeCases().find((entry) => entry.name === 'repeated binary source');
     if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
     fixture.metadata.set('ce-customextension', 'retained-extension');
     const originalHeaders = fixture.metadata;
@@ -1079,9 +1077,7 @@ it(
   'repairs a deduplicated legacy quarantine receipt that lost repeated headers',
   drivingAdapterIntegrationTests,
   async () => {
-    const fixture = envelopeCases().find(
-      (entry) => entry.name === 'repeated binary source'
-    );
+    const fixture = envelopeCases().find((entry) => entry.name === 'repeated binary source');
     if (!fixture?.metadata) throw new Error('Missing shared ambiguous-envelope fixture');
     const options = {
       url: tester.nats.config.endpoints.fromHost,
@@ -1158,9 +1154,7 @@ it(
   'durably quarantines an accepted input whose original headers nearly fill the broker header limit',
   drivingAdapterIntegrationTests,
   async () => {
-    const fixture = envelopeCases().find(
-      (entry) => entry.name === 'repeated binary source'
-    );
+    const fixture = envelopeCases().find((entry) => entry.name === 'repeated binary source');
     if (!fixture?.metadata) throw new Error('Missing ambiguous-envelope fixture');
     const metadata = fixture.metadata;
     const connection = await tester.nats.getConnection();

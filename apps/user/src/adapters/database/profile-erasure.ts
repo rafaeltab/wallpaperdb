@@ -10,6 +10,7 @@ import {
   wallpaperOwnership,
 } from '../../db/schema.js';
 import { eraseAttachments } from './attachment-transactions.js';
+import { endPictureImport } from './picture-imports.js';
 import type { ProfileEventTraceMetadata } from './profile-events.js';
 import type { DatabaseClient, DatabaseTransaction } from './types.js';
 
@@ -52,6 +53,7 @@ export async function eraseProfile(
     .where(eq(profiles.id, profileId))
     .for('update');
   if (!profile) return;
+  await endPictureImport(tx, profileId);
   await eraseAttachments(tx, profileId);
   await tx.delete(profilePictureImports).where(eq(profilePictureImports.profileId, profileId));
   await tx.delete(handleClaims).where(eq(handleClaims.profileId, profileId));

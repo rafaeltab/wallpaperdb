@@ -8,6 +8,7 @@ import { databaseLayer } from '../src/adapters/database/index.js';
 import { erasureStoreLayer } from '../src/adapters/erasure/index.js';
 import { eventStoreLayer } from '../src/adapters/events/index.js';
 import { attachmentPostgresLayer } from '../src/adapters/picture-attachments/store.js';
+import { pictureImportStoreLayer } from '../src/adapters/picture-imports/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { ErasureStore } from '../src/capabilities/erasure/index.js';
 import { MaintenanceStore } from '../src/capabilities/maintenance/index.js';
@@ -17,6 +18,7 @@ import {
   PictureAttachments,
   pictureAttachmentsLayer,
 } from '../src/capabilities/picture-attachments/index.js';
+import { PictureImportStore } from '../src/capabilities/picture-imports/index.js';
 import { ProfileStore } from '../src/capabilities/profile/index.js';
 import { erasureStoreContract } from './contracts/erasure-store.js';
 import { profilePolicy } from './helpers/profiles.js';
@@ -27,6 +29,7 @@ type Services =
   | ProfileStore
   | MaintenanceStore
   | PictureAttachments
+  | PictureImportStore
   | AttachmentDelivery;
 
 describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
@@ -51,6 +54,7 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
         erasureStoreLayer,
         profileStoreLayer(profilePolicy),
         eventStoreLayer(),
+        pictureImportStoreLayer,
         pictureAttachmentsLayer.pipe(Layer.provideMerge(attachments))
       ).pipe(Layer.provide(databaseLayer({ databaseUrl })))
     );
@@ -297,6 +301,77 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
       expect(await attachments((s) => s.begin(owner, 'next', 1))).toEqual({ kind: 'unavailable' });
       expect(await attachments((s) => s.get(owner, attachment.id))).toEqual({
         kind: 'unavailable',
+      });
+    });
+
+    describe('that a Clerk import is saving', () => {
+      const imports = <A>(use: (store: PictureImportStore) => Effect.Effect<A, unknown>) =>
+        run(PictureImportStore.use(use));
+      const owner = { profileId: 'owner' };
+      /** The worker that holds this claim may still be running when the User is erased. */
+      const beginImport = async () => {
+        await sql`insert into profile_picture_imports (profile_id, source_url, next_attempt_at)
+          values ('owner', 'https://img.clerk.com/private', ${now.toISOString()})`;
+        const job = await imports((store) => store.claim('owner', now, 60_000));
+        if (!job) throw new Error('fixture claim missing');
+        const begun = await attachments((service) => service.beginImport(job));
+        if (begun.kind !== 'attachment') throw new Error(begun.kind);
+        return { job, attachment: begun.attachment };
+      };
+
+      it('withdraws an import whose Asset was never requested', async () => {
+        const { attachment } = await beginImport();
+        await erase();
+        expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1, outbox_events: 1 });
+        expect(await rowsMentioning('img.clerk.com')).toEqual({});
+        expect(await rowsMentioning(attachment.id)).toEqual({});
+        expect(await claimPublications()).toEqual([]);
+      });
+
+      it('deletes the Asset that Asset creates after the erasure', async () => {
+        const { attachment } = await beginImport();
+        await publishAll();
+        await erase();
+        expect(await result(attachment, 'create', 'created')).toBe('applied');
+        expect(await publishAll()).toMatchObject([deletionOf(attachment)]);
+        expect(await result(attachment, 'delete', 'deleted')).toBe('applied');
+        expect(await rowsMentioning(attachment.id)).toEqual({});
+      });
+
+      it('deletes the Asset it created and gives its running worker nothing to finish', async () => {
+        const { job, attachment } = await beginImport();
+        await publishAll();
+        await result(attachment, 'create', 'created');
+        const source = { candidateId: 'candidate', intentId: attachment.id };
+        await attachments((service) => service.expectSource(owner, attachment.id, source));
+
+        await erase();
+
+        expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1, outbox_events: 1 });
+        expect(await publishAll()).toMatchObject([deletionOf(attachment)]);
+        expect(await attachments((service) => service.beginImport(job))).toEqual({
+          kind: 'conflict',
+        });
+        expect(
+          await attachments((service) => service.expectSource(owner, attachment.id, source))
+        ).toEqual({ kind: 'unavailable' });
+        await attachments((service) =>
+          service.sourceAccepted({
+            assetId: 'asset-1',
+            ...source,
+            sourceId: 'source',
+            defaultSourceId: 'source',
+            initialAnalysisSourceId: 'source',
+            occurrenceId: 'accepted',
+          })
+        );
+        await imports((store) => store.reschedule(job, { at: now, attempts: 1, retrying: true }));
+        await imports((store) => store.end(job));
+        expect(await imports((store) => store.due(new Date(now.getTime() + 120_000)))).toEqual([]);
+        expect(await create('owner', 'ada', 'https://img.clerk.com/private')).toBeNull();
+        expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1, outbox_events: 1 });
+        expect(await result(attachment, 'delete', 'deleted')).toBe('applied');
+        expect(await rowsMentioning(attachment.id)).toEqual({});
       });
     });
   });

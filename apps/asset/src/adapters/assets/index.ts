@@ -26,7 +26,6 @@ export interface S3HealthConfig {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
-  readTimeoutMs?: number;
 }
 
 const logProbeFailure = ({ operation, cause }: HealthProbeFailure) =>
@@ -57,10 +56,7 @@ export const s3HealthLayer = (config: S3HealthConfig) =>
           Effect.tryPromise({
             try: (signal) =>
               client.send(new HeadBucketCommand({ Bucket: config.bucket }), {
-                abortSignal: AbortSignal.any([
-                  signal,
-                  AbortSignal.timeout(config.readTimeoutMs ?? 30000),
-                ]),
+                abortSignal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
               }),
             catch: (cause) => new HealthProbeFailure({ operation: 'storage_health', cause }),
           }).pipe(Effect.tapError(logProbeFailure), Effect.asVoid),

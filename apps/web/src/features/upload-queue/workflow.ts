@@ -48,7 +48,7 @@ function snapshot<TFile>(state: UploadQueueState<TFile>): UploadQueueSnapshot<TF
 
 function retryDelay(retryAfter: number | undefined, fallback: number) {
   const seconds =
-    retryAfter !== undefined && Number.isFinite(retryAfter) && retryAfter > 0
+    retryAfter !== undefined && Number.isFinite(retryAfter) && retryAfter >= 0
       ? retryAfter
       : fallback;
   return Math.min(seconds * 1000, 2_147_483_647);

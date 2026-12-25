@@ -228,7 +228,7 @@ describe('upload queue controls', capabilityTests, () => {
     expect(uploads).toHaveLength(1);
   });
 
-  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, undefined])(
+  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, undefined])(
     'uses a bounded default cooldown for invalid retry-after %s',
     async (retryAfter) => {
       const { queue, uploads, advance } = setup();
@@ -244,6 +244,18 @@ describe('upload queue controls', capabilityTests, () => {
       expect(uploads).toHaveLength(2);
     }
   );
+
+  it('retries immediately when retry-after is zero instead of waiting for the default cooldown', async () => {
+    const { queue, uploads, advance } = setup();
+    queue.addFiles(['a']);
+    await complete(uploads[0], {
+      ...rateLimited,
+      error: { type: 'rate_limit', message: 'Wait', retryAfter: 0 },
+    });
+    expect(queue.getSnapshot().state.pausedUntil).toBe(0);
+    advance(0);
+    expect(uploads).toHaveLength(2);
+  });
 
   it.each([success, rateLimited, failed])(
     'cancels and ignores an old response after a new batch is added',

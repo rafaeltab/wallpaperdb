@@ -50,6 +50,8 @@ export function renditionUrl(
   offer: Offer,
   box: DeviceSize
 ) {
+  // Preserving an opaque original would rule out larger Sources that have transparency.
+  const keepsTransparency = offer.alpha !== 'opaque' && offer.alpha === original.alpha;
   const selectors = new URLSearchParams({
     w: String(box.width),
     h: String(box.height),
@@ -58,7 +60,7 @@ export function renditionUrl(
     range: offer.range,
     gamut: offer.gamut,
     motion: offer.motion,
-    transparency: offer.alpha === original.alpha ? 'preserve' : 'coerce',
+    transparency: keepsTransparency ? 'preserve' : 'coerce',
   });
   // Asset has no selector for the two depths of a gain map.
   if (offer.depth.kind === 'SINGLE') selectors.set('depth', String(offeredBits(offer.depth)));

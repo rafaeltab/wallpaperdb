@@ -47,7 +47,33 @@ const policy: ProfilePolicy = {
   profilePictureMaxDecodedBytes: 64 * 1024 * 1024,
 };
 
-function capabilitiesEvent(id: string, data: AssetCapabilities): Readonly<Record<string, unknown>> {
+const sdrRow = {
+  kind: 'qualified' as const,
+  format: 'webp' as const,
+  motion: 'static' as const,
+  range: 'sdr' as const,
+  gamut: 'srgb' as const,
+  depth: { kind: 'single' as const, bits: 8 },
+  alpha: 'opaque' as const,
+  coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+};
+
+const hdrRow = (motion: 'static' | 'animated', gamut: 'p3' | 'rec2020') => ({
+  kind: 'qualified' as const,
+  format: 'avif' as const,
+  motion,
+  range: 'hdr' as const,
+  gamut,
+  depth: { kind: 'single' as const, bits: 10 },
+  alpha: 'opaque' as const,
+  coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
+});
+
+function capabilitiesEvent(
+  id: string,
+  data: AssetCapabilities,
+  extra: Readonly<Record<string, unknown>> = {}
+): Readonly<Record<string, unknown>> {
   return {
     specversion: '1.0',
     source: 'https://wallpaperdb/asset',
@@ -56,6 +82,7 @@ function capabilitiesEvent(id: string, data: AssetCapabilities): Readonly<Record
     time: '2026-01-01T00:00:00.000Z',
     datacontenttype: 'application/json',
     data,
+    ...extra,
   };
 }
 
@@ -80,6 +107,10 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
   let nats: Awaited<ReturnType<typeof createNatsContainer>>;
   let sql: postgres.Sql;
   let connection: NatsConnection;
+  let runtime: ManagedRuntime.ManagedRuntime<
+    ProfileStore | MaintenanceStore | ConsumerHealth,
+    unknown
+  >;
 
   beforeAll(async () => {
     [database, nats] = await Promise.all([
@@ -97,25 +128,7 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
     await manager.streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
     await manager.streams.add({ name: 'PROFILE', subjects: ['profile.>'] });
     await manager.streams.add({ name: 'ASSET', subjects: ['asset.capabilities'] });
-  });
 
-  beforeEach(async () => {
-    await sql`truncate picture_asset_capabilities, outbox_events, wallpaper_ownership, handle_claims, profiles cascade`;
-    const manager = await connection.jetstreamManager();
-    await manager.streams.purge('ASSET');
-    await manager.streams.purge('USER_QUARANTINE').catch((error) => {
-      if (error.code !== '404') throw error;
-    });
-  });
-
-  afterAll(async () => {
-    await connection?.close();
-    await sql?.end();
-    await nats?.stop();
-    await database?.stop();
-  });
-
-  it('projects compact HDR picture facts monotonically onto OwnerProfile and respects terminal and animated rules', async () => {
     const db = databaseLayer({ databaseUrl: database.getConnectionUri() });
     const options = {
       url: nats.getConnectionUrl(),
@@ -143,167 +156,198 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
     const consumer = ownershipConsumerLayer(options).pipe(
       Layer.provide(Layer.merge(maintenance, broker))
     );
-    const runtime = ManagedRuntime.make(Layer.mergeAll(profiles, store, maintenance, consumer));
-    try {
-      expect(
-        await runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check()))
-      ).toBe(true);
-      await sql`
-        INSERT INTO profiles (id, display_name, handle, picture_asset_id)
-        VALUES ('owner_1', 'Ada', 'ada', 'asset_hdr_1'),
-               ('owner_2', 'Grace', 'grace', 'asset_anim_1')
-      `;
-      const readOwner = (id: string) =>
-        runtime.runPromise(
-          Effect.flatMap(ProfileStore, (store) => store.read(id, new Date('2026-01-01T00:00:00Z')))
-        );
-      expect((await readOwner('owner_1'))?.pictureHdr).toBeUndefined();
+    runtime = ManagedRuntime.make(Layer.mergeAll(profiles, store, consumer));
+    expect(
+      await runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check()))
+    ).toBe(true);
+  });
 
-      const js = connection.jetstream();
-      const sdrRow = {
-        kind: 'qualified' as const,
-        format: 'webp' as const,
-        motion: 'static' as const,
-        range: 'sdr' as const,
-        gamut: 'srgb' as const,
-        depth: { kind: 'single' as const, bits: 8 },
-        alpha: 'opaque' as const,
-        coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
-      };
-      const hdrRow = (motion: 'static' | 'animated', gamut: 'p3' | 'rec2020') => ({
-        kind: 'qualified' as const,
-        format: 'avif' as const,
-        motion,
-        range: 'hdr' as const,
-        gamut,
-        depth: { kind: 'single' as const, bits: 10 },
-        alpha: 'opaque' as const,
-        coverage: [{ nativeIndex: 0, limitsIndex: 0 }],
-      });
+  beforeEach(async () => {
+    await sql`truncate picture_asset_capabilities, outbox_events, wallpaper_ownership, handle_claims, profiles cascade`;
+    const manager = await connection.jetstreamManager();
+    await manager.streams.purge('USER_QUARANTINE').catch((error) => {
+      if (error.code !== '404') throw error;
+    });
+  });
 
-      // Revision 2 (Rec.2020) arrives before revision 1 (P3); revision 2 must win.
-      await js.publish(
-        'asset.capabilities',
-        JSON.stringify({
-          ...capabilitiesEvent(
-            'cap-2',
-            pictureSnapshot('asset_hdr_1', '2', [sdrRow, hdrRow('static', 'rec2020')])
-          ),
-          correlationid: 'corr-1',
-          causationid: 'cause-1',
+  afterAll(async () => {
+    await runtime?.dispose();
+    await connection?.close();
+    await sql?.end();
+    await nats?.stop();
+    await database?.stop();
+  });
+
+  const readOwner = (id: string) =>
+    runtime.runPromise(
+      Effect.flatMap(ProfileStore, (store) => store.read(id, new Date('2026-01-01T00:00:00Z')))
+    );
+
+  async function publishAndWaitAck(payload: string, msgHeaders?: ReturnType<typeof headers>) {
+    const ack = await connection
+      .jetstream()
+      .publish('asset.capabilities', payload, msgHeaders ? { headers: msgHeaders } : undefined);
+    const manager = await connection.jetstreamManager();
+    await expect
+      .poll(
+        async () =>
+          (await manager.consumers.info('ASSET', 'user-asset-capabilities')).ack_floor.stream_seq
+      )
+      .toBeGreaterThanOrEqual(ack.seq);
+  }
+
+  it('projects still HDR facts monotonically, ignores stale revisions, and clears HDR on SDR replacement', async () => {
+    await sql`
+      INSERT INTO profiles (id, display_name, handle, picture_asset_id)
+      VALUES ('owner_1', 'Ada', 'ada', 'asset_hdr_1')
+    `;
+    expect((await readOwner('owner_1'))?.pictureHdr).toBeUndefined();
+
+    await publishAndWaitAck(
+      JSON.stringify(
+        capabilitiesEvent(
+          'cap-2',
+          pictureSnapshot('asset_hdr_1', '2', [sdrRow, hdrRow('static', 'rec2020')]),
+          { correlationid: 'corr-1', causationid: 'cause-1' }
+        )
+      )
+    );
+    expect((await readOwner('owner_1'))?.pictureHdr).toEqual({
+      format: 'avif',
+      motion: 'static',
+      gamut: 'rec2020',
+    });
+
+    await publishAndWaitAck(
+      JSON.stringify(
+        capabilitiesEvent(
+          'cap-1',
+          pictureSnapshot('asset_hdr_1', '1', [sdrRow, hdrRow('static', 'p3')])
+        )
+      )
+    );
+    expect((await readOwner('owner_1'))?.pictureHdr).toEqual({
+      format: 'avif',
+      motion: 'static',
+      gamut: 'rec2020',
+    });
+
+    await publishAndWaitAck(
+      JSON.stringify(capabilitiesEvent('cap-3', pictureSnapshot('asset_hdr_1', '3', [sdrRow])))
+    );
+    expect((await readOwner('owner_1'))?.pictureHdr).toBeUndefined();
+  });
+
+  it('keeps animated motion when animated HDR is qualified and omits HDR when only a still frame is qualified', async () => {
+    await sql`
+      INSERT INTO profiles (id, display_name, handle, picture_asset_id)
+      VALUES ('owner_2', 'Grace', 'grace', 'asset_anim_1')
+    `;
+    await publishAndWaitAck(
+      JSON.stringify(
+        capabilitiesEvent(
+          'cap-anim-1',
+          pictureSnapshot('asset_anim_1', '1', [
+            sdrRow,
+            hdrRow('static', 'p3'),
+            hdrRow('animated', 'p3'),
+          ])
+        )
+      )
+    );
+    expect((await readOwner('owner_2'))?.pictureHdr).toEqual({
+      format: 'avif',
+      motion: 'animated',
+      gamut: 'p3',
+    });
+
+    await publishAndWaitAck(
+      JSON.stringify(
+        capabilitiesEvent(
+          'cap-anim-2',
+          pictureSnapshot('asset_anim_1', '2', [
+            {
+              kind: 'original-only',
+              format: 'avif',
+              motion: 'animated',
+              range: 'hdr',
+              gamut: 'p3',
+              depth: { kind: 'single', bits: 10 },
+              alpha: 'opaque',
+              coverage: [{ nativeIndex: 0, limitsIndex: null }],
+            },
+            hdrRow('static', 'p3'),
+          ])
+        )
+      )
+    );
+    expect((await readOwner('owner_2'))?.pictureHdr).toBeUndefined();
+  });
+
+  it('clears HDR on terminal snapshots and ignores later revisions', async () => {
+    await sql`
+      INSERT INTO profiles (id, display_name, handle, picture_asset_id)
+      VALUES ('owner_3', 'Alan', 'alan', 'asset_term_1')
+    `;
+    await runtime.runPromise(
+      Effect.flatMap(MaintenanceStore, (store) =>
+        store.recordAssetCapabilities({
+          assetId: 'asset_term_1',
+          revision: 4n,
+          terminal: false,
+          hdr: { format: 'avif', motion: 'static', gamut: 'p3' },
         })
-      );
-      await expect
-        .poll(async () => (await readOwner('owner_1'))?.pictureHdr)
-        .toEqual({ format: 'avif', motion: 'static', gamut: 'rec2020' });
+      )
+    );
+    expect((await readOwner('owner_3'))?.pictureHdr).toEqual({
+      format: 'avif',
+      motion: 'static',
+      gamut: 'p3',
+    });
 
-      await js.publish(
-        'asset.capabilities',
-        JSON.stringify(
-          capabilitiesEvent(
-            'cap-1',
-            pictureSnapshot('asset_hdr_1', '1', [sdrRow, hdrRow('static', 'p3')])
-          )
-        )
-      );
-      // Higher revision 3 replaces HDR with SDR and clears pictureHdr.
-      await js.publish(
-        'asset.capabilities',
-        JSON.stringify(capabilitiesEvent('cap-3', pictureSnapshot('asset_hdr_1', '3', [sdrRow])))
-      );
-      await expect.poll(async () => (await readOwner('owner_1'))?.pictureHdr).toBeUndefined();
+    await publishAndWaitAck(
+      JSON.stringify(capabilitiesEvent('cap-term', pictureSnapshot('asset_term_1', '5', [], true)))
+    );
+    expect((await readOwner('owner_3'))?.pictureHdr).toBeUndefined();
 
-      // Animated HDR with both animated and static rows keeps animated motion.
-      await js.publish(
-        'asset.capabilities',
-        JSON.stringify(
-          capabilitiesEvent(
-            'cap-anim-1',
-            pictureSnapshot('asset_anim_1', '1', [
-              sdrRow,
-              hdrRow('static', 'p3'),
-              hdrRow('animated', 'p3'),
-            ])
-          )
-        )
-      );
-      await expect
-        .poll(async () => (await readOwner('owner_2'))?.pictureHdr)
-        .toEqual({ format: 'avif', motion: 'animated', gamut: 'p3' });
+    await runtime.runPromise(
+      Effect.flatMap(MaintenanceStore, (store) =>
+        store.recordAssetCapabilities({
+          assetId: 'asset_term_1',
+          revision: 6n,
+          terminal: false,
+          hdr: { format: 'avif', motion: 'static', gamut: 'rec2020' },
+        })
+      )
+    );
+    expect((await readOwner('owner_3'))?.pictureHdr).toBeUndefined();
+  });
 
-      // Animated picture with only still-HDR qualified does not advertise static HDR.
-      await js.publish(
-        'asset.capabilities',
-        JSON.stringify(
-          capabilitiesEvent(
-            'cap-anim-2',
-            pictureSnapshot('asset_anim_1', '2', [
-              {
-                kind: 'original-only',
-                format: 'avif',
-                motion: 'animated',
-                range: 'hdr',
-                gamut: 'p3',
-                depth: { kind: 'single', bits: 10 },
-                alpha: 'opaque',
-                coverage: [{ nativeIndex: 0, limitsIndex: null }],
-              },
-              hdrRow('static', 'p3'),
-            ])
-          )
-        )
-      );
-      await expect.poll(async () => (await readOwner('owner_2'))?.pictureHdr).toBeUndefined();
+  it('quarantines malformed, schema-invalid, and header-mismatched capability messages', async () => {
+    const manager = await connection.jetstreamManager();
+    await publishAndWaitAck('{not-json');
+    await publishAndWaitAck(JSON.stringify({ specversion: '1.0' }));
+    const conflicting = headers();
+    conflicting.set('ce-id', 'other-id');
+    await publishAndWaitAck(
+      JSON.stringify(capabilitiesEvent('cap-bad-hdr', pictureSnapshot('asset_bad', '1', []))),
+      conflicting
+    );
+    expect((await manager.streams.info('USER_QUARANTINE')).state.messages).toBe(3);
+  });
 
-      // Terminal snapshot clears HDR and blocks any later revision.
-      await runtime.runPromise(
-        Effect.flatMap(MaintenanceStore, (s) =>
-          s.recordAssetCapabilities({
-            assetId: 'asset_hdr_1',
-            revision: 4n,
-            terminal: false,
-            hdr: { format: 'avif', motion: 'static', gamut: 'p3' },
-          })
-        )
-      );
-      expect((await readOwner('owner_1'))?.pictureHdr).toEqual({
-        format: 'avif',
-        motion: 'static',
-        gamut: 'p3',
-      });
-      await js.publish(
-        'asset.capabilities',
-        JSON.stringify(capabilitiesEvent('cap-term', pictureSnapshot('asset_hdr_1', '5', [], true)))
-      );
-      await expect.poll(async () => (await readOwner('owner_1'))?.pictureHdr).toBeUndefined();
-      await runtime.runPromise(
-        Effect.flatMap(MaintenanceStore, (s) =>
-          s.recordAssetCapabilities({
-            assetId: 'asset_hdr_1',
-            revision: 6n,
-            terminal: false,
-            hdr: { format: 'avif', motion: 'static', gamut: 'rec2020' },
-          })
-        )
-      );
-      expect((await readOwner('owner_1'))?.pictureHdr).toBeUndefined();
-
-      // Malformed, schema-invalid, and header-mismatched capability messages are quarantined.
-      const manager = await connection.jetstreamManager();
-      await js.publish('asset.capabilities', '{not-json');
-      await js.publish('asset.capabilities', JSON.stringify({ specversion: '1.0' }));
-      const conflicting = headers();
-      conflicting.set('ce-id', 'other-id');
-      await js.publish(
-        'asset.capabilities',
-        JSON.stringify(capabilitiesEvent('cap-bad-hdr', pictureSnapshot('asset_hdr_1', '7', []))),
-        { headers: conflicting }
-      );
-      await expect
-        .poll(async () => (await manager.streams.info('USER_QUARANTINE')).state.messages)
-        .toBe(3);
-    } finally {
-      await runtime.dispose();
-    }
+  it('enforces native persistence constraints on picture_asset_capabilities', async () => {
+    await expect(
+      sql`INSERT INTO picture_asset_capabilities (asset_id, revision, terminal) VALUES ('bad_rev', 0, false)`
+    ).rejects.toThrow();
+    await expect(
+      sql`INSERT INTO picture_asset_capabilities (asset_id, revision, terminal, hdr_format) VALUES ('bad_tuple', 1, false, 'avif')`
+    ).rejects.toThrow();
+    await expect(
+      sql`INSERT INTO picture_asset_capabilities (asset_id, revision, terminal, hdr_format, hdr_motion, hdr_gamut) VALUES ('bad_term', 1, true, 'avif', 'static', 'p3')`
+    ).rejects.toThrow();
+    await expect(
+      sql`INSERT INTO picture_asset_capabilities (asset_id, revision, terminal, hdr_format, hdr_motion, hdr_gamut) VALUES ('bad_fmt', 1, false, 'gif', 'static', 'srgb')`
+    ).rejects.toThrow();
   });
 });

@@ -1,5 +1,5 @@
 {
-  "id": "8efeb7ef-8866-4c5d-b24a-0f2595efdb8c",
+  "id": "37b3a6c4-bdb0-4f5c-8b6b-e9b188d2253b",
   "prevId": "7f02aeb3-ce9a-448d-a739-40721385c1fa",
   "version": "7",
   "dialect": "postgresql",
@@ -549,7 +549,32 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "picture_asset_capabilities_revision_positive": {
+          "name": "picture_asset_capabilities_revision_positive",
+          "value": "\"picture_asset_capabilities\".\"revision\" > 0"
+        },
+        "picture_asset_capabilities_hdr_format_valid": {
+          "name": "picture_asset_capabilities_hdr_format_valid",
+          "value": "\"picture_asset_capabilities\".\"hdr_format\" IS NULL OR \"picture_asset_capabilities\".\"hdr_format\" IN ('avif', 'jpg', 'png', 'webp')"
+        },
+        "picture_asset_capabilities_hdr_motion_valid": {
+          "name": "picture_asset_capabilities_hdr_motion_valid",
+          "value": "\"picture_asset_capabilities\".\"hdr_motion\" IS NULL OR \"picture_asset_capabilities\".\"hdr_motion\" IN ('static', 'animated')"
+        },
+        "picture_asset_capabilities_hdr_gamut_valid": {
+          "name": "picture_asset_capabilities_hdr_gamut_valid",
+          "value": "\"picture_asset_capabilities\".\"hdr_gamut\" IS NULL OR \"picture_asset_capabilities\".\"hdr_gamut\" IN ('srgb', 'p3', 'rec2020')"
+        },
+        "picture_asset_capabilities_hdr_tuple_complete": {
+          "name": "picture_asset_capabilities_hdr_tuple_complete",
+          "value": "(\"picture_asset_capabilities\".\"hdr_format\" IS NULL AND \"picture_asset_capabilities\".\"hdr_motion\" IS NULL AND \"picture_asset_capabilities\".\"hdr_gamut\" IS NULL) OR (\"picture_asset_capabilities\".\"hdr_format\" IS NOT NULL AND \"picture_asset_capabilities\".\"hdr_motion\" IS NOT NULL AND \"picture_asset_capabilities\".\"hdr_gamut\" IS NOT NULL)"
+        },
+        "picture_asset_capabilities_terminal_clears_hdr": {
+          "name": "picture_asset_capabilities_terminal_clears_hdr",
+          "value": "NOT \"picture_asset_capabilities\".\"terminal\" OR (\"picture_asset_capabilities\".\"hdr_format\" IS NULL AND \"picture_asset_capabilities\".\"hdr_motion\" IS NULL AND \"picture_asset_capabilities\".\"hdr_gamut\" IS NULL)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.picture_attachment_intents": {

@@ -97,6 +97,13 @@ describe('Profile picture HDR support policy', capabilityTests, () => {
     ).toEqual({ browser: 'other', os: 'android', dynamicRangeHigh: true });
     expect(
       detectPictureDisplayEnvironment({
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/136.0.0.0 Mobile Safari/537.36',
+        dynamicRangeHigh: true,
+      })
+    ).toEqual({ browser: 'other', os: 'android', dynamicRangeHigh: true });
+    expect(
+      detectPictureDisplayEnvironment({
         userAgent: 'CustomAgent/1.0',
         dynamicRangeHigh: false,
       })
@@ -211,7 +218,7 @@ describe('Profile picture HDR support policy', capabilityTests, () => {
         pictureHdr: ownerHdr,
       }).hdr
     ).toEqual({ format: 'avif', motion: 'static', gamut: 'rec2020' });
-    // Adopts public HDR facts when owner cache for the same Asset predates inspection.
+    // Authoritative owner without HDR never adopts stale public HDR facts.
     expect(
       resolveProfilePicture(projection, {
         id: 'owner',
@@ -220,6 +227,19 @@ describe('Profile picture HDR support policy', capabilityTests, () => {
         pictureAssetId: 'asset_1',
         pictureHdr: null,
       }).hdr
+    ).toBeNull();
+    // Newer public projection wins over stale owner cache.
+    expect(
+      resolveProfilePicture(
+        { ...projection, version: 3 },
+        {
+          id: 'owner',
+          displayName: 'Owner',
+          version: 2,
+          pictureAssetId: 'asset_1',
+          pictureHdr: null,
+        }
+      ).hdr
     ).toEqual({ format: 'avif', motion: 'static', gamut: 'p3' });
     // Never carries old HDR facts onto a different or removed owner picture.
     expect(

@@ -62,13 +62,7 @@ function resolvePictureHdr(
   pictureId: string | null
 ): ProfilePictureHdr | null {
   if (!pictureId) return null;
-  if (!owner) return normalizeProfilePictureHdr(profile.picture?.hdr);
-  const ownerHdr = normalizeProfilePictureHdr(owner.pictureHdr);
-  if (ownerHdr) return ownerHdr;
-  // When owner cache predates post-inspection capabilities for the same Asset, adopt fresh public facts.
-  return !('pictureAssetId' in profile) && pictureId === profile.picture?.id
-    ? normalizeProfilePictureHdr(profile.picture?.hdr)
-    : null;
+  return normalizeProfilePictureHdr(owner ? owner.pictureHdr : profile.picture?.hdr);
 }
 
 export function resolveProfilePicture(

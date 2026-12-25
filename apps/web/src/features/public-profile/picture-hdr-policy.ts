@@ -20,8 +20,6 @@ export interface ProfilePictureHdr {
 export interface PictureDisplayEnvironment {
   readonly browser: HdrBrowserFamily;
   readonly os: HdrOperatingSystem;
-  /** True only when the display reports high dynamic range (`dynamic-range: high`).
-   * Screen density (1x/2x/3x) is never read and never implies HDR. */
   readonly dynamicRangeHigh: boolean;
 }
 
@@ -29,7 +27,6 @@ export interface AcceptedHdrPicturePath {
   readonly browser: HdrBrowserFamily;
   readonly os: HdrOperatingSystem;
   readonly format: HdrPictureFormat;
-  /** Still ('static') and animated ('animated') HDR are accepted independently. */
   readonly motion: HdrPictureMotion;
 }
 
@@ -63,7 +60,6 @@ function matchLiteral<T extends string>(allowed: readonly T[], value: unknown): 
   return allowed.find((candidate) => candidate === lowered);
 }
 
-/** Normalizes GraphQL enum values or User API lowercase facts into a canonical HDR descriptor. */
 export function normalizeProfilePictureHdr(
   raw:
     | { readonly format: string; readonly motion: string; readonly gamut: string }
@@ -89,11 +85,12 @@ function detectOperatingSystem(userAgent: string, maxTouchPoints: number): HdrOp
 }
 
 function detectBrowserFamily(userAgent: string): HdrBrowserFamily {
+  if (/; wv\)/i.test(userAgent)) return 'other';
   if (/Firefox\/|FxiOS\//i.test(userAgent)) return 'firefox';
   if (/Edg\/|EdgA\/|EdgiOS\//i.test(userAgent)) return 'edge';
   if (/OPR\/|Opera|SamsungBrowser\/|UCBrowser\/|Vivaldi\//i.test(userAgent)) return 'other';
   if (/Chrome\/|CriOS\/|HeadlessChrome\//i.test(userAgent)) return 'chrome';
-  if (/Safari\//i.test(userAgent) && !/; wv\)/i.test(userAgent)) return 'safari';
+  if (/Safari\//i.test(userAgent)) return 'safari';
   return 'other';
 }
 
@@ -119,7 +116,6 @@ function parseAcceptedEntry(entry: unknown): AcceptedHdrPicturePath | undefined 
   return browser && os && format && motion ? { browser, os, format, motion } : undefined;
 }
 
-/** Validates an external HDR policy object; returns undefined when malformed. */
 export function parsePictureHdrPolicy(value: unknown): PictureHdrPolicy | undefined {
   if (typeof value !== 'object' || value === null || !('accepted' in value)) return undefined;
   const accepted = Object.fromEntries(Object.entries(value)).accepted;
@@ -133,7 +129,6 @@ export function parsePictureHdrPolicy(value: unknown): PictureHdrPolicy | undefi
   return { accepted: parsed };
 }
 
-/** Decides whether this Profile picture should be requested in HDR for the current display. */
 export function acceptsHdrProfilePicture(
   hdr: ProfilePictureHdr | null | undefined,
   environment: PictureDisplayEnvironment,

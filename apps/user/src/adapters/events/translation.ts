@@ -112,7 +112,6 @@ function qualifiedHdrRow(
   return { format: row.format, motion, gamut: row.gamut };
 }
 
-/** Compact qualified HDR facts matching the picture's own motion, or null for SDR/unqualified. */
 function pictureHdrFromSnapshot(snapshot: AssetCapabilities): ProfilePictureHdr | null {
   if (snapshot.terminal) return null;
   const motion = snapshot.capabilities.some((row) => row.motion === 'animated')

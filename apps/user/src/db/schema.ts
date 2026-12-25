@@ -149,14 +149,40 @@ export const wallpaperOwnership = pgTable('wallpaper_ownership', {
 export type WallpaperOwnership = typeof wallpaperOwnership.$inferSelect;
 export type NewWallpaperOwnership = typeof wallpaperOwnership.$inferInsert;
 
-export const pictureAssetCapabilities = pgTable('picture_asset_capabilities', {
-  assetId: text('asset_id').primaryKey(),
-  revision: bigint('revision', { mode: 'bigint' }).notNull(),
-  terminal: boolean('terminal').notNull().default(false),
-  hdrFormat: text('hdr_format'),
-  hdrMotion: text('hdr_motion'),
-  hdrGamut: text('hdr_gamut'),
-});
+export const pictureAssetCapabilities = pgTable(
+  'picture_asset_capabilities',
+  {
+    assetId: text('asset_id').primaryKey(),
+    revision: bigint('revision', { mode: 'bigint' }).notNull(),
+    terminal: boolean('terminal').notNull().default(false),
+    hdrFormat: text('hdr_format'),
+    hdrMotion: text('hdr_motion'),
+    hdrGamut: text('hdr_gamut'),
+  },
+  (table) => [
+    check('picture_asset_capabilities_revision_positive', sql`${table.revision} > 0`),
+    check(
+      'picture_asset_capabilities_hdr_format_valid',
+      sql`${table.hdrFormat} IS NULL OR ${table.hdrFormat} IN ('avif', 'jpg', 'png', 'webp')`
+    ),
+    check(
+      'picture_asset_capabilities_hdr_motion_valid',
+      sql`${table.hdrMotion} IS NULL OR ${table.hdrMotion} IN ('static', 'animated')`
+    ),
+    check(
+      'picture_asset_capabilities_hdr_gamut_valid',
+      sql`${table.hdrGamut} IS NULL OR ${table.hdrGamut} IN ('srgb', 'p3', 'rec2020')`
+    ),
+    check(
+      'picture_asset_capabilities_hdr_tuple_complete',
+      sql`(${table.hdrFormat} IS NULL AND ${table.hdrMotion} IS NULL AND ${table.hdrGamut} IS NULL) OR (${table.hdrFormat} IS NOT NULL AND ${table.hdrMotion} IS NOT NULL AND ${table.hdrGamut} IS NOT NULL)`
+    ),
+    check(
+      'picture_asset_capabilities_terminal_clears_hdr',
+      sql`NOT ${table.terminal} OR (${table.hdrFormat} IS NULL AND ${table.hdrMotion} IS NULL AND ${table.hdrGamut} IS NULL)`
+    ),
+  ]
+);
 
 export const pictureAttachmentIntents = pgTable(
   'picture_attachment_intents',

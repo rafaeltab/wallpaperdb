@@ -35,6 +35,7 @@ const clients: QueryClient[] = [];
 beforeEach(() => {
   vi.mocked(openPictureSource).mockReset();
   vi.spyOn(pictureStorage, 'policy').mockResolvedValue(picturePolicy);
+  vi.spyOn(pictureStorage, 'asset').mockResolvedValue({ assetId: 'saved', sourceSetRevision: '1' });
 });
 afterEach(async () => {
   cleanup();
@@ -76,11 +77,15 @@ async function png(width = 800, height = 400) {
   );
   return new File([blob], 'picture.png', { type: 'image/png' });
 }
+async function openEditor() {
+  await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
+  const picker = page.getByLabelText('Choose picture', { exact: true });
+  await expect.element(picker).toBeEnabled();
+  return picker;
+}
 async function choose(file: File) {
   mount();
-  await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
-  const input = page.getByLabelText('Choose picture', { exact: true });
-  await expect.element(input).toBeEnabled();
+  const input = await openEditor();
   await userEvent.upload(input, file);
   await expect.element(page.getByRole('img', { name: 'Selected avatar' })).toBeVisible();
   await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
@@ -120,9 +125,7 @@ it.each(['corrupt', 'over-budget'])(
             (byte) => parseInt(byte, 16)
           );
     mount(owner);
-    await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
-    const picker = page.getByLabelText('Choose picture', { exact: true });
-    await expect.element(picker).toBeEnabled();
+    const picker = await openEditor();
     await userEvent.upload(
       picker,
       new File([bytes], `invalid.${failure === 'corrupt' ? 'png' : 'gif'}`, {
@@ -278,9 +281,7 @@ it.each([
   async ({ width, height }) => {
     await page.viewport(width, height);
     mount({ ...profile, pictureImportStatus: 'complete' });
-    await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
-    const picker = page.getByLabelText('Choose picture', { exact: true });
-    await expect.element(picker).toBeEnabled();
+    const picker = await openEditor();
     const source = screen.getByRole('group', { name: 'Picture source' });
     const actions = screen.getByRole('group', { name: 'Picture actions' });
     const idleHeight = screen.getByRole('dialog').getBoundingClientRect().height;
@@ -346,9 +347,7 @@ it.each([1280, 360])(
       .mockRejectedValueOnce(new Error('Offline'))
       .mockResolvedValueOnce({ ...profile, version: 7, pictureAssetId: 'latest' });
     mount({ ...profile, pictureImportStatus: 'complete' });
-    await userEvent.click(page.getByRole('button', { name: 'Edit profile picture', exact: true }));
-    const picker = page.getByLabelText('Choose picture', { exact: true });
-    await expect.element(picker).toBeEnabled();
+    const picker = await openEditor();
     await userEvent.upload(picker, file);
     await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
     const dialog = screen.getByRole('dialog');

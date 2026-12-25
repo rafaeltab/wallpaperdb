@@ -194,8 +194,8 @@ export async function startErasureStack() {
       authorization: `Bearer ${Buffer.from(JSON.stringify({ id })).toString('base64')}`,
     }),
     /** The next command that reaches Wallpaper. */
-    receive: async (): Promise<EraseContributorCommand> => {
-      const message = await commands.next({ expires: 20_000 });
+    receive: async (expires = 20_000): Promise<EraseContributorCommand> => {
+      const message = await commands.next({ expires });
       if (!message) throw new Error('No command for Wallpaper');
       message.ack();
       return commandSchema.parse(message.json());

@@ -26,6 +26,7 @@ import {
 } from '../../db/schema.js';
 import {
   addErasureCommands,
+  announceDeletion,
   currentTrace,
   Database,
   type DatabaseTransaction,
@@ -173,6 +174,8 @@ export const erasureStoreLayer = Layer.effect(
                     .where(eq(erasureCommands.profileId, profileId));
                   await addErasureCommands(tx, profileId, now, metadata);
                 } else await eraseProfile(tx, profileId, now, metadata);
+                // Another service can be restored to a moment before this deletion.
+                await announceDeletion(tx, profileId, now, metadata);
                 await tx
                   .update(profileErasures)
                   .set({

@@ -21,9 +21,7 @@ export async function runErasureOperator(
   const [command, option, value, ...extra] = args;
   const restoredTo = moment.safeParse(value);
   if (command !== 'replay' || option !== '--restored-to' || !restoredTo.success || extra.length)
-    throw new Error(
-      'Expected replay --restored-to <ISO 8601 time of the oldest restored database>'
-    );
+    throw new Error('Expected replay --restored-to <ISO 8601 time of the oldest restored backup>');
   const { attachmentWorkflow } = config;
   if (!attachmentWorkflow) throw new Error('User Asset workflow configuration is required');
   const { credential, natsUrl = config.natsUrl } = attachmentWorkflow.erasureLedger;

@@ -133,6 +133,8 @@ async function finishDeletedAsset(tx: Transaction, assetId: string) {
   await tx.delete(assetSourceState).where(eq(assetSourceState.assetId, assetId));
   await tx.delete(sourceReads).where(eq(sourceReads.assetId, assetId));
 }
+/** Outlasts a reclamation that runs into its timeout. */
+export const cleanupLeaseMs = (reclamationTimeoutMs: number) => reclamationTimeoutMs + 30_000;
 export function cleanupPostgresLayer(options: Options) {
   return Layer.effect(
     CleanupStore,

@@ -8,6 +8,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect, type NatsConnection } from 'nats';
 import { AssetCommandResultSchema, CreateAssetSchema } from '@wallpaperdb/events/schemas';
 import { type Authority, readAuthority } from '../src/authority.js';
+import { storageSettings } from '../src/config.js';
 import {
   activateLifecycle,
   initializeLifecycle,
@@ -30,7 +31,7 @@ import { reconciliationReport } from './reconciliation-report.js';
 import { SourceAcceptanceOutbox } from '../src/capabilities/sources/index.js';
 import { ResultOutbox } from '../src/capabilities/lifecycle/index.js';
 import { cleanupLayer, CleanupStore } from '../src/capabilities/cleanup/index.js';
-import { cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
+import { cleanupLeaseMs, cleanupPostgresLayer } from '../src/adapters/cleanup/index.js';
 import { AnnouncementOutbox } from '../src/capabilities/announcements/index.js';
 import { announcementPostgresLayer } from '../src/adapters/announcements/index.js';
 import { InspectionStore } from '../src/capabilities/inspection/index.js';
@@ -62,15 +63,9 @@ async function usingReconciliation<A>(
   authority: Authority,
   use: (reconciliation: Reconciliation['Service']) => Effect.Effect<A, unknown>
 ) {
-  const {
-    S3_ENDPOINT: endpoint,
-    S3_ACCESS_KEY_ID: accessKeyId,
-    S3_SECRET_ACCESS_KEY: secretAccessKey,
-    S3_BUCKET: bucket = 'wallpapers',
-    S3_REGION: region = 'us-east-1',
-  } = process.env;
+  const { endpoint, accessKeyId, secretAccessKey, ...location } = storageSettings();
   if (!endpoint || !accessKeyId || !secretAccessKey) throw new Error('S3 settings required');
-  const storage = { endpoint, accessKeyId, secretAccessKey, bucket, region };
+  const storage = { endpoint, accessKeyId, secretAccessKey, ...location };
   const bytes = sourceStorageLayer({ ...storage, ...authority.sourceOperations }).pipe(
     Layer.provide(nativeWorkLayer())
   );
@@ -79,7 +74,7 @@ async function usingReconciliation<A>(
       cleanupPostgresLayer({
         databaseUrl,
         ...authority.delivery,
-        leaseMs: authority.sourceOperations.reclamationTimeoutMs + 30000,
+        leaseMs: cleanupLeaseMs(authority.sourceOperations.reclamationTimeoutMs),
       })
     )
   );

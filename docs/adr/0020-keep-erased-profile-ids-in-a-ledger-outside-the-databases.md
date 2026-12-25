@@ -5,7 +5,7 @@ Status: accepted in [#1377](https://github.com/rafaeltab/wallpaperdb/issues/1377
 A database backup brings back Users who were erased after it was made. The restored database can't know that. User therefore writes each erased Profile ID to a NATS stream that no database backup contains, and an operator replays it after a [restore](../../infra/restore.md).
 
 - **Contents**: An entry holds a Profile ID and a time, nothing else. The stream has its own NATS account. User can only add and read entries.
-- **Retention**: Entries expire after 21 days. Backups live for 14, which leaves a week to restore the oldest one. NATS removes expired entries itself.
+- **Retention**: Entries expire after 21 days. Backups live for 14, so even the oldest one leaves days to finish a replay.
 - **Order**: User sends no erasure command and deletes no Clerk identity before the ledger has the entry. It writes another entry before it reports the erasure as complete. While the ledger is unavailable, erasures wait and User raises a dependency alert.
 - **Failure domain**: The databases and the ledger must not fail together. Locally they share a host. Production must separate them.
 

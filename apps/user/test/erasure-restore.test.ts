@@ -60,6 +60,20 @@ describe('User erasure after a restore', { ...serviceCompositionTests, timeout: 
     const finished = once(child, 'close').then(([code]) => ({ code, output, diagnostics }));
     return { child, finished };
   };
+  /** Runs the replay to its end while Wallpaper confirms every command. */
+  const replayWithWallpaper = async (restoredTo: Date) => {
+    let answering = true;
+    const wallpaper = (async () => {
+      while (answering) {
+        const command = await stack.receive(1_000).catch(() => null);
+        if (command) await stack.confirm(command, 0);
+      }
+    })();
+    const result = await startReplay(restoredTo).finished;
+    answering = false;
+    await wallpaper;
+    return result;
+  };
   const profiles = async () =>
     (await stack.user.sql`select id from profiles order by id`).map(({ id }) => id);
 
@@ -117,17 +131,8 @@ describe('User erasure after a restore', { ...serviceCompositionTests, timeout: 
     expect(await profiles()).toEqual(['user_kept']);
     expect((await post('/profile/me/ensure', 'user_private')).statusCode).toBe(410);
 
-    const second = startReplay(restoredTo);
-    let answering = true;
-    const wallpaper = (async () => {
-      await stack.makeDue('wallpapers');
-      await stack.confirm(lost, 1);
-      while (answering) await stack.confirm(await stack.receive(), 0);
-    })().catch((error: unknown) => {
-      if (answering) throw error;
-    });
-    const result = await second.finished;
-    answering = false;
+    await stack.confirm(lost, 1);
+    const result = await replayWithWallpaper(restoredTo);
     expect(result).toMatchObject({ code: 0 });
     expect(JSON.parse(result.output)).toEqual({ _tag: 'Replayed', erasures: 1 });
     expect(result.output + result.diagnostics).not.toContain('private');
@@ -136,8 +141,19 @@ describe('User erasure after a restore', { ...serviceCompositionTests, timeout: 
     // The ledger outlives the restore, and the repeated erasure closes again.
     await expect.poll(closed, waiting).toHaveLength(1);
     expect((await stack.ledgerEntries()).length).toBeGreaterThan(recorded.length);
+
+    // Next only Asset goes back, so User still knows the erasure.
     await stack.stopUser();
-    await wallpaper;
+    await stack.fixture.call('stop-commands');
+    await stack.asset.restore();
+    expect(await stack.liveAssets()).toBe(1);
+    await stack.startUser();
+    await stack.fixture.call('start-commands');
+    expect(await replayWithWallpaper(restoredTo)).toMatchObject({ code: 0 });
+    expect(await stack.liveAssets()).toBe(0);
+    const fences = await stack.asset
+      .sql`select 1 from erased_owners where owner_subject = 'user_private' and expires_at > now() + interval '13 days'`;
+    expect(fences).toHaveLength(1);
   });
 
   it('refuses a restore to a moment that the ledger does not cover', async () => {

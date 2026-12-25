@@ -6,7 +6,7 @@ export const ERASURE_LEDGER_STREAM = "ERASURE_LEDGER" as const;
 export const ERASURE_LEDGER_SUBJECT = "erasure.ledger.entry" as const;
 /** The only inbox prefix User may subscribe to in that account. */
 export const ERASURE_LEDGER_USER_INBOX = "_ERASURE_LEDGER_INBOX.user" as const;
-/** A restored backup is at most 14 days old, and gets 7 days to be replayed. */
+/** A backup lives for 14 days. The rest is time to finish the replay after a restore. */
 export const ERASURE_LEDGER_RETENTION_MS = 21 * 86_400_000;
 
 /** The whole message. NATS adds the time of writing. */

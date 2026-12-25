@@ -110,7 +110,7 @@ describe('erasure replay after a restore', capabilityTests, () => {
 
   it.each([
     ['restored-to-future', new Date(start.getTime() + 60_000), daysBefore(100)],
-    ['restored-too-far-back', new Date(daysBefore(14).getTime() - 60_000), daysBefore(100)],
+    ['restored-too-far-back', new Date(daysBefore(20).getTime() - 60_000), daysBefore(100)],
     ['ledger-too-new', daysBefore(2), new Date(daysBefore(2).getTime() + 1)],
   ])('refuses with %s and erases nothing', async (reason, restoredTo, createdAt) => {
     const test = replays([entry('owner')], { createdAt });
@@ -120,7 +120,7 @@ describe('erasure replay after a restore', capabilityTests, () => {
 
   it.each([
     ['now', start, daysBefore(100)],
-    ['14 days ago', new Date(daysBefore(14).getTime() + 1), daysBefore(100)],
+    ['20 days ago', new Date(daysBefore(20).getTime() + 1), daysBefore(100)],
     ['the moment that the ledger was made', daysBefore(2), daysBefore(2)],
   ])('accepts a restore to %s', async (_moment, restoredTo, createdAt) => {
     expect(await replays([], { createdAt }).run(restoredTo, Effect.void)).toMatchObject({

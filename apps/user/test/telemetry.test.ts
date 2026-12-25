@@ -81,6 +81,9 @@ it(
           yield* Effect.promise(() =>
             manager.streams.add({ name: 'PROFILE', subjects: ['profile.>'] })
           );
+          yield* Effect.promise(() =>
+            manager.streams.add({ name: 'ASSET', subjects: ['asset.capabilities'] })
+          );
           vi.stubEnv('NODE_ENV', 'test');
           vi.stubEnv('DATABASE_URL', database.getConnectionUri());
           vi.stubEnv('NATS_URL', nats.getConnectionUrl());

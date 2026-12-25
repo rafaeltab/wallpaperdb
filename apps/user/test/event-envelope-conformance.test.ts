@@ -18,7 +18,10 @@ const Tester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
   .with(NatsTesterBuilder)
   .build();
-const tester = new Tester().withNats((nats) => nats.withJetstream()).withStream('WALLPAPER');
+const tester = new Tester()
+  .withNats((nats) => nats.withJetstream())
+  .withStream('WALLPAPER')
+  .withStream('ASSET');
 let runtime: ManagedRuntime.ManagedRuntime<ConsumerHealth, unknown>;
 const accepted: WallpaperOwnership[] = [];
 beforeAll(async () => {
@@ -41,6 +44,7 @@ beforeAll(async () => {
             Effect.sync(() => {
               accepted.push(ownership);
             }),
+          recordAssetCapabilities: unused,
         })
       )
     )

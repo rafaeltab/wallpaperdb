@@ -1,6 +1,11 @@
-import { and, eq, gt, inArray, isNull, isNotNull, lte, or } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, isNotNull, lte, or, sql } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
-import { handleClaims, outboxEvents, wallpaperOwnership } from '../../db/schema.js';
+import {
+  handleClaims,
+  outboxEvents,
+  pictureAssetCapabilities,
+  wallpaperOwnership,
+} from '../../db/schema.js';
 import { MaintenanceFailure, MaintenanceStore } from '../../capabilities/maintenance/index.js';
 import { Database, databaseDiagnostic } from '../database/index.js';
 
@@ -70,6 +75,31 @@ export const eventStoreLayer = () =>
               .insert(wallpaperOwnership)
               .values(ownership)
               .onConflictDoNothing({ target: wallpaperOwnership.wallpaperId });
+          }),
+        recordAssetCapabilities: (capabilities) =>
+          execute('record-asset-capabilities', async (db) => {
+            const hdr = capabilities.terminal ? null : capabilities.hdr;
+            await db
+              .insert(pictureAssetCapabilities)
+              .values({
+                assetId: capabilities.assetId,
+                revision: capabilities.revision,
+                terminal: capabilities.terminal,
+                hdrFormat: hdr?.format ?? null,
+                hdrMotion: hdr?.motion ?? null,
+                hdrGamut: hdr?.gamut ?? null,
+              })
+              .onConflictDoUpdate({
+                target: pictureAssetCapabilities.assetId,
+                set: {
+                  revision: sql`excluded.revision`,
+                  terminal: sql`excluded.terminal`,
+                  hdrFormat: sql`excluded.hdr_format`,
+                  hdrMotion: sql`excluded.hdr_motion`,
+                  hdrGamut: sql`excluded.hdr_gamut`,
+                },
+                setWhere: sql`not ${pictureAssetCapabilities.terminal} and excluded.revision > ${pictureAssetCapabilities.revision}`,
+              });
           }),
         expiredEvents: (cutoff, after) =>
           execute('expired-events', (db) =>

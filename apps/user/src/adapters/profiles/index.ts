@@ -8,6 +8,7 @@ import {
   type ProfileDecision,
   type ProfileMutation,
   type ProfileOutcome,
+  type ProfilePictureHdr,
   type ProfilePolicy,
   type ProfileQuery,
   type ProfileSnapshot,
@@ -18,6 +19,7 @@ import {
 } from '../../capabilities/profile/index.js';
 import {
   handleClaims,
+  pictureAssetCapabilities,
   profilePictureAssets,
   profilePictureImports,
   profiles,
@@ -68,6 +70,23 @@ function uniqueViolation(error: unknown): boolean {
   }
   return false;
 }
+const hdrFormats = ['avif', 'jpg', 'png', 'webp'] as const;
+const hdrMotions = ['static', 'animated'] as const;
+const hdrGamuts = ['srgb', 'p3', 'rec2020'] as const;
+
+function decodePictureHdr(row: {
+  terminal: boolean;
+  hdrFormat: string | null;
+  hdrMotion: string | null;
+  hdrGamut: string | null;
+}): ProfilePictureHdr | undefined {
+  if (row.terminal) return undefined;
+  const format = hdrFormats.find((value) => value === row.hdrFormat);
+  const motion = hdrMotions.find((value) => value === row.hdrMotion);
+  const gamut = hdrGamuts.find((value) => value === row.hdrGamut);
+  return format && motion && gamut ? { format, motion, gamut } : undefined;
+}
+
 async function ownerProfile(
   reader: ProfileReader,
   profile: Profile,
@@ -78,6 +97,12 @@ async function ownerProfile(
     where: eq(profilePictureImports.profileId, profile.id),
     columns: { status: true },
   });
+  const capability = profile.pictureAssetId
+    ? await reader.query.pictureAssetCapabilities.findFirst({
+        where: eq(pictureAssetCapabilities.assetId, profile.pictureAssetId),
+        columns: { terminal: true, hdrFormat: true, hdrMotion: true, hdrGamut: true },
+      })
+    : undefined;
   const activeAliases = await activeProfileAliases(reader, profile.id);
   const history = await recentHistoricalHandles(reader, profile.id, now, retentionMs(policy));
   const claims = history.length
@@ -95,7 +120,8 @@ async function ownerProfile(
     history,
     claims,
     pictureImport?.status ?? 'complete',
-    policy
+    policy,
+    capability ? decodePictureHdr(capability) : undefined
   );
 }
 

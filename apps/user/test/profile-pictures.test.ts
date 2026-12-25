@@ -69,9 +69,14 @@ describe('Profile picture commands', serviceCompositionTests, () => {
       createNatsContainer(),
     ]);
     const streamConnection = await connect({ servers: natsContainer.getConnectionUrl() });
-    await (await streamConnection.jetstreamManager()).streams.add({
+    const streamManager = await streamConnection.jetstreamManager();
+    await streamManager.streams.add({
       name: 'WALLPAPER',
       subjects: ['wallpaper.>'],
+    });
+    await streamManager.streams.add({
+      name: 'ASSET',
+      subjects: ['asset.capabilities'],
     });
     await streamConnection.close();
     sql = postgres(postgresContainer.getConnectionUri(), { max: 10 });

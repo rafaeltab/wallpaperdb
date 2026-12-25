@@ -7,6 +7,7 @@ export type {
   ProfileDecision,
   ProfileMutation,
   ProfileOutcome,
+  ProfilePictureHdr,
   ProfilePolicy,
   ProfilePrincipal,
   ProfileQuery,

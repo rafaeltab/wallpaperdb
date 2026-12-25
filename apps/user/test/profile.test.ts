@@ -62,11 +62,13 @@ describe('Profile production composition', serviceCompositionTests, () => {
       createNatsContainer(),
     ]);
     nats = await connect({ servers: natsContainer.getConnectionUrl() });
-    await (await nats.jetstreamManager()).streams.add({
+    const manager = await nats.jetstreamManager();
+    await manager.streams.add({
       name: 'WALLPAPER',
       subjects: ['wallpaper.>'],
     });
-    await (await nats.jetstreamManager()).streams.add({ name: 'PROFILE', subjects: ['profile.>'] });
+    await manager.streams.add({ name: 'PROFILE', subjects: ['profile.>'] });
+    await manager.streams.add({ name: 'ASSET', subjects: ['asset.capabilities'] });
     const databaseUrl = postgresContainer.getConnectionUri().replace('localhost', '127.0.0.1');
     sql = postgres(databaseUrl, { max: 10 });
     for (const migrationPath of migrationPaths) {

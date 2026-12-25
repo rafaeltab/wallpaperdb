@@ -58,7 +58,7 @@ const processMessage = Effect.fn('profiles.events.consume')(function* (
     'event.subject': message.subject,
     'event.consumer': durable,
     'event.delivery_attempt': message.info.deliveryCount,
-    ...(input.kind === 'ownership' ? input.attributes : {}),
+    ...(input.kind !== 'invalid' ? input.attributes : {}),
   };
   yield* Effect.annotateCurrentSpan(attributes);
   return yield* Effect.gen(function* () {
@@ -72,9 +72,13 @@ const processMessage = Effect.fn('profiles.events.consume')(function* (
       message.ack();
       return 'error' as const;
     }
-    const completed = yield* maintenance
-      .recordWallpaperOwnership(input.ownership)
-      .pipe(Effect.match({ onSuccess: () => true, onFailure: () => false }));
+    const effect =
+      input.kind === 'ownership'
+        ? maintenance.recordWallpaperOwnership(input.ownership)
+        : maintenance.recordAssetCapabilities(input.capabilities);
+    const completed = yield* effect.pipe(
+      Effect.match({ onSuccess: () => true, onFailure: () => false })
+    );
     if (!completed) {
       recordFailure(pendingFailures, message);
       if (message.info.deliveryCount < 3) {
@@ -155,6 +159,7 @@ function ownershipSubscription(
   service: EventsBroker,
   maintenance: Maintenance,
   options: EventsOptions,
+  stream: string,
   durable: string,
   subject: string
 ) {
@@ -171,7 +176,7 @@ function ownershipSubscription(
       max_ack_pending: 1000,
     };
     yield* broker('inspect-ownership-consumer', () =>
-      service.manager.consumers.info(options.stream, durable)
+      service.manager.consumers.info(stream, durable)
     ).pipe(
       Effect.flatMap((existing) => {
         if ((existing.config.max_deliver ?? -1) > 0 && existing.num_redelivered > 0)
@@ -179,24 +184,24 @@ function ownershipSubscription(
             new MaintenanceFailure({
               operation: 'legacy-consumer-recovery',
               cause: new LegacyConsumerRecoveryError({
-                message: `Recreate ${options.stream}/${durable} from sequence ${existing.ack_floor.stream_seq + 1} after stopping replicas; legacy deliveries may have exhausted their limit`,
+                message: `Recreate ${stream}/${durable} from sequence ${existing.ack_floor.stream_seq + 1} after stopping replicas; legacy deliveries may have exhausted their limit`,
               }),
             })
           );
         return broker('update-ownership-consumer', () =>
-          service.manager.consumers.update(options.stream, durable, configuration)
+          service.manager.consumers.update(stream, durable, configuration)
         );
       }),
       Effect.catchIf(
         (failure) => notFound(failure.cause),
         () =>
           broker('create-ownership-consumer', () =>
-            service.manager.consumers.add(options.stream, configuration)
+            service.manager.consumers.add(stream, configuration)
           )
       )
     );
     const consumer = yield* broker('get-ownership-consumer', () =>
-      service.client.consumers.get(options.stream, durable)
+      service.client.consumers.get(stream, durable)
     );
     const messages = yield* Effect.acquireRelease(
       broker('consume-ownership', () => consumer.consume({ max_messages: 1 })),
@@ -246,7 +251,7 @@ function ownershipSubscription(
           const observed = pendingFailures.latestSequence;
           if (observed === 0) return true;
           const state = yield* broker('reconcile-ownership-deliveries', () =>
-            service.manager.consumers.info(options.stream, durable)
+            service.manager.consumers.info(stream, durable)
           ).pipe(Effect.match({ onSuccess: (state) => state, onFailure: () => null }));
           if (!state || state.ack_floor.stream_seq < observed) return false;
           // A later failure may have arrived while querying the shared consumer.
@@ -268,6 +273,7 @@ export const ownershipConsumerLayer = (options: EventsOptions) =>
         service,
         maintenance,
         options,
+        options.stream,
         'user-wallpaper-ownership',
         'wallpaper.uploaded'
       );
@@ -276,16 +282,23 @@ export const ownershipConsumerLayer = (options: EventsOptions) =>
         service,
         maintenance,
         options,
+        options.stream,
         'user-wallpaper-publication-ownership',
         'wallpaper.published'
       );
+      const capabilities = yield* ownershipSubscription(
+        service,
+        maintenance,
+        options,
+        'ASSET',
+        'user-asset-capabilities',
+        'asset.capabilities'
+      );
       return ConsumerHealth.of({
         check: () =>
-          legacy
-            .check()
-            .pipe(
-              Effect.flatMap((healthy) => (healthy ? published.check() : Effect.succeed(false)))
-            ),
+          Effect.all([legacy.check(), published.check(), capabilities.check()]).pipe(
+            Effect.map((checks) => checks.every(Boolean))
+          ),
       });
     })
   );

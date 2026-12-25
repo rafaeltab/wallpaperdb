@@ -86,6 +86,10 @@ export async function startAttachmentStack(options: {
     const manager = await (await client()).jetstreamManager();
     await manager.streams.add({ name: 'WALLPAPER', subjects: ['wallpaper.>'] });
     await manager.streams.add({ name: 'PROFILE', subjects: ['profile.>'] });
+    await manager.streams.add({
+      name: 'ASSET',
+      subjects: ['asset.analysis-input.>', 'asset.capabilities'],
+    });
     const s3 = tester.getS3();
     const assetUrl = z.object({ url: z.string().url() }).parse(
       await asset.call('configure', {

@@ -6,7 +6,6 @@ import { AssetDelivery } from '../src/capabilities/delivery/index.js';
 import { SourceFailure, Sources } from '../src/capabilities/sources/index.js';
 import { observeSourceStorage } from '../src/adapters/telemetry/index.js';
 import { createHttpApp } from '../src/http/index.js';
-import { observeSourceUpload } from '../src/http/source-responses.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 
 it(
@@ -57,9 +56,11 @@ it(
             status: () => Effect.die('unused'),
             cancel: () => Effect.die('unused'),
             upload: (_owner, _assetId, candidateId) =>
-              candidateId === 'rejected'
-                ? Effect.succeed({ kind: 'rejected', reason: 'encoded-size-limit' })
-                : Effect.succeed({ kind: 'candidate', candidate: baseCandidate }),
+              candidateId === 'left'
+                ? Effect.interrupt
+                : candidateId === 'rejected'
+                  ? Effect.succeed({ kind: 'rejected', reason: 'encoded-size-limit' })
+                  : Effect.succeed({ kind: 'candidate', candidate: baseCandidate }),
             deliver: () => Effect.die('unused'),
             accept: () =>
               Effect.fail(new SourceFailure({ operation: 'accept', cause: 'storage-unavailable' })),
@@ -88,6 +89,12 @@ it(
         payload: Buffer.from([1, 2, 3, 4]),
       });
       await app.inject({
+        method: 'PUT',
+        url: '/assets/asset_1/source-candidates/left/bytes',
+        headers: { authorization: 'Bearer owner', 'content-type': 'application/octet-stream' },
+        payload: Buffer.from([1, 2, 3, 4]),
+      });
+      await app.inject({
         method: 'POST',
         url: '/assets/asset_1/source-candidates/cand_1/accept',
         headers: { authorization: 'Bearer owner' },
@@ -108,6 +115,8 @@ it(
       expect(count('create_candidate', 'success')).toBe(1);
       expect(count('upload_bytes', 'success')).toBe(1);
       expect(count('upload_bytes', 'rejected')).toBe(1);
+      expect(count('upload_bytes', 'cancelled')).toBe(1);
+      expect(count('upload_bytes', 'error')).toBeUndefined();
       expect(count('accept', 'error')).toBe(1);
       const bytes = snapshots.find((s) => s.id === 'asset.source_upload.bytes');
       expect(bytes?.type === 'Histogram' ? bytes.state.sum : undefined).toBe(4096);
@@ -117,22 +126,20 @@ it(
   }
 );
 
-it('does not count an upload its client left as a failure', drivingAdapterUnitTests, async () => {
-  const registry = new Map();
-  const snapshots = await Effect.runPromise(
-    Effect.gen(function* () {
-      yield* Effect.exit(
-        observeSourceUpload('upload_bytes', observeSourceStorage('put-candidate', Effect.interrupt))
-      );
-      return yield* Metric.snapshot;
-    }).pipe(Effect.provideService(Metric.MetricRegistry, registry))
-  );
-  const attributes = (id: string) =>
-    snapshots.filter((metric) => metric.id === id).map((metric) => metric.attributes);
-  expect(attributes('asset.source_upload.requests.total')).toEqual([
-    { operation: 'upload_bytes', status: 'cancelled' },
-  ]);
-  expect(attributes('asset.source_storage.operations.total')).toEqual([
-    { operation_name: 'put-candidate', operation_success: 'cancelled' },
-  ]);
-});
+it(
+  'does not count an interrupted storage operation as failed',
+  drivingAdapterUnitTests,
+  async () => {
+    const snapshots = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Effect.exit(observeSourceStorage('put-candidate', Effect.interrupt));
+        return yield* Metric.snapshot;
+      }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
+    );
+    expect(
+      snapshots
+        .filter((metric) => metric.id === 'asset.source_storage.operations.total')
+        .map((metric) => metric.attributes)
+    ).toEqual([{ operation_name: 'put-candidate', operation_success: 'cancelled' }]);
+  }
+);

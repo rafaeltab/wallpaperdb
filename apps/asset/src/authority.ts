@@ -289,7 +289,6 @@ export function parseAuthority(input: unknown) {
   };
   const active = {
     revision: createHash('sha256').update(materialization.fingerprint).digest('hex'),
-    supportRevision: createHash('sha256').update(materialization.support).digest('hex'),
     targets: materialization.targets,
   };
   return {

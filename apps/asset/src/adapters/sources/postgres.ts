@@ -376,7 +376,7 @@ async function persistReadProtection(
 export function sourcePostgresLayer(options: Options) {
   return Layer.effectContext(
     Effect.gen(function* () {
-      const describe = yield* describeSupport(options);
+      const support = yield* describeSupport(options);
       const pool = yield* Effect.acquireRelease(
         Effect.sync(() => {
           const pool = new Pool({
@@ -517,7 +517,7 @@ export function sourcePostgresLayer(options: Options) {
               }
               await persistAcceptance(tx, assetId, changed);
               if (changed.state && changed.state.deliveryRevision !== priorRevision)
-                await announceCapabilities(tx, changed.state, describe, changed.cleanupContext);
+                await announceCapabilities(tx, changed.state, support, changed.cleanupContext);
               return changed.result;
             })
           ),

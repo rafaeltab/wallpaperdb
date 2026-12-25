@@ -11,13 +11,11 @@ interface MaterializationTarget {
   readonly request: RenditionRequest;
 }
 /** The materialization targets per Asset type, and the canonical text of every setting that
- * changes what materialization produces; its digest is the materialization revision. `support`
- * covers only what decides delivery: limits, the reuse gate and the stored profiles. */
+ * changes what materialization produces; its digest is the materialization revision. */
 type MaterializationResolution =
   | {
       readonly kind: 'valid';
       readonly fingerprint: string;
-      readonly support: string;
       readonly targets: Readonly<Record<string, readonly MaterializationTarget[]>>;
     }
   | { readonly kind: 'invalid'; readonly reason: string };
@@ -80,13 +78,10 @@ export function resolveMaterialization(input: {
     if (typeof resolved === 'string') return { kind: 'invalid', reason: resolved };
     targets[type] = resolved;
   }
-  const support = {
+  const relevant = {
     limits: input.limits,
     profiles: [...materializationProfiles].sort(order),
     reuse: input.reuse,
-  };
-  const relevant = {
-    ...support,
     targets: Object.fromEntries(
       Object.entries(targets)
         .filter(([, list]) => list.length > 0)
@@ -96,7 +91,6 @@ export function resolveMaterialization(input: {
   return {
     kind: 'valid',
     fingerprint: canonicalJson(relevant),
-    support: canonicalJson(support),
     targets,
   };
 }

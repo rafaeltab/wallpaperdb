@@ -115,7 +115,6 @@ export interface MaterializationStorePort {
     MaterializationFailure
   >;
   readonly alerted: (alert: MaterializationAlert) => Effect.Effect<void, MaterializationFailure>;
-  readonly announce: (limit: number) => Effect.Effect<number, MaterializationFailure>;
   readonly outcomes: (
     assetId: string
   ) => Effect.Effect<readonly TargetReport[], MaterializationFailure>;
@@ -129,7 +128,6 @@ export interface MaterializationPort {
   readonly report: (
     assetId: string
   ) => Effect.Effect<readonly TargetReport[], MaterializationFailure>;
-  readonly announce: (limit: number) => Effect.Effect<number, MaterializationFailure>;
   readonly run: (
     limit: number
   ) => Effect.Effect<

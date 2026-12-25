@@ -3,6 +3,7 @@ import {
   bigint,
   check,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -42,4 +43,17 @@ export const capabilityAnnouncements = pgTable(
       sql`${table.status} IN ('pending', 'published', 'quarantined')`
     ),
   ]
+);
+
+/** The processing support that announcements describe. Only a process with this support
+ * announces; an activation empties it until a process with the new configuration starts. */
+export const capabilitySupport = pgTable(
+  'capability_support',
+  {
+    id: integer('id').primaryKey(),
+    revision: text('revision').notNull(),
+    /** Running processes with this support renew it, so it lapses when the last one stops. */
+    renewedAt: timestamp('renewed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check('capability_support_singleton', sql`${table.id} = 1`)]
 );

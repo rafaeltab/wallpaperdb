@@ -14,13 +14,10 @@ import {
 } from '../../capabilities/materialization/index.js';
 import {
   assetConfiguration,
-  assetSourceState,
-  deliveryAnnouncements,
   materializationJobs,
   materializationOutcomes,
   materializationWrites,
   materializedRenditions,
-  ownedAssets,
 } from '../../db/schema.js';
 import { observeMaterialization } from '../telemetry/index.js';
 import { afterRun, fresh, quarantinedWork, reportOfRow, rescheduled } from './rows.js';
@@ -404,50 +401,6 @@ export function materializationPostgresLayer(options: Options) {
             }));
             return { alerts, unroutable };
           }),
-        announce: (limit) =>
-          run('announce', (db) =>
-            db.transaction(async (tx) => {
-              const [sweep] = await tx
-                .select()
-                .from(deliveryAnnouncements)
-                .where(
-                  and(eq(deliveryAnnouncements.id, 1), eq(deliveryAnnouncements.status, 'pending'))
-                )
-                .for('update', { skipLocked: true });
-              if (!sweep) return 0;
-              // Asset locks come first and in Asset order, as every Source change takes them.
-              const page = await tx
-                .select({ assetId: ownedAssets.id })
-                .from(ownedAssets)
-                .innerJoin(assetSourceState, eq(assetSourceState.assetId, ownedAssets.id))
-                .where(and(isNull(ownedAssets.deletedAt), sql`${ownedAssets.id} > ${sweep.after}`))
-                .orderBy(asc(ownedAssets.id))
-                .limit(limit)
-                .for('update', { of: ownedAssets });
-              const ids = page.map((row) => row.assetId);
-              if (ids.length > 0)
-                await tx
-                  .update(assetSourceState)
-                  .set({
-                    state: sql`jsonb_set(${assetSourceState.state}, '{deliveryRevision}', to_jsonb(((${assetSourceState.state}->>'deliveryRevision')::numeric + 1)::text))`,
-                  })
-                  .where(
-                    and(
-                      inArray(assetSourceState.assetId, ids),
-                      // Zero stays reserved for an Asset that never accepted a Source.
-                      sql`${assetSourceState.state}->>'deliveryRevision' <> '0'`
-                    )
-                  );
-              await tx
-                .update(deliveryAnnouncements)
-                .set({
-                  after: ids.at(-1) ?? sweep.after,
-                  status: ids.length < limit ? 'announced' : 'pending',
-                })
-                .where(eq(deliveryAnnouncements.id, 1));
-              return ids.length;
-            })
-          ),
         outcomes: (assetId) =>
           run('outcomes', async (db) =>
             (

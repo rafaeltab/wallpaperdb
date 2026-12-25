@@ -92,7 +92,6 @@ const storeHarness = async (): Promise<BulkGenerationStoreHarness> => {
           identity: `configuration-${next}`,
           materialization: {
             revision: next,
-            supportRevision: 'support',
             targets: Object.fromEntries(
               Object.entries(targets).map(([type, identities]) => [
                 type,

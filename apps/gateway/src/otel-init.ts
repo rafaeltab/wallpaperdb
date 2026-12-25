@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { type Span, SpanStatusCode } from '@opentelemetry/api';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import {
   incomingRequestAttributes,
@@ -15,6 +16,7 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { logs as sdkLogs, NodeSDK } from '@opentelemetry/sdk-node';
 import { Effect, Schema, type Scope } from 'effect';
+import type { ExecutionResult } from 'graphql';
 
 export type OtelStatus =
   | { readonly _tag: 'Disabled' }
@@ -37,6 +39,14 @@ const shutdownSdk = Effect.fn('gateway.telemetry.shutdown')(function* (
     Effect.ensuring(Effect.promise(() => transports.close()))
   );
 });
+
+/** Without field spans, the operation span records why fields failed. A batch shares one failure. */
+function recordFieldFailures(span: Span, { errors }: ExecutionResult): void {
+  if (!errors?.[0]) return;
+  const failures = new Set(errors.map((error) => error.originalError ?? error));
+  for (const failure of failures) span.recordException(failure);
+  span.setStatus({ code: SpanStatusCode.ERROR, message: errors[0].message });
+}
 
 /** Must run before loading adapters so auto-instrumentation observes their first imports. */
 export const initializeOtel = Effect.fn('gateway.telemetry.initialize')(function* (config: {
@@ -92,6 +102,11 @@ export const initializeOtel = Effect.fn('gateway.telemetry.initialize')(function
           ],
           instrumentations: [
             getNodeAutoInstrumentations({
+              // One gallery page resolves hundreds of fields, enough to overflow the export queue.
+              '@opentelemetry/instrumentation-graphql': {
+                ignoreResolveSpans: true,
+                responseHook: recordFieldFailures,
+              },
               '@opentelemetry/instrumentation-fs': { enabled: false },
               '@opentelemetry/instrumentation-http': {
                 startIncomingSpanHook: incomingRequestAttributes,

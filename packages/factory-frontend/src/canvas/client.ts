@@ -16,6 +16,7 @@ export type CommandInput = FactoryV2Command extends infer C
 
 export class FactoryClient {
   private etag: string | null = null;
+  private observed: string | null = null;
   private pending = false;
   private uncertain: FactoryV2Command | null = null;
   private activeCommand: FactoryV2Command | null = null;
@@ -33,12 +34,16 @@ export class FactoryClient {
       signal,
       headers: this.etag ? { 'if-none-match': this.etag } : {},
     });
-    if (response.status === 304) return null;
+    if (response.status === 304) {
+      this.observed = response.headers.get('x-factory-observed-at');
+      return null;
+    }
     if (!response.ok) throw new Error(`Board unavailable (${response.status})`);
     const board: FactoryV2Snapshot = await response.json();
     if (board.apiVersion !== 2) throw new Error('Unsupported factory API version');
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     this.etag = response.headers.get('etag');
+    this.observed = response.headers.get('x-factory-observed-at');
     return board;
   }
   details(item: Pick<WorkItem, 'id' | 'version'>, signal?: AbortSignal) {
@@ -60,6 +65,10 @@ export class FactoryClient {
     if (this.activeCommand?.commandId === id)
       this.updateCommandFromReceipt(this.activeCommand, receipt);
     return receipt;
+  }
+  /** When the factory last confirmed its jobs, as of the last board response. */
+  get observedAt() {
+    return this.observed;
   }
   get uncertainCommand() {
     return this.uncertain;

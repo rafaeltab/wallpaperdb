@@ -357,6 +357,7 @@ export function fakeState(epoch: string, now: () => number, historyLimit: number
   };
   return {
     snapshot: () => snapshot,
+    observedAt: () => snapshot.entities.sources[factorySource].observedAt,
     changes: readChanges,
     subscribe: (listener: () => void) => {
       listeners.add(listener);

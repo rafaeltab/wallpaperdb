@@ -7,6 +7,7 @@ import type {
 import type { FactoryClient, CommandInput } from './client.js';
 export function useFactory(client: FactoryClient) {
   const [board, setBoard] = useState<FactoryV2Snapshot>();
+  const [observedAt, setObservedAt] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [activityRefresh, setActivityRefresh] = useState<{
     failures: number;
@@ -56,6 +57,7 @@ export function useFactory(client: FactoryClient) {
           setBoard(next);
           interval = Math.max(1000, Math.min(2000, next.meta.transport.suggestedPollMs));
         }
+        setObservedAt(client.observedAt);
         fresh.current = true;
         setError('');
         setActivityRefresh({ failures: 0, lastSuccess: Date.now() });
@@ -160,6 +162,7 @@ export function useFactory(client: FactoryClient) {
   return {
     commandsBlocked,
     board,
+    observedAt,
     error,
     activityRefresh,
     commandError,

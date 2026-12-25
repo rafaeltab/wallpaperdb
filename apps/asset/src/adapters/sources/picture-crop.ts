@@ -3,18 +3,29 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cause, Effect, Layer } from 'effect';
 import {
+  animationWithinLimits,
+  initialRenditionLimits,
   maxHdrSourcePixels,
   PictureCrop,
   type PictureCropJob,
   type PictureCropResult,
+  type RenditionLimits,
   resolvePictureCrop,
   type SourceFacts,
   SourceFailure,
 } from '../../capabilities/sources/index.js';
-import { type ActiveNative, NativeWork, openHdrToolchain } from '../native/index.js';
+import {
+  type ActiveNative,
+  type HdrAvifEncoding,
+  NativeWork,
+  openHdrToolchain,
+} from '../native/index.js';
 import { hdrAvifScratchBytes, transformHdrAvif } from './hdr-avif.js';
+import { transformAnimatedHdrAvif } from './hdr-avif-animation.js';
 import { hdrResizeFilterGraph } from './hdr-avif-filters.js';
 import type { StagedByteBudget } from './storage-helpers.js';
+
+type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
 
 interface Options {
   /** Complete deadline of one crop, spanning the native slot wait, staging and every tool. */
@@ -24,6 +35,7 @@ interface Options {
   readonly hdrToolchainDir?: string;
   readonly hdrThreads?: number;
   readonly stagingDir?: string;
+  readonly animationLimits?: AnimationLimits;
 }
 
 const operation = 'crop-picture';
@@ -31,14 +43,41 @@ const failed = (cause: unknown) => new SourceFailure({ operation, cause });
 const bounded = (bound: 'deadline' | 'shutdown' | 'capacity', cause: unknown) =>
   new SourceFailure({ operation, cause, bound });
 
-const hdrModels: ReadonlySet<string> = new Set(['hdr-pq-avif', 'hdr-hlg-avif']);
-const croppable = (facts: SourceFacts) =>
-  hdrModels.has(facts.model) && facts.width * facts.height <= maxHdrSourcePixels;
+const staticHdrModels: ReadonlySet<string> = new Set(['hdr-pq-avif', 'hdr-hlg-avif']);
+
+const croppable = (facts: SourceFacts, limits: AnimationLimits) => {
+  if (facts.width * facts.height > maxHdrSourcePixels) return false;
+  if (staticHdrModels.has(facts.model)) return !facts.animation;
+  return (
+    facts.model === 'animated-hdr-pq-avif' &&
+    facts.animation !== undefined &&
+    facts.animation.frames >= 2 &&
+    animationWithinLimits(facts, limits)
+  );
+};
+
+const cropGraph =
+  (
+    pixels: NonNullable<ReturnType<typeof resolvePictureCrop>>,
+    output: { readonly width: number; readonly height: number }
+  ) =>
+  (source: HdrAvifEncoding) =>
+    hdrResizeFilterGraph({
+      transfer: source.transfer,
+      gamut: source.gamut,
+      alpha: source.info.alpha !== 'absent',
+      sourceWidth: pixels.size,
+      sourceHeight: pixels.size,
+      ...output,
+      framing: 'fill',
+      region: pixels,
+    });
 
 /** Crops temporary HDR pictures with the pinned HDR tools in the shared native limiter. Each
  * crop owns a scratch directory counted against the staged-byte budget and removed when it
  * ends, by success, failure, cancellation, deadline or shutdown. */
 export function pictureCropLayer(options: Options) {
+  const animationLimits = options.animationLimits ?? initialRenditionLimits;
   return Layer.effect(
     PictureCrop,
     Effect.gen(function* () {
@@ -54,7 +93,8 @@ export function pictureCropLayer(options: Options) {
           await Promise.allSettled(children.map((child) => child.exited));
         })
       );
-      const supports = (facts: SourceFacts) => toolchain !== undefined && croppable(facts);
+      const supports = (facts: SourceFacts) =>
+        toolchain !== undefined && croppable(facts, animationLimits);
 
       const run = (
         job: PictureCropJob,
@@ -76,7 +116,7 @@ export function pictureCropLayer(options: Options) {
               }),
               (created) => Effect.promise(() => rm(created, { recursive: true, force: true }))
             );
-            const result = yield* transformHdrAvif({
+            const common = {
               operation,
               dir,
               input: job.bytes,
@@ -85,18 +125,44 @@ export function pictureCropLayer(options: Options) {
               toolchain,
               threads: options.hdrThreads ?? 1,
               active,
+              graph: cropGraph(pixels, output),
+            };
+            if (job.facts.model === 'animated-hdr-pq-avif') {
+              const result = yield* transformAnimatedHdrAvif({
+                ...common,
+                accepts: (source) => source.transfer === 'pq',
+                sizeFit: true,
+                reserveExtra: (bytes) => options.stagedBudget.reserve(bytes),
+              });
+              if ('limitExceeded' in result) return { kind: 'output-limit-exceeded' } as const;
+              const bytes = yield* Effect.tryPromise({
+                try: () => readFile(result.output),
+                catch: failed,
+              });
+              const { encoded, animation } = result;
+              return {
+                kind: 'cropped',
+                bytes,
+                facts: {
+                  model: 'animated-hdr-pq-avif',
+                  mimeType: 'image/avif',
+                  width: encoded.orientedWidth,
+                  height: encoded.orientedHeight,
+                  hasAlpha: encoded.alpha !== 'absent',
+                  orientation: encoded.orientation,
+                  animation: {
+                    frames: encoded.frames,
+                    loop: animation.loop,
+                    delaysMs: animation.delaysMs,
+                  },
+                  digest: result.digest,
+                  byteLength: result.byteLength,
+                },
+              } satisfies PictureCropResult;
+            }
+            const result = yield* transformHdrAvif({
+              ...common,
               accepts: (source) => job.facts.model === `hdr-${source.transfer}-avif`,
-              graph: (source) =>
-                hdrResizeFilterGraph({
-                  transfer: source.transfer,
-                  gamut: source.gamut,
-                  alpha: source.info.alpha !== 'absent',
-                  sourceWidth: pixels.size,
-                  sourceHeight: pixels.size,
-                  ...output,
-                  framing: 'fill',
-                  region: pixels,
-                }),
             });
             if (result.limitExceeded) return { kind: 'output-limit-exceeded' } as const;
             const bytes = yield* Effect.tryPromise({

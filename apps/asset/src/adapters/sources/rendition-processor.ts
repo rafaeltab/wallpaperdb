@@ -290,6 +290,7 @@ export function renditionProcessorLayer(options: Options) {
               toolchain: path.toolchain,
               threads: options.hdrThreads ?? 1,
               active: activeChildren,
+              reserveExtra: (bytes) => stagedBudget.reserve(bytes),
             })
           : runNativeChild({
               path: path.kind === 'sdr' ? workerPath : gainMapBaseWorkerPath,

@@ -1,0 +1,289 @@
+import { Effect, Layer, ManagedRuntime } from 'effect';
+import { describe, expect, it } from 'vitest';
+import {
+  avifRepetitionArg,
+  combineAlphaCoverage,
+  durationsToDelaysMs,
+  parseAvifAnimationHeader,
+  parseAvifSequenceTiming,
+} from '../src/adapters/native/avif-sequence.js';
+import { sizeFitAttempts, thinSequenceFrames } from '../src/adapters/sources/hdr-avif-animation.js';
+import { parseAuthority } from '../src/authority.js';
+import {
+  type AcceptedSource,
+  hdrAvifQualification,
+  hdrToSdrAvifQualification,
+  hdrToSdrWebpQualification,
+  initialRenditionLimits,
+  initialSourcePolicies,
+  MandatoryInspection,
+  normalizeRenditionRequest,
+  processorQualification,
+  type RenditionProcessingJob,
+  RenditionProcessor,
+  SourceBytes,
+  type SourceState,
+  SourceStore,
+  Sources,
+  sourcesLayer,
+  withoutHdrModels,
+} from '../src/capabilities/sources/index.js';
+import { authorityFixture } from './fixtures/authority.js';
+import {
+  controlledRenditionProcessor,
+  controlledSources,
+  unusedMaterializedBytesLayer,
+} from './fixtures/controlled-sources.js';
+import { capabilityTests } from './helpers/tags.js';
+
+const animatedPqSource: AcceptedSource = {
+  sourceId: 'anim',
+  layout: 'asset-layout-1',
+  facts: {
+    model: 'animated-hdr-pq-avif',
+    mimeType: 'image/avif',
+    width: 512,
+    height: 512,
+    byteLength: 4096,
+    digest: 'a'.repeat(64),
+    hasAlpha: true,
+    orientation: 1,
+    animation: { frames: 2, loop: 0, delaysMs: [120, 250] },
+  },
+};
+
+const stateWith = (pending = false): SourceState => ({
+  asset: {
+    id: 'asset_anim',
+    applicationId: 'user',
+    assetType: 'picture',
+    owner: { namespace: 'clerk', subject: 'owner' },
+  },
+  sourceSetRevision: '1',
+  deliveryRevision: '1',
+  defaultSourceId: 'anim',
+  initialAnalysisSourceId: 'anim',
+  sources: [animatedPqSource],
+  candidates: [],
+  nonterminalCandidateCount: 0,
+  inspections: {
+    anim: pending
+      ? { status: 'pending', facts: null }
+      : {
+          status: 'inspected',
+          facts: {
+            range: 'hdr',
+            gamut: 'rec2020',
+            depth: { kind: 'single', bits: 10 },
+            alpha: 'fractional',
+          },
+        },
+  },
+});
+
+async function deliver(query: Record<string, unknown>, pending = false, hdrTools = true) {
+  const jobs: RenditionProcessingJob[] = [];
+  const runtime = ManagedRuntime.make(
+    sourcesLayer({ revision: 'rev-1', types: initialSourcePolicies }).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(SourceStore, controlledSources(stateWith(pending)).port),
+          Layer.succeed(SourceBytes, {
+            put: () => Effect.die('unused'),
+            prepare: () => Effect.die('unused'),
+            read: () => Effect.die('unused'),
+          }),
+          Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+          unusedMaterializedBytesLayer,
+          Layer.succeed(
+            RenditionProcessor,
+            controlledRenditionProcessor({
+              qualification: processorQualification(hdrTools),
+              onJob: (job) => jobs.push(job),
+            })
+          )
+        )
+      )
+    )
+  );
+  try {
+    const parsed = normalizeRenditionRequest(query);
+    if (parsed.kind !== 'valid') throw new Error(parsed.reason);
+    const outcome = await runtime.runPromise(
+      Sources.use((sources) => sources.deliver('asset_anim', parsed.request, { bytes: !pending }))
+    );
+    if (outcome.kind === 'rendition' && outcome.body)
+      await runtime.runPromise(outcome.body.close());
+    return { kind: outcome.kind, job: jobs[0] };
+  } finally {
+    await runtime.dispose();
+  }
+}
+
+describe('animated PQ AVIF sequence helpers and qualification', capabilityTests, () => {
+  it('parses avifdec repeat count, timescale, and exact cumulative millisecond delays', () => {
+    const sample = [
+      ' * Repeat Count   : 2',
+      ' * 30 timescales per second, 0.10 seconds (3 timescales), 3 frames',
+      '   * Decoded frame [0] [pts 0.00 (0 timescales)] [duration 0.03 (1 timescales)] [64x64]',
+      '   * Decoded frame [1] [pts 0.03 (1 timescales)] [duration 0.03 (1 timescales)] [64x64]',
+      '   * Decoded frame [2] [pts 0.07 (2 timescales)] [duration 0.03 (1 timescales)] [64x64]',
+    ].join('\n');
+
+    expect(parseAvifAnimationHeader(sample, 3)).toEqual({ loop: 3, timescale: 30 });
+    expect(parseAvifSequenceTiming(sample, 3, 64, 64)).toEqual({
+      loop: 3,
+      timescale: 30,
+      durations: [1, 1, 1],
+      delaysMs: [33, 34, 33],
+    });
+    expect(avifRepetitionArg(0)).toBe('infinite');
+    expect(avifRepetitionArg(1)).toBe('0');
+    expect(avifRepetitionArg(3)).toBe('2');
+    expect(durationsToDelaysMs([3, 7], 10)).toEqual([300, 700]);
+    expect(combineAlphaCoverage('opaque', 'binary')).toBe('binary');
+    expect(combineAlphaCoverage('binary', 'fractional')).toBe('fractional');
+  });
+
+  it('thins frames while preserving total duration and keeping at least two frames', () => {
+    const thinned = thinSequenceFrames(['f0', 'f1', 'f2', 'f3', 'f4'], [10, 20, 30, 40, 50], 2);
+    expect(thinned).toEqual({ frames: ['f0', 'f2', 'f4'], durations: [30, 70, 50] });
+    expect(thinned.durations.reduce((a, b) => a + b, 0)).toBe(150);
+
+    const twoFrame = sizeFitAttempts(2);
+    expect(twoFrame.every((attempt) => attempt.stride === 1)).toBe(true);
+    const manyFrame = sizeFitAttempts(8);
+    expect(manyFrame.some((attempt) => attempt.stride > 1)).toBe(true);
+  });
+
+  it('allows animated-hdr-pq-avif in authority files and strips it when HDR tools are absent', () => {
+    const raw = authorityFixture();
+    raw.assetTypes.picture.admission.sourceModels = [
+      ...raw.assetTypes.picture.admission.sourceModels,
+      'animated-hdr-pq-avif',
+    ];
+    const parsed = parseAuthority(raw);
+    expect(parsed.assetTypes.picture?.admission.sourceModels).toContain('animated-hdr-pq-avif');
+    expect(withoutHdrModels(parsed.assetTypes.picture!).admission.sourceModels).not.toContain(
+      'animated-hdr-pq-avif'
+    );
+    expect(initialSourcePolicies.picture.admission.sourceModels).not.toContain(
+      'animated-hdr-pq-avif'
+    );
+  });
+
+  it('announces static and animated HDR/SDR outputs within animation limits', () => {
+    const sup = stateWith().inspections!.anim!.facts;
+    const all = processorQualification(true).outputs(
+      animatedPqSource.facts,
+      sup,
+      initialRenditionLimits
+    );
+    expect(all).toEqual(
+      expect.arrayContaining([
+        {
+          format: 'avif',
+          motion: 'static',
+          range: 'hdr',
+          gamut: 'rec2020',
+          depth: { kind: 'single', bits: 10 },
+          alpha: 'fractional',
+        },
+        {
+          format: 'avif',
+          motion: 'animated',
+          range: 'hdr',
+          gamut: 'rec2020',
+          depth: { kind: 'single', bits: 10 },
+          alpha: 'fractional',
+        },
+        {
+          format: 'avif',
+          motion: 'static',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 12 },
+          alpha: 'fractional',
+        },
+        {
+          format: 'avif',
+          motion: 'animated',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 12 },
+          alpha: 'fractional',
+        },
+        {
+          format: 'webp',
+          motion: 'static',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 8 },
+          alpha: 'fractional',
+        },
+        {
+          format: 'webp',
+          motion: 'animated',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 8 },
+          alpha: 'fractional',
+        },
+      ])
+    );
+
+    const tight = { maxAnimationFrames: 1, maxAnimationPixels: 50000000 };
+    const staticOnly = [
+      ...hdrAvifQualification.outputs(animatedPqSource.facts, sup, tight),
+      ...hdrToSdrAvifQualification.outputs(animatedPqSource.facts, sup, tight),
+      ...hdrToSdrWebpQualification.outputs(animatedPqSource.facts, sup, tight),
+    ];
+    expect(staticOnly.every((output) => output.motion === 'static')).toBe(true);
+  });
+
+  it('selects animated HDR resize, static extraction, animated SDR AVIF, and animated SDR WebP', async () => {
+    expect((await deliver({ w: '256' })).job).toMatchObject({
+      path: 'hdr-resize',
+      format: 'avif',
+      motion: 'animated',
+      range: 'hdr',
+      width: 256,
+    });
+    expect((await deliver({ motion: 'static' })).job).toMatchObject({
+      path: 'hdr-resize',
+      format: 'avif',
+      motion: 'static',
+      range: 'hdr',
+      width: 512,
+    });
+    expect((await deliver({ range: 'sdr', gamut: 'srgb' })).job).toMatchObject({
+      path: 'hdr-to-sdr',
+      format: 'avif',
+      motion: 'animated',
+      range: 'sdr',
+      depth: { kind: 'single', bits: 12 },
+    });
+    expect((await deliver({ format: 'webp', range: 'sdr', gamut: 'srgb' })).job).toMatchObject({
+      path: 'hdr-to-sdr',
+      format: 'webp',
+      motion: 'animated',
+      range: 'sdr',
+      depth: { kind: 'single', bits: 8 },
+    });
+    expect(
+      (await deliver({ format: 'webp', range: 'sdr', gamut: 'srgb', motion: 'static' })).job
+    ).toMatchObject({
+      path: 'hdr-to-sdr',
+      format: 'webp',
+      motion: 'static',
+    });
+    expect(await deliver({ format: 'webp', range: 'sdr', gamut: 'srgb' }, true)).toEqual({
+      kind: 'metadata-pending',
+      job: undefined,
+    });
+    expect(await deliver({ format: 'webp', range: 'sdr', gamut: 'srgb' }, false, false)).toEqual({
+      kind: 'unsupported',
+      job: undefined,
+    });
+  });
+});

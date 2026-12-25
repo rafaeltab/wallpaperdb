@@ -160,6 +160,7 @@ function authorityComposition(config: Config) {
     maxConcurrentTransfers: authority.sourceOperations.maxConcurrentTransfers,
     stagedBudget,
     inspectionTimeoutMs: authority.inspection.timeoutMs,
+    animationLimits: authority.renditionProcessing,
     ...hdrTools,
   }).pipe(Layer.provide(native));
   const renditionProcessor = renditionProcessorLayer({
@@ -191,6 +192,7 @@ function authorityComposition(config: Config) {
         pictureCropLayer({
           timeoutMs: authority.renditionProcessing.timeoutMs,
           stagedBudget,
+          animationLimits: authority.renditionProcessing,
           ...hdrTools,
         }).pipe(Layer.provide(native))
       )
@@ -251,6 +253,7 @@ function authorityComposition(config: Config) {
         inspectionPersistence,
         supplementaryInspectorLayer({
           ...authority.inspection,
+          animationLimits: authority.renditionProcessing,
           stagedBudget,
           ...hdrTools,
         }).pipe(Layer.provide(Layer.merge(native, sourceStorage))),

@@ -2,18 +2,18 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { AssetIdentifierSchema, OwnerValueSchema } from '@wallpaperdb/events/schemas';
 import { z } from 'zod';
+import { largestCapabilitiesMessage } from './adapters/capability-message/index.js';
+import { initialNativeLimits, nativeLimitsSchema } from './adapters/native/index.js';
 import {
   canonicalJson,
   initialInspectionTimeoutMs,
   initialRenditionLimits,
   initialReuseQualityGate,
+  resolveMaterialization,
   resolveRenditionLimits,
   resolveReuseQualityGate,
-  resolveMaterialization,
   resolveSourceOperations,
 } from './capabilities/sources/index.js';
-import { largestCapabilitiesMessage } from './adapters/capability-message/index.js';
-import { initialNativeLimits, nativeLimitsSchema } from './adapters/native/index.js';
 
 const credential = z
   .object({ user: AssetIdentifierSchema, password: z.string().min(1), revision: OwnerValueSchema })
@@ -67,6 +67,7 @@ const sourcePolicy = z
               'animated-sdr-webp',
               'hdr-pq-avif',
               'hdr-hlg-avif',
+              'animated-hdr-pq-avif',
               'gain-map-iso-jpeg',
               'gain-map-ultra-hdr-jpeg',
               'gain-map-apple-jpeg',
@@ -219,7 +220,14 @@ export function parseAuthority(input: unknown) {
       picture.operations.some((operation) => !['add', 'replace-set'].includes(operation)) ||
       picture.admission.squareSize === undefined ||
       picture.admission.sourceModels.some(
-        (model) => !['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'].includes(model)
+        (model) =>
+          ![
+            'sdr-webp',
+            'animated-sdr-webp',
+            'hdr-pq-avif',
+            'hdr-hlg-avif',
+            'animated-hdr-pq-avif',
+          ].includes(model)
       ))
   )
     throw new Error(

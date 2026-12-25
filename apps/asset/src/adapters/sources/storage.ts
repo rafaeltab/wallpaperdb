@@ -3,9 +3,32 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
-import { S3Client, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { Context, Effect, Exit, Layer } from 'effect';
+import {
+  CleanupBytes,
+  CleanupFailure,
+  type CleanupWork,
+} from '../../capabilities/cleanup/index.js';
+import {
+  initialInspectionTimeoutMs,
+  isMaterializedId,
+  MandatoryInspection,
+  type MandatoryInspectionPort,
+  MaterializedBytes,
+  type MaterializedBytesPort,
+  type RenditionLimits,
+  resolveSourceOperations,
+  SourceBytes,
+  type SourceBytesPort,
+  SourceFailure,
+  TemporaryPictureBytes,
+  type TemporaryPictureBytesPort,
+} from '../../capabilities/sources/index.js';
+import { NativeWork, nativeWorkerPath, runNativeChild } from '../native/index.js';
+import { observeCleanup } from '../telemetry/index.js';
 import { download } from './download.js';
+import { hdrAvifInspection } from './hdr-inspection.js';
 import { objectReads } from './object-reads.js';
 import { stagedFile } from './staged-file.js';
 import {
@@ -20,33 +43,11 @@ import {
   maxMandatoryFactsBytes,
   parseMandatoryInspection,
   reclaimedBytes,
-  sourceKey,
   SourceStorageError,
-  stageVerified,
   type StagedByteBudget,
+  sourceKey,
+  stageVerified,
 } from './storage-helpers.js';
-import {
-  CleanupBytes,
-  CleanupFailure,
-  type CleanupWork,
-} from '../../capabilities/cleanup/index.js';
-import { observeCleanup } from '../telemetry/index.js';
-import { NativeWork, nativeWorkerPath, runNativeChild } from '../native/index.js';
-import { hdrAvifInspection } from './hdr-inspection.js';
-import {
-  SourceBytes,
-  MaterializedBytes,
-  MandatoryInspection,
-  initialInspectionTimeoutMs,
-  isMaterializedId,
-  SourceFailure,
-  type MaterializedBytesPort,
-  type SourceBytesPort,
-  type MandatoryInspectionPort,
-  resolveSourceOperations,
-  TemporaryPictureBytes,
-  type TemporaryPictureBytesPort,
-} from '../../capabilities/sources/index.js';
 
 interface Options {
   readonly endpoint: string;
@@ -62,6 +63,7 @@ interface Options {
   readonly inspectionTimeoutMs?: number;
   readonly stagingDir?: string;
   readonly hdrToolchainDir?: string;
+  readonly animationLimits?: Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
 }
 export function sourceStorageLayer(options: Options) {
   const operations = resolveSourceOperations(options);

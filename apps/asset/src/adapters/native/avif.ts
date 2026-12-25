@@ -2,6 +2,12 @@ import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Effect } from 'effect';
+import {
+  type AvifAnimation,
+  type AvifAnimationHeader,
+  parseAvifAnimationHeader,
+  parseAvifSequenceTiming,
+} from './avif-sequence.js';
 import type { ActiveNative } from './child.js';
 import { type HdrToolchain, NativeToolError, runNativeTool } from './tools.js';
 
@@ -52,6 +58,8 @@ export interface AvifInfo {
   /** `maxCLL,maxPALL` when the container states a content light level. */
   readonly clli: string | undefined;
   readonly frames: number;
+  readonly animationHeader?: AvifAnimationHeader | undefined;
+  readonly animation?: AvifAnimation | undefined;
   /** The coded pixel format, such as `YUV444`. */
   readonly format: string | undefined;
 }
@@ -128,8 +136,13 @@ function parseAvifInfo(info: string): AvifInfo | undefined {
   const stated = flags(info);
   if (!resolution || !codes || !alpha || !stated) return undefined;
   const [bits = 0, primaries = 0, transfer = 0, matrix = 0] = codes;
+  const width = Number(resolution[1]);
+  const height = Number(resolution[2]);
+  const frames = Number(/,\s*(\d+) frames?\s*$/m.exec(info)?.[1] ?? 1);
+  const animationHeader = parseAvifAnimationHeader(info, frames);
+  const animation = parseAvifSequenceTiming(info, frames, width, height);
   return {
-    ...sizes(Number(resolution[1]), Number(resolution[2]), stated.orientation >= 5),
+    ...sizes(width, height, stated.orientation >= 5),
     bits,
     primaries,
     transfer,
@@ -140,7 +153,9 @@ function parseAvifInfo(info: string): AvifInfo | undefined {
       .exec(field(info, 'CLLI') ?? '')
       ?.slice(1)
       .join(','),
-    frames: Number(/,\s*(\d+) frames?\s*$/m.exec(info)?.[1] ?? 1),
+    frames,
+    ...(animationHeader ? { animationHeader } : {}),
+    ...(animation ? { animation } : {}),
     format: field(info, 'Format'),
   };
 }
@@ -156,22 +171,34 @@ const hdrBits = (bits: number) => ([8, 10, 12] as const).find((supported) => sup
 
 /** One still layer whose pixels mean what its CICP says: no sequence, gain map, ICC profile
  * or aperture. */
-const plainStill = (info: AvifInfo) =>
-  info.frames === 1 && !info.gainMap && !info.icc && !info.aperture && decodableMatrix(info);
+const plainLayer = (info: AvifInfo) =>
+  !info.gainMap && !info.icc && !info.aperture && decodableMatrix(info);
 
 /** The identity matrix stores RGB planes, which subsampled chroma cannot hold; the decoder
  * fails on such a file only after its container has parsed. */
 const decodableMatrix = (info: AvifInfo) => info.matrix !== 0 || info.format === 'YUV444';
 
-/** The encoding of a static PQ or HLG AVIF the HDR paths carry, or nothing for any other
- * AVIF. */
-export function hdrAvifEncoding(info: AvifInfo | undefined): HdrAvifEncoding | undefined {
-  if (!info || !plainStill(info) || info.alpha === 'premultiplied') return undefined;
+function baseHdrAvifEncoding(info: AvifInfo | undefined): HdrAvifEncoding | undefined {
+  if (!info || !plainLayer(info) || info.alpha === 'premultiplied') return undefined;
   const transfer = hdrTransferOf(info.transfer);
   const gamut = hdrGamutOf(info.primaries);
   const bits = hdrBits(info.bits);
   if (!transfer || !gamut || !bits) return undefined;
   return keptMatrices.has(info.matrix) ? { info, transfer, gamut, bits } : undefined;
+}
+
+/** The encoding of a static PQ or HLG AVIF the HDR paths carry, or nothing for any other
+ * AVIF. */
+export function hdrAvifEncoding(info: AvifInfo | undefined): HdrAvifEncoding | undefined {
+  return info?.frames === 1 ? baseHdrAvifEncoding(info) : undefined;
+}
+
+/** The encoding of an animated PQ AVIF sequence with valid loop/timescale metadata; animated
+ * HLG stays unsupported. */
+export function animatedHdrPqAvifEncoding(info: AvifInfo | undefined): HdrAvifEncoding | undefined {
+  if (!info || info.frames < 2 || !info.animationHeader) return undefined;
+  const base = baseHdrAvifEncoding(info);
+  return base?.transfer === 'pq' ? base : undefined;
 }
 
 /** Classifies little-endian 16-bit alpha as the encoder stores it: rounded to the coded depth. */
@@ -274,6 +301,25 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
         onError: (cause) => options.onError(cause, source && blamesBytes(cause)),
         ...active,
       }).pipe(Effect.map((stdout) => parseAvifInfo(stdout.toString('utf8')))),
+    /** Decodes every frame of a sequence with dav1d and parses complete frame timing. Call
+     * only after checking frame/pixel limits with `info`. */
+    sequenceInfo: (path: string, source: boolean) =>
+      runNativeTool({
+        path: toolchain.avifdec,
+        args: [
+          '-j',
+          threads,
+          '-c',
+          'dav1d',
+          '--size-limit',
+          String(options.maxPixels),
+          '--info',
+          path,
+        ],
+        maxStdoutBytes: 1024 * 1024,
+        onError: (cause) => options.onError(cause, source && blamesBytes(cause)),
+        ...active,
+      }).pipe(Effect.map((stdout) => parseAvifInfo(stdout.toString('utf8')))),
     /** Decodes with dav1d to an oriented 16-bit PNG. */
     decode: (source: string, png: string) =>
       runNativeTool({
@@ -289,6 +335,30 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
           '0',
           '--size-limit',
           String(options.maxPixels),
+          source,
+          png,
+        ],
+        maxStdoutBytes: 16384,
+        onError: (cause) => options.onError(cause, blamesBytes(cause)),
+        ...active,
+      }),
+    /** Decodes one composed sequence frame with dav1d to an oriented 16-bit PNG. */
+    decodeFrame: (source: string, index: number, png: string) =>
+      runNativeTool({
+        path: toolchain.avifdec,
+        args: [
+          '-j',
+          threads,
+          '-c',
+          'dav1d',
+          '-d',
+          '16',
+          '--png-compress',
+          '0',
+          '--size-limit',
+          String(options.maxPixels),
+          '--index',
+          String(index),
           source,
           png,
         ],

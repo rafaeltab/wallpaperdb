@@ -44,6 +44,7 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
       OPENSEARCH_URL: 'http://127.0.0.1:9200',
       NATS_URL: 'nats://127.0.0.1:4222',
       ASSET_SERVICE_URL: 'http://127.0.0.1:3003',
+      USER_SERVICE_URL: 'http://127.0.0.1:3005',
       CURSOR_SECRET: 'test-secret-000000000000000000000000',
     });
     const app = await createTestHttpApp(config, { catalogue });

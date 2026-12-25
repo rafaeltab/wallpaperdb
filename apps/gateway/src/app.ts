@@ -11,7 +11,11 @@ import { redisQuotaLayer } from './adapters/redis/index.js';
 import { tombstoneSweepLayer } from './adapters/tombstone-sweep/index.js';
 import { admissionLayer } from './capabilities/admission/index.js';
 import { backfillSupervisorLayer } from './adapters/backfill-supervisor/index.js';
-import { httpBackfillSource, type OwnerCollection } from './adapters/backfill-sources/index.js';
+import {
+  httpBackfillSource,
+  type OwnerCollection,
+  profileCollection,
+} from './adapters/backfill-sources/index.js';
 import { backfillLayer, Backfills, BackfillSources } from './capabilities/backfill/index.js';
 import { availabilityLayer } from './capabilities/availability/index.js';
 import { catalogueLayer } from './capabilities/catalogue/index.js';
@@ -28,8 +32,8 @@ export interface CatalogueBackfill extends OwnerCollection {
 }
 
 /** A collection registered here becomes required for every index created from then on. */
-function catalogueBackfills(_config: Config): readonly CatalogueBackfill[] {
-  return [];
+function catalogueBackfills(config: Config): readonly CatalogueBackfill[] {
+  return [{ index: 'profiles', ...profileCollection(config.userServiceUrl) }];
 }
 
 interface AppOptions {

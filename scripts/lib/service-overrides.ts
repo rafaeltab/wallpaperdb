@@ -44,6 +44,7 @@ export function buildServiceOverrides(): Record<
 			OPENSEARCH_URL: "http://opensearch:9200",
 			ASSET_SERVICE_URL: (ctx) =>
 				`http://localhost:${ctx.ports.INGRESS_PORT}/asset`,
+			USER_SERVICE_URL: "http://user:3009",
 			ASSET_PUBLIC_PATH: "/asset",
 			ASSET_PUBLIC_BASE_URL: "",
 		},

@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigProvider, Effect } from 'effect';
 import { gatewayConfig, loadConfig } from '../src/config.js';
+import { gatewayEnvironment } from './helpers/environment.js';
 import { functionalDetailTests } from './helpers/tags.js';
-const environment = {
-  OPENSEARCH_URL: 'http://127.0.0.1:9200',
-  NATS_URL: 'nats://127.0.0.1:4222',
-  ASSET_SERVICE_URL: 'http://127.0.0.1:3003',
-  CURSOR_SECRET: 'test-secret-000000000000000000000000',
-  REDIS_ENABLED: 'false',
-};
+const environment = { ...gatewayEnvironment, REDIS_ENABLED: 'false' };
 describe('startup configuration', functionalDetailTests, () => {
   it('allows direct development access and parses explicit proxy addresses', () => {
     expect(loadConfig(environment).trustedProxies).toEqual([]);
@@ -77,6 +72,7 @@ describe('startup configuration', functionalDetailTests, () => {
   it('parses defaults once without reading ambient configuration', () => {
     expect(loadConfig(environment)).toMatchObject({
       assetServiceUrl: 'http://127.0.0.1:3003',
+      userServiceUrl: 'http://127.0.0.1:3009',
       assetPublicPath: '/asset',
       port: 3004,
       opensearchIndex: 'wallpapers',
@@ -189,6 +185,8 @@ describe('startup configuration', functionalDetailTests, () => {
     { PROJECTION_VERSION: '0' },
     { PROJECTION_VERSION: 'v2' },
     { CURSOR_SECRET: 'short' },
+    { USER_SERVICE_URL: undefined },
+    { USER_SERVICE_URL: 'user' },
     { GATEWAY_OPERATOR_TOKEN: 'short' },
     { GATEWAY_BACKFILL_SERVICE_TOKEN: 'short' },
     { RATE_LIMIT_ENABLED: 'yes' },

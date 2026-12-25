@@ -605,6 +605,9 @@ importers:
       '@wallpaperdb/testcontainers':
         specifier: workspace:*
         version: link:../../packages/testcontainers
+      '@wallpaperdb/user':
+        specifier: workspace:*
+        version: link:../user
       '@wallpaperdb/vitest-config':
         specifier: workspace:*
         version: link:../../packages/vitest-config

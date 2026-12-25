@@ -1,9 +1,4 @@
-import {
-  type BackfillEntity,
-  type BackfillRequest,
-  backfillPageSchema,
-  backfillPath,
-} from '@wallpaperdb/backfill';
+import { type BackfillRequest, backfillPageSchema, backfillPath } from '@wallpaperdb/backfill';
 import { Data, Effect } from 'effect';
 import { z } from 'zod';
 import {
@@ -12,14 +7,10 @@ import {
   BackfillSourceUnavailable,
 } from '../../capabilities/backfill/index.js';
 import type { ProjectionChange } from '../../capabilities/projection/index.js';
+import type { OwnerCollection } from './owner-collection.js';
 
-export interface OwnerCollection {
-  readonly collection: string;
-  /** The private origin of the service that owns the collection. */
-  readonly origin: string;
-  /** Returns undefined for a snapshot that breaks the owner's contract. */
-  toChange(entity: BackfillEntity): ProjectionChange | undefined;
-}
+export type { OwnerCollection } from './owner-collection.js';
+export { profileCollection } from './profiles.js';
 
 /** How `fetch` reports a system error such as ECONNREFUSED. */
 const transportCause = z.object({ cause: z.object({ code: z.string().regex(/^[A-Z0-9_]+$/) }) });

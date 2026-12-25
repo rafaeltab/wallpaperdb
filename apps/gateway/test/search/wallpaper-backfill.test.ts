@@ -4,11 +4,13 @@ import {
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import type { AssetCapabilities } from '@wallpaperdb/events';
+import { Client } from '@opensearch-project/opensearch';
 import { Redacted } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { nothing, originalOnly } from '../helpers/capabilities.js';
+import { measuredAsset } from '../helpers/colors.js';
 import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
@@ -41,6 +43,20 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
     await Promise.all([database.destroy(), tester.destroy()]);
   });
 
+  async function publish(owner: string, type: string, id: string, data: object) {
+    await (await tester.nats.getJsClient()).publish(
+      type,
+      JSON.stringify({
+        specversion: '1.0',
+        source: `https://wallpaperdb/${owner}`,
+        id,
+        type,
+        time: '2026-09-15T12:00:00.000Z',
+        datacontenttype: 'application/json',
+        data,
+      })
+    );
+  }
   async function announce(assetId: string, revision: string, terminal = false) {
     const data: AssetCapabilities = {
       assetId,
@@ -48,18 +64,31 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
       terminal,
       ...(terminal ? nothing : originalOnly),
     };
-    await (await tester.nats.getJsClient()).publish(
-      'asset.capabilities',
-      JSON.stringify({
-        specversion: '1.0',
-        source: 'https://wallpaperdb/asset',
-        id: `announced-${assetId}-${revision}`,
-        type: 'asset.capabilities',
-        time: '2026-09-15T12:00:00.000Z',
-        datacontenttype: 'application/json',
-        data,
-      })
-    );
+    await publish('asset', 'asset.capabilities', `announced-${assetId}-${revision}`, data);
+  }
+  async function measure(assetId: string) {
+    const { sourceId, revision, provenance, descriptor } = measuredAsset(assetId, 'source');
+    await publish('color-extractor', 'wallpaper.colors.extracted', `measured-${assetId}`, {
+      schemaVersion: 2,
+      assetId,
+      sourceId,
+      revision,
+      provenance,
+      measurements: descriptor,
+    });
+  }
+  /** The Assets among these that have color records. */
+  async function colored(...assetIds: string[]) {
+    const client = new Client({ node: tester.search.options.url });
+    try {
+      const { body } = await client.search({
+        index: tester.search.options.assetColorsIndex,
+        body: { query: { terms: { assetId: assetIds } } },
+      });
+      return body.hits.hits.map((hit: { _source?: { assetId?: string } }) => hit._source?.assetId);
+    } finally {
+      await client.close();
+    }
   }
   async function listed(gateway: FastifyInstance) {
     const found: Array<{ wallpaperId: string; uploadedAt: string }> = [];
@@ -90,8 +119,12 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
     await manager.streams.purge('WALLPAPER');
     // On the first page, in the order in which Wallpaper serves them.
     const [removed, assetRemoved, undelivered, ...kept] = existing;
-    if (!removed || !assetRemoved || !undelivered) throw new Error('Expected the Wallpapers');
+    const [measured] = kept;
+    if (!removed || !assetRemoved || !undelivered || !measured)
+      throw new Error('Expected the Wallpapers');
     for (const { assetId } of [removed, assetRemoved, ...kept]) await announce(assetId, '1');
+    const measuredAssets = [removed, assetRemoved, measured].map(({ assetId }) => assetId);
+    for (const assetId of measuredAssets) await measure(assetId);
 
     const network = await slowNetwork(owner.url);
     const user = await serveEmptyOwners();
@@ -131,6 +164,7 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
         .toBe(200);
 
       expect(network.answers(), 'pages').toBe(2);
+      expect(await colored(...measuredAssets), 'color records').toEqual([measured.assetId]);
       const expected = (wallpapers: typeof existing) =>
         wallpapers
           .map(({ wallpaperId, publishedAt }) => ({ wallpaperId, uploadedAt: publishedAt }))

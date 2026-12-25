@@ -92,20 +92,26 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
       })
     );
 
-  effectIt.effect('keeps a Wallpaper out when a stale backfill page follows its deletion', () =>
-    Effect.gen(function* () {
-      const { project, retention, read } = yield* acquire;
-      const id = 'stale';
-      yield* project.record(announced(`asset-${id}`, '1'));
-      yield* project.record(deleted(id));
-      yield* TestClock.adjust('5 minutes');
-      yield* project.record(published(id));
-      expect(yield* read(id)).toBeNull();
-      yield* TestClock.adjust('14 days');
-      expect(yield* retention.sweep()).toBe(1);
-      yield* project.record(announced(`asset-${id}`, '2'));
-      expect(yield* read(id)).toBeNull();
-    })
+  effectIt.effect(
+    'keeps a Wallpaper and its colors out when a stale page follows its deletion',
+    () =>
+      Effect.gen(function* () {
+        const { project, retention, read, colorRecords } = yield* acquire;
+        const id = 'stale';
+        yield* project.record(announced(`asset-${id}`, '1'));
+        yield* project.record(measuredAsset(`asset-${id}`, `source-${id}`));
+        expect(yield* colorRecords()).toBe(1);
+        yield* project.record(deleted(id));
+        yield* TestClock.adjust('5 minutes');
+        yield* project.record(published(id));
+        expect(yield* read(id)).toBeNull();
+        expect(yield* colorRecords()).toBe(0);
+        yield* TestClock.adjust('14 days');
+        expect(yield* retention.sweep()).toBe(1);
+        yield* project.record(announced(`asset-${id}`, '2'));
+        expect(yield* read(id)).toBeNull();
+        expect(yield* colorRecords()).toBe(0);
+      })
   );
 });
 

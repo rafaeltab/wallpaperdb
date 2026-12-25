@@ -38,6 +38,7 @@ import type { AnnouncedCapabilities } from '../capabilities/announcements/index.
 import {
   BackfillExecution,
   backfillExecutionLayer,
+  type BackfillExecutionPort,
   registerWallpaperAssetBackfill,
 } from './backfill.js';
 import type { FirstSources } from '../capabilities/first-sources/index.js';
@@ -279,6 +280,15 @@ async function registerOwnerReads(
   if (options.authorServices && options.authenticateService)
     registerOwnerReadRoutes(app, await execution(), options.authenticateService);
 }
+async function registerBackfill(
+  app: FastifyInstance,
+  options: { readonly backfillServices?: unknown; readonly gatewayBackfillServiceToken?: string },
+  execution: () => Promise<BackfillExecutionPort>
+) {
+  if (options.backfillServices)
+    registerWallpaperAssetBackfill(app, await execution(), options.gatewayBackfillServiceToken);
+}
+
 export async function createHttpApp<
   E,
   EAuthor = never,
@@ -504,12 +514,7 @@ export async function createHttpApp<
         await runtime.runPromise(AnalysisInputExecution),
         options.analysisServiceToken
       );
-    if (options.backfillServices)
-      registerWallpaperAssetBackfill(
-        app,
-        await runtime.runPromise(BackfillExecution),
-        options.gatewayBackfillServiceToken
-      );
+    await registerBackfill(app, options, () => runtime.runPromise(BackfillExecution));
     if (options.sourceServices) {
       const execution = await runtime.runPromise(SourceExecution);
       registerSourceRoutes(app, execution);

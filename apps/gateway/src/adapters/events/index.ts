@@ -447,7 +447,6 @@ export function natsProjectionLayer(
       );
       yield* ensureQuarantine(manager, options);
       const sourceStreams = [options.wallpaperStream ?? 'WALLPAPER', 'ASSET', 'PROFILE'];
-      for (const stream of sourceStreams) yield* checkEventRetention(manager, stream);
       yield* ensureMessageBudgets(
         connection,
         manager,
@@ -455,6 +454,7 @@ export function natsProjectionLayer(
         sourceStreams,
         options.quarantineStream ?? 'GATEWAY_QUARANTINE'
       );
+      for (const stream of sourceStreams) yield* checkEventRetention(manager, stream);
       const js = connection.jetstream({ timeout: 5000 });
       const healthy = yield* Ref.make(true);
       const accepting = yield* Ref.make(true);

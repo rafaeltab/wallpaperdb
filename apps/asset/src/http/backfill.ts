@@ -5,7 +5,7 @@ import { Context, Effect, FiberSet, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { AnnouncedCapabilities } from '../capabilities/announcements/index.js';
 
-interface BackfillExecutionPort {
+export interface BackfillExecutionPort {
   run<A, E>(effect: Effect.Effect<A, E, AnnouncedCapabilities>, signal: AbortSignal): Promise<A>;
 }
 export const BackfillExecution = Context.Service<BackfillExecutionPort>(

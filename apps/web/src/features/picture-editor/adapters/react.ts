@@ -105,10 +105,11 @@ export function usePictureEditor(profile: Profile, tokenProvider: TokenProvider)
           },
           async refresh() {
             const updated = await latest.current.refresh();
-            const asset = await client.fetchQuery(
-              pictureAssetOptions(updated, latest.current.tokenProvider)
-            );
-            return { version: updated.version, asset };
+            return {
+              version: updated.version,
+              readAsset: () =>
+                client.fetchQuery(pictureAssetOptions(updated, latest.current.tokenProvider)),
+            };
           },
           notify: (message) => toast.success(message),
           openSource: openPictureSource,

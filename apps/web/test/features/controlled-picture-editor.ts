@@ -89,7 +89,9 @@ export function setup() {
       setBusy(true);
       const result = deferred<Pick<typeof profile, 'version' | 'asset'>>();
       refreshes.push(result);
-      return result.promise.finally(() => setBusy(false));
+      return result.promise
+        .then(({ version, asset }) => ({ version, readAsset: async () => asset }))
+        .finally(() => setBusy(false));
     },
     openSource(file, signal) {
       const result = deferred<PictureSource<Blob>>();

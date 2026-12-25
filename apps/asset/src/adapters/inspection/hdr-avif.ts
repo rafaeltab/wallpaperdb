@@ -105,9 +105,14 @@ export function inspectHdrAvifSource(
       if (!encoding) return yield* new Uninspectable();
       if (
         encoding.info.frames > 1 &&
-        (encoding.info.frames > limits.maxAnimationFrames ||
-          encoding.info.frames * encoding.info.width * encoding.info.height >
-            limits.maxAnimationPixels)
+        !animationWithinLimits(
+          {
+            width: encoding.info.width,
+            height: encoding.info.height,
+            animation: { frames: encoding.info.frames },
+          },
+          limits
+        )
       )
         return yield* new Uninspectable();
       const alpha = yield* scanAlphaAcrossFrames(tools, source, join(dir, 'decoded.png'), encoding);

@@ -413,7 +413,7 @@ export function avifTools<E>(options: AvifToolOptions<E>) {
       runNativeTool({
         path: toolchain.avifenc,
         args: ['-j', threads, ...args],
-        maxStdoutBytes: 16384,
+        onStdout: () => undefined,
         onError: host,
         ...active,
       }),

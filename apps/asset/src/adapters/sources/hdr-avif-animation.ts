@@ -462,20 +462,24 @@ const verifiedAnimationOutcome = z.union([
     .strict(),
 ]);
 
+interface WebpPaths {
+  readonly source: string;
+  readonly decoded: string;
+  readonly filtered: string;
+  readonly still: string;
+  readonly output: string;
+}
+
 function encodeWebpFrame(
   run: AnimatedHdrWebpRun,
   tools: ReturnType<typeof avifTools<SourceFailure>>,
   failed: (cause: unknown) => SourceFailure,
-  paths: {
-    readonly source: string;
-    readonly decoded: string;
-    readonly filtered: string;
-    readonly still: string;
-  },
+  paths: WebpPaths,
   index: number,
   graph: string,
   hasAlpha: boolean,
-  needAlpha: boolean
+  needAlpha: boolean,
+  maxFrameBytes: number
 ) {
   return Effect.gen(function* () {
     yield* filterOneFrame(
@@ -497,7 +501,7 @@ function encodeWebpFrame(
         mode: 'raw-still',
         inputPath: paths.filtered,
         outputPath: paths.still,
-        maxOutputBytes: run.maxOutputBytes,
+        maxOutputBytes: maxFrameBytes,
       }),
       input: (async function* () {})(),
       maxStdoutBytes: 1024,
@@ -518,13 +522,7 @@ function writeAnimatedWebpFrames(
   tools: ReturnType<typeof avifTools<SourceFailure>>,
   failed: (cause: unknown) => SourceFailure,
   source: HdrAvifEncoding & { readonly animation: AvifAnimation },
-  paths: {
-    readonly source: string;
-    readonly decoded: string;
-    readonly filtered: string;
-    readonly still: string;
-    readonly output: string;
-  }
+  paths: WebpPaths
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -546,6 +544,8 @@ function writeAnimatedWebpFrames(
       let alpha: 'opaque' | 'binary' | 'fractional' = 'opaque';
       let writtenBytes = 0;
       for (let index = 0; index < source.info.frames; index++) {
+        const remaining = run.maxOutputBytes - writtenBytes;
+        if (remaining <= 0) return { limitExceeded: true as const };
         const frame = yield* encodeWebpFrame(
           run,
           tools,
@@ -554,7 +554,8 @@ function writeAnimatedWebpFrames(
           index,
           graph,
           hasAlpha,
-          alpha !== 'fractional'
+          alpha !== 'fractional',
+          remaining
         );
         if (frame.limitExceeded || writtenBytes + frame.bytes.length > run.maxOutputBytes)
           return { limitExceeded: true as const };

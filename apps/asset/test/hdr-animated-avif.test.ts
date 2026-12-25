@@ -458,23 +458,25 @@ describe(
       const { bytes, sourceLights, sourceFacts } = await orientedAnimatedFixture();
       const { runtime } = await createRuntime();
       try {
-        const sdrWebpRes = await runProcessed(runtime, {
+        const webpJob = (id: string, maxOutputBytes?: number) => ({
           ...job(
-            'anim-sdr-webp',
+            id,
             bytes,
             pqAlpha10,
             { width: 32, height: 48, framing: 'proportional' },
             sourceFacts
           ),
-          path: 'hdr-to-sdr',
-          format: 'webp',
-          mimeType: 'image/webp',
-          motion: 'animated',
-          range: 'sdr',
-          gamut: 'srgb',
-          gamutOperation: 'convert',
-          depth: { kind: 'single', bits: 8 },
+          path: 'hdr-to-sdr' as const,
+          format: 'webp' as const,
+          mimeType: 'image/webp' as const,
+          motion: 'animated' as const,
+          range: 'sdr' as const,
+          gamut: 'srgb' as const,
+          gamutOperation: 'convert' as const,
+          depth: { kind: 'single' as const, bits: 8 },
+          ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }),
         });
+        const sdrWebpRes = await runProcessed(runtime, webpJob('anim-sdr-webp'));
         expect(sdrWebpRes.facts).toMatchObject({
           width: 32,
           height: 48,
@@ -508,6 +510,13 @@ describe(
               webpFrames[1]!.data.subarray(idx, idx + 4)
             );
           }
+
+        const limited = await runtime.runPromise(
+          RenditionProcessor.use((p) =>
+            p.process(webpJob('anim-sdr-webp-cap', Math.floor(sdrWebpRes.bytes.length * 0.6)))
+          )
+        );
+        expect(limited).toEqual({ kind: 'output-limit-exceeded' });
       } finally {
         await runtime.dispose();
       }

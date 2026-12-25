@@ -14,6 +14,7 @@ describe('Picture import attachment', capabilityTests, () => {
     });
     await c.created(first.attachment);
     expect(await c.importing()).toMatchObject({
+      kind: 'attachment',
       reserved: false,
       attachment: { id: first.attachment.id, state: 'awaiting-source', assetId: 'asset-A' },
     });
@@ -36,10 +37,13 @@ describe('Picture import attachment', capabilityTests, () => {
     if (first.kind !== 'attachment') throw new Error(first.kind);
     await c.created(first.attachment);
     c.editProfile();
-    expect(await c.importing()).toMatchObject({
+    const next = await c.importing();
+    expect(next).toMatchObject({
+      kind: 'attachment',
       reserved: true,
       attachment: { expectedVersion: 5, state: 'creating-asset' },
     });
+    expect(await c.importing()).toEqual({ ...next, reserved: false });
     expect(c.intents.get(first.attachment.id)).toMatchObject({
       state: 'abandoned',
       deletion: 'pending',

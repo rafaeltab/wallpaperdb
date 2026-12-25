@@ -429,7 +429,7 @@ groups:
         for: 2m
         annotations:
           summary: A required User dependency or protective worker is unavailable
-          description: "Inspect the dependency label and User logs. Database and NATS failures prevent durable Profile operations. Worker failures can stop event publication, ownership updates, initial picture imports, or retention cleanup while HTTP requests continue to succeed. Identity, picture-source and picture-storage signals describe their last operation; a technical failure remains visible through idle periods and retry backoff until a subsequent operation succeeds. Intentionally disabled telemetry is marked optional and does not trigger this rule."
+          description: "Inspect the dependency label and User logs. Database and NATS failures prevent durable Profile operations. Worker failures can stop event publication, ownership updates, initial picture imports, or retention cleanup while HTTP requests continue to succeed. Identity, picture-source, picture-storage and asset signals describe their last operation; a technical failure remains visible through idle periods and retry backoff until a subsequent operation succeeds. Intentionally disabled telemetry is marked optional and does not trigger this rule."
         labels:
           severity: critical
           service: user

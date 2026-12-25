@@ -14,6 +14,7 @@ export type {
   SourceConfirmation,
   AttachmentSelector,
   AttachmentSnapshot,
+  AttachmentTrace,
   AttachmentTransition,
   AttachmentPublication,
 } from './contract.js';

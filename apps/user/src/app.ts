@@ -109,11 +109,12 @@ export function userLayer(config: Config, options: AppOptions = {}) {
   );
   // Without the attachment workflow there is no Asset to import into, so imports stay pending.
   const access = pictureImportAccess(config);
+  const assetCallTimeoutMs = 60_000;
   const imports =
     config.attachmentWorkflow && access
       ? pictureImportsLayer({
-          // A lease outlives the slowest step: a download, a conversion and two Asset calls.
-          leaseDurationMs: config.profilePictureImportTimeoutMs + 180_000,
+          // A lease outlives the slowest step: a download, a minute's conversion and two calls.
+          leaseDurationMs: config.profilePictureImportTimeoutMs + 60_000 + 2 * assetCallTimeoutMs,
         }).pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -127,7 +128,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                 timeoutMs: config.profilePictureImportTimeoutMs,
                 allowedHosts: config.profilePictureImportHosts,
               }),
-              assetPicturesLayer(access)
+              assetPicturesLayer({ ...access, timeoutMs: assetCallTimeoutMs })
             )
           ),
           Layer.provide(database)

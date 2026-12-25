@@ -144,6 +144,7 @@ export { endPictureImport } from './picture-imports.js';
 export {
   activeProfileAliases,
   appendProfileEvent,
+  currentTrace,
   type ProfileEventTraceMetadata,
   ProfileInvariant,
 } from './profile-events.js';

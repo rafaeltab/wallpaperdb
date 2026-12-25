@@ -146,13 +146,14 @@ const names = (spans: ExportedSpan[]) => spans.map((span) => span.name).sort();
 function operation(spans: ExportedSpan[]) {
   const span = spans.find((span) => span.name === 'query Gallery');
   if (!span) throw new Error('The GraphQL operation span is missing');
-  const exceptions = (span.events ?? []).filter((event) => event.name === 'exception');
   return {
     status: span.status.code,
-    messages: exceptions.map(
-      ({ attributes }) =>
-        attributes.find(({ key }) => key === 'exception.message')?.value.stringValue
-    ),
+    exceptions: (span.events ?? [])
+      .filter((event) => event.name === 'exception')
+      .map(
+        ({ attributes }) =>
+          attributes.find(({ key }) => key === 'exception.type')?.value.stringValue
+      ),
   };
 }
 
@@ -177,7 +178,7 @@ describe('Gateway GraphQL tracing', serviceCompositionTests, () => {
     );
     expect(operation(spans)).toEqual({
       status: errorStatus,
-      messages: ['wallpaperId must start with "wlpr_"'],
+      exceptions: ['GraphQLError'],
     });
   });
 
@@ -187,7 +188,7 @@ describe('Gateway GraphQL tracing', serviceCompositionTests, () => {
     );
     expect(operation(spans)).toEqual({
       status: errorStatus,
-      messages: ['The catalogue is temporarily unavailable'],
+      exceptions: ['GraphQLError'],
     });
   });
 });

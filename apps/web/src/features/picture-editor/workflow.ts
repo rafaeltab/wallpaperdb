@@ -65,16 +65,14 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
   async function refresh(originatingSession = session) {
     if (!current(originatingSession) || dependencies.availability.isBusy()) return;
     try {
-      const updated = await dependencies.refresh();
+      const { version, readAsset } = await dependencies.refresh();
       if (!current(originatingSession)) return;
-      if (state.selection)
-        update({
-          selection: {
-            ...state.selection,
-            expectedVersion: updated.version,
-            asset: updated.asset,
-          },
-        });
+      if (state.selection) {
+        const asset = await readAsset();
+        if (!current(originatingSession)) return;
+        if (state.selection)
+          update({ selection: { ...state.selection, expectedVersion: version, asset } });
+      }
       update({
         recovery: 'review',
         error: 'Your Profile changed elsewhere. Review the latest saved picture before retrying.',

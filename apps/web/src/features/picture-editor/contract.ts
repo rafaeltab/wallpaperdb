@@ -83,7 +83,8 @@ export interface PictureEditorDependencies<Input, Bytes> {
     command: PictureCommand<Bytes>,
     options: { signal: AbortSignal; onCommit: () => void }
   ) => Promise<PictureSaveResult>;
-  refresh: () => Promise<Pick<PictureEditorProfile, 'version' | 'asset'>>;
+  /** Reads the saved Profile. Only an edit needs `readAsset`, which fails while Asset is down. */
+  refresh: () => Promise<{ version: number; readAsset: () => Promise<PictureAsset | null> }>;
   notify: (message: string) => void;
   openSource: (
     file: Input,

@@ -1,5 +1,14 @@
 export { EventsHealth, natsEventsLayer } from './broker.js';
-export { AnalysisConsumerHealth, natsAnalysisConsumerLayer } from './consumer.js';
+export {
+  AnalysisConsumerHealth,
+  DeletionConsumerHealth,
+  natsAnalysisConsumerLayer,
+  natsDeletionConsumerLayer,
+} from './consumer.js';
 export { OperatorNotificationHealth, operatorNotificationLayer } from './operator-notifications.js';
-export { recoverAnalysisInput } from './recovery.js';
-export { translateAnalysisInput } from './translation.js';
+export { recoverQuarantined } from './recovery.js';
+export {
+  translateAnalysisInput,
+  translateCapabilities,
+  translateWallpaperDeletion,
+} from './translation.js';

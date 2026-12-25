@@ -12,10 +12,10 @@ Sharp decodes and resamples images in an isolated process so deadlines and shutd
 
 See the [domain context](GLOSSARY.md) and the decisions on [decoding isolation](docs/adr/0001-isolate-native-image-decoding.md) and [reading Sources from Asset](docs/adr/0002-read-first-default-sources-from-asset.md).
 
-## Recover a quarantined Source
+## Recover a quarantined Source or deletion
 
 1. Take `sequence` from the `color-analysis-quarantine` notification.
-2. Fix the cause. Recovery never measures another Source.
+2. Fix the cause. Recovery never measures another Source. Until a deletion is recovered, the deleted Asset may keep its measurements.
 3. Run `NATS_URL=<broker address from this machine> make run PACKAGE=color-extractor SCRIPT=operator ARGS='recover --sequence <sequence>'`.
 
 ## Test isolation

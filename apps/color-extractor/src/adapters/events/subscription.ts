@@ -16,6 +16,8 @@ export interface Subscription<Input> {
   readonly subject: string;
   /** Prefix of the CloudEvent types its quarantine records carry. */
   readonly quarantineType: string;
+  /** Attempts before the message is quarantined. Default 3. */
+  readonly attempts?: number;
   readonly translate: (message: JsMsg) => Input | undefined;
   readonly describe: (input: Input) => Readonly<Record<string, string>>;
   readonly handle: (input: Input) => Effect.Effect<
@@ -44,6 +46,7 @@ const processMessage = Effect.fn('colors.events.consume')(function* <Input>(
   subscription: Subscription<Input>,
   options: NatsEventsOptions
 ) {
+  const { attempts = 3 } = subscription;
   const input = subscription.translate(message);
   const reject = (reason: string) =>
     quarantine(brokerService, message, reason, subscription.quarantineType);
@@ -69,7 +72,7 @@ const processMessage = Effect.fn('colors.events.consume')(function* <Input>(
       status = 'validation_error';
       return;
     }
-    if (message.info.deliveryCount > 3) {
+    if (message.info.deliveryCount > attempts) {
       yield* reject('Exhausted');
       message.ack();
       return;
@@ -96,7 +99,7 @@ const processMessage = Effect.fn('colors.events.consume')(function* <Input>(
       }
       return;
     }
-    if (message.info.deliveryCount >= 3) {
+    if (message.info.deliveryCount >= attempts) {
       yield* reject('Exhausted');
       message.ack();
       return;
@@ -127,7 +130,7 @@ const processMessage = Effect.fn('colors.events.consume')(function* <Input>(
     Effect.annotateLogs(attributes)
   );
 });
-/** One durable subscription with three attempts, backoff, heartbeats and lossless quarantine. */
+/** One durable subscription with finite attempts, backoff, heartbeats and lossless quarantine. */
 export const subscribe = Effect.fnUntraced(function* <Input>(
   subscription: Subscription<Input>,
   options: NatsEventsOptions

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WallpaperColorsExtractedCloudEventSchema } from '@wallpaperdb/events';
 import {
   createDefaultTesterBuilder,
@@ -9,10 +11,12 @@ import {
 } from '@wallpaperdb/test-utils';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { recoverAnalysisInput } from '../src/adapters/events/index.js';
+import { runOperator } from '../scripts/operator.js';
 import { createApp } from '../src/app.js';
+import type { Config } from '../src/config.js';
 import { assetToken, bodyOf, controlledAsset, listen } from './fixtures/controlled-asset.js';
 import { migrateMeasurements } from './fixtures/database.js';
+import { assetCapabilities, wallpaperDeleted } from './fixtures/deletion-events.js';
 import { measuredImage } from './fixtures/measurements.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
@@ -35,24 +39,21 @@ let refusals = 1;
 const patience = { timeout: 15000 };
 const inboxToken = 'inbox-token';
 
-const start = () =>
-  createApp(
-    {
-      nodeEnv: 'test',
-      port: 0,
-      natsUrl: tester.nats.config.endpoints.fromHost,
-      natsStream: 'WALLPAPER',
-      assetStream: 'ASSET',
-      otelServiceName: 'analysis-pipeline',
-      analysis: {
-        assetServiceUrl: asset.origin,
-        serviceToken: assetToken,
-        databaseUrl: tester.postgres.config.connectionStrings.fromHost,
-        operatorNotification: { url: `${inbox.origin}/events`, token: inboxToken },
-      },
-    },
-    { operatorRetryDelayMs: 2 }
-  );
+const configuration = (): Config => ({
+  nodeEnv: 'test',
+  port: 0,
+  natsUrl: tester.nats.config.endpoints.fromHost,
+  natsStream: 'WALLPAPER',
+  assetStream: 'ASSET',
+  otelServiceName: 'analysis-pipeline',
+  analysis: {
+    assetServiceUrl: asset.origin,
+    serviceToken: assetToken,
+    databaseUrl: tester.postgres.config.connectionStrings.fromHost,
+    operatorNotification: { url: `${inbox.origin}/events`, token: inboxToken },
+  },
+});
+const start = () => createApp(configuration(), { operatorRetryDelayMs: 2 });
 beforeAll(async () => {
   await tester.setup();
   await migrateMeasurements(tester.postgres.config.connectionStrings.fromHost);
@@ -77,8 +78,7 @@ afterAll(async () => {
 });
 
 const manager = async () => (await tester.nats.getConnection()).jetstreamManager();
-async function offer(status = 200) {
-  const id = randomUUID();
+async function offer(status = 200, id: string = randomUUID()) {
   const data = {
     assetId: `asset_${id}`,
     sourceId: `source_${id}`,
@@ -108,11 +108,21 @@ async function offer(status = 200) {
   await publish();
   return { ...data, input, publish };
 }
+const announce = async (event: ReturnType<typeof wallpaperDeleted | typeof assetCapabilities>) =>
+  (await tester.nats.getJsClient()).publish(event.type, JSON.stringify(event));
+const measuredAssets = async () =>
+  (
+    await tester.postgres.query<{ asset_id: string }>('SELECT asset_id FROM color_measurements')
+  ).map((row) => row.asset_id);
+const isDeleted = async (assetId: string) =>
+  (await tester.postgres.query('SELECT 1 FROM deleted_assets WHERE asset_id = $1', [assetId]))
+    .length > 0;
 async function colorsOf(sourceId: string) {
   const { state } = await (await manager()).streams.info('WALLPAPER');
   const found: unknown[] = [];
   for (let seq = state.first_seq; seq <= state.last_seq && state.messages > 0; seq++) {
     const message = await (await manager()).streams.getMessage('WALLPAPER', { seq });
+    if (message.subject !== 'wallpaper.colors.extracted') continue;
     const { data } = WallpaperColorsExtractedCloudEventSchema.parse(message.json());
     if (data.schemaVersion === 2 && data.sourceId === sourceId) found.push(data);
   }
@@ -129,6 +139,8 @@ async function idle() {
     }, patience)
     .toBe(0);
 }
+const recover = (sequence: unknown) =>
+  runOperator(['recover', '--sequence', String(sequence)], configuration());
 const noticeOf = async (after: number) => {
   await expect.poll(() => notices.length, patience).toBe(after + 1);
   return notices[after];
@@ -195,11 +207,7 @@ it(
     expect(asset.requests.filter((r) => r.id === analysisInputId)).toHaveLength(1);
     expect(await colorsOf(sourceId)).toEqual([]);
     input.status = 200;
-    await recoverAnalysisInput({
-      url: tester.nats.config.endpoints.fromHost,
-      stream: 'ASSET',
-      sequence: Number(notice?.sequence),
-    });
+    await recover(notice?.sequence);
     await expect.poll(() => colorsOf(sourceId), patience).toHaveLength(1);
   }
 );
@@ -244,3 +252,113 @@ it(
     expect(notice).toMatchObject({ reason: 'invalid', sequence: state.last_seq });
   }
 );
+
+it(
+  'forgets a deleted Asset, and measures nothing for a repeated or late input',
+  serviceCompositionTests,
+  async () => {
+    const seen = notices.length;
+    const [deleted, ended, live] = [await offer(), await offer(), await offer()];
+    for (const { sourceId } of [deleted, ended, live])
+      await expect.poll(() => colorsOf(sourceId), patience).toHaveLength(1);
+    await announce(assetCapabilities(live.assetId, false));
+    for (let time = 0; time < 2; time++) {
+      await announce(wallpaperDeleted(deleted.assetId));
+      await announce(assetCapabilities(ended.assetId, true));
+    }
+    for (const { assetId } of [deleted, ended])
+      await expect.poll(() => isDeleted(assetId), patience).toBe(true);
+    // Asset still serves these bytes, so only Color Extractor's own memory can stop them.
+    for (const { publish } of [deleted, ended, live]) await publish();
+    await idle();
+    const measured = await measuredAssets();
+    expect(measured).toContain(live.assetId);
+    for (const { assetId, sourceId } of [deleted, ended]) {
+      expect(measured).not.toContain(assetId);
+      expect(await colorsOf(sourceId)).toHaveLength(1);
+    }
+    expect(notices).toHaveLength(seen);
+  }
+);
+
+it(
+  'measures nothing for an Asset whose deletion arrives first',
+  serviceCompositionTests,
+  async () => {
+    const id = randomUUID();
+    await announce(wallpaperDeleted(`asset_${id}`));
+    await expect.poll(() => isDeleted(`asset_${id}`), patience).toBe(true);
+    const { assetId, sourceId } = await offer(200, id);
+    await idle();
+    expect(await colorsOf(sourceId)).toEqual([]);
+    expect(await measuredAssets()).not.toContain(assetId);
+    expect(asset.requests.filter((r) => r.id === `analysis_${id}`)).toEqual([]);
+  }
+);
+
+it(
+  'tells the operator about a deletion it cannot read, and offers it again on request',
+  serviceCompositionTests,
+  async () => {
+    const seen = notices.length;
+    await (await tester.nats.getJsClient()).publish('wallpaper.deleted', '{}');
+    const notice = await noticeOf(seen);
+    expect(notice).toMatchObject({ subject: 'wallpaper.deleted', reason: 'invalid' });
+    await recover(notice?.sequence);
+    expect(await noticeOf(seen + 1)).toMatchObject({ subject: 'wallpaper.deleted' });
+  }
+);
+
+it(
+  'forgets the restored measurements that an owner names, and refuses an incomplete answer',
+  serviceCompositionTests,
+  async () => {
+    const [gone, unknown, live] = [await offer(), await offer(), await offer()];
+    for (const { sourceId } of [gone, unknown, live])
+      await expect.poll(() => colorsOf(sourceId), patience).toHaveLength(1);
+    const measured = await runOperator(['measured-assets'], configuration());
+    expect(measured).toEqual({
+      measured: expect.arrayContaining([gone.assetId, unknown.assetId, live.assetId]),
+    });
+    const directory = await mkdtemp(join(tmpdir(), 'color-restore-'));
+    try {
+      const file = join(directory, 'ended');
+      const forget = async (...lines: string[]) => {
+        await writeFile(file, lines.join('\n'));
+        return runOperator(['forget-assets', '--ended', file], configuration());
+      };
+      const byAsset = JSON.stringify({ owner: 'asset', ended: [gone.assetId, unknown.assetId] });
+      const never = `asset_${randomUUID()}`;
+      const byWallpaper = JSON.stringify({ owner: 'wallpaper', ended: [gone.assetId, never] });
+      for (const incomplete of [
+        [],
+        [byAsset],
+        [byWallpaper],
+        [byAsset, byAsset],
+        [byAsset, byWallpaper.slice(0, -3)],
+        [byAsset, '{"owner":"wallpaper"}'],
+      ])
+        await expect(forget(...incomplete)).rejects.toThrow();
+      expect(await measuredAssets()).toContain(gone.assetId);
+      expect(await forget(byAsset, byWallpaper)).toEqual({ forgotten: 2 });
+      expect(await forget(byAsset, byWallpaper)).toEqual({ forgotten: 0 });
+      expect(await isDeleted(never)).toBe(true);
+      const left = await measuredAssets();
+      expect(left).toContain(live.assetId);
+      for (const { assetId } of [gone, unknown]) expect(left).not.toContain(assetId);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);
+
+it('refuses an unknown operator action', serviceCompositionTests, async () => {
+  for (const args of [
+    [],
+    ['recover'],
+    ['recover', '--sequence', '0'],
+    ['forget-assets'],
+    ['measured-assets', 'extra'],
+  ])
+    await expect(runOperator(args, configuration())).rejects.toThrow('Usage');
+});

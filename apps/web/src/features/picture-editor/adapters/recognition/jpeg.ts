@@ -1,5 +1,5 @@
 import type { RecognizedPicture } from '../../index';
-import { DamagedPicture, type PictureBytes, pictureBytes, text } from './bytes';
+import { DamagedPicture, type PictureBytes, pictureBytes, text, UnclearRange } from './bytes';
 import { profileTransfer } from './color';
 
 type GainMap = 'android' | 'old-apple' | 'new-apple';
@@ -24,7 +24,7 @@ function xmpGainMap(xmp: string): GainMap | null {
 }
 
 /** The gain-map format that one APP segment declares. */
-export function declaredGainMap(marker: number, payload: DataView): GainMap | null {
+function declaredGainMap(marker: number, payload: DataView): GainMap | null {
   const start = text(payload, 0, Math.min(payload.byteLength, 40));
   if (marker === 0xe2) return start.startsWith(isoHeader) ? 'android' : null;
   if (marker !== 0xe1 || !xmpHeaders.some((header) => start.startsWith(header))) return null;
@@ -57,7 +57,7 @@ function readMetadata(
     );
 }
 
-/** Reads the metadata before the compressed pixels, and as much as it can of a damaged header. */
+/** Stops at the compressed pixels, because decoders ignore metadata after them. */
 async function readHeader(bytes: PictureBytes, position: number) {
   const header: JpegHeader = { gainMaps: new Set(), pictures: null, profile: [] };
   try {
@@ -83,11 +83,18 @@ async function readHeader(bytes: PictureBytes, position: number) {
   }
 }
 
-/** Positions of the other pictures in the file, from CIPA DC-007's index. */
+interface OtherPicture {
+  readonly position: number;
+  readonly type: number;
+}
+
+const gainMapType = 0x050000;
+
+/** The other pictures in the file, from CIPA DC-007's index. */
 async function otherPictures(
   bytes: PictureBytes,
   { start, length }: NonNullable<JpegHeader['pictures']>
-): Promise<number[]> {
+): Promise<OtherPicture[]> {
   const index = await bytes.read(start, length);
   const at = (offset: number, size: number) => {
     if (offset + size > length) throw new DamagedPicture();
@@ -103,15 +110,15 @@ async function otherPictures(
     if (index.getUint16(field, little) !== 0xb002) continue;
     const size = index.getUint32(field + 4, little);
     const list = at(index.getUint32(field + 8, little), size);
-    const positions: number[] = [];
+    const pictures: OtherPicture[] = [];
     for (let picture = list; picture + 16 <= list + size; picture += 16) {
       const offset = index.getUint32(picture + 8, little);
       const type = index.getUint32(picture, little) & 0xffffff;
       // Cameras add preview pictures, which say nothing about the first picture's range.
-      const preview = type === 0x010001 || type === 0x010002;
-      if (offset !== 0 && !preview) positions.push(start + offset);
+      const preview = type >>> 16 === 1;
+      if (offset !== 0 && !preview) pictures.push({ position: start + offset, type });
     }
-    return positions;
+    return pictures;
   }
   throw new DamagedPicture();
 }
@@ -119,10 +126,11 @@ async function otherPictures(
 async function attachedGainMaps(bytes: PictureBytes, pictures: JpegHeader['pictures']) {
   const found = new Set<GainMap>();
   if (!pictures) return found;
-  for (const position of await otherPictures(bytes, pictures)) {
+  for (const { position, type } of await otherPictures(bytes, pictures)) {
     if ((await bytes.read(position, 2)).getUint16(0) !== 0xffd8) throw new DamagedPicture();
     const { gainMaps, complete } = await readHeader(bytes, position);
     if (!complete) throw new DamagedPicture();
+    if (type === gainMapType && gainMaps.size === 0) throw new UnclearRange();
     for (const gainMap of gainMaps) found.add(gainMap);
   }
   return found;

@@ -1,5 +1,5 @@
 import type { RecognizedPicture } from '../../index';
-import { DamagedPicture, pictureBytes, text } from './bytes';
+import { DamagedPicture, pictureBytes, text, UnclearRange } from './bytes';
 import { recognizeHeif } from './heif';
 import { recognizeJpeg } from './jpeg';
 import { recognizePng } from './png';
@@ -21,7 +21,8 @@ export async function recognizePicture(
       return await recognizeWebp(bytes);
     if (start.slice(4, 8) === 'ftyp') return await recognizeHeif(bytes);
   } catch (cause) {
-    if (cause instanceof DamagedPicture) return { kind: 'refused', reason: 'unclear' };
+    if (cause instanceof DamagedPicture || cause instanceof UnclearRange)
+      return { kind: 'refused', reason: 'unclear' };
     throw cause;
   }
   return { kind: 'sdr' };

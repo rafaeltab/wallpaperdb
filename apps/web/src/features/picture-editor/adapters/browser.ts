@@ -4,7 +4,7 @@ import { gifPictureJob } from './gif';
 import { staticPictureJob } from './static';
 import { yieldPictureWork } from './yield';
 import { validateSourceDimensions } from './source';
-import { validateJpegColor } from './jpeg';
+import { validateCompleteJpeg } from './jpeg';
 
 function cancelled() {
   return new DOMException('Picture processing cancelled.', 'AbortError');
@@ -32,10 +32,6 @@ async function validatePngSource(file: Blob, signal: AbortSignal) {
     if (type === 'acTL')
       throw new Error(
         'Animated PNG pictures are not supported as an editor source. Choose a GIF to preserve animation.'
-      );
-    if (type === 'cICP')
-      throw new Error(
-        "This picture's color interpretation is not supported. Choose another picture."
       );
     offset += 12 + size;
     if (type === 'IEND') {
@@ -78,7 +74,7 @@ async function validateSource(file: Blob, signal: AbortSignal) {
   if (format === 'png') return validatePngSource(file, signal);
   if (format === 'webp') return validateWebpSource(file, bytes, signal);
   await validateSourceDimensions(file, 'jpeg', signal);
-  await validateJpegColor(file, signal);
+  await validateCompleteJpeg(file, signal);
 }
 
 let fallbackReservation: Promise<void> | undefined;

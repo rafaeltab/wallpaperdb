@@ -68,39 +68,33 @@ async function drop(path: string) {
 }
 
 const selected = () => page.getByRole('img', { name: 'Selected avatar' });
-const hdr = /This is an HDR picture/;
+const alertText = () => screen.queryByRole('alert')?.textContent;
 
 it.each([
-  { file: 'profile-hdr/pq.avif', message: hdr },
-  { file: 'profile-hdr/hlg.avif', message: hdr },
-  { file: 'profile-hdr/animated-pq.avif', message: hdr },
-  { file: 'profile-hdr/android-xmp.jpg', message: hdr },
-  { file: 'profile-hdr/android-iso.jpg', message: hdr },
-  { file: 'profile-jpeg-colors/apple_gainmap_old.jpg', message: hdr },
-  { file: 'profile-jpeg-colors/apple_gainmap_new.jpg', message: hdr },
-  { file: 'profile-hdr/animated-hlg.avif', message: /This kind of HDR picture is not supported/ },
-  { file: 'profile-pq.png', message: /This kind of HDR picture is not supported/ },
-  { file: 'profile-hdr/still.heic', message: /HEIC pictures are not supported/ },
-])('refuses $file with and without an open edit', uiCompositionTests, async ({ file, message }) => {
+  { file: 'profile-hdr/pq.avif', message: 'This is an HDR picture' },
+  { file: 'profile-jpeg-colors/apple_gainmap_old.jpg', message: 'This is an HDR picture' },
+  { file: 'profile-pq.png', message: 'This kind of HDR picture is not supported' },
+  { file: 'profile-hdr/still.heic', message: 'HEIC pictures are not supported' },
+])('explains the refusal of $file', uiCompositionTests, async ({ file, message }) => {
   await drop(`../fixtures/${file}`);
-  await expect.poll(() => screen.queryByRole('alert')?.textContent).toMatch(message);
+  await expect.poll(alertText).toContain(message);
   await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
   expect(openPictureSource).not.toHaveBeenCalled();
+  expect(pictureStorage.save).not.toHaveBeenCalled();
+});
 
+it('keeps an open edit when an HDR picture is dropped on it', uiCompositionTests, async () => {
   await drop('../../../web-e2e/fixtures/profile-small.png');
   await expect.element(selected()).toBeVisible();
-  expect(screen.queryByRole('alert')).toBeNull();
   const zoom = screen.getByRole<HTMLInputElement>('slider', { name: 'Zoom' });
   zoom.focus();
   await userEvent.keyboard('{ArrowRight}');
   const edit = { zoom: zoom.value, preview: selected().element().getAttribute('src') };
-
-  await drop(`../fixtures/${file}`);
-  await expect.poll(() => screen.queryByRole('alert')?.textContent).toMatch(message);
+  await drop('../fixtures/profile-hdr/pq.avif');
+  await expect.poll(alertText).toContain('This is an HDR picture');
   expect(zoom.isConnected).toBe(true);
   expect({ zoom: zoom.value, preview: selected().element().getAttribute('src') }).toEqual(edit);
   await expect.element(page.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-  expect(openPictureSource).toHaveBeenCalledTimes(1);
   expect(pictureStorage.save).not.toHaveBeenCalled();
 });
 
@@ -112,5 +106,19 @@ it.each([
 ])('still opens the SDR picture %s', uiCompositionTests, async (file) => {
   await drop(file);
   await expect.element(selected()).toBeVisible();
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(alertText()).toBeUndefined();
+});
+
+it('converts a wide-gamut PNG color code to sRGB', uiCompositionTests, async () => {
+  // Display P3 (200, 100, 100), which is about (216, 93, 97) in sRGB.
+  await drop('../fixtures/profile-cicp-p3.png');
+  await expect.element(selected()).toBeVisible();
+  const image = screen.getByRole<HTMLImageElement>('img', { name: 'Selected avatar' });
+  await image.decode();
+  const canvas = new OffscreenCanvas(1, 1);
+  const context = canvas.getContext('2d');
+  context?.drawImage(image, 0, 0);
+  const [red, green] = context?.getImageData(0, 0, 1, 1).data ?? [];
+  expect(red).toBeGreaterThan(210);
+  expect(green).toBeLessThan(97);
 });

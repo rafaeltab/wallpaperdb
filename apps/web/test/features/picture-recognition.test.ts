@@ -88,6 +88,7 @@ describe('HDR recognition of JPEG', drivenAdapterUnitTests, () => {
 
   it.each([
     { name: 'preview', type: previewType },
+    { name: '8K preview', type: 0x010004 },
     { name: 'depth map', type: undefinedType },
   ])('sees no HDR in a camera photo with an attached $name', async ({ type }) => {
     const picture = await jpeg();
@@ -104,6 +105,12 @@ describe('HDR recognition of JPEG', drivenAdapterUnitTests, () => {
     { name: 'ISO', segment: app(226, 'urn:iso:std:iso:ts:21496:-1\0') },
   ])('refuses $name that declares a missing gain map', async ({ segment }) => {
     expect(await recognize(withSegments(await jpeg(), segment))).toEqual(unclear);
+  });
+
+  it('refuses an attached gain map in an unknown format', async () => {
+    const picture = await jpeg();
+    const file = multiPicture(picture, [{ type: 0x050000, bytes: picture }]);
+    expect(await recognize(file)).toEqual(unclear);
   });
 
   it('refuses an Android gain map that the photo itself does not declare', async () => {
@@ -172,7 +179,7 @@ describe('HDR recognition of JPEG', drivenAdapterUnitTests, () => {
     );
   });
 
-  it('accepts fill bytes before a marker', async () => {
+  it('reads a declaration behind fill bytes', async () => {
     const file = withSegments(await jpeg(), Buffer.from([255, 255]), xmp(adobe));
     expect(await recognize(file)).toEqual(unclear);
   });
@@ -212,16 +219,22 @@ describe('HDR recognition of PNG and WebP', drivenAdapterUnitTests, () => {
     expect(await recognize(withChunks(await png(), chunk))).toEqual(expected);
   });
 
+  it('refuses a damaged HDR tag, whatever comes after it', async () => {
+    const damaged = iccp('Display', deflateSync(profile(16).subarray(0, 146)));
+    const later = pngChunk('cICP', Buffer.from([9, 16, 0, 1]));
+    expect(await recognize(withChunks(await png(), damaged, later))).toEqual(unclear);
+  });
+
   it('leaves an ordinary damaged PNG to the local editor', async () => {
     expect(await recognize((await png()).subarray(0, 30))).toEqual(sdr);
   });
 
   it.each([
-    { name: 'HDR', transfer: 16, expected: unsupported },
-    { name: 'SDR', transfer: 13, expected: sdr },
-  ])('judges a WebP by the $name transfer of its color profile', async ({ transfer, expected }) => {
+    { name: 'an HDR', icc: profile(16), expected: unsupported },
+    { name: 'an SDR', icc: profile(13), expected: sdr },
+    { name: 'a damaged HDR', icc: profile(16).subarray(0, 146), expected: unclear },
+  ])('judges a WebP with $name profile', async ({ icc, expected }) => {
     const webp = await fixture('profile-canonical.webp');
-    const icc = profile(transfer);
     const chunk = Buffer.alloc(8);
     chunk.write('ICCP');
     chunk.writeUInt32LE(icc.length, 4);
@@ -253,9 +266,11 @@ describe('HDR recognition of AVIF', drivenAdapterUnitTests, () => {
     expect(await recognize(avif(properties))).toEqual(unclear);
   });
 
-  it('accepts a profile that agrees with the coded transfer', async () => {
-    expect(await recognize(avif([nclx(18), icc(18)]))).toEqual(hdr('hlg-avif'));
-    expect(await recognize(avif([icc()]))).toEqual(sdr);
+  it.each([
+    { name: 'an agreeing HDR profile', properties: [nclx(18), icc(18)], expected: hdr('hlg-avif') },
+    { name: 'only an SDR profile', properties: [icc()], expected: sdr },
+  ])('accepts $name', async ({ properties, expected }) => {
+    expect(await recognize(avif(properties))).toEqual(expected);
   });
 
   it.each([false, true])('refuses a gain-map AVIF (large item numbers: %s)', async (wide) => {

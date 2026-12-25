@@ -135,7 +135,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     update({ selection: decoded });
     return decoded;
   }
-  /** Reads what the file is before anything replaces a framed edit or decodes the file. */
+  /** Leaves a framed edit alone until the file is known to replace it. */
   async function admits(file: Input): Promise<boolean> {
     const originatingSession = session;
     const framed = Boolean(state.selection?.source);
@@ -160,9 +160,10 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       operation = null;
       update({ processing: false });
     }
+    if (framed && !refusal && dependencies.availability.isBusy())
+      refusal = 'Your Profile is busy. Choose the picture again after the current change finishes.';
     update({ refusal });
-    // A save of the framed edit may have started in the meantime.
-    return !refusal && !(framed && dependencies.availability.isBusy());
+    return !refusal;
   }
   function applyAdmission(policy: PictureEncodingPolicy | undefined) {
     if (
@@ -287,6 +288,9 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       if (!admission) return;
       let { selected } = admission;
       const { policy: encodingPolicy, originatingSession } = admission;
+      // Applying the edit withdraws a file that was about to replace it.
+      recognition?.abort();
+      recognition = null;
       const controller = dependencies.createOperation();
       operation = controller;
       update({ processing: true, error: null, refusal: null });

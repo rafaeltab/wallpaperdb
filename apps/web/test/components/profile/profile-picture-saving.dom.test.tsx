@@ -16,6 +16,10 @@ vi.mock('@/features/picture-editor/adapters/browser', () => ({ openPictureSource
 vi.mock('@/features/picture-editor/adapters/storage', () => ({
   pictureStorage: { policy: vi.fn(), asset: vi.fn(), save: vi.fn() },
 }));
+// jsdom cannot read the bytes of a file.
+vi.mock('@/features/picture-editor/adapters/recognition', () => ({
+  recognizePicture: async () => ({ kind: 'sdr' }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const processPicture = vi.fn();
@@ -33,7 +37,10 @@ const profile: Profile = {
 };
 
 /** Opens the editor on `initial` and selects a picture. */
-async function editPicture(initial = profile) {
+async function editPicture(
+  initial = profile,
+  file = new File(['png'], 'portrait.png', { type: 'image/png' })
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -46,10 +53,7 @@ async function editPicture(initial = profile) {
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Edit profile picture' }));
   await waitFor(() => expect(screen.getByLabelText('Choose picture')).toBeEnabled());
-  await user.upload(
-    screen.getByLabelText('Choose picture'),
-    new File(['png'], 'portrait.png', { type: 'image/png' })
-  );
+  await user.upload(screen.getByLabelText('Choose picture'), file);
   return { user, client };
 }
 
@@ -69,6 +73,23 @@ describe('saving an edited Profile picture', componentTests, () => {
         process: processPicture,
         dispose: () => undefined,
       });
+  });
+
+  it('edits a large local source and uploads only canonical bytes with its captured Profile version', async () => {
+    const updated = { ...profile, pictureAssetId: 'saved-picture', version: 3 };
+    vi.mocked(pictureStorage.save).mockResolvedValue(updated);
+    const original = new File([new Uint8Array(6000000)], 'large.png', { type: 'image/png' });
+    const { user, client } = await editPicture(profile, original);
+    await screen.findByRole('slider', { name: 'Zoom' });
+    await act(() => client.setQueryData(profileQueryKey(profile.id), { ...profile, version: 2 }));
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(client.getQueryData(profileQueryKey(profile.id))).toEqual(updated));
+    const command = vi.mocked(pictureStorage.save).mock.calls[0][0];
+    expect(command).toMatchObject({ expectedVersion: 1, asset: null, profile: { id: profile.id } });
+    expect(command.picture).not.toBe(original);
+    expect(command.picture.size).toBe('webp'.length);
+    expect(command.picture.type).toBe('image/webp');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('cancels a save, keeps the edit and leaves the saved Profile alone', async () => {

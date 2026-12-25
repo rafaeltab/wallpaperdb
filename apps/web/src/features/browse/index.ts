@@ -15,7 +15,6 @@ export {
   normalizeProfileSearch,
 } from './filters';
 export type {
-  BrowseAspectRatioValue,
   BrowseAspectRatioPresetValue,
   BrowseSearchState,
 } from './filters';

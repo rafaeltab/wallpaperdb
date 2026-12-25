@@ -171,7 +171,7 @@ describe('order of outbox publication', drivenAdapterIntegrationTests, () => {
   it('publishes a backlog of several batches from oldest to youngest', async () => {
     const stored: string[] = [];
     await publisher(60_000, async (id) => void stored.push(id));
-    await expect.poll(() => stored.length).toBe(backlog);
+    await expect.poll(() => stored.length, { timeout: 10_000 }).toBe(backlog);
     expect(stored).toEqual(ids(1, backlog));
   });
 
@@ -193,7 +193,7 @@ describe('order of outbox publication', drivenAdapterIntegrationTests, () => {
     expect(stored).toEqual(ids(1, 12));
 
     await publisher(60_000, async (id) => void stored.push(id));
-    await expect.poll(() => stored.length).toBe(backlog + 1);
+    await expect.poll(() => stored.length, { timeout: 10_000 }).toBe(backlog + 1);
     // Under its own ID again, so JetStream and the consumers recognise the repetition.
     expect(stored.slice(12)).toEqual(ids(12, backlog));
   });

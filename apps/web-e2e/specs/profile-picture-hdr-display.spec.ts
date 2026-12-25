@@ -10,11 +10,8 @@ import {
 } from "@playwright/test";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
-import {
-  arrangeLegacyCatalogueWallpaper,
-  uniquePng,
-  waitForWallpaper,
-} from "./journey-helpers.ts";
+import { plainPicture, uploadWallpaper } from "./catalogue-wallpaper.ts";
+import { waitForWallpaper } from "./journey-helpers.ts";
 import { attachProfilePicture, signIn } from "./owner-asset.ts";
 import {
   applyPicture,
@@ -239,9 +236,10 @@ test(
       const profileHandle = String(handle);
       const gamut = await waitForProjectedHdr(page, owner.id, assetId);
 
-      const wallpaperId = await arrangeLegacyCatalogueWallpaper(
+      const { wallpaperId } = await uploadWallpaper(
         page,
-        await uniquePng(page),
+        "hdr-owner-wallpaper.png",
+        await plainPicture("#336699"),
       );
       await waitForWallpaper(page, wallpaperId);
 

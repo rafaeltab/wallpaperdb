@@ -49,7 +49,7 @@ export const isTransparencyMode = (value: string): value is TransparencyMode =>
   value === 'preserve' || value === 'background' || value === 'coerce';
 
 type Color = { readonly range: string | null; readonly gamut: string | null };
-export const colorValue = ({ range, gamut }: Color) => `${range}:${gamut}`;
+const colorValue = ({ range, gamut }: Color) => `${range}:${gamut}`;
 const knownGamuts: Readonly<Record<string, string>> = gamutNames;
 export const gamutName = (gamut: string) => knownGamuts[gamut] ?? gamut;
 export const colorName = ({ range, gamut }: Color) =>
@@ -94,7 +94,7 @@ const originalDepthKey = (depth: Original['depth']) =>
       ? `gain-map:${depth.baseBits}:${depth.mapBits}`
       : String(depth.bits);
 
-export const depthLabel = (depth: Offer['depth']) =>
+const depthLabel = (depth: Offer['depth']) =>
   depth.kind === 'GAIN_MAP'
     ? `${depth.baseBits}-bit + ${depth.mapBits}-bit gain map`
     : `${depth.bits}-bit`;

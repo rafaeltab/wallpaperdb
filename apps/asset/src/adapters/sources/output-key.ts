@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import sharp from 'sharp';
 import { canonicalJson, type PlannedRenditionJob } from '../../capabilities/sources/index.js';
 import type { HdrToolchain } from '../native/index.js';
@@ -30,6 +31,17 @@ const repeatableOutputs: ReadonlySet<OutputKind> = new Set([
   'hdr-to-sdr/jpg/static',
   'hdr-to-sdr/png/static',
 ]);
+
+/** How many CPUs this process may run on. An AVIF encoder divides an image by this count and not
+ * by Sharp's concurrency. Node's own count is lower under a CPU quota, which the encoder does not
+ * see. */
+async function allowedCpus() {
+  const status = await readFile('/proc/self/status', 'utf8').catch(() => '');
+  const mask = /^Cpus_allowed:\s*([\da-f,]+)$/m.exec(status)?.[1];
+  if (!mask) return availableParallelism();
+  const bits = BigInt(`0x${mask.replaceAll(',', '')}`).toString(2);
+  return bits.replaceAll('0', '').length;
+}
 
 /** The native libraries this process has loaded, which its workers load too. */
 function loadedLibraries(): readonly string[] {
@@ -70,7 +82,8 @@ export async function outputKeys(options: {
     sharp: { ...sharp.versions },
     node: { ...process.versions },
     machine: `${process.platform}-${process.arch}`,
-    // The workers inherit both, and an encoder may split its work by them.
+    // The workers inherit all three, and an encoder may split its work by them.
+    cpus: await allowedCpus(),
     threads: sharp.concurrency(),
     simd: sharp.simd(),
     libraries: await digests(loadedLibraries()),

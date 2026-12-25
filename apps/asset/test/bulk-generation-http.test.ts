@@ -72,7 +72,6 @@ beforeAll(async () => {
         ready: () => Effect.die('unused'),
       }),
       Layer.succeed(AssetDelivery, {
-        wallpaper: () => Effect.die('unused'),
         picture: () => Effect.die('unused'),
       })
     ),

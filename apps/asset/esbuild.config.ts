@@ -24,7 +24,6 @@ function externalizeExceptWorkspaces() {
 await build({
   entryPoints: {
     index: 'src/index.mts',
-    'resize-worker': 'src/adapters/assets/resize-worker.mts',
     'inspect-worker': 'src/adapters/sources/inspect-worker.mts',
     'rendition-worker': 'src/adapters/sources/rendition-worker.mts',
     'hdr-webp-worker': 'src/adapters/sources/hdr-webp-worker.mts',

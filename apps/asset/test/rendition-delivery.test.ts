@@ -146,7 +146,6 @@ beforeAll(async () => {
         ready: () => Effect.die('unused'),
       }),
       Layer.succeed(AssetDelivery, {
-        wallpaper: () => Effect.die('unused'),
         picture: () => Effect.die('unused'),
       })
     ),
@@ -529,7 +528,6 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
         ready: () => Effect.die('unused'),
       }),
       Layer.succeed(AssetDelivery, {
-        wallpaper: () => Effect.die('unused'),
         picture: () => Effect.die('unused'),
       })
     ),

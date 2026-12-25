@@ -17,7 +17,7 @@ export const firstSourceHttp = <E>(
     { nodeEnv: 'test', port: 3003 },
     Layer.merge(
       Layer.succeed(Availability, { health: unused, ready: unused }),
-      Layer.succeed(AssetDelivery, { wallpaper: unused, picture: unused })
+      Layer.succeed(AssetDelivery, { picture: unused })
     ),
     {
       firstSourceServices,

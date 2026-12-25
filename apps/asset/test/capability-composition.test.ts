@@ -22,8 +22,6 @@ const startService = (
   createApp({
     nodeEnv: 'test',
     port: 0,
-    maxResizeWidth: 7680,
-    maxResizeHeight: 4320,
     databaseUrl,
     s3Endpoint: 'http://127.0.0.1:1',
     s3Region: 'us-east-1',
@@ -32,7 +30,6 @@ const startService = (
     s3AccessKeyId: 'unused',
     s3SecretAccessKey: 'unused',
     natsUrl,
-    natsStream: 'WALLPAPER',
     assetStream: 'ASSET',
     otelServiceName: 'capability-composition',
     capabilityCode,
@@ -55,7 +52,7 @@ it(
         const legacy = await connect({ servers: url });
         ownWorker(() => legacy.close());
         const manager = await legacy.jetstreamManager();
-        for (const name of ['WALLPAPER', 'PROFILE', 'ASSET'])
+        for (const name of ['PROFILE', 'ASSET'])
           await manager.streams.add({ name, subjects: [`${name.toLowerCase()}.>`] });
         const app = await startService(
           {
@@ -150,7 +147,7 @@ it(
         const legacy = await connect({ servers: url });
         ownWorker(() => legacy.close());
         const manager = await legacy.jetstreamManager();
-        for (const name of ['WALLPAPER', 'PROFILE', 'ASSET'])
+        for (const name of ['PROFILE', 'ASSET'])
           await manager.streams.add({ name, subjects: [`${name.toLowerCase()}.>`] });
         const created = await lifecycle.runPromise(
           LifecycleStore.use((store) =>

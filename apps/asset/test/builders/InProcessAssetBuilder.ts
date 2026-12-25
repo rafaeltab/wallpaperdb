@@ -36,6 +36,7 @@ export class InProcessAssetTesterBuilder extends BaseTesterBuilder<
         if (this._appInitialized) return this;
         this._appInitialized = true;
         this.withStream('PROFILE');
+        this.withStream('ASSET');
         this.addSetupHook(async () => {
           const postgres = this.getPostgres();
           const s3 = this.getS3();
@@ -51,11 +52,8 @@ export class InProcessAssetTesterBuilder extends BaseTesterBuilder<
             s3Region: 'us-east-1',
             profilePictureBucket: 'profile-pictures',
             natsUrl: nats.endpoints.fromHost,
-            natsStream: nats.streams[0] ?? 'WALLPAPER',
             assetStream: 'ASSET',
             otelServiceName: 'asset-test',
-            maxResizeWidth: 7680,
-            maxResizeHeight: 4320,
             userServiceUrl: process.env.USER_SERVICE_URL,
             userAssetServiceToken: process.env.USER_MEDIA_SERVICE_TOKEN,
             ...options.configOverrides,

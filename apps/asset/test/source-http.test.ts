@@ -21,7 +21,6 @@ it(
           ready: () => Effect.die('unused'),
         }),
         Layer.succeed(AssetDelivery, {
-          wallpaper: () => Effect.die('unused'),
           picture: () => Effect.die('unused'),
         })
       ),
@@ -371,7 +370,6 @@ it(
           ready: () => Effect.die('unused'),
         }),
         Layer.succeed(AssetDelivery, {
-          wallpaper: () => Effect.die('unused'),
           picture: () => Effect.die('unused'),
         })
       ),

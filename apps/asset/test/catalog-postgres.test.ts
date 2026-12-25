@@ -14,35 +14,37 @@ import { Client } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  CatalogOutbox,
-  CatalogProjection,
-  type ProjectionInput,
-} from '../src/capabilities/catalog/index.js';
+import { CatalogProjection, type ProjectionInput } from '../src/capabilities/catalog/index.js';
 import { CatalogPostgresLayer } from '../src/adapters/catalog/index.js';
 import { Catalog } from '../src/capabilities/delivery/index.js';
-import { wallpapers, variants } from '../src/db/schema.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
-const wallpaper = {
-  kind: 'wallpaper',
-  occurrence: { source: 'ingestor', id: 'upload-1' },
+const profileUpdate = {
+  kind: 'profile',
+  occurrence: { source: 'users', id: 'profile-1' },
   occurredAt: '2026-01-01T00:00:00.000Z',
-  wallpaper: {
-    id: 'wlpr_one',
-    storageBucket: 'wallpapers',
-    storageKey: 'original',
-    mimeType: 'image/jpeg',
-    width: 1920,
-    height: 1080,
+  profile: {
+    id: 'profile-one',
+    version: 1,
+    pictureId: 'picture-1',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  asset: {
+    id: 'picture-1',
+    storageBucket: 'pictures',
+    storageKey: 'picture-1.webp',
+    mimeType: 'image/webp',
+    width: 256,
+    height: 256,
     fileSizeBytes: 500,
     createdAt: '2026-01-01T00:00:00.000Z',
   },
 } satisfies ProjectionInput;
+
 describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
   let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
   let observer: Client;
-  let runtime: ManagedRuntime.ManagedRuntime<Catalog | CatalogProjection | CatalogOutbox, unknown>;
+  let runtime: ManagedRuntime.ManagedRuntime<Catalog | CatalogProjection, unknown>;
   beforeAll(async () => {
     container = await new PostgreSqlContainer('postgres:16-alpine').start();
     observer = new Client({ connectionString: container.getConnectionUri() });
@@ -53,7 +55,7 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
   });
   beforeEach(async () => {
     await observer.query(
-      'TRUNCATE catalog_targets, catalog_processed, catalog_outbox, variants, wallpapers, profile_picture_assets, profile_picture_heads'
+      'TRUNCATE catalog_processed, profile_picture_assets, profile_picture_heads'
     );
   });
   afterAll(async () => {
@@ -78,16 +80,17 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
       }
     }
   });
+
   it('cancels a blocked transaction, releases its connection, and permits replay', async () => {
     const blocker = new Client({ connectionString: container.getConnectionUri() });
     await blocker.connect();
     await blocker.query('BEGIN');
-    await blocker.query('LOCK TABLE wallpapers IN ACCESS EXCLUSIVE MODE');
+    await blocker.query('LOCK TABLE profile_picture_assets IN ACCESS EXCLUSIVE MODE');
     const controller = new AbortController();
     let outcome: 'completed' | 'interrupted' | undefined;
     const pending = runtime
       .runPromise(
-        CatalogProjection.use((service) => service.accept(wallpaper)),
+        CatalogProjection.use((service) => service.accept(profileUpdate)),
         { signal: controller.signal }
       )
       .then(
@@ -104,7 +107,7 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
       await expect
         .poll(async () => {
           const { rows } = await observer.query(
-            `SELECT count(*)::int AS count FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'insert into "wallpapers"%'`
+            `SELECT count(*)::int AS count FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'insert into "profile_picture_assets"%'`
           );
           return rows[0]?.count;
         })
@@ -114,7 +117,7 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
       await expect
         .poll(async () => {
           const { rows } = await observer.query(
-            `SELECT count(*)::int AS count FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'insert into "wallpapers"%'`
+            `SELECT count(*)::int AS count FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'insert into "profile_picture_assets"%'`
           );
           return rows[0]?.count;
         })
@@ -122,16 +125,17 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
     } finally {
       await blocker.query('ROLLBACK');
       await blocker.end();
-      await pending;
     }
+    expect(await pending).toBe('interrupted');
     expect(
-      await runtime.runPromise(Catalog.use((service) => service.findWallpaper('wlpr_one')))
+      await runtime.runPromise(Catalog.use((catalog) => catalog.findCurrentPicture('picture-1')))
     ).toBeNull();
-    await runtime.runPromise(CatalogProjection.use((service) => service.accept(wallpaper)));
+    await runtime.runPromise(CatalogProjection.use((service) => service.accept(profileUpdate)));
     expect(
-      await runtime.runPromise(CatalogOutbox.use((service) => service.listPending(10)))
-    ).toHaveLength(1);
+      await runtime.runPromise(Catalog.use((catalog) => catalog.findCurrentPicture('picture-1')))
+    ).toMatchObject({ storageKey: 'picture-1.webp' });
   });
+
   it('stops a consumer blocked in PostgreSQL and leaves its delivery pending', async () => {
     const Tester = createDefaultTesterBuilder()
       .with(DockerTesterBuilder)
@@ -139,14 +143,15 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
       .build();
     const tester = new Tester()
       .withNats((n) => n.withJetstream())
-      .withStream('WALLPAPER')
+      .withStream('ASSET')
       .withStream('PROFILE');
     await tester.setup();
     const options = {
       url: tester.nats.config.endpoints.fromHost,
-      stream: 'WALLPAPER',
+      stream: 'ASSET',
       serviceName: 'catalog-shutdown',
-      shutdownTimeoutMs: 50,
+      retryDelayMs: 10,
+      shutdownTimeoutMs: 250,
     };
     const consumer = ManagedRuntime.make(
       natsConsumerLayer(options).pipe(
@@ -157,173 +162,67 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
     const blocker = new Client({ connectionString: container.getConnectionUri() });
     await blocker.connect();
     try {
-      await consumer.runPromise(ConsumerHealth);
+      expect(await consumer.runPromise(Effect.flatMap(ConsumerHealth, (h) => h.check()))).toBe(
+        true
+      );
       await blocker.query('BEGIN');
-      await blocker.query('LOCK TABLE wallpapers IN ACCESS EXCLUSIVE MODE');
+      await blocker.query('LOCK TABLE profile_picture_assets IN ACCESS EXCLUSIVE MODE');
       await (await tester.nats.getJsClient()).publish(
-        'wallpaper.uploaded',
+        'profile.updated',
         JSON.stringify({
-          eventId: 'shutdown-real-db',
-          eventType: 'wallpaper.uploaded',
+          eventId: 'blocked-delivery',
+          eventType: 'profile.updated',
           timestamp: '2026-01-01T00:00:00.000Z',
-          wallpaper: {
-            id: 'wlpr_shutdown',
-            userId: 'user',
-            fileType: 'image',
-            mimeType: 'image/png',
-            fileSizeBytes: 20,
-            width: 2,
-            height: 2,
-            aspectRatio: 1,
-            storageBucket: 'wallpapers',
-            storageKey: 'shutdown.png',
-            originalFilename: 'shutdown.png',
-            uploadedAt: '2026-01-01T00:00:00.000Z',
+          profile: {
+            id: 'profile-blocked',
+            displayName: 'Blocked',
+            handle: 'blocked',
+            claimGeneration: 1,
+            biographyMarkdown: '',
+            pictureAssetId: 'picture-blocked',
+            version: 1,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+          change: {
+            type: 'picture-changed',
+            before: null,
+            after: 'picture-blocked',
+            source: 'upload',
+            asset: {
+              id: 'picture-blocked',
+              storageBucket: 'pictures',
+              storageKey: 'blocked.webp',
+              mimeType: 'image/webp',
+              width: 256,
+              height: 256,
+              fileSizeBytes: 500,
+            },
           },
         })
       );
-      const blocked = async () =>
-        (
-          await observer.query(
-            `SELECT count(*)::int AS count FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'insert into "wallpapers"%'`
-          )
-        ).rows[0]?.count;
-      await expect.poll(blocked).toBe(1);
-      const start = Date.now();
+      await expect
+        .poll(async () => {
+          const { rows } = await observer.query(
+            `SELECT count(*)::int AS count FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'insert into "profile_picture_assets"%'`
+          );
+          return rows[0]?.count;
+        })
+        .toBe(1);
+      const started = Date.now();
       await consumer.dispose();
-      expect(Date.now() - start).toBeLessThan(1500);
-      await expect.poll(blocked).toBe(0);
+      expect(Date.now() - started).toBeLessThan(1500);
       const manager = await (await tester.nats.getConnection()).jetstreamManager();
       expect(
-        (await manager.consumers.info('WALLPAPER', 'media-wallpaper-uploaded-consumer'))
-          .num_ack_pending
-      ).toBe(1);
-      await blocker.query('ROLLBACK');
-      expect(
-        await runtime.runPromise(Catalog.use((service) => service.findWallpaper('wlpr_shutdown')))
-      ).toBeNull();
+        (await manager.consumers.info('PROFILE', 'media-profile-picture-snapshots')).ack_floor
+          .stream_seq
+      ).toBe(0);
     } finally {
-      await blocker.query('ROLLBACK');
+      await blocker.query('ROLLBACK').catch(() => undefined);
       await blocker.end();
-      await consumer.dispose();
+      await consumer.dispose().catch(() => undefined);
       await tester.destroy();
     }
-  });
-  it('atomically accepts duplicate uploads once and retains a stable notification until acknowledgement', async () => {
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const projection = yield* CatalogProjection;
-        yield* Effect.all([projection.accept(wallpaper), projection.accept(wallpaper)], {
-          concurrency: 2,
-        });
-        const catalog = yield* Catalog;
-        expect(yield* catalog.findWallpaper('wlpr_one')).toMatchObject({
-          storageKey: 'original',
-          width: 1920,
-        });
-        const outbox = yield* CatalogOutbox;
-        const first = yield* outbox.listPending(10);
-        expect(first).toHaveLength(1);
-        expect(first[0]).toMatchObject({
-          timestamp: '2026-01-01T00:00:00.000Z',
-          causationId: 'upload-1',
-          causationSource: 'ingestor',
-          variant: { wallpaperId: 'wlpr_one', format: 'image/jpeg' },
-        });
-        expect(yield* outbox.listPending(10)).toEqual(first);
-        for (const notification of first) yield* outbox.markPublished(notification.id);
-        yield* projection.accept(wallpaper);
-        expect(yield* outbox.listPending(10)).toEqual([]);
-      })
-    );
-  });
-  it('durably retains a variant arriving before its parent and publishes it once the parent arrives', async () => {
-    const input: ProjectionInput = {
-      kind: 'variant',
-      occurrence: { source: 'generator', id: 'variant-early' },
-      occurredAt: '2026-01-01T00:00:01.000Z',
-      variant: {
-        wallpaperId: 'wlpr_late',
-        storageBucket: 'wallpapers',
-        storageKey: 'small',
-        mimeType: 'image/jpeg',
-        width: 640,
-        height: 360,
-        fileSizeBytes: 100,
-        createdAt: '2026-01-01T00:00:01.000Z',
-      },
-    };
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const projection = yield* CatalogProjection;
-        const outbox = yield* CatalogOutbox;
-        yield* projection.accept(input);
-        expect(yield* outbox.listPending(10)).toEqual([]);
-        if (wallpaper.kind !== 'wallpaper') throw new Error('invalid fixture');
-        yield* projection.accept({
-          ...wallpaper,
-          occurrence: { source: 'ingestor', id: 'upload-late' },
-          wallpaper: { ...wallpaper.wallpaper, id: 'wlpr_late' },
-        });
-        yield* projection.accept(input);
-        const pending = yield* outbox.listPending(10);
-        expect(pending).toHaveLength(2);
-        expect(pending.map((entry) => entry.variant.width).sort((a, b) => a - b)).toEqual([
-          640, 1920,
-        ]);
-        const catalog = yield* Catalog;
-        expect(yield* catalog.findSmallestVariant('wlpr_late', 500, 300)).toMatchObject({
-          storageKey: 'small',
-          width: 640,
-        });
-        expect(yield* catalog.findSmallestVariant('wlpr_late', 700, 300)).toBeNull();
-        for (const entry of pending) yield* outbox.markPublished(entry.id);
-        yield* projection.accept(input);
-        expect(yield* outbox.listPending(10)).toEqual([]);
-      })
-    );
-  });
-
-  it('keeps the variant asset location and does not announce the same immutable target twice', async () => {
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const projection = yield* CatalogProjection;
-        yield* projection.accept(wallpaper);
-        const setupOutbox = yield* CatalogOutbox;
-        for (const entry of yield* setupOutbox.listPending(10))
-          yield* setupOutbox.markPublished(entry.id);
-        const input: ProjectionInput = {
-          kind: 'variant',
-          occurrence: { source: 'generator', id: 'variant-other-bucket' },
-          occurredAt: '2026-01-01T00:00:01.000Z',
-          variant: {
-            wallpaperId: 'wlpr_one',
-            storageBucket: 'variant-assets',
-            storageKey: 'separate-bucket',
-            mimeType: 'image/webp',
-            width: 1280,
-            height: 720,
-            fileSizeBytes: 100,
-            createdAt: '2026-01-01T00:00:01.000Z',
-          },
-        };
-        yield* projection.accept(input);
-        const catalog = yield* Catalog;
-        expect(yield* catalog.findSmallestVariant('wlpr_one', 1000, 700)).toMatchObject({
-          storageBucket: 'variant-assets',
-          storageKey: 'separate-bucket',
-        });
-        const outbox = yield* CatalogOutbox;
-        const pending = yield* outbox.listPending(10);
-        expect(pending).toHaveLength(1);
-        for (const entry of pending) yield* outbox.markPublished(entry.id);
-        yield* projection.accept({
-          ...input,
-          occurrence: { source: 'generator', id: 'distinct-occurrence-same-target' },
-        });
-        expect(yield* outbox.listPending(10)).toEqual([]);
-      })
-    );
   });
 
   it('projects late asset metadata without rolling back a newer profile snapshot', async () => {
@@ -392,11 +291,11 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
       })
     );
   });
+
   it('rolls back the processed occurrence when persistence fails so the input can be retried', async () => {
-    if (wallpaper.kind !== 'wallpaper') throw new Error('invalid fixture');
     const invalid: ProjectionInput = {
-      ...wallpaper,
-      wallpaper: { ...wallpaper.wallpaper, width: 2147483648 },
+      ...profileUpdate,
+      asset: { ...profileUpdate.asset, width: 2147483648 },
     };
     const failure = await runtime.runPromise(
       Effect.gen(function* () {
@@ -408,177 +307,11 @@ describe('PostgreSQL catalog contract', drivenAdapterIntegrationTests, () => {
     await runtime.runPromise(
       Effect.gen(function* () {
         const catalog = yield* Catalog;
-        const outbox = yield* CatalogOutbox;
-        expect(yield* catalog.findWallpaper('wlpr_one')).toBeNull();
-        expect(yield* outbox.listPending(10)).toEqual([]);
+        expect(yield* catalog.findCurrentPicture('picture-1')).toBeNull();
         const projection = yield* CatalogProjection;
-        yield* projection.accept(wallpaper);
-        expect(yield* catalog.findWallpaper('wlpr_one')).toMatchObject({ width: 1920 });
-        expect(yield* outbox.listPending(10)).toHaveLength(1);
-      })
-    );
-  });
-
-  it('selects the smallest area meeting both dimensions without integer overflow', async () => {
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const projection = yield* CatalogProjection;
-        const catalog = yield* Catalog;
-        yield* projection.accept(wallpaper);
-        const choices = [
-          { storageKey: 'too-short', width: 80000, height: 100 },
-          { storageKey: 'too-narrow', width: 100, height: 80000 },
-          { storageKey: 'large', width: 70000, height: 70000 },
-          { storageKey: 'small', width: 50000, height: 50000 },
-        ];
-        for (const choice of choices)
-          yield* projection.accept({
-            kind: 'variant',
-            occurrence: { source: 'generator', id: choice.storageKey },
-            occurredAt: '2026-01-01T00:00:01.000Z',
-            variant: {
-              wallpaperId: 'wlpr_one',
-              storageBucket: 'wallpapers',
-              mimeType: 'image/jpeg',
-              fileSizeBytes: 100,
-              createdAt: '2026-01-01T00:00:01.000Z',
-              ...choice,
-            },
-          });
-        expect(yield* catalog.findSmallestVariant('wlpr_one', 50000, 50000)).toMatchObject({
-          storageKey: 'small',
-        });
-        expect(yield* catalog.findSmallestVariant('wlpr_one', 60000, 50000)).toMatchObject({
-          storageKey: 'large',
-        });
-        expect(yield* catalog.findSmallestVariant('wlpr_one', 90000, 50000)).toBeNull();
-        expect(yield* catalog.findSmallestVariant('other-wallpaper', 1, 1)).toBeNull();
-      })
-    );
-  });
-  it('reconciles a pre-migration wallpaper without changing its committed metadata', async () => {
-    if (wallpaper.kind !== 'wallpaper') throw new Error('invalid fixture');
-    await drizzle(observer)
-      .insert(wallpapers)
-      .values({ ...wallpaper.wallpaper, createdAt: new Date('2025-12-31T00:00:00.000Z') });
-    const replay: ProjectionInput = {
-      ...wallpaper,
-      wallpaper: { ...wallpaper.wallpaper, width: 800, storageKey: 'must-not-replace' },
-    };
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const projection = yield* CatalogProjection;
-        yield* projection.accept(replay);
-        const catalog = yield* Catalog;
-        expect(yield* catalog.findWallpaper('wlpr_one')).toMatchObject({
-          width: 1920,
-          storageKey: 'original',
-        });
-        const outbox = yield* CatalogOutbox;
-        const pending = yield* outbox.listPending(10);
-        expect(pending).toHaveLength(1);
-        expect(pending[0]?.variant).toMatchObject({
-          width: 1920,
-          createdAt: '2025-12-31T00:00:00.000Z',
-        });
-        for (const item of pending) yield* outbox.markPublished(item.id);
-        yield* projection.accept({
-          ...replay,
-          occurrence: { source: 'ingestor', id: 'same-legacy-target-new-occurrence' },
-        });
-        expect(yield* outbox.listPending(10)).toEqual([]);
-      })
-    );
-  });
-
-  it('reuses pre-migration variant identity and metadata under concurrent occurrence replay', async () => {
-    if (wallpaper.kind !== 'wallpaper') throw new Error('invalid fixture');
-    const fixture = drizzle(observer);
-    await fixture
-      .insert(wallpapers)
-      .values({ ...wallpaper.wallpaper, createdAt: new Date(wallpaper.wallpaper.createdAt) });
-    await fixture.insert(variants).values({
-      id: 'var_zzlegacy',
-      wallpaperId: 'wlpr_one',
-      storageKey: 'legacy-small',
-      width: 640,
-      height: 360,
-      fileSizeBytes: 100,
-      createdAt: new Date('2025-12-31T00:00:00.000Z'),
-    });
-    const input: ProjectionInput = {
-      kind: 'variant',
-      occurrence: { source: 'generator', id: 'legacy-variant-replay' },
-      occurredAt: '2026-01-01T00:00:01.000Z',
-      variant: {
-        wallpaperId: 'wlpr_one',
-        storageBucket: 'wallpapers',
-        storageKey: 'legacy-small',
-        mimeType: 'image/webp',
-        width: 320,
-        height: 180,
-        fileSizeBytes: 50,
-        createdAt: '2026-01-01T00:00:01.000Z',
-      },
-    };
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const projection = yield* CatalogProjection;
-        yield* Effect.all(
-          [
-            projection.accept(input),
-            projection.accept({
-              ...input,
-              occurrence: { source: 'generator', id: 'legacy-distinct-replay' },
-            }),
-          ],
-          { concurrency: 2 }
-        );
-        const catalog = yield* Catalog;
-        expect(yield* catalog.findSmallestVariant('wlpr_one', 1, 1)).toMatchObject({
-          id: 'var_zzlegacy',
-          storageBucket: 'wallpapers',
-          width: 640,
-        });
-        const outbox = yield* CatalogOutbox;
-        const pending = yield* outbox.listPending(10);
-        expect(pending).toHaveLength(1);
-        expect(pending[0]?.variant).toMatchObject({
-          width: 640,
-          fileSizeBytes: 100,
-          format: 'image/jpeg',
-          createdAt: '2025-12-31T00:00:00.000Z',
-        });
-        for (const item of pending) yield* outbox.markPublished(item.id);
-        yield* projection.accept({
-          ...input,
-          occurrence: { source: 'generator', id: 'legacy-third-replay' },
-        });
-        expect(yield* outbox.listPending(10)).toEqual([]);
-      })
-    );
-  });
-  it('retains unsupported original asset without creating an unpublishable notification', async () => {
-    if (wallpaper.kind !== 'wallpaper') throw new Error('invalid fixture');
-    const video: ProjectionInput = {
-      ...wallpaper,
-      occurrence: { source: 'older-ingestor', id: 'video-upload' },
-      wallpaper: { ...wallpaper.wallpaper, id: 'wlpr_video', mimeType: 'video/mp4' },
-    };
-    await runtime.runPromise(
-      Effect.gen(function* () {
-        const projection = yield* CatalogProjection;
-        const outbox = yield* CatalogOutbox;
-        const catalog = yield* Catalog;
-        yield* projection.accept(video);
-        expect(yield* catalog.findWallpaper('wlpr_video')).toMatchObject({ mimeType: 'video/mp4' });
-        expect(yield* outbox.listPending(10)).toEqual([]);
-        yield* projection.accept(wallpaper);
-        const pending = yield* outbox.listPending(10);
-        expect(pending).toHaveLength(1);
-        expect(pending[0]?.variant).toMatchObject({
-          wallpaperId: 'wlpr_one',
-          format: 'image/jpeg',
+        yield* projection.accept(profileUpdate);
+        expect(yield* catalog.findCurrentPicture('picture-1')).toMatchObject({
+          storageKey: 'picture-1.webp',
         });
       })
     );

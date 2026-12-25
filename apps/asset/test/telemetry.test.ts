@@ -63,7 +63,6 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
     trace.getTracer('contract').startSpan('telemetry.sdk.author.contract').end();
     const services = Layer.merge(
       Layer.succeed(AssetDelivery, {
-        wallpaper: () => Effect.die('Unused delivery route'),
         picture: () => Effect.die('Unused delivery route'),
       }),
       Layer.succeed(Availability, {
@@ -141,7 +140,7 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
       .withS3()
       .withS3Bucket('wallpapers')
       .withNats((nats) => nats.withJetstream())
-      .withStream('WALLPAPER')
+      .withStream('ASSET')
       .withStream('PROFILE');
     const exported = new Map<string, string[]>();
     const collector = createServer((request, response) => {
@@ -176,8 +175,6 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
           const config: Config = {
             nodeEnv: 'test',
             port: 0,
-            maxResizeWidth: 7680,
-            maxResizeHeight: 4320,
             databaseUrl: tester.getPostgres().connectionStrings.fromHost,
             s3Endpoint: s3.endpoints.fromHost,
             s3Region: 'us-east-1',
@@ -186,7 +183,6 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
             s3AccessKeyId: s3.options.accessKey,
             s3SecretAccessKey: s3.options.secretKey,
             natsUrl: tester.getNats().endpoints.fromHost,
-            natsStream: 'WALLPAPER',
             assetStream: 'ASSET',
             otelServiceName: 'asset-contract',
           };

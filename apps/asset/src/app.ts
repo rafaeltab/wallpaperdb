@@ -1,11 +1,6 @@
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import {
-  AssetHealth,
-  pictureAuthorityLayer,
-  s3AssetsLayer,
-  sharpTransformerLayer,
-} from './adapters/assets/index.js';
+import { AssetHealth, pictureAuthorityLayer, s3AssetsLayer } from './adapters/assets/index.js';
 import { CatalogPostgresLayer } from './adapters/catalog/index.js';
 import {
   AnalysisInputPublisherHealth,
@@ -14,10 +9,8 @@ import {
   capabilityPublisherLayer,
   ConsumerHealth,
   EventsHealth,
-  OutboxHealth,
   natsConsumerLayer,
   natsEventsLayer,
-  natsOutboxLayer,
 } from './adapters/events/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import { CatalogHealth } from './capabilities/catalog/index.js';
@@ -152,8 +145,8 @@ function authorityComposition(config: Config) {
     ...authority.delivery,
     leaseMs: 30000,
   });
-  // The process's one limiter spans intake, on-request transforms, supplementary inspection,
-  // materialization and legacy delivery.
+  // The process's one limiter spans intake, on-request transforms, supplementary inspection
+  // and materialization.
   const native = processNativeWorkLayer(authority.nativeProcessing);
   const stagedBudget = createStagedByteBudget(authority.sourceOperations.maxStagedBytes);
   const sourceStorage = sourceStorageLayer({
@@ -383,7 +376,7 @@ export function assetLayer(
 ) {
   const catalog = CatalogPostgresLayer({
     databaseUrl: config.databaseUrl,
-    assetBuckets: { wallpapers: config.s3Bucket, profilePictures: config.profilePictureBucket },
+    assetBuckets: { profilePictures: config.profilePictureBucket },
   });
   const assets = s3AssetsLayer({
     endpoint: config.s3Endpoint,
@@ -392,16 +385,11 @@ export function assetLayer(
     secretAccessKey: config.s3SecretAccessKey,
     bucket: config.s3Bucket,
   });
-  const delivery = deliveryLayer({
-    maxResizeWidth: config.maxResizeWidth,
-    maxResizeHeight: config.maxResizeHeight,
-    maxOutputPixels: config.maxResizeWidth * config.maxResizeHeight,
-  }).pipe(
+  const delivery = deliveryLayer().pipe(
     Layer.provide(
       Layer.mergeAll(
         catalog,
         assets,
-        sharpTransformerLayer({ maxInputPixels: 268402689 }).pipe(Layer.provide(authority.native)),
         pictureAuthorityLayer({
           origin: config.userServiceUrl,
           token: config.userAssetServiceToken,
@@ -411,7 +399,7 @@ export function assetLayer(
   );
   const eventOptions = {
     url: config.natsUrl,
-    stream: config.natsStream,
+    stream: config.assetStream,
     serviceName: config.otelServiceName,
     shutdownTimeoutMs: options.shutdownTimeoutMs,
   };
@@ -419,14 +407,13 @@ export function assetLayer(
   const consumers = natsConsumerLayer(eventOptions).pipe(
     Layer.provide(Layer.merge(catalog, events))
   );
-  const outbox = natsOutboxLayer(eventOptions).pipe(Layer.provide(Layer.merge(catalog, events)));
   const analysisInputPublisher = authority.analysisInputs
-    ? analysisInputPublisherLayer({ ...eventOptions, stream: config.assetStream }).pipe(
+    ? analysisInputPublisherLayer(eventOptions).pipe(
         Layer.provide(Layer.merge(authority.analysisInputs.persistence, events))
       )
     : Layer.succeed(AnalysisInputPublisherHealth, { check: () => Effect.succeed(true) });
   const capabilityPublisher = authority.announcements
-    ? capabilityPublisherLayer({ ...eventOptions, stream: config.assetStream }).pipe(
+    ? capabilityPublisherLayer(eventOptions).pipe(
         Layer.provide(Layer.merge(authority.announcements, events))
       )
     : Layer.succeed(CapabilityPublisherHealth, { check: () => Effect.succeed(true) });
@@ -437,7 +424,6 @@ export function assetLayer(
       const database = yield* CatalogHealth;
       const broker = yield* EventsHealth;
       const consumer = yield* ConsumerHealth;
-      const publisher = yield* OutboxHealth;
       const analysisInputs = yield* AnalysisInputPublisherHealth;
       const capabilities = yield* CapabilityPublisherHealth;
       const protectedAuthority = yield* AuthorityHealth;
@@ -456,7 +442,6 @@ export function assetLayer(
               nats: broker.check(),
               consumer: Effect.all([
                 consumer.check(),
-                publisher.check(),
                 analysisInputs.check(),
                 capabilities.check(),
                 protectedAuthority.check(),
@@ -474,7 +459,6 @@ export function assetLayer(
         assets,
         events,
         consumers,
-        outbox,
         analysisInputPublisher,
         capabilityPublisher,
         authority.operations

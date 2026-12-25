@@ -1,12 +1,6 @@
 import { reconcileEventMetadata } from '@wallpaperdb/events/envelope';
-import {
-  WallpaperUploadedEventSchema,
-  WallpaperUploadedCloudEventSchema,
-  WallpaperVariantUploadedEventSchema,
-  ProfileCreatedEventSchema,
-  ProfileUpdatedEventSchema,
-} from '@wallpaperdb/events/schemas';
-import { Option, Predicate } from 'effect';
+import { ProfileCreatedEventSchema, ProfileUpdatedEventSchema } from '@wallpaperdb/events/schemas';
+import { Option } from 'effect';
 import type { MsgHdrs } from 'nats';
 import { z } from 'zod';
 import type { ProjectionInput, ProjectionMetadata } from '../../capabilities/catalog/index.js';
@@ -57,68 +51,6 @@ function metadata(
     ...projectionTraceHeaders(header),
   };
 }
-function translateWallpaper(
-  raw: unknown,
-  header: MsgHdrs | undefined
-): ProjectionInput | undefined {
-  const parsed = WallpaperUploadedEventSchema.safeParse(raw);
-  if (!parsed.success) return undefined;
-  // Structured envelopes are checked independently so their source survives the legacy-compatible schema.
-  if (
-    Predicate.hasProperty(raw, 'specversion') &&
-    !WallpaperUploadedCloudEventSchema.safeParse(raw).success
-  )
-    return undefined;
-  const event = parsed.data;
-  const meta = metadata(raw, header, 'wallpaper.uploaded', event, 'wallpaperdb/ingestor');
-  if (!meta) return undefined;
-  const w = event.wallpaper;
-  return {
-    ...meta,
-    kind: 'wallpaper',
-    wallpaper: {
-      id: w.id,
-      ...(w.asset
-        ? { reference: { ...w.asset } }
-        : { storageBucket: w.storageBucket, storageKey: w.storageKey }),
-      mimeType: w.mimeType,
-      width: w.width,
-      height: w.height,
-      fileSizeBytes: w.fileSizeBytes,
-      createdAt: w.uploadedAt,
-    },
-  };
-}
-
-function translateVariant(raw: unknown, header: MsgHdrs | undefined): ProjectionInput | undefined {
-  const parsed = WallpaperVariantUploadedEventSchema.safeParse(raw);
-  if (!parsed.success) return undefined;
-  const event = parsed.data;
-  const meta = metadata(
-    raw,
-    header,
-    'wallpaper.variant.uploaded',
-    event,
-    'wallpaperdb/variant-generator'
-  );
-  if (!meta) return undefined;
-  const v = event.variant;
-  return {
-    ...meta,
-    kind: 'variant',
-    variant: {
-      wallpaperId: v.wallpaperId,
-      ...(v.asset
-        ? { reference: { ...v.asset } }
-        : { storageBucket: v.storageBucket, storageKey: v.storageKey }),
-      mimeType: v.format,
-      width: v.width,
-      height: v.height,
-      fileSizeBytes: v.fileSizeBytes,
-      createdAt: v.createdAt,
-    },
-  };
-}
 
 function translateProfile(
   subject: 'profile.created' | 'profile.updated',
@@ -153,10 +85,6 @@ export function translateEvent(
   const raw = decode(data);
   if (Option.isNone(raw)) return undefined;
   switch (subject) {
-    case 'wallpaper.uploaded':
-      return translateWallpaper(raw.value, header);
-    case 'wallpaper.variant.uploaded':
-      return translateVariant(raw.value, header);
     case 'profile.created':
     case 'profile.updated':
       return translateProfile(subject, raw.value, header);

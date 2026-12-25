@@ -37,6 +37,7 @@
 			"entry": [
 				"test/**/*.test.ts",
 				"vitest.mutation.config.ts",
+				"test/fixtures/asset-owner-server.ts",
 				"test/fixtures/attachment-server.ts",
 				"test/fixtures/broker-selection.ts"
 			]

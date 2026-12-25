@@ -6,5 +6,6 @@ export const gatewayEnvironment = {
   USER_SERVICE_URL: 'http://127.0.0.1:3009',
   WALLPAPER_SERVICE_URL: 'http://127.0.0.1:3010',
   COLOR_EXTRACTOR_SERVICE_URL: 'http://127.0.0.1:3007',
+  ASSET_PRIVATE_URL: 'http://127.0.0.1:3013',
   CURSOR_SECRET: 'test-secret-000000000000000000000000',
 };

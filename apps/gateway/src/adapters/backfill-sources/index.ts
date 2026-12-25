@@ -12,6 +12,7 @@ import type { OwnerCollection } from './owner-collection.js';
 export { assetColorsCollection } from './asset-colors.js';
 export type { OwnerCollection } from './owner-collection.js';
 export { profileCollection } from './profiles.js';
+export { wallpaperAssetCollection } from './wallpaper-assets.js';
 export { wallpaperCollection } from './wallpapers.js';
 
 /** How `fetch` reports a system error such as ECONNREFUSED. */

@@ -74,6 +74,7 @@
     "@wallpaperdb/test-utils": "workspace:*",
     "@wallpaperdb/testcontainers": "workspace:*",
     "@wallpaperdb/test-logger": "workspace:*",
+    "@wallpaperdb/asset": "workspace:*",
     "@wallpaperdb/color-extractor": "workspace:*",
     "@wallpaperdb/user": "workspace:*",
     "@wallpaperdb/wallpaper": "workspace:*",

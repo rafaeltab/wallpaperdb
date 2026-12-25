@@ -596,6 +596,9 @@ importers:
       '@vitest/ui':
         specifier: 5.0.2
         version: 5.0.2(vitest@5.0.2)
+      '@wallpaperdb/asset':
+        specifier: workspace:*
+        version: link:../asset
       '@wallpaperdb/color-extractor':
         specifier: workspace:*
         version: link:../color-extractor

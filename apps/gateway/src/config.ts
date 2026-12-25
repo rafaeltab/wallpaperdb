@@ -128,6 +128,7 @@ export const gatewayConfig = Effect.gen(function* () {
     userServiceUrl: Configuration.schema(urlString, 'USER_SERVICE_URL'),
     wallpaperServiceUrl: Configuration.schema(urlString, 'WALLPAPER_SERVICE_URL'),
     colorExtractorServiceUrl: Configuration.schema(urlString, 'COLOR_EXTRACTOR_SERVICE_URL'),
+    assetPrivateUrl: Configuration.schema(urlString, 'ASSET_PRIVATE_URL'),
     assetPublicBaseUrl: optional(
       Configuration.schema(Schema.Union([Schema.Literal(''), urlString]), 'ASSET_PUBLIC_BASE_URL')
     ).pipe(Configuration.map((value) => value || undefined)),

@@ -49,7 +49,7 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
       index: 'profiles',
       collection: 'profiles',
       origin,
-      toChange: ({ id, revision }) => published(profile(id, revision)),
+      toChange: ({ id, revision }) => published(profile(id, Number(revision))),
     };
     return { owner, collection, reads: () => reads };
   }

@@ -129,6 +129,7 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
         userServiceUrl: others.origin,
         wallpaperServiceUrl: others.origin,
         colorExtractorServiceUrl: network.origin,
+        assetPrivateUrl: others.origin,
         backfillServiceToken: Redacted.make(token),
       },
       { logger: false, enableOtel: false }

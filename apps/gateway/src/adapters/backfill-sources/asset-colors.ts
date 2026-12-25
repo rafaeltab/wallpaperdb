@@ -15,7 +15,7 @@ export function assetColorsCollection(origin: string): OwnerCollection {
         _tag: 'AssetColorsMeasured',
         assetId: id,
         sourceId: colors.sourceId,
-        revision,
+        revision: colors.revision,
         descriptor: colors.measurements,
         provenance: colors.provenance,
         occurrence: {

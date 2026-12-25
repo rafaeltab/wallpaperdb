@@ -136,6 +136,7 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
         userServiceUrl: others.origin,
         colorExtractorServiceUrl: others.origin,
         wallpaperServiceUrl: network.origin,
+        assetPrivateUrl: others.origin,
         backfillServiceToken: Redacted.make(token),
       },
       { logger: false, enableOtel: false }

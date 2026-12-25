@@ -1,9 +1,9 @@
 import { expect } from 'vitest';
 import {
   createPictureEditor,
+  type LocalPictureSource,
   type PictureAsset,
   type PictureCommand,
-  type LocalPictureSource,
   type PictureCrop,
   type PicturePolicy,
   type PictureSaveResult,
@@ -27,7 +27,7 @@ export const policy: PicturePolicy = {
     formats: ['image/avif'],
     maxBytes: 1000,
     maxPixels: 16777216,
-    animation: { maxFrames: 10000, maxPixels: 50000000 },
+    animation: { maxFrames: 95, maxPixels: 25000000 },
   },
   acceptedSourceFormats: ['image/png', 'image/gif'],
   output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },

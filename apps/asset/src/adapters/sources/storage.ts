@@ -315,7 +315,7 @@ export function sourceStorageLayer(options: Options) {
         claim: claimTransfer,
       });
       const inspection: MandatoryInspectionPort = {
-        inspect: (id, policy) =>
+        inspect: (id, policy, inspectOptions) =>
           Effect.suspend(() => {
             const deadlineAt = Date.now() + inspectionTimeoutMs;
             let arrived = false;
@@ -367,7 +367,9 @@ export function sourceStorageLayer(options: Options) {
                       );
                       if (inspected.kind !== 'avif') return inspected;
                       yield* closeOpened;
-                      return yield* restore(inspectAvif(admission, open));
+                      return yield* restore(
+                        inspectAvif(admission, open, inspectOptions?.animationLimits)
+                      );
                     }).pipe(Effect.ensuring(closeOpened));
                   })
                 )

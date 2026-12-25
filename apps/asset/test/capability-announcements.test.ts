@@ -12,6 +12,7 @@ import { InspectionStore } from '../src/capabilities/inspection/index.js';
 import { SourceStore } from '../src/capabilities/sources/index.js';
 import { announcementContext, announcingAssets } from './fixtures/announcements.js';
 import { activateAs } from './fixtures/authority.js';
+import { markQualifiedBuild } from './fixtures/hdr-tools.js';
 import { sourceOwner } from './fixtures/sources-harness.js';
 import { migrateAsset, openPool } from './helpers/postgres.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -267,10 +268,21 @@ it(
       }
     };
     try {
-      await writeFile(join(directory, 'revision'), 'hdr-toolchain-1\n');
-      expect(await announceHdr({ hdrToolchainDir: directory })).toMatchObject([
-        { kind: 'qualified', format: 'avif', range: 'hdr', gamut: 'rec2020' },
-      ]);
+      await markQualifiedBuild(directory);
+      const qualified = await announceHdr({ hdrToolchainDir: directory });
+      expect(qualified).toHaveLength(2);
+      expect(qualified).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'qualified', format: 'avif', range: 'hdr' }),
+          expect.objectContaining({
+            kind: 'qualified',
+            format: 'avif',
+            range: 'sdr',
+            gamut: 'srgb',
+            depth: { kind: 'single', bits: 12 },
+          }),
+        ])
+      );
       expect(await announceHdr({})).toMatchObject([{ kind: 'original-only', range: 'hdr' }]);
     } finally {
       await rm(directory, { recursive: true, force: true });

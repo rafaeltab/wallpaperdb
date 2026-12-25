@@ -1,5 +1,4 @@
 import { Effect } from 'effect';
-import { z } from 'zod';
 import { comparisonChanged, type PublishedRebase } from '@wallpaperdb/factory-capabilities/rebase';
 import { GitHubAdapterError } from './errors.js';
 import {
@@ -9,7 +8,6 @@ import {
   Unavailable,
 } from '@wallpaperdb/factory-capabilities/job';
 import { normalizeUnavailable, operationPromise } from './settled-promise.js';
-import { command } from '@wallpaperdb/factory-platform';
 import {
   freshAdmissionCheck,
   freshAdmissionScope,
@@ -22,6 +20,7 @@ import {
   type SyncedEvidence,
   type VerifiedPrerequisite,
 } from './prerequisites.js';
+import { fetchedMain } from './fetched-main.js';
 import { dependencyHandback, readNativeBlockers } from './handback.js';
 import { readProjectStatus } from './project-status.js';
 import { publication } from './publication.js';
@@ -79,29 +78,7 @@ export function githubIssues(config: {
             cause: new GitHubAdapterError({ message: 'Invalid included issue identities' }),
           })
         );
-      let base = candidate.selectionBase;
-      if (!base) {
-        // Fetch failure is authoritative. Never substitute a stale tracking ref or configured pin.
-        base = yield* inspectStep(async (signal) => {
-          const observed = await command(
-            'git',
-            ['ls-remote', '--exit-code', 'origin', 'refs/heads/main'],
-            config.project,
-            signal
-          );
-          const resolved = z
-            .string()
-            .regex(/^[a-f0-9]{40}$/)
-            .parse(observed.trim().split(/\s+/)[0]);
-          await command(
-            'git',
-            ['fetch', '--no-write-fetch-head', 'origin', resolved],
-            config.project,
-            signal
-          );
-          return resolved;
-        });
-      }
+      const base = candidate.selectionBase ?? (yield* fetchedMain(config.project));
       const selected = githubIssues({
         ...config,
         base,

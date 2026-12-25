@@ -2,8 +2,13 @@ import { expect, type Page, test } from "@playwright/test";
 import sharp from "sharp";
 
 import { withDisposableOwner } from "../src/disposable-owner.ts";
-import { withLegacyCatalogueEntries } from "./legacy-catalogue-entry.ts";
-import { call, propose, signIn } from "./owner-asset.ts";
+import { withAnalysisInputs } from "./analysis-inputs.ts";
+import {
+  plainPicture,
+  replaceFirstSource,
+  uploadWallpaper,
+} from "./catalogue-wallpaper.ts";
+import { signIn } from "./owner-asset.ts";
 import { journeyTests } from "./tags.ts";
 
 const red = "#cc2222";
@@ -14,34 +19,6 @@ test.use({
   storageState: { cookies: [], origins: [] },
   video: "on",
 });
-
-const picture = (background: string) =>
-  sharp({ create: { width: 1280, height: 720, channels: 3, background } })
-    .png()
-    .toBuffer();
-
-/** Uploads through the web app and returns the published Wallpaper. */
-async function upload(page: Page, name: string, buffer: Buffer) {
-  await page.goto("/web/upload");
-  const published = page.waitForResponse(async (response) => {
-    if (
-      !new URL(response.url()).pathname.startsWith("/wallpaper/wallpapers/") ||
-      response.request().method() !== "GET" ||
-      !response.ok()
-    )
-      return false;
-    return (await response.json()).state === "published";
-  });
-  await page
-    .getByTestId("file-input")
-    .setInputFiles({ name, mimeType: "image/png", buffer });
-  const { wallpaperId, assetId, sourceId } = await (await published).json();
-  return {
-    wallpaperId: String(wallpaperId),
-    assetId: String(assetId),
-    sourceId: String(sourceId),
-  };
-}
 
 /** The owner's Wallpapers, best match for one color first. */
 async function ranked(page: Page, profileId: string, color: string) {
@@ -106,12 +83,18 @@ test(
   async ({ page }) => {
     test.setTimeout(240000);
     await withDisposableOwner(process.env, (owner) =>
-      withLegacyCatalogueEntries(page, async (catalogue) => {
+      withAnalysisInputs(async (analysisInputs) => {
         await signIn(page, owner);
-        const first = await upload(page, "red.png", await picture(red));
-        const control = await upload(page, "blue.png", await picture(blue));
-        for (const wallpaper of [first, control])
-          await catalogue.show({ ...wallpaper, ownerId: owner.id });
+        const first = await uploadWallpaper(
+          page,
+          "red.png",
+          await plainPicture(red),
+        );
+        const control = await uploadWallpaper(
+          page,
+          "blue.png",
+          await plainPicture(blue),
+        );
         const byRed = [first.wallpaperId, control.wallpaperId];
         const byBlue = [control.wallpaperId, first.wallpaperId];
         await expect
@@ -127,20 +110,8 @@ test(
           contentType: "image/png",
         });
 
-        const analyzed = await catalogue.analysisInputs();
-        const replacement = await propose(
-          page,
-          first.assetId,
-          { replaces: first.sourceId },
-          "1",
-          await picture(blue),
-        );
-        const accepted = await call(
-          page,
-          `/asset/assets/${first.assetId}/source-candidates/${replacement.candidateId}/accept`,
-          { method: "POST", json: replacement.intent },
-        );
-        expect(accepted.body).toMatchObject({ status: "accepted" });
+        const analyzed = await analysisInputs();
+        await replaceFirstSource(page, first, await plainPicture(blue));
         // Waiting for the replacement to be public proves that the change itself took effect.
         await expect
           .poll(() => deliveredColor(page, first.assetId), { timeout: 60000 })
@@ -156,7 +127,7 @@ test(
         await expectCards(page, byBlue);
         expect(await ranked(page, owner.id, red)).toEqual(byRed);
         expect(await ranked(page, owner.id, blue)).toEqual(byBlue);
-        expect(await catalogue.analysisInputs()).toBe(analyzed);
+        expect(await analysisInputs()).toBe(analyzed);
       }),
     );
   },

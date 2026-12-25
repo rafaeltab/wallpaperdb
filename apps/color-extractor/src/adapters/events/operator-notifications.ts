@@ -1,6 +1,5 @@
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import { context, propagation, trace } from '@opentelemetry/api';
-import { ASSET_ANALYSIS_INPUT_ACCEPTED_SUBJECT } from '@wallpaperdb/events/schemas';
 import {
   Cause,
   Clock,
@@ -19,6 +18,7 @@ import { ExtractionUnavailable } from '../../capabilities/extraction/index.js';
 import { broker } from './broker-operation.js';
 import { NatsBroker } from './broker.js';
 import { ensureQuarantine, quarantineStream } from './quarantine.js';
+import { isRecoverable } from './recovery.js';
 import type { SubscriptionHealth } from './subscription.js';
 import { continueTrace } from './trace.js';
 
@@ -49,10 +49,7 @@ function header(message: JsMsg, name: string) {
  * which is the record an operator recovers. */
 function noticeOf(message: JsMsg) {
   const subject = header(message, 'ce-originalsubject');
-  if (
-    subject !== ASSET_ANALYSIS_INPUT_ACCEPTED_SUBJECT ||
-    header(message, 'ce-type').endsWith('.quarantine-chunk')
-  )
+  if (!isRecoverable(subject) || header(message, 'ce-type').endsWith('.quarantine-chunk'))
     return undefined;
   return {
     id: header(message, 'ce-id').slice(0, 64),
@@ -73,8 +70,8 @@ function traceHeaders(span: Option.Option<Parameters<typeof trace.setSpan>[1]>) 
   return carrier;
 }
 
-/** Announces every quarantined analysis input. The quarantine record itself stays recoverable
- * when the operator destination refuses its last attempt. */
+/** Announces every quarantined analysis input and deletion. The quarantine record itself stays
+ * recoverable when the operator destination refuses its last attempt. */
 export function operatorNotificationLayer(options: Options) {
   return Layer.effect(
     OperatorNotificationHealth,

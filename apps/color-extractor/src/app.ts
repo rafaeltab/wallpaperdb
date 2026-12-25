@@ -3,15 +3,17 @@ import type { FastifyInstance } from 'fastify';
 import { assetAnalysisInputsLayer } from './adapters/analysis-inputs/index.js';
 import {
   AnalysisConsumerHealth,
+  DeletionConsumerHealth,
   EventsHealth,
   natsAnalysisConsumerLayer,
+  natsDeletionConsumerLayer,
   natsEventsLayer,
   OperatorNotificationHealth,
   operatorNotificationLayer,
 } from './adapters/events/index.js';
 import { imageLayer } from './adapters/image/index.js';
 import { MeasurementsHealth, measurementRecordsLayer } from './adapters/measurements/index.js';
-import { analysisLayer } from './capabilities/analysis/index.js';
+import { analysisLayer, deletedAssetsLayer } from './capabilities/analysis/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
 import type { Config } from './config.js';
 import { createHttpApp } from './http/index.js';
@@ -51,6 +53,11 @@ function colorExtractorLayer(config: Config, options: AppOptions = {}) {
         )
       )
     ),
+    natsDeletionConsumerLayer({
+      ...eventOptions,
+      wallpaperStream: config.natsStream,
+      assetStream: config.assetStream,
+    }).pipe(Layer.provide(deletedAssetsLayer.pipe(Layer.provide(measurements)))),
     operatorNotificationLayer({
       ...config.analysis.operatorNotification,
       retryDelayMs: options.operatorRetryDelayMs,
@@ -62,7 +69,11 @@ function colorExtractorLayer(config: Config, options: AppOptions = {}) {
     Effect.gen(function* () {
       const broker = yield* EventsHealth;
       const database = yield* MeasurementsHealth;
-      const workers = [yield* AnalysisConsumerHealth, yield* OperatorNotificationHealth];
+      const workers = [
+        yield* AnalysisConsumerHealth,
+        yield* DeletionConsumerHealth,
+        yield* OperatorNotificationHealth,
+      ];
       return AvailabilityProbe.of({
         inspect: () =>
           Effect.all(

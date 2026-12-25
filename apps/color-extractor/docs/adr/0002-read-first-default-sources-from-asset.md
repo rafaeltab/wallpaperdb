@@ -6,4 +6,4 @@ Source bytes are too large for an event, and only Asset can decide whether they 
 
 This couples analysis to Asset at read time. While Asset is unavailable, analysis fails after a deadline and finite retries. Uploads through Ingestor continue. When Asset says the bytes are gone, the failure is final, because no later Source may replace them.
 
-Color Extractor records measurements in its own PostgreSQL database before it publishes them. A replay therefore needs no bytes, but it still asks Asset whether the Asset was deleted. The first record of a Source and algorithm revision is final.
+Color Extractor records measurements in its own PostgreSQL database before it publishes them. A replay therefore needs no bytes, but it still asks Asset whether the Asset was deleted. The first record of a Source and algorithm revision is final until its Asset is deleted.

@@ -259,6 +259,18 @@ describe('User erasure across services', capabilityTests, () => {
     expect(await test.dispatch()).toEqual({ completed: 0, failed: 1 });
   });
 
+  it('never sends a command that another worker is sending', async () => {
+    let others = 1;
+    const test = erasures(undefined, () =>
+      Effect.promise(async () => {
+        if (others-- > 0) await test.dispatch();
+      })
+    );
+    await test.request();
+    await test.dispatch();
+    expect(targets(test.sent)).toEqual(['assets', 'wallpapers']);
+  });
+
   it('sends a command that a crashed worker left claimed', async () => {
     const test = erasures();
     await test.request();

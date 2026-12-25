@@ -141,7 +141,11 @@ it(
       expect([...pending]).toEqual(['event-000']);
       failing = false;
       expect(await runtime.runPromise(cleanup)).toEqual({ deleted: 1, failed: 0 });
-      expect(cutoffs).toEqual([new Date('2030-01-01T00:00:00.000Z')]);
+      expect(cutoffs).toEqual([
+        '2030-01-01T00:00:00.000Z',
+        '2030-01-01T00:00:00.000Z',
+        '2030-01-01T00:00:00.000Z',
+      ]);
     } finally {
       await runtime.dispose();
     }

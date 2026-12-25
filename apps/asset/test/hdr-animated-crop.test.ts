@@ -394,16 +394,16 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       },
       region: fullSquare,
       size: 512,
-      maxOutputBytes: 1048576,
+      maxOutputBytes: 5242880,
     });
-    // One filtered 512 x 512 frame reserves about 2 MiB, so four never fit in 6 MiB.
-    const small = await cropper(10000, 50000000, 6 * 1048576);
-    const shared = await cropper(10000, 50000000, 20 * 1048576);
+    // One filtered 512 x 512 frame reserves about 2 MiB plus the output cap, so four never fit in 10 MiB.
+    const small = await cropper(10000, 50000000, 10 * 1048576);
+    const shared = await cropper(10000, 50000000, 24 * 1048576);
     try {
       expect(await small.runtime.runPromise(PictureCrop.use((port) => port.crop(job())))).toEqual({
         kind: 'processing-limit-exceeded',
       });
-      const others = shared.stagedBudget.reserve(16 * 1048576);
+      const others = shared.stagedBudget.reserve(20 * 1048576);
       expect(
         await shared.runtime.runPromise(
           PictureCrop.use((port) => port.crop(job())).pipe(Effect.flip)

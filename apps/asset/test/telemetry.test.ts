@@ -35,6 +35,13 @@ const Tester = createDefaultTesterBuilder()
   .with(NatsTesterBuilder)
   .build();
 
+const observedAt = Metric.snapshot.pipe(
+  Effect.map((snapshots) => {
+    const metric = snapshots.find((metric) => metric.id === 'asset.dependency.observed_at_seconds');
+    return metric?.type === 'Gauge' ? metric.state.value : undefined;
+  })
+);
+
 afterEach(() => {
   logs.disable();
   trace.disable();
@@ -201,6 +208,7 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
               });
             })
           ).pipe(Layer.provideMerge(assetLayer(config, { otelHealthy: true })));
+          const previousObservation = yield* observedAt;
           const app = yield* Effect.acquireRelease(
             Effect.tryPromise(() => createHttpApp({ nodeEnv: 'test', port: 0 }, services)),
             (app) => Effect.promise(() => app.close())
@@ -213,6 +221,20 @@ describe('Production telemetry composition', serviceCompositionTests, () => {
             })
           );
           expect(response.statusCode).toBe(200);
+          // Wait for the background monitor's first observation before closing the scope.
+          yield* Effect.promise(async () => {
+            await expect
+              .poll(
+                async () => {
+                  const current = await Effect.runPromise(observedAt);
+                  return current !== undefined && current !== previousObservation
+                    ? current
+                    : undefined;
+                },
+                { timeout: 25_000 }
+              )
+              .toBeTypeOf('number');
+          });
           return status;
         }).pipe(Effect.scoped)
       );

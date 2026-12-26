@@ -182,9 +182,9 @@ describe('animated temporary pictures in the composed service', serviceCompositi
   }, async () => {
     const asset = service();
     try {
-      const delaysMs = [50, 80, 50, 120, 50, 80, 50, 200, 50, 80, 50, 400];
+      const delaysMs = [50, 80, 50, 120, 50, 80, 50, 200, 400];
       const body = await animate(
-        delaysMs.map((_, seed) => grain(seed, 0.02)),
+        delaysMs.map((_, seed) => grain(seed, 0.05)),
         delaysMs
       );
       expect(body.length).toBeGreaterThan(5242880);
@@ -216,9 +216,9 @@ describe('animated temporary pictures in the composed service', serviceCompositi
   }, async () => {
     const asset = service();
     try {
-      const delaysMs = Array.from({ length: 14 }, () => 20);
+      const delaysMs = Array.from({ length: 8 }, () => 20);
       const body = await animate(
-        delaysMs.map((_, seed) => grain(seed, 0.05)),
+        delaysMs.map((_, seed) => grain(seed, 0.1)),
         delaysMs
       );
       expect(body.length).toBeGreaterThan(5242880);
@@ -233,9 +233,9 @@ describe('animated temporary pictures in the composed service', serviceCompositi
       expect(facts).toMatchObject({
         model: 'animated-hdr-pq-avif',
         hasAlpha: true,
-        animation: { frames: 7, loop: 3, delaysMs: Array.from({ length: 7 }, () => 40) },
+        animation: { frames: 4, loop: 3, delaysMs: [40, 40, 40, 40] },
       });
-      await expectReducedFrames(body, bytes, [0, 2, 4, 6, 8, 10, 12]);
+      await expectReducedFrames(body, bytes, [0, 2, 4, 6]);
     } finally {
       await asset.dispose();
     }

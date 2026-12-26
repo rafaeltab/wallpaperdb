@@ -116,6 +116,7 @@ export function harness(
     readonly processorRevision?: string;
     readonly repeats?: boolean;
     readonly maxOutputBytes?: number;
+    readonly rememberedOutputs?: number;
   } = {}
 ) {
   const objects = new Map(
@@ -145,6 +146,7 @@ export function harness(
       ...(options.maxOutputBytes
         ? { renditionLimits: { maxOutputBytes: options.maxOutputBytes } }
         : {}),
+      ...(options.rememberedOutputs ? { rememberedOutputs: options.rememberedOutputs } : {}),
       ...(options.gate ? { reuseQualityGate: options.gate } : {}),
     }).pipe(
       Layer.provide(

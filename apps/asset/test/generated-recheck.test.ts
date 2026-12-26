@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { SourceFailure, type SourceState } from '../src/capabilities/sources/index.js';
+import { controlledRenditionProcessor } from './fixtures/controlled-sources.js';
 import { asset, harness, jpeg, sdrSrgb, stored } from './fixtures/materialized-reuse.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -74,6 +75,73 @@ describe('rechecking generated output', capabilityTests, () => {
       rendition: { validator, materializedId: 'a'.repeat(64) },
     });
     expect({ jobs, reads }).toEqual({ jobs: 0, reads: 0 });
+  });
+
+  it('refuses a digest other than the one it made', async () => {
+    await using(state, {}, async (h) => {
+      const made = await h.deliver(webp, { bytes: true });
+      if (made.kind !== 'rendition' || !made.rendition.validator)
+        throw new Error('Expected output');
+      const { validator } = made.rendition;
+      const invented = `${validator.slice(0, -64)}${'0'.repeat(64)}`;
+      expect(await h.deliver(webp, { bytes: true, knownValidators: [invented] })).toMatchObject({
+        kind: 'rendition',
+        rendition: { validator },
+      });
+      expect(h.jobs).toHaveLength(2);
+      expect(
+        await h.deliver(webp, { bytes: true, knownValidators: [invented, validator] })
+      ).toMatchObject({ kind: 'not-modified', rendition: { validator } });
+      expect(h.jobs).toHaveLength(2);
+    });
+  });
+
+  it('stops confirming output once equal jobs made different bytes', async () => {
+    let digest = 'a'.repeat(64);
+    const made = controlledRenditionProcessor();
+    const changing: Options = {
+      processing: (job) =>
+        made
+          .process(job)
+          .pipe(
+            Effect.map((result) =>
+              result.kind === 'processed'
+                ? { ...result, facts: { ...result.facts, digest } }
+                : result
+            )
+          ),
+    };
+    await using(state, changing, async (h) => {
+      const next = async (knownValidators: readonly string[] = []) => {
+        const outcome = await h.deliver(webp, { bytes: true, knownValidators });
+        if (outcome.kind !== 'rendition' && outcome.kind !== 'not-modified')
+          throw new Error(`Expected output, got ${outcome.kind}`);
+        return { kind: outcome.kind, validator: outcome.rendition.validator ?? '' };
+      };
+      const first = await next();
+      expect((await next([first.validator])).kind).toBe('not-modified');
+      expect(h.jobs).toHaveLength(1);
+      digest = 'b'.repeat(64);
+      const second = await next();
+      expect(second.validator).not.toBe(first.validator);
+      // Both are held somewhere, so each recheck now compares new bytes.
+      expect((await next([first.validator])).kind).toBe('rendition');
+      expect((await next([second.validator])).kind).toBe('not-modified');
+      expect(h.jobs).toHaveLength(4);
+    });
+  });
+
+  it('relies on the output key for output it no longer remembers', async () => {
+    await using(state, { rememberedOutputs: 1 }, async (h) => {
+      const made = await h.deliver(webp, { bytes: true });
+      if (made.kind !== 'rendition' || !made.rendition.validator)
+        throw new Error('Expected output');
+      const other = `${made.rendition.validator.slice(0, -64)}${'0'.repeat(64)}`;
+      const recheck = () => h.deliver(webp, { bytes: true, knownValidators: [other] });
+      expect((await recheck()).kind).toBe('rendition');
+      await h.deliver({ ...webp, w: '640' }, { bytes: true });
+      expect((await recheck()).kind).toBe('not-modified');
+    });
   });
 
   it('processes output that may not repeat and compares its bytes', async () => {

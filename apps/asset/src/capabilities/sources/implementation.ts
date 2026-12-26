@@ -42,7 +42,7 @@ import {
   unavailable,
 } from './candidate-changes.js';
 import { candidateUpload, sourceUpload } from './candidate-upload.js';
-import { confirmHeld, generatedValidator, plannedJob } from './generated-validator.js';
+import { generatedOutputs, plannedJob } from './generated-validator.js';
 import { protectedReads } from './protected-read.js';
 import { animationCollapsed, processingFactsMatch } from './processing-facts.js';
 import {
@@ -263,6 +263,8 @@ export function sourcesLayer(configuration: {
   readonly readLifetimeMs?: number;
   readonly renditionLimits?: Partial<RenditionLimits>;
   readonly reuseQualityGate?: Partial<ReuseQualityGate>;
+  /** Generated outputs whose digests are kept to check held ones, at a few hundred bytes each. */
+  readonly rememberedOutputs?: number;
 }) {
   const operations = resolveSourceOperations(configuration);
   const renditionLimits = resolveRenditionLimits(configuration.renditionLimits);
@@ -277,6 +279,11 @@ export function sourcesLayer(configuration: {
       const processor = yield* RenditionProcessor;
       const scope = yield* Effect.scope;
       const lifetimeMs = operations.readLifetimeMs;
+      const generated = generatedOutputs(
+        processor,
+        renditionLimits.maxOutputBytes,
+        configuration.rememberedOutputs ?? 10_000
+      );
       const {
         protection,
         release: releaseRead,
@@ -336,22 +343,12 @@ export function sourcesLayer(configuration: {
                 persistent: true,
               });
             }
-            const validator = generatedValidator(
+            const rendition = yield* generated.describe(
               plan.deliveryRevision,
               job,
-              processor.outputKey(job),
-              processed.facts.digest
+              processed.facts
             );
-            const rendition: Rendition = {
-              sourceId: plan.sourceId,
-              ...(plan.input ? { materializedId: plan.input.materializedId } : {}),
-              validator,
-              mimeType: processed.facts.mimeType,
-              extension: processed.facts.format,
-              byteLength: processed.facts.byteLength,
-              facts: processed.facts,
-            };
-            if (validatorKnown(read.knownValidators, validator)) {
+            if (validatorKnown(read.knownValidators, rendition.validator)) {
               yield* processed.close();
               return { kind: 'not-modified', rendition } as const;
             }
@@ -467,7 +464,7 @@ export function sourcesLayer(configuration: {
           assetId,
           null,
           (state) => {
-            const decision = confirmHeld(
+            const decision = generated.confirmHeld(
               assetId,
               read,
               decideRendition(
@@ -478,9 +475,7 @@ export function sourcesLayer(configuration: {
                 startedAt,
                 processor.qualification,
                 { gate: reuseGate, excluded }
-              ),
-              renditionLimits.maxOutputBytes,
-              processor
+              )
             );
             const protectedSourceId = read.bytes ? protectedSourceFor(decision) : undefined;
             // Public delivery only reads; a null state keeps it off the persistence path.

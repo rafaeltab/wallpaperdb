@@ -19,7 +19,7 @@
     "apps/asset/test/materialized-reuse.test.ts": [21920],
     "apps/asset/test/picture-sources.test.ts": [21046],
     "apps/asset/test/rendition-delivery.test.ts": [52991],
-    "apps/asset/test/rendition-processor.test.ts": [102872],
+    "apps/asset/test/rendition-processor.test.ts": [102852],
     "apps/asset/test/source-composition.test.ts": [44100],
     "apps/asset/test/source-confirmation.test.ts": [23243],
     "apps/asset/test/source-postgres.test.ts": [57058],

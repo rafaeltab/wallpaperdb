@@ -53,18 +53,42 @@ export function searchFailure(cause: unknown): SearchFailure {
   };
 }
 
-export function searchDiagnostic(cause: unknown): Record<string, string | number> {
-  if (typeof cause === 'object' && cause !== null) {
-    if ('cause' in cause && cause.cause !== undefined && cause.cause !== cause)
-      return searchDiagnostic(cause.cause);
-    const out: Record<string, string | number> = {};
-    if ('name' in cause && typeof cause.name === 'string') out.name = cause.name;
-    else if ('_tag' in cause && typeof cause._tag === 'string') out.name = cause._tag;
-    if ('statusCode' in cause && typeof cause.statusCode === 'number')
-      out.statusCode = cause.statusCode;
-    if ('errorType' in cause && typeof cause.errorType === 'string')
-      out.errorType = cause.errorType;
-    if (Object.keys(out).length > 0) return out;
+const searchDiagnosticKeys: readonly [string, string][] = [
+  ['_tag', 'name'],
+  ['name', 'name'],
+  ['statusCode', 'statusCode'],
+  ['errorType', 'errorType'],
+];
+
+function asObject(value: unknown): object | undefined {
+  return typeof value === 'object' && value !== null ? value : undefined;
+}
+
+function pickScalarFields(
+  record: object,
+  keys: readonly [string, string][]
+): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [source, target] of keys) {
+    const field: unknown = Reflect.get(record, source);
+    if (typeof field === 'string' || typeof field === 'number') out[target] = field;
   }
-  return { name: 'UnknownError' };
+  return out;
+}
+
+function unwrapCause(value: unknown): object | undefined {
+  let record = asObject(value);
+  for (let depth = 0; record && depth < 6; depth++) {
+    const inner = asObject(Reflect.get(record, 'cause'));
+    if (!inner || inner === record) return record;
+    record = inner;
+  }
+  return record;
+}
+
+export function searchDiagnostic(cause: unknown): Record<string, string | number> {
+  const leaf = unwrapCause(cause);
+  if (!leaf) return { name: 'UnknownError' };
+  const fields = pickScalarFields(leaf, searchDiagnosticKeys);
+  return Object.keys(fields).length > 0 ? fields : { name: 'UnknownError' };
 }

@@ -169,6 +169,7 @@ function authorityComposition(config: Config) {
   }).pipe(Layer.provide(native));
   const renditionProcessor = renditionProcessorLayer({
     timeoutMs: authority.renditionProcessing.timeoutMs,
+    renditionCode: config.renditionCode,
     stagedBudget,
     ...hdrTools,
   }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));

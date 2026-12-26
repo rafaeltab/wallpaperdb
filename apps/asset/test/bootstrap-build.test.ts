@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
-import { capabilityCode } from '../scripts/capability-code.js';
+import { capabilityCode, imageWorkers, renditionCode } from '../scripts/capability-code.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
 async function importsFrom(
@@ -77,11 +77,16 @@ it(
   }
 );
 
-it('identifies its capability code in the built service', serviceCompositionTests, async () => {
-  const files = (await readdir('dist')).filter((name) => name.endsWith('.mjs'));
-  const built = await Promise.all(files.map((name) => readFile(`dist/${name}`, 'utf8')));
-  expect(built.join('')).toContain(`capabilityCode: "${await capabilityCode(process.cwd())}"`);
-});
+it(
+  'identifies its capability and rendition code in the built service',
+  serviceCompositionTests,
+  async () => {
+    const files = (await readdir('dist')).filter((name) => name.endsWith('.mjs'));
+    const built = await Promise.all(files.map((name) => readFile(`dist/${name}`, 'utf8')));
+    expect(built.join('')).toContain(`capabilityCode: "${await capabilityCode(process.cwd())}"`);
+    expect(built.join('')).toContain(`renditionCode: "${await renditionCode(process.cwd())}"`);
+  }
+);
 
 it('starts image workers without the service runtime', serviceCompositionTests, async () => {
   const workers = (await readdir('dist')).filter((name) => name.endsWith('-worker.mjs')).sort();
@@ -93,6 +98,12 @@ it('starts image workers without the service runtime', serviceCompositionTests, 
     'rendition-worker.mjs',
     'supplementary-worker.mjs',
   ]);
+  // The rendition code covers exactly these.
+  expect(
+    Object.keys(imageWorkers(process.cwd()))
+      .map((name) => `${name}.mjs`)
+      .sort()
+  ).toEqual(workers);
   const libraries = await Promise.all(
     workers.map(async (name) => {
       const visited = new Set<string>();

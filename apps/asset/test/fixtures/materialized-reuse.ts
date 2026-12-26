@@ -14,6 +14,7 @@ import {
   type AcceptedSource,
   type MaterializedRendition,
   type RenditionProcessingJob,
+  type RenditionProcessingResult,
   type RenditionRead,
   type ReuseQualityGate,
   type SourceInspection,
@@ -109,6 +110,12 @@ export function harness(
     readonly objects?: ReadonlyMap<string, Uint8Array>;
     /** Fails stored-input processing with this failure or rejects its output size. */
     readonly failStoredProcessing?: SourceFailure | 'output-limit-exceeded';
+    readonly processing?: (
+      job: RenditionProcessingJob
+    ) => Effect.Effect<RenditionProcessingResult, SourceFailure>;
+    readonly processorRevision?: string;
+    readonly repeats?: boolean;
+    readonly maxOutputBytes?: number;
   } = {}
 ) {
   const objects = new Map(
@@ -123,15 +130,21 @@ export function harness(
   const sourceReads: string[] = [];
   const jobs: RenditionProcessingJob[] = [];
   const protections = new Set<string>();
+  const reservations: string[] = [];
   const store = controlledSources(initial, undefined, (change) =>
     Effect.sync(() => {
-      if (change.readProtection) protections.add(change.readProtection.readId);
+      if (!change.readProtection) return;
+      protections.add(change.readProtection.readId);
+      reservations.push(change.readProtection.readId);
     })
   );
   const runtime = ManagedRuntime.make(
     sourcesLayer({
       revision: 'revision-1',
       types: initialSourcePolicies,
+      ...(options.maxOutputBytes
+        ? { renditionLimits: { maxOutputBytes: options.maxOutputBytes } }
+        : {}),
       ...(options.gate ? { reuseQualityGate: options.gate } : {}),
     }).pipe(
       Layer.provide(
@@ -167,6 +180,9 @@ export function harness(
             RenditionProcessor,
             controlledRenditionProcessor({
               onJob: (job) => jobs.push(job),
+              ...(options.processorRevision ? { revision: options.processorRevision } : {}),
+              ...(options.repeats === undefined ? {} : { repeats: options.repeats }),
+              ...(options.processing ? { onProcess: options.processing } : {}),
               ...(failStored
                 ? {
                     onProcess: (job: RenditionProcessingJob) =>
@@ -192,5 +208,18 @@ export function harness(
     runtime.runPromise(deliverEffect(query, read));
   const failure = (query: Record<string, unknown>, read: RenditionRead) =>
     runtime.runPromise(deliverEffect(query, read).pipe(Effect.flip));
-  return { deliver, failure, runtime, storedReads, sourceReads, jobs, protections, objects };
+  return {
+    deliver,
+    failure,
+    runtime,
+    storedReads,
+    sourceReads,
+    jobs,
+    protections,
+    /** Read reservations made so far, including released ones. */
+    get reserved() {
+      return reservations.length;
+    },
+    objects,
+  };
 }

@@ -30,7 +30,13 @@ export * from './contract/failure.js';
 export * from './contract/analysis-input.js';
 import type { DescribedPolicy, SourcePolicy } from './contract/limits.js';
 export * from './contract/limits.js';
-import type { RenditionRequest } from './contract/rendition-request.js';
+import type {
+  RenditionFormat,
+  RenditionFraming,
+  RenditionRead,
+  RenditionRequest,
+  ResolvedRenditionGeometry,
+} from './contract/rendition-request.js';
 export * from './contract/rendition-request.js';
 export type SourceDepth =
   | { readonly kind: 'single'; readonly bits: number }
@@ -48,17 +54,6 @@ export interface SourceInspection {
   /** Earliest time, in epoch milliseconds, a pending inspection can finish or retry. */
   readonly retryAt?: number;
   readonly facts: SupplementaryFacts | null;
-}
-export type RenditionFormat = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
-export type RenditionFraming = 'proportional' | 'contain' | 'cover' | 'fill';
-export interface ResolvedRenditionGeometry {
-  readonly width: number;
-  readonly height: number;
-  readonly exact: boolean;
-  readonly fullFrameProportional: boolean;
-  readonly framing: 'exact' | RenditionFraming;
-  readonly contentWidth: number;
-  readonly contentHeight: number;
 }
 /** One jointly qualified output combination of a Source, as published in capabilities. */
 export interface QualifiedOutput {
@@ -87,8 +82,9 @@ export interface RenditionProcessingFacts {
   /** Present exactly when the output is animated. */
   readonly animation?: SourceFacts['animation'];
 }
-/** One deliverable Rendition. For exact Sources and generated GETs, `validator` identifies
- * the delivery revision, selected Source and actual bytes; HEAD omits values requiring generation. */
+/** One deliverable Rendition. `validator` identifies the delivery revision, selected Source and
+ * actual bytes, and for generated output also how they are made; HEAD omits
+ * values requiring generation. */
 export interface Rendition {
   readonly sourceId: string;
   /** The stored Materialized rendition delivered or processed, absent for Source bytes. */
@@ -98,11 +94,6 @@ export interface Rendition {
   readonly extension: string;
   readonly byteLength?: number;
   readonly facts?: RenditionProcessingFacts;
-}
-/** `knownValidators` lists validators the caller holds; `any` accepts every Rendition. */
-export interface RenditionRead {
-  readonly bytes: boolean;
-  readonly knownValidators?: 'any' | readonly string[];
 }
 export type RenditionOutcome =
   | { readonly kind: 'unavailable' }
@@ -206,6 +197,8 @@ export interface RenditionProcessingJob {
    * rather than serving a waiting request with the on-request encoding. */
   readonly storedProfile?: StoredProfile;
 }
+/** A processing job before its read deadline is known. */
+export type PlannedRenditionJob = Omit<RenditionProcessingJob, 'readExpiresAt'>;
 export type RenditionProcessingResult =
   | {
       readonly kind: 'processed';
@@ -216,6 +209,9 @@ export type RenditionProcessingResult =
     }
   | { readonly kind: 'output-limit-exceeded' };
 export interface RenditionProcessorPort {
+  /** Identifies a job and what runs it: equal keys mean equal bytes in any process. Absent when
+   * the output may differ between runs. */
+  readonly outputKey: (job: PlannedRenditionJob) => string | undefined;
   readonly qualification: RenditionQualification;
   readonly process: (
     job: RenditionProcessingJob

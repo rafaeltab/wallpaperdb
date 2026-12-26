@@ -954,12 +954,12 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('revalidates generated GET with actual byte validator and cleans up transient output on 304', async () => {
+    it('identifies generated GET bytes and confirms them without processing', async () => {
       const h = harness(asset([jpeg('d', 3840, 2160)], 'd', { d: inspected() }));
       try {
         const first = await h.deliver({ w: '1920' }, { bytes: true });
         if (first.kind !== 'rendition' || !first.body) throw new Error('Expected rendition');
-        expect(first.rendition.validator).toBe(`7.d.1920x1080.${'1920x1080'.padEnd(64, 'a')}`);
+        expect(first.rendition.validator).toMatch(/^7\.d\.1920x1080\.[a-f0-9]{64}\.[a-f0-9]{64}$/);
         expect(first.rendition.facts).toMatchObject({ width: 1920, height: 1080, orientation: 1 });
         expect(h.protections.size).toBe(0);
         await h.runtime.runPromise(first.body.close());
@@ -968,8 +968,8 @@ describe('Sources.deliver', capabilityTests, () => {
           { w: '1920' },
           { bytes: true, knownValidators: [first.rendition.validator ?? ''] }
         );
-        expect(notModified).toEqual({ kind: 'not-modified', rendition: first.rendition });
-        expect(h.resizeClosed).toEqual(['d:1920x1080', 'd:1920x1080']);
+        expect(notModified.kind).toBe('not-modified');
+        expect(h.resizeClosed).toEqual(['d:1920x1080']);
       } finally {
         await h.runtime.dispose();
       }

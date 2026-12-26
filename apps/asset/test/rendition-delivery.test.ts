@@ -478,14 +478,14 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
   expect(resizedMeta.orientation).toBeUndefined();
   expect(resizedMeta.icc).toBeDefined();
 
-  // Conditional GET with generated ETag returns 304 Not Modified and cleans up transient staging.
-  const notModified = await app.inject({
-    url: `${url}?w=320`,
-    headers: { 'if-none-match': resizedTag },
-  });
-  expect(notModified.statusCode).toBe(304);
-  expect(notModified.rawPayload).toHaveLength(0);
-  expect(notModified.headers.etag).toBe(resizedTag);
+  // A held ETag needs no bytes.
+  setStorage(false);
+  const recheck = (tag: string) =>
+    app.inject({ url: `${url}?w=320`, headers: { 'if-none-match': tag } });
+  const notModified = await recheck(resizedTag);
+  expect((await recheck('*')).statusCode).toBe(503);
+  setStorage(true);
+  expect(notModified).toMatchObject({ statusCode: 304, body: '' });
 
   // Explicit pair 320x180 accepts the allowed 1-pixel correction from 320x179.
   const snapped = await app.inject({ url: `${url}?w=320&h=180` });

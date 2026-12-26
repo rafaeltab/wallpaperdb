@@ -59,14 +59,14 @@ describe('PostgreSQL measurement records', drivenAdapterIntegrationTests, () => 
   });
 
   it('skips Assets that only have measurements from an older algorithm revision', async () => {
-    await records((store) => store.record(measuredSource('older-only-ref'), measuredImage('red')));
+    await records((store) => store.record(measuredSource('zzz-older-ref'), measuredImage('red')));
     await tester.postgres.query(
-      `INSERT INTO color_measurements SELECT 'older-only-asset', source_id, 'an-older-algorithm',
+      `INSERT INTO color_measurements SELECT 'zzz-older-asset', source_id, 'an-older-algorithm',
         original_sha256, measurements, measured_at, 1 FROM color_measurements
-        WHERE asset_id = 'older-only-ref'`
+        WHERE asset_id = 'zzz-older-ref'`
     );
-    const listed = await records((store) => store.newest({ after: 'older-only', limit: 10 }));
-    expect(listed.map(({ assetId }) => assetId)).toEqual(['older-only-ref']);
+    const listed = await records((store) => store.newest({ after: 'zzz-older', limit: 10 }));
+    expect(listed.map(({ assetId }) => assetId)).toEqual(['zzz-older-ref']);
   });
 
   it('removes the measurements of every algorithm, and remembers only the ID and a time', async () => {

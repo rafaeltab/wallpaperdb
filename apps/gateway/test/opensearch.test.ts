@@ -325,6 +325,75 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
     );
   });
 
+  it.each([429, 503])('answers a read that OpenSearch first rejects with %i', async (status) => {
+    let requests = 0;
+    await withControlledSearch(
+      (_request, response) =>
+        ++requests <= 3
+          ? json(response, { error: { type: 'rejected' }, status }, status)
+          : json(response, { found: false }, 404),
+      async (adapter) => {
+        expect(await Effect.runPromise(adapter.read.wallpaper('missing'))).toBeNull();
+        expect(requests).toBe(4);
+      }
+    );
+  });
+
+  it.each([
+    { status: 429, attempts: 4 },
+    { status: 503, attempts: 4 },
+    { status: 400, attempts: 1 },
+    { status: 500, attempts: 1 },
+    { status: 504, attempts: 1 },
+  ])('fails a read after $attempts attempts that all answer $status', async (rejection) => {
+    const { status, attempts } = rejection;
+    let requests = 0;
+    await withControlledSearch(
+      (_request, response) => {
+        requests++;
+        json(response, { error: { type: 'rejected' }, status }, status);
+      },
+      async (adapter) => {
+        expect(await Effect.runPromise(Effect.flip(adapter.read.profile('profile')))).toMatchObject(
+          {
+            _tag: 'CatalogueUnavailable',
+            cause: {
+              _tag: 'SearchRequestError',
+              cause: { name: 'ResponseError', statusCode: status, errorType: 'rejected' },
+            },
+          }
+        );
+        expect(requests).toBe(attempts);
+      }
+    );
+  });
+
+  it.each([429, 503])('sends a write once when OpenSearch rejects it with %i', async (status) => {
+    let requests = 0;
+    await withControlledSearch(
+      (_request, response) => {
+        requests++;
+        json(response, { error: { type: 'rejected' }, status }, status);
+      },
+      async (adapter) => {
+        const deletion = adapter.projectionStore.apply({
+          _tag: 'ProfileDeleted',
+          occurrence: {
+            source: 'wallpaperdb/test',
+            id: 'deletion',
+            occurredAt: '2026-01-01T00:00:00.000Z',
+          },
+          profileId: 'profile',
+          version: 2,
+        });
+        expect(await Effect.runPromise(Effect.flip(deletion))).toMatchObject({
+          _tag: 'ProjectionUnavailable',
+        });
+        expect(requests).toBe(1);
+      }
+    );
+  });
+
   it('distinguishes a supplied unavailable-index error from an absent catalogue record', async () => {
     let missingIndex = false;
     await withControlledSearch(

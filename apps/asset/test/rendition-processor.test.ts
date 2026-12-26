@@ -70,6 +70,7 @@ async function createRuntime(
       native
     )
   );
+  await runtime.context();
   return { runtime, stagingDir };
 }
 
@@ -510,7 +511,6 @@ describe('native proportional SDR rendition processor', drivenAdapterIntegration
       );
       expect(seenChildren).toHaveLength(1);
       const exit = await pendingExit;
-      expect(Exit.isFailure(exit)).toBe(true);
       if (!Exit.isFailure(exit)) throw new Error('expected timeout failure');
       expect(Cause.squash(exit.cause)).toMatchObject({
         _tag: 'SourceFailure',

@@ -37,32 +37,41 @@ const repeatableOutputs: ReadonlySet<OutputKind> = new Set([
 const missing = (cause: unknown) =>
   cause instanceof Error && 'code' in cause && cause.code === 'ENOENT';
 
-/** How many CPUs this process may run on, or undefined when that can't be read. An AVIF encoder
- * divides an image by this count and not by Sharp's concurrency. Node's own count is lower under a
- * CPU quota, which the encoder does not see. */
-function allowedCpus() {
-  try {
-    const mask = /^Cpus_allowed:\s*([\da-f,]+)$/m.exec(
-      readFileSync('/proc/self/status', 'utf8')
-    )?.[1];
-    if (!mask) return undefined;
-    const bits = BigInt(`0x${mask.replaceAll(',', '')}`).toString(2);
-    return bits.replaceAll('0', '').length;
-  } catch (cause) {
-    return missing(cause) ? availableParallelism() : undefined;
-  }
-}
-
-/** What the CPUs are and which instructions they have. The HDR tools choose their code by it, and
- * their arithmetic rounds differently on a CPU without AVX2. */
-async function cpuModels() {
+/** What each online CPU of the machine is, by number. The HDR tools choose their code by its
+ * instructions, and their arithmetic rounds differently on a CPU without AVX2. */
+async function onlineCpus(): Promise<ReadonlyMap<number, string>> {
   const facts = /^(?:vendor_id|cpu family|model|flags|CPU implementer|CPU part|Features)\s*:.*$/gm;
   const cpuinfo = await readFile('/proc/cpuinfo', 'utf8').catch((cause) => {
-    if (missing(cause)) return '';
+    if (missing(cause)) return undefined;
     throw cause;
   });
-  const known = cpuinfo.match(facts);
-  return [...new Set(known ?? cpus().map(({ model }) => model))].sort();
+  if (cpuinfo === undefined) return new Map(cpus().map(({ model }, number) => [number, model]));
+  return new Map(
+    cpuinfo.split(/\n\s*\n/).flatMap((cpu) => {
+      const number = /^processor\s*:\s*(\d+)$/m.exec(cpu)?.[1];
+      return number ? [[Number(number), (cpu.match(facts) ?? []).join('\n')] as const] : [];
+    })
+  );
+}
+
+/** The CPUs this process may run on, or undefined when that can't be read or they differ. An AVIF
+ * encoder divides an image by their count and not by Sharp's concurrency. Node's own count is
+ * lower under a CPU quota, which the encoder does not see. */
+function allowedCpus(online: ReadonlyMap<number, string>) {
+  let status: string;
+  try {
+    status = readFileSync('/proc/self/status', 'utf8');
+  } catch (cause) {
+    if (!missing(cause)) return undefined;
+    return { count: availableParallelism(), facts: [...new Set(online.values())] };
+  }
+  const digits = /^Cpus_allowed:\s*([\da-f,]+)$/m.exec(status)?.[1];
+  if (!digits) return undefined;
+  const mask = BigInt(`0x${digits.replaceAll(',', '')}`);
+  // The mask may also name CPUs that are not online.
+  const allowed = [...online].filter(([number]) => (mask >> BigInt(number)) & 1n);
+  const facts = [...new Set(allowed.map(([, fact]) => fact))];
+  return facts.length === 1 ? { count: allowed.length, facts } : undefined;
 }
 
 /** The native libraries this process has loaded, which its workers load too. */
@@ -95,7 +104,6 @@ const processorFacts = async (toolchain: HdrToolchain | undefined, hdrThreads: n
   sharp: { ...sharp.versions },
   node: { ...process.versions },
   machine: `${process.platform}-${process.arch}`,
-  cpuModels: await cpuModels(),
   threads: sharp.concurrency(),
   simd: sharp.simd(),
   libraries: await digests(loadedLibraries()),
@@ -105,33 +113,34 @@ const processorFacts = async (toolchain: HdrToolchain | undefined, hdrThreads: n
   hdrThreads,
 });
 
-/** Keys a job by itself and by all that decides what it encodes to. Processes share keys only when
- * the build and everything else is known. */
+/** Keys a job by itself and by all that decides what it encodes to. Without a rendition code no
+ * other process shares the keys, and there are none when what decides the output is unknown. */
 export const outputKeys = Effect.fnUntraced(function* (options: {
   readonly renditionCode?: string;
   readonly toolchain?: HdrToolchain;
   readonly hdrThreads: number;
 }) {
-  const { renditionCode } = options;
-  const unshared = { process: randomUUID() };
-  const processor =
-    renditionCode === undefined
-      ? unshared
-      : yield* Effect.tryPromise(() => processorFacts(options.toolchain, options.hdrThreads)).pipe(
-          Effect.map((facts) => ({ renditionCode, ...facts })),
-          Effect.catch((cause) =>
-            Effect.logWarning(
-              'Rendition output keys are not shared: what decides the output could not be read',
-              { cause }
-            ).pipe(Effect.as(unshared))
-          )
-        );
+  const renditionCode = options.renditionCode ?? randomUUID();
+  const known = yield* Effect.tryPromise(async () => ({
+    processor: await processorFacts(options.toolchain, options.hdrThreads),
+    online: await onlineCpus(),
+  })).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning(
+        'Every rendition recheck encodes again: what decides the output could not be read',
+        { cause }
+      ).pipe(Effect.as(undefined))
+    )
+  );
   return (job: PlannedRenditionJob) => {
-    if (!repeatableOutputs.has(`${job.path}/${job.format}/${job.motion}`)) return undefined;
+    if (!known || !repeatableOutputs.has(`${job.path}/${job.format}/${job.motion}`))
+      return undefined;
     // An operator can change this while the process runs, and each new worker takes it over.
-    const cpus = allowedCpus();
-    return cpus === undefined
-      ? undefined
-      : createHash('sha256').update(canonicalJson({ processor, cpus, job })).digest('hex');
+    const allowed = allowedCpus(known.online);
+    return allowed
+      ? createHash('sha256')
+          .update(canonicalJson({ renditionCode, processor: known.processor, allowed, job }))
+          .digest('hex')
+      : undefined;
   };
 });

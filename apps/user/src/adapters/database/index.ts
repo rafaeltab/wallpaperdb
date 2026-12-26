@@ -17,6 +17,42 @@ class DatabaseUnavailable extends Schema.TaggedError<DatabaseUnavailable>()('Dat
 
 const driverDiagnostic = z.object({ code: z.string().regex(/^[A-Z0-9]{5}$/) });
 const causalError = z.object({ cause: z.unknown() });
+const connectionErrorShape = z.object({
+  severity: z.string().optional(),
+  code: z.string().optional(),
+  message: z.string().optional(),
+});
+const fatalSeverity = /^(?:FATAL|PANIC)$/;
+const fatalSqlState = /^(?:08[A-Z0-9]{3}|57P0[123])$/;
+const transportErrorCode =
+  /^(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ERR_STREAM_WRITE_AFTER_END|ERR_SOCKET_CLOSED)$/;
+const pgConnectionMessage =
+  /^(?:Connection terminated(?: unexpectedly)?|Client (?:has encountered a connection error|was closed) and is not queryable|Query read timeout|timeout expired|Received unexpected (?:commandComplete|parseComplete) message from backend\.)$/;
+
+function isUnusableErrorFrame(cause: unknown): boolean {
+  const parsed = connectionErrorShape.safeParse(cause);
+  if (!parsed.success) return false;
+  const { severity = '', code = '', message = '' } = parsed.data;
+  return (
+    fatalSeverity.test(severity) ||
+    fatalSqlState.test(code) ||
+    transportErrorCode.test(code) ||
+    pgConnectionMessage.test(message)
+  );
+}
+
+function isUnusableConnectionError(cause: unknown): boolean {
+  const visited = new Set<unknown>();
+  let current = cause;
+  while (!visited.has(current)) {
+    visited.add(current);
+    if (isUnusableErrorFrame(current)) return true;
+    const wrapped = causalError.safeParse(current);
+    if (!wrapped.success) return false;
+    current = wrapped.data.cause;
+  }
+  return false;
+}
 
 /** Vendor exception messages, details and SQL parameters can contain private data. */
 export function databaseDiagnostic(cause: unknown): { sqlState?: string } {
@@ -50,7 +86,7 @@ async function withConnection<A>(
   };
   client.on('error', recordConnectionLoss);
   let released = false;
-  let failed = false;
+  let discard = false;
   let backendPid: number | undefined;
   let cancelled: Promise<unknown> | undefined;
   const abort = () => {
@@ -76,14 +112,14 @@ async function withConnection<A>(
     deadline.throwIfAborted();
     return await operation(drizzle(client, { schema }));
   } catch (cause) {
-    failed = true;
+    discard = isUnusableConnectionError(cause);
     throw cause;
   } finally {
     await cancelled;
     deadline.removeEventListener('abort', abort);
     if (!released) {
       released = true;
-      client.release(failed || connectionLost);
+      client.release(discard || connectionLost);
     }
     // Release restores pg-pool's idle listener before removing our checkout listener.
     client.off('error', recordConnectionLoss);

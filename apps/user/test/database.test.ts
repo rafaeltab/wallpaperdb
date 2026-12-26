@@ -136,4 +136,43 @@ describe('User database lifetime', drivenAdapterIntegrationTests, () => {
       await runtime.dispose();
     }
   });
+  it('keeps the pooled connection after an ordinary query error or caller error', async () => {
+    const runtime = ManagedRuntime.make(
+      databaseLayer({ databaseUrl: container.getConnectionUri() })
+    );
+    const database = await runtime.runPromise(Database);
+    try {
+      const readPid = () =>
+        database.run(async (db) => {
+          const backend = await db.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+          return backend.rows[0]?.pid;
+        }, new AbortController().signal);
+      const pid = await readPid();
+
+      await expect(
+        database.run((db) => db.execute(sql`select 1 / 0`), new AbortController().signal)
+      ).rejects.toThrow();
+      expect(await readPid()).toBe(pid);
+
+      await expect(
+        database.run(
+          (db) =>
+            db.transaction(async (tx) => {
+              await tx.execute(sql`select 1 / 0`);
+            }),
+          new AbortController().signal
+        )
+      ).rejects.toThrow();
+      expect(await readPid()).toBe(pid);
+
+      await expect(
+        database.run(async () => {
+          throw new Error('caller validation failure');
+        }, new AbortController().signal)
+      ).rejects.toThrow('caller validation failure');
+      expect(await readPid()).toBe(pid);
+    } finally {
+      await runtime.dispose();
+    }
+  });
 });

@@ -393,6 +393,57 @@ describe("DatabaseConnection (Integration)", drivenAdapterIntegrationTests, () =
       await admin.end();
     }
   });
+
+  it("pins the pg client internal fields relied on to detect unusable connections", async () => {
+    const admin = new Pool({ connectionString: createConfig().databaseUrl });
+    const pool = createPool(createConfig(), { max: 2 });
+    pool.on("error", () => {});
+    try {
+      // 1. Live client exposes every relied-on boolean field with healthy initial values.
+      const live = await pool.connect();
+      let terminated = false;
+      live.on("error", () => {
+        terminated = true;
+      });
+      try {
+        const { rows } = await live.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+        const pid = rows[0]?.pid;
+        expect(Reflect.get(live, "_queryable")).toBe(true);
+        expect(Reflect.get(live, "_ending")).toBe(false);
+        expect(Reflect.get(live, "_ended")).toBe(false);
+        expect(Reflect.get(live, "_connectionError")).toBe(false);
+        const connection: unknown = Reflect.get(live, "connection");
+        const stream: unknown =
+          typeof connection === "object" && connection !== null
+            ? Reflect.get(connection, "stream")
+            : undefined;
+        expect(Reflect.get(stream as object, "destroyed")).toBe(false);
+        expect(Reflect.get(stream as object, "readableEnded")).toBe(false);
+        expect(Reflect.get(stream as object, "writableEnded")).toBe(false);
+
+        // 2. Terminating the backend flips _queryable, _ended, and stream end/destroyed flags.
+        await admin.query("SELECT pg_terminate_backend($1)", [pid]);
+        await expect.poll(() => terminated).toBe(true);
+        await expect.poll(() => Reflect.get(live, "_ended")).toBe(true);
+        expect(Reflect.get(live, "_queryable")).toBe(false);
+        expect(
+          Reflect.get(stream as object, "destroyed") === true ||
+            Reflect.get(stream as object, "readableEnded") === true
+        ).toBe(true);
+      } finally {
+        live.release(true);
+      }
+
+      // 3. Ending a client flips _ending to true.
+      const closing = await pool.connect();
+      closing.on("error", () => {});
+      closing.release(true);
+      expect(Reflect.get(closing, "_ending")).toBe(true);
+    } finally {
+      await pool.end();
+      await admin.end();
+    }
+  });
 });
 
 /** Delays a SELECT 1 frame just long enough for Postgres to terminate the backend with 57P01. */

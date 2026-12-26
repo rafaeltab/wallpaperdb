@@ -27,7 +27,7 @@ export function announcedCapabilitiesPostgresLayer(options: { readonly databaseU
                 .from(announcedCapabilities)
                 .where(after === undefined ? undefined : gt(announcedCapabilities.assetId, after))
                 .orderBy(asc(announcedCapabilities.assetId))
-                .limit(limit);
+                .limit(Math.min(Math.max(1, limit), 201));
               return rows.map(({ snapshot, announcedAt }) => ({
                 snapshot,
                 announcedAt: announcedAt.toISOString(),

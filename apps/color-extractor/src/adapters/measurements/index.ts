@@ -154,7 +154,12 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
             const rows = await db
               .selectDistinctOn([colorMeasurements.assetId])
               .from(colorMeasurements)
-              .where(after === undefined ? undefined : gt(colorMeasurements.assetId, after))
+              .where(
+                and(
+                  eq(colorMeasurements.algorithmRevision, colorAlgorithmRevision),
+                  after === undefined ? undefined : gt(colorMeasurements.assetId, after)
+                )
+              )
               .orderBy(asc(colorMeasurements.assetId), desc(colorMeasurements.revision))
               .limit(limit);
             return rows.map((row) => {

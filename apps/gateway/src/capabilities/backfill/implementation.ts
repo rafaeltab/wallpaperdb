@@ -33,6 +33,42 @@ class PageFailed extends Schema.TaggedError<PageFailed>()('PageFailed', {
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
+const pageFailureKeys: readonly [string, string][] = [
+  ['_tag', 'errorName'],
+  ['name', 'errorName'],
+  ['statusCode', 'statusCode'],
+  ['errorType', 'errorType'],
+  ['category', 'category'],
+  ['status', 'status'],
+  ['code', 'code'],
+];
+
+function asObject(value: unknown): object | undefined {
+  return typeof value === 'object' && value !== null ? value : undefined;
+}
+
+function pickFailureFields(record: object): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [source, target] of pageFailureKeys) {
+    const field: unknown = Reflect.get(record, source);
+    if (typeof field === 'string' || typeof field === 'number') out[target] = field;
+  }
+  return out;
+}
+
+function pageFailureDetails(cause: unknown): Record<string, string | number> {
+  if (typeof cause === 'string') return { reason: cause };
+  let record = asObject(cause);
+  let best: Record<string, string | number> = {};
+  for (let depth = 0; record && depth < 6; depth++) {
+    best = { ...best, ...pickFailureFields(record) };
+    const inner = asObject(Reflect.get(record, 'cause'));
+    if (!inner || inner === record) break;
+    record = inner;
+  }
+  return best;
+}
+
 export const backfillLayer: Layer.Layer<
   Backfills,
   never,
@@ -99,7 +135,7 @@ export const backfillLayer: Layer.Layer<
           Effect.tapError((error) =>
             Effect.logWarning('Backfill page failed', {
               failure: error.failure,
-              cause: error.cause,
+              ...pageFailureDetails(error.cause),
             })
           ),
           Effect.retry({ ...pageRetries, while: (error) => error.failure !== 'rejected-fact' })

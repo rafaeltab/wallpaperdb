@@ -76,10 +76,10 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   it('forgets the Profile ID once the erasure is confirmed and its fence has expired', async () => {
     await create('owner', 'ada');
     await run(ErasureStore.use((store) => store.begin('owner', now, 'token-hash')));
+    expect(await run(MaintenanceStore.use((store) => store.pendingEvents()))).toEqual([]);
+    await recordEntry();
     const [announcement] = await run(MaintenanceStore.use((store) => store.pendingEvents()));
-    await run(
-      MaintenanceStore.use((store) => store.markPublished(announcement?.id ?? '', new Date()))
-    );
+    expect(announcement).toBeDefined();
     const confirmDue = async () => {
       for (;;) {
         const command = await run(
@@ -99,13 +99,19 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
         );
       }
     };
-    await recordEntry();
     await confirmDue();
     await run(ErasureStore.use((store) => store.confirmIdentityDeletion('owner', now, now)));
     await confirmDue();
     await recordEntry();
-    expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1 });
+    // Removing the expired fence must not strand an unpublished profile.deleted announcement.
     await run(ErasureStore.use((store) => store.removeExpired(now, new Date(now.getTime() - 1))));
+    expect(await rowsMentioning('owner')).toEqual({ outbox_events: 1 });
+    expect(await run(MaintenanceStore.use((store) => store.pendingEvents()))).toEqual([
+      announcement,
+    ]);
+    await run(
+      MaintenanceStore.use((store) => store.markPublished(announcement?.id ?? '', new Date()))
+    );
     expect(await rowsMentioning('owner')).toEqual({});
     expect(await run(ErasureStore.use((store) => store.receipt('token-hash')))).toEqual({
       deletedWallpapers: 2,
@@ -113,6 +119,25 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
       identityDeleted: true,
       completedAt: now,
     });
+  });
+
+  it('fences picture_asset_capabilities even when capabilities arrive only after erasure', async () => {
+    await create('owner', 'ada');
+    await database.sql()`update profiles set picture_asset_id = 'asset_late_hdr' where id = 'owner'`;
+    await erase();
+    await run(
+      MaintenanceStore.use((store) =>
+        store.recordAssetCapabilities({
+          assetId: 'asset_late_hdr',
+          revision: 3n,
+          terminal: false,
+          hdr: { format: 'avif', motion: 'static', gamut: 'rec2020' },
+        })
+      )
+    );
+    expect(
+      await database.sql()`select terminal, hdr_format, hdr_motion, hdr_gamut from picture_asset_capabilities where asset_id = 'asset_late_hdr'`
+    ).toEqual([{ terminal: true, hdr_format: null, hdr_motion: null, hdr_gamut: null }]);
   });
 
   it('goes on with the saga after a replica from before it confirmed the identity deletion', async () => {
@@ -156,8 +181,10 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   it('announces a repeated erasure once and forgets the announcement after publication', async () => {
     await create('owner', 'ada');
     await erase();
+    await recordEntry();
     const pending = () => run(MaintenanceStore.use((store) => store.pendingEvents()));
     const [announcement] = await pending();
+    expect(announcement).toBeDefined();
     await erase();
     expect(await pending()).toEqual([announcement]);
     await run(

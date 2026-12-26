@@ -53,7 +53,12 @@ export function startErasure(
   const all = erasuresOf(client);
   const request =
     all.byOwner.get(ownerId)?.request ??
-    createErasureRequest({ send: sendErasureRequest, open: openReceipt });
+    createErasureRequest({
+      send: sendErasureRequest,
+      open: (token) => {
+        if (all.lastOwner === ownerId) openReceipt(token);
+      },
+    });
   const running = request(currentCredential);
   if (!running) return;
   all.lastOwner = ownerId;

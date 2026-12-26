@@ -56,6 +56,11 @@ it(
       await manager.streams.update('GATEWAY_QUARANTINE', { max_age: 21 * day });
       await start();
       expect(await age()).toBe(21 * day);
+      await manager.streams.update('GATEWAY_QUARANTINE', { max_age: 13 * day });
+      await expect(start()).rejects.toMatchObject({
+        _tag: 'NatsProjectionStartupError',
+        cause: { _tag: 'QuarantineRetentionError', stream: 'GATEWAY_QUARANTINE' },
+      });
     } finally {
       await manager.streams.update('GATEWAY_QUARANTINE', { max_age: 14 * day });
     }

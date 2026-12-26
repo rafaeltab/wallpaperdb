@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PROFILE_DELETED_SUBJECT, type ProfileDeletedEvent } from '@wallpaperdb/events';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { ulid } from 'ulid';
 import {
   erasureCommands,
@@ -125,9 +125,21 @@ export async function eraseProfile(
   ];
   if (pictureAssetIds.length)
     await tx
-      .update(pictureAssetCapabilities)
-      .set({ terminal: true, hdrFormat: null, hdrMotion: null, hdrGamut: null })
-      .where(inArray(pictureAssetCapabilities.assetId, pictureAssetIds));
+      .insert(pictureAssetCapabilities)
+      .values(
+        pictureAssetIds.map((assetId) => ({
+          assetId,
+          revision: 1n,
+          terminal: true,
+          hdrFormat: null,
+          hdrMotion: null,
+          hdrGamut: null,
+        }))
+      )
+      .onConflictDoUpdate({
+        target: pictureAssetCapabilities.assetId,
+        set: { terminal: true, hdrFormat: null, hdrMotion: null, hdrGamut: null },
+      });
   await endPictureImport(tx, profileId);
   await eraseAttachments(tx, profileId);
   await tx.delete(profilePictureImports).where(eq(profilePictureImports.profileId, profileId));

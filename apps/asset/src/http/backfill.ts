@@ -1,5 +1,6 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
-import { context, trace } from '@opentelemetry/api';
+import { context, propagation, trace } from '@opentelemetry/api';
 import { registerBackfillRoute } from '@wallpaperdb/backfill';
 import { Context, Effect, FiberSet, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
@@ -11,7 +12,11 @@ export interface BackfillOptions {
   readonly gatewayBackfillServiceToken?: string;
 }
 interface BackfillExecutionPort {
-  run<A, E>(effect: Effect.Effect<A, E, AnnouncedCapabilities>, signal: AbortSignal): Promise<A>;
+  run<A, E>(
+    effect: Effect.Effect<A, E, AnnouncedCapabilities>,
+    headers: IncomingHttpHeaders,
+    signal: AbortSignal
+  ): Promise<A>;
 }
 export const BackfillExecution = Context.Service<BackfillExecutionPort>(
   'wallpaperdb.asset.http.BackfillExecution'
@@ -23,8 +28,15 @@ const backfillExecutionLayer = Layer.effect(
     const fibers = yield* FiberSet.make();
     const run = yield* FiberSet.runtimePromise(fibers)<AnnouncedCapabilities>();
     return {
-      run: <A, E>(effect: Effect.Effect<A, E, AnnouncedCapabilities>, signal: AbortSignal) => {
-        const parent = trace.getSpan(context.active())?.spanContext();
+      run: <A, E>(
+        effect: Effect.Effect<A, E, AnnouncedCapabilities>,
+        headers: IncomingHttpHeaders,
+        signal: AbortSignal
+      ) => {
+        const active = context.active();
+        const parent = (
+          trace.getSpan(active) ?? trace.getSpan(propagation.extract(active, headers))
+        )?.spanContext();
         return run(parent ? OtelTracer.withSpanContext(effect, parent) : effect, { signal });
       },
     };
@@ -49,9 +61,8 @@ export async function registerCapabilitiesBackfill(
   registerBackfillRoute(app, {
     collection: 'asset-capabilities',
     token: options.gatewayBackfillServiceToken,
-    read: ({ after, limit, signal }) =>
+    read: ({ after, limit, headers, signal }) =>
       run(
-        // One Asset too many shows whether another page follows.
         AnnouncedCapabilities.use((announced) => announced.list({ after, limit: limit + 1 })).pipe(
           Effect.map((found) => {
             const page = found.slice(0, limit);
@@ -65,6 +76,7 @@ export async function registerCapabilitiesBackfill(
             };
           })
         ),
+        headers,
         signal
       ),
   });

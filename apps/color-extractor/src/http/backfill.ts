@@ -39,9 +39,8 @@ export function registerColorBackfill(
   registerBackfillRoute(app, {
     collection: 'asset-colors',
     token,
-    read: ({ after, limit, signal }) =>
+    read: ({ after, limit, headers, signal }) =>
       run(
-        // One Asset too many shows whether another page follows.
         MeasuredAssets.use((assets) => assets.list({ after, limit: limit + 1 })).pipe(
           Effect.map((found) => {
             const page = found.slice(0, limit);
@@ -55,7 +54,7 @@ export function registerColorBackfill(
             };
           })
         ),
-        {},
+        headers,
         signal
       ),
   });

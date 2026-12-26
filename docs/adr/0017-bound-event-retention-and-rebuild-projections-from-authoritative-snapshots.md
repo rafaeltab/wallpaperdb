@@ -1,48 +1,44 @@
 # Bound event retention and rebuild projections from authoritative snapshots
 
-Status: accepted in [#162](https://github.com/rafaeltab/wallpaperdb/issues/162). Supersedes the temporary indefinite-retention clause in [ADR 0002](./0002-project-profiles-into-the-graphql-read-model.md). Implementation and privacy/legal review remain separate gates before claiming GDPR compliance.
+Status: proposed in [#162](https://github.com/rafaeltab/wallpaperdb/issues/162). Privacy and legal review is still open, so this decision is no claim of GDPR compliance.
 
-WallpaperDB treats NATS JetStream as a bounded event transport rather than a permanent store, classifies `Profile ID` (the immutable Clerk user ID from [ADR 0001](./0001-use-clerk-user-ids-as-profile-ids.md)) as personal data everywhere, and rebuilds projections from authoritative service snapshots instead of indefinite event replay.
+Events and commands carry Profile IDs, and Profile events also carry names and Biographies. [ADR 0002](0002-project-profiles-into-the-graphql-read-model.md) first kept them forever, so that projections could be rebuilt from them. That conflicts with a User's right to erasure. NATS is therefore only a transport: messages expire within days. A new Catalogue index is filled from the services that own the data, as [ADR 0019](0019-backfill-projections-from-owner-snapshots.md) describes. A Profile ID is a [Clerk user ID](0001-use-clerk-user-ids-as-profile-ids.md), so it counts as personal data everywhere.
 
-## Retention and minimization
+## Retention
 
-- **Domain and command streams**: `PROFILE`, `WALLPAPER`, `ASSET_COMMANDS`, `ASSET_RESULTS`, and `ASSET_OPERATIONS` use `max_age = 7 days`. Already-published messages age out naturally on erasure; `profile.deleted` and `wallpaper.deleted` drive immediate projection deletion. `ProfileUpdatedEvent.change` diffs remain as-is unless privacy review requests further minimization.
-- **Quarantine and telemetry**: All quarantine/DLQ streams (including `GATEWAY_QUARANTINE` and `ASSET_QUARANTINE`) and observability data (`lgtm-data`) use `max_age = 14 days`. Free-form Profile data (`Display name`, `Biography`, `Handle`, raw event payloads) is banned from logs and traces; `Profile ID` is permitted only in bounded operational traces.
-- **Service outboxes**: Published outbox rows across services prune after 7 days (designed so date-partition drops can be adopted later). `User`'s local `Profile event` log keeps its 30-day rolling window for normal operation and is actively purged on erasure.
+| Data | Kept for |
+| --- | --- |
+| Event, command and result streams | 7 days |
+| Quarantine streams, logs, metrics and traces | 14 days |
+| Published outbox rows | 7 days |
+| Profile events in User | 30 days |
+| Completed Asset commands | 30 days |
+| Erasure fences and Catalogue tombstones | 14 days |
+| [Erasure ledger](0020-keep-erased-profile-ids-in-a-ledger-outside-the-databases.md) | 21 days |
+| Backups, which don't exist yet ([#1496](https://github.com/rafaeltab/wallpaperdb/issues/1496)) | 14 days |
 
-## User erasure, terminal fences, and holds
+- **Profile events stay longer than other outbox rows.** They are the history that lets a User take back an earlier Handle, and an Access export includes them. An erasure deletes them at once. Only the event that announces the erasure stays for the 30 days.
+- **The limits also drop unprocessed messages.** An outage that long is unlikely, and an operator can raise a limit while it lasts. Wallpaper ownership in User and measurements in Color Extractor have no backfill, so they can miss events.
+- **Logs and traces never contain** Handles, Display names, Biographies or event payloads. Traces may contain Profile IDs.
+- **Records without personal data may stay forever**, such as the ID of a deleted Asset.
 
-- **Scope and orchestration**: `User` owns the durable User erasure workflow, coordinating Clerk deletion, `profile.deleted`, `DeleteAsset` for the Profile picture, `EraseContributor` in `Wallpaper`, and `EraseOwner` directly in `Asset`. User erasure always deletes both the Profile and all contributed Wallpapers and Assets, sharing the Wallpaper deletion path used for takedowns.
-- **Owner-level erasure fences**: `Wallpaper` records a bounded erased-contributor fence (`EraseContributor`, TTL ≥ max JWT + 7-day stream `max_age`, default 14 days) rejecting late creation requests from still-valid stateless Clerk JWTs, deletes all existing Wallpapers for that `Profile ID`, and confirms completion. `Asset` records a bounded erased-owner fence (`EraseOwner`, default 14 days) rejecting late or in-flight `CreateAsset` commands without creating a live Asset or storing `ownerSubject`, terminally deletes and scrubs all existing `owned_assets` and `asset_commands` for that `(ownerNamespace, ownerSubject)`, and confirms completion. `User` marks the `Erasure receipt` complete only after `Wallpaper`, `Asset`, and `Clerk` all confirm.
-- **Rolling evidence**: Erasure actively purges non-held rolling evidence (`User` `Profile event` details and `Asset` retired `Private evidence retention` bytes). Pending `Asset` cleanup rows (`source_cleanup`) retain the owner reference only until their bytes are physically reclaimed (at most 7 or 30 days) so `EraseOwner` can immediately locate and purge non-held bytes of Assets deleted before erasure; the owner reference is cleared once reclamation completes.
-- **Terminal fences**: On terminal Asset deletion, `Asset` scrubs `owned_assets.owner_subject` to `NULL`, scrubs owner data from `asset_source_state`, and scrubs `ownerSubject` from `asset_commands`. The PII-free `(asset_id, deleted_at)` row remains permanent per [ADR 0011](./0011-unlink-profile-pictures-before-asynchronous-media-deletion.md) and [ADR 0012](./0012-own-stable-assets-and-immutable-sources-in-media.md); completed `asset_commands` rows may expire after 30 days once stream and quarantine windows have passed.
-- **Erasure progress**: `User` issues a high-entropy, PII-free Erasure receipt token storing only coarse stage statuses/counts and the 14-day backup/queue expiry date, auto-deleted after 14 days.
-- **Legal and abuse holds**: Defined in policy as explicit, scoped records (`Profile ID`, `Wallpaper ID`, or `Asset ID`) with mandatory hold type, reason, owner, and review/expiry date. Holds pause physical purge of only the held records and their private evidence while still disabling public delivery and Catalogue discovery immediately. Hold features are not implemented yet.
+## User erasure
 
-## Authoritative snapshot rebuilds and canary Gateway migrations
+- **Everything goes.** An erasure deletes the Profile and every Wallpaper and Asset the User contributed. An anonymous Wallpaper would have nobody left who could remove it. Private evidence is deleted too, without waiting for its normal expiry.
+- **Late creations are refused.** A session token outlives its deleted identity, and a creation can wait in a stream and in quarantine. Wallpaper and Asset refuse an erased User for 14 days. That is shorter than the longest wait, so Asset also refuses every creation older than 10 days.
+- **Messages and backups are never edited.** Their copies expire. A restore [repeats the erasures](0020-keep-erased-profile-ids-in-a-ledger-outside-the-databases.md).
 
-- **Service-owned backfill**: `User`, `Wallpaper`, `Asset`, and `Color Extractor` each expose an internal chunked snapshot/backfill API with per-owner monotonic version fencing. Gateway never reads another service's PostgreSQL database directly.
-- **Durable color measurements**: `Color Extractor` uses its durable PostgreSQL store (introduced in [#459](https://github.com/rafaeltab/wallpaperdb/issues/459)) to preserve first-Default-Source `Color measurements` ([ADR 0012](./0012-own-stable-assets-and-immutable-sources-in-media.md)), serve Gateway backfill, and delete measurements on `wallpaper.deleted` (which carries `assetId`).
-- **Standardized Gateway OpenSearch migrations and rollbacks**:
-  1. Deploy `Gateway v2` alongside `Gateway v1`, each owning its versioned physical indices (`*_v1`, `*_v2`) and its own separate version-scoped NATS durable consumers (including a single consolidated `profile.>` consumer per deployment) so both receive every live create, update, and `*.deleted` erasure.
-  2. Apply single-owner `profiles` deletes as stored 14-day tombstone documents keyed by `Profile ID` (`deleted: true`, monotonic `version`, all other Profile fields scrubbed, excluded from all profile reads and searches, swept after 14 days) so redelivered upserts or stale backfill chunks with `version <= v_del` cannot resurrect an erased Profile across OpenSearch restarts. Apply multi-owner `wallpapers` updates (`Wallpaper`, `Asset`, `Color Extractor`) using OpenSearch atomic CAS (`if_seq_no` + `if_primary_term` / `_update` with `upsert`) storing per-owner version fields (`wpVer`, `assetVer`, `colorVer`) plus a PII-free `deleted: true` tombstone (scrubbing payload/contributor fields immediately, excluded via `must_not: deleted = true`, swept after 14 days) so no stale slice from any owner can overwrite a newer revision or resurrect a deleted Wallpaper.
-  3. Keep `Gateway v2` out of load-balancer traffic until chunked authoritative backfill completes and live NATS consumers catch up.
-  4. Shift traffic gradually from `v1` to `v2` (canary cutover).
-  5. Keep `Gateway v1` alive and consuming live events (including `*.deleted`) for roughly 24 hours after reaching 100% on `v2`, allowing instant GDPR-safe rollback without resurrecting erased data, then shut down `v1`, remove its NATS durable consumers, and drop `*_v1` indices.
+## Holds
 
-## Backups, restore, and other GDPR rights
+A legal or abuse hold will be an explicit record for one Profile, Wallpaper or Asset, with a reason, an owner and a review date. It pauses the deletion of the held bytes only. Delivery and discovery still stop at once. Holds aren't built.
 
-- **Authoritative backups**: PostgreSQL backups (PITR/dumps) and SeaweedFS object storage (lifecycle expiry + volume vacuum) use a fixed **14-day** retention TTL and strict DR-only isolation.
-- **Restore-time erasure suppression**: `User` alone writes `Profile ID`-only entries to an isolated erasure-suppression ledger (stored outside backed-up application databases, auto-pruned at **21 days**). Before opening traffic on any restore, the restore runbook replays the ledger against `User`, `Wallpaper` (deleting Wallpapers and setting `EraseContributor` fences), and `Asset` (deleting/scrubbing Assets and setting `EraseOwner` fences), and then runs `Asset`'s tombstone-to-SeaweedFS reconciliation (`owned_assets WHERE deleted_at IS NOT NULL`) so pre-erasure object blobs from skewed backup timestamps are purged without cross-service ledger writes. `Color Extractor` stays PII-free; skewed orphan color rows are invisible without `Wallpaper` and are reconciled asynchronously.
-- **Derived stores**: OpenSearch indices and NATS JetStream streams are not restored from GDPR-scoped backups; OpenSearch is rebuilt from post-suppression authoritative services.
-- **Access and Rectification**: Access exports pull authoritative current state plus still-retained ≤30-day `Profile event` history from `User`. Rectification mutates authoritative state and propagates via events. JetStream messages and backups are never edited in place.
+## Provisional choices
 
-## Scope
-
-Implementation applies to the target architecture (`User`, `Wallpaper`, `Asset`, `Color Extractor`, `Gateway`). Legacy `Ingestor`, `Variant Generator`, and legacy `Asset` catalog tables must be retired before production launch rather than receiving new erasure or backfill paths.
+- **An Erasure receipt can be read until 14 days after the erasure completes.** An unfinished one stays.
+- **The receipt gives no date for the last copies.** No date can be guaranteed until backups exist and expire ([#1538](https://github.com/rafaeltab/wallpaperdb/issues/1538)).
 
 ## Considered options
 
-- **OpenSearch `index.gc_deletes` for `profiles` tombstones**: Rejected after empirical testing on OpenSearch 2.11.0 showed Lucene version tombstones did not survive a flush and container restart, allowing an older `v2` write to resurrect a deleted `v3` Profile.
-- **Compacted JetStream state streams (`max_msgs_per_subject: 1` + tombstones)**: Rejected because JetStream tracks per-subject state in RAM, multi-entity events break single-key compaction, and compacted streams cannot backfill newly needed fields. See [EDA GDPR retention and rebuilds](../research/eda-gdpr-retention-and-rebuilds.md).
-- **Per-User backup and event crypto-shredding**: Rejected because PostgreSQL physical/logical backups do not natively support per-user encryption, application-level column encryption breaks indexes and constraints, consumer scale forces a DEK table whose backup restoration can resurrect shredded keys, and key destruction does not erase plaintext in OpenSearch. See [GDPR backup erasure strategies](../research/gdpr-backup-erasure-strategies.md).
+- **Compacted streams that keep the latest event per subject**: Events about several entities break compaction by key, and old events can't fill a field that was added later.
+- **Encrypting each User's data and destroying the key**: Encrypted columns break indexes and constraints. Restoring a backup of the keys brings the data back, and OpenSearch would still hold plain text.
+- **OpenSearch's own delete versions (`index.gc_deletes`) instead of stored tombstones**: On OpenSearch 2.11.0 they didn't survive a flush and restart, so an older write brought a deleted Profile back.

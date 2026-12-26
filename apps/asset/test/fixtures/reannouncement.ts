@@ -33,6 +33,7 @@ async function population(pool: Pool, databaseUrl: string, releases: (() => Prom
     return {
       ...process,
       advance,
+      finished: () => runtime.runPromise(Reannouncement.use((port) => port.finished)),
       finish: async () => {
         while ((await advance()) > 0);
       },

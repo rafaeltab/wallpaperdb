@@ -59,6 +59,9 @@ export interface ReannouncementPort {
    * Returns how many it compared: none while the rest is up to date or changing right now, many
    * announcements wait for publication, or another support is the announced one. */
   readonly advance: (limit: number) => Effect.Effect<number, AnnouncementFailure>;
+  /** Whether every Asset has been compared with this process's support, while that is the
+   * announced one. */
+  readonly finished: Effect.Effect<boolean, AnnouncementFailure>;
 }
 export class Reannouncement extends Context.Service<Reannouncement, ReannouncementPort>()(
   'wallpaperdb.asset.announcements.Reannouncement'

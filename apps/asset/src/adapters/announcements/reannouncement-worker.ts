@@ -19,7 +19,15 @@ export function reannouncementWorkerLayer(options: Options) {
       yield* reannouncement.start;
       const accepting = yield* Ref.make(true);
       const healthy = yield* Ref.make(true);
+      const reported = yield* Ref.make(false);
+      /** Operators wait for this before they open a new Gateway projection version. */
+      const reportEnd = Effect.gen(function* () {
+        if ((yield* Ref.get(reported)) || !(yield* reannouncement.finished)) return;
+        yield* Ref.set(reported, true);
+        yield* Effect.logInfo('Every Asset has been compared with its last announcement');
+      });
       const advance = reannouncement.advance(pageSize).pipe(
+        Effect.tap((compared) => (compared === 0 ? reportEnd : Effect.void)),
         Effect.tap(() => Ref.set(healthy, true)),
         Effect.catch((error) =>
           Effect.logError(

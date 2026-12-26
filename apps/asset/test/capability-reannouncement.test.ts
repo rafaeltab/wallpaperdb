@@ -169,12 +169,14 @@ describe('while existing Assets are announced again', drivenAdapterIntegrationTe
         );
       const interrupted = await start(narrow);
       expect(await interrupted.advance(2)).toBe(2);
+      expect(await interrupted.finished()).toBe(false);
       const finished = await announcedAgain(interrupted);
       expect(finished.reduce((sum, count) => sum + count, 0)).toBe(2);
 
       const resumed = await start(narrow);
       expect(await resumed.advance(2)).toBe(2);
       expect(await resumed.advance(2)).toBe(1);
+      expect(await resumed.finished()).toBe(true);
       expect(await resumed.advance(2)).toBe(0);
       expect(await announcedAgain(resumed)).toEqual([1, 1, 1, 1, 1]);
     }));
@@ -188,6 +190,7 @@ describe('while existing Assets are announced again', drivenAdapterIntegrationTe
       const second = await start(narrower);
       expect(await first.advance()).toBe(0);
       await second.finish();
+      expect([await first.finished(), await second.finished()]).toEqual([false, true]);
       const announced = await Promise.all(
         ids.map(async (id) => widths(await second.announced(id)))
       );

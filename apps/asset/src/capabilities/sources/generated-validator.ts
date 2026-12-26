@@ -44,32 +44,38 @@ const validatorParts = (deliveryRevision: string, job: PlannedRenditionJob) => [
   `${job.width}x${job.height}`,
 ];
 
-/** The digest each output key last made in this process, or null once equal jobs made different
- * bytes. The least recently made are forgotten first. */
+const kindOf = (job: PlannedRenditionJob) => `${job.path}/${job.format}/${job.motion}`;
+
+/** Remembers what equal jobs made, forgetting the least recent first. Once two differ, their whole
+ * kind of output is distrusted, which takes no room to remember. */
 function madeOutputs(limit: number) {
-  const digests = new Map<string, string | null>();
+  const digests = new Map<string, string>();
+  const distrusted = new Set<string>();
   return {
+    trusts: (job: PlannedRenditionJob) => !distrusted.has(kindOf(job)),
     digest: (outputKey: string) => digests.get(outputKey),
-    /** Records what a job made; false when an equal job made something else before. */
-    record(outputKey: string, digest: string) {
+    /** False when an equal job made something else before. */
+    record(job: PlannedRenditionJob, outputKey: string, digest: string) {
       const earlier = digests.get(outputKey);
-      const repeats = earlier === undefined || earlier === digest;
       digests.delete(outputKey);
-      digests.set(outputKey, repeats ? digest : null);
+      digests.set(outputKey, digest);
       const [oldest] = digests.keys();
       if (digests.size > limit && oldest !== undefined) digests.delete(oldest);
-      return repeats;
+      if (earlier === undefined || earlier === digest) return true;
+      distrusted.add(kindOf(job));
+      return false;
     },
   };
 }
 
-/** Describes generated output and confirms the output a caller holds. */
 export function generatedOutputs(
   processor: RenditionProcessorPort,
   maxOutputBytes: number,
   remembered: number
 ) {
   const made = madeOutputs(remembered);
+  const keyOf = (job: PlannedRenditionJob) =>
+    made.trusts(job) ? processor.outputKey(job) : undefined;
   return {
     /** Describes what a job made. The validator names the actual bytes, after the key of the job
      * when equal jobs repeat them. */
@@ -78,13 +84,16 @@ export function generatedOutputs(
       job: PlannedRenditionJob,
       facts: RenditionProcessingFacts
     ) {
-      const outputKey = processor.outputKey(job);
-      if (outputKey !== undefined && !made.record(outputKey, facts.digest))
+      let outputKey = keyOf(job);
+      if (outputKey !== undefined && !made.record(job, outputKey, facts.digest)) {
+        outputKey = undefined;
         yield* Effect.logWarning('Equal rendition jobs made different output', {
           sourceId: job.sourceId,
           path: job.path,
           format: job.format,
+          motion: job.motion,
         });
+      }
       const validator = [
         ...validatorParts(deliveryRevision, job),
         ...(outputKey === undefined ? [] : [outputKey]),
@@ -113,10 +122,9 @@ export function generatedOutputs(
         return decision;
       const { plan } = decision;
       const job = plannedJob(assetId, plan, maxOutputBytes);
-      const outputKey = processor.outputKey(job);
+      const outputKey = keyOf(job);
       if (outputKey === undefined) return decision;
       const digest = made.digest(outputKey);
-      if (digest === null) return decision;
       const prefix = `${[...validatorParts(plan.deliveryRevision, job), outputKey].join('.')}.`;
       const validator = known.find(
         (tag) =>

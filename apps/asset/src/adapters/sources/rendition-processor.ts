@@ -178,13 +178,11 @@ export function renditionProcessorLayer(options: Options) {
       const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
       const hdrAnimation = resolveHdrCropAnimationLimits(options.animationLimits);
       const hdrThreads = options.hdrThreads ?? 1;
-      const outputKey = yield* Effect.promise(() =>
-        outputKeys({
-          ...(options.renditionCode ? { renditionCode: options.renditionCode } : {}),
-          ...(hdrToolchain ? { toolchain: hdrToolchain } : {}),
-          hdrThreads,
-        })
-      );
+      const outputKey = yield* outputKeys({
+        ...(options.renditionCode ? { renditionCode: options.renditionCode } : {}),
+        ...(hdrToolchain ? { toolchain: hdrToolchain } : {}),
+        hdrThreads,
+      });
       const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
         const depthBits = qualifiedJobDepthBits(job);
         if (depthBits) return { kind: 'sdr', depthBits };

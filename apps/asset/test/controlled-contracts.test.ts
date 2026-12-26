@@ -22,6 +22,7 @@ import {
   controlledRenditionProcessor,
   controlledSources,
 } from './fixtures/controlled-sources.js';
+import { outputKeyContract } from './contracts/output-key.js';
 import { renditionProcessorContract } from './contracts/rendition-processor.js';
 import { sourceStoreContract, contractSourceState } from './contracts/source-store.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
@@ -37,6 +38,7 @@ sourceStoreContract(drivenAdapterUnitTests, async () => {
     close: async () => {},
   };
 });
+outputKeyContract(drivenAdapterUnitTests, async (use) => use(controlledRenditionProcessor()));
 renditionProcessorContract(drivenAdapterUnitTests, async () => ({
   port: controlledRenditionProcessor(),
   sampleSource: {

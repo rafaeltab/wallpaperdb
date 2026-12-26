@@ -1,17 +1,33 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import {
+  ERASURE_LEDGER_RETENTION_MS,
+  ERASURE_LEDGER_STREAM,
+  ERASURE_LEDGER_SUBJECT,
+} from '@wallpaperdb/events/schemas';
 import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/testcontainers';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
-import { Effect } from 'effect';
+import { Effect, Metric } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { connect, type NatsConnection } from 'nats';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { erasureLedgerLayer } from '../src/adapters/erasure/index.js';
 import { createApp } from '../src/app.js';
-import { ErasureFailure, type LedgerEntry } from '../src/capabilities/erasure/index.js';
+import { ErasureFailure, ErasureLedger } from '../src/capabilities/erasure/index.js';
 import type { Config } from '../src/config.js';
 import { profilePolicy } from './helpers/profiles.js';
 import { serviceCompositionTests } from './helpers/tags.js';
+
+/** The gauge behind the alert that names a waiting ledger. */
+const ledgerHealth = async () => {
+  const snapshots = await Effect.runPromise(Metric.snapshot);
+  const gauge = snapshots.find(
+    ({ id, attributes }) =>
+      id === 'user.dependency.last_operation_healthy' && attributes?.dependency === 'erasure-ledger'
+  );
+  return gauge?.type === 'Gauge' ? Number(gauge.state.value) : undefined;
+};
 
 describe('User erasure production composition', serviceCompositionTests, () => {
   let database: StartedPostgreSqlContainer;
@@ -53,11 +69,14 @@ describe('User erasure production composition', serviceCompositionTests, () => {
     await Promise.all([database?.stop(), broker?.stop()]);
   });
 
-  it('announces the erasure and finishes the identity deletion after a restart', async () => {
+  it('announces the erasure once its ledger is back and finishes the identity deletion after a restart', async () => {
     const attempts: string[] = [];
     let clerkAvailable = false;
-    let ledgerAvailable = false;
-    const ledger: LedgerEntry[] = [];
+    const ledger = erasureLedgerLayer({
+      natsUrl: broker.getConnectionUrl(),
+      user: 'user',
+      password: 'password',
+    });
     const start = () =>
       createApp(config, {
         identities: {
@@ -66,12 +85,7 @@ describe('User erasure production composition', serviceCompositionTests, () => {
         },
         erasureLedger: {
           record: (entry) =>
-            Effect.suspend(() => {
-              if (!ledgerAvailable)
-                return Effect.fail(new ErasureFailure({ operation: 'record-entry', cause: null }));
-              ledger.push(entry);
-              return Effect.void;
-            }),
+            ErasureLedger.use(({ record }) => record(entry)).pipe(Effect.provide(ledger)),
         },
         identityDeletion: {
           delete: (profileId) =>
@@ -111,13 +125,21 @@ describe('User erasure production composition', serviceCompositionTests, () => {
       manager.streams
         .getMessage('PROFILE', { last_by_subj: 'profile.deleted' })
         .catch(() => undefined);
+    // The ledger's stream doesn't exist yet, so the entry can't be written.
+    await expect.poll(ledgerHealth, { timeout: 10_000 }).toBe(0);
     expect(await announced()).toBeUndefined();
     expect(attempts).toEqual([]);
 
-    ledgerAvailable = true;
+    await manager.streams.add({
+      name: ERASURE_LEDGER_STREAM,
+      subjects: [ERASURE_LEDGER_SUBJECT],
+      max_age: ERASURE_LEDGER_RETENTION_MS * 1_000_000,
+    });
     await sql`update profile_erasures set ledger_due_at = now()`;
     await expect.poll(() => attempts.length, { timeout: 10_000 }).toBeGreaterThan(0);
-    expect(ledger).toEqual([{ profileId: 'user_1', startedAt: expect.any(Date) }]);
+    expect(await ledgerHealth()).toBe(1);
+    const entry = await manager.streams.getMessage(ERASURE_LEDGER_STREAM, { seq: 1 });
+    expect(entry.json()).toMatchObject({ profileId: 'user_1' });
     await expect.poll(announced, { timeout: 10_000 }).toBeDefined();
     const message = await announced();
     expect(message?.json()).toMatchObject({

@@ -33,6 +33,16 @@ function colorsEvent(id: string): string {
   });
 }
 
+const deletedEvent = (id: string) =>
+  JSON.stringify({
+    specversion: '1.0',
+    source: 'https://wallpaperdb/wallpaper',
+    id,
+    type: 'wallpaper.deleted',
+    time: timestamp,
+    data: { wallpaperId: `wallpaper-${id}`, assetId: `asset-${id}`, version: 2 },
+  });
+
 describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
   const { tester, consumer, publish, pending, acknowledged } = natsProjectionFixture();
 
@@ -125,6 +135,28 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
     // Deliveries that were not returned stay hidden for the 30 s acknowledgement deadline.
     await acknowledged();
     expect(new Set(project.changes.map(({ occurrence }) => occurrence.id)).size).toBe(concurrency);
+  });
+
+  it('handles eight deletions at the same time and leaves the rest to other replicas', async () => {
+    const blocked = new ControlledProjection();
+    const project = new ControlledProjection();
+    const release = Effect.runSync(Deferred.make<ProjectionOutcome>());
+    blocked.everyEffect = Deferred.await(release);
+    const ids = Array.from({ length: 16 }, (_, index) => `deletion-${index}`);
+    const js = await tester.nats.getJsClient();
+    try {
+      await consumer(blocked);
+      await Promise.all(ids.map((id) => js.publish('wallpaper.deleted', deletedEvent(id))));
+      await expect.poll(() => blocked.changes.length, { timeout: 5000 }).toBe(8);
+      await consumer(project);
+      await expect.poll(() => project.changes.length, { timeout: 10000 }).toBeGreaterThan(0);
+      expect(blocked.changes).toHaveLength(8);
+    } finally {
+      await Effect.runPromise(Deferred.succeed(release, { _tag: 'Completed' }));
+    }
+    const handled = () =>
+      [...blocked.changes, ...project.changes].map(({ occurrence }) => occurrence.id).sort();
+    await expect.poll(handled, { timeout: 10000 }).toEqual([...ids].sort());
   });
 
   it('bounds color deliveries held across graceful shutdown so a backlog drains promptly', async () => {

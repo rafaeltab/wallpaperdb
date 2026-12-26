@@ -42,11 +42,15 @@ async function withConnection<A>(
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
   deadline.throwIfAborted();
   const client: PoolClient = await pool.connect();
+  let connectionLost = false;
   // The pool stops listening while a client is checked out. A connection lost between
-  // queries must fail the next one, not crash the process.
-  const ignoreConnectionLoss = () => {};
-  client.on('error', ignoreConnectionLoss);
+  // queries must fail the next one, not crash the process, and be discarded on release.
+  const recordConnectionLoss = () => {
+    connectionLost = true;
+  };
+  client.on('error', recordConnectionLoss);
   let released = false;
+  let failed = false;
   let backendPid: number | undefined;
   let cancelled: Promise<unknown> | undefined;
   const abort = () => {
@@ -71,14 +75,18 @@ async function withConnection<A>(
     backendPid = backend.rows[0]?.pid;
     deadline.throwIfAborted();
     return await operation(drizzle(client, { schema }));
+  } catch (cause) {
+    failed = true;
+    throw cause;
   } finally {
     await cancelled;
     deadline.removeEventListener('abort', abort);
-    client.off('error', ignoreConnectionLoss);
     if (!released) {
       released = true;
-      client.release();
+      client.release(failed || connectionLost);
     }
+    // Release restores pg-pool's idle listener before removing our checkout listener.
+    client.off('error', recordConnectionLoss);
   }
 }
 

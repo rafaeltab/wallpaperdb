@@ -213,7 +213,8 @@ export const eventStoreLayer = () =>
                   isNull(outboxEvents.publishedAt),
                   or(
                     ne(outboxEvents.subject, 'profile.deleted'),
-                    isNotNull(profileErasures.recordedAt)
+                    isNotNull(profileErasures.recordedAt),
+                    isNull(profileErasures.profileId)
                   ),
                   after
                     ? or(

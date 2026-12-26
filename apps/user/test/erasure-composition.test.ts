@@ -111,6 +111,13 @@ describe('User erasure production composition', serviceCompositionTests, () => {
       manager.streams
         .getMessage('PROFILE', { last_by_subj: 'profile.deleted' })
         .catch(() => undefined);
+    expect(await announced()).toBeUndefined();
+    expect(attempts).toEqual([]);
+
+    ledgerAvailable = true;
+    await sql`update profile_erasures set ledger_due_at = now()`;
+    await expect.poll(() => attempts.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(ledger).toEqual([{ profileId: 'user_1', startedAt: expect.any(Date) }]);
     await expect.poll(announced, { timeout: 10_000 }).toBeDefined();
     const message = await announced();
     expect(message?.json()).toMatchObject({
@@ -120,12 +127,6 @@ describe('User erasure production composition', serviceCompositionTests, () => {
     expect(message?.header.get('ce-type')).toBe('profile.deleted');
     expect(message?.header.get('ce-id')).toBe(message?.json<{ eventId: string }>().eventId);
     await expect.poll(() => sql`select id from outbox_events`, { timeout: 10_000 }).toHaveLength(0);
-
-    expect(attempts).toEqual([]);
-    ledgerAvailable = true;
-    await sql`update profile_erasures set ledger_due_at = now()`;
-    await expect.poll(() => attempts.length, { timeout: 10_000 }).toBeGreaterThan(0);
-    expect(ledger).toEqual([{ profileId: 'user_1', startedAt: expect.any(Date) }]);
 
     await first.close();
     clerkAvailable = true;

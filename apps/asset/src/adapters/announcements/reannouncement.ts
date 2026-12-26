@@ -111,6 +111,16 @@ async function lockPage(tx: Transaction, revision: string, limit: number) {
     );
 }
 
+/** An Asset that is changing right now still shows the support it was compared with before. */
+async function allCompared(db: Database, revision: string) {
+  const { rows } = await db.execute<{ finished: boolean }>(sql`
+    SELECT EXISTS (SELECT 1 FROM ${capabilitySupport} WHERE revision = ${revision})
+      AND NOT EXISTS (SELECT 1 FROM ${assetSourceState} WHERE announced_support < ${revision})
+      AND NOT EXISTS (SELECT 1 FROM ${assetSourceState} WHERE announced_support > ${revision})
+      AS finished`);
+  return rows[0]?.finished === true;
+}
+
 type Page = Awaited<ReturnType<typeof lockPage>>;
 
 /** What to announce for the live Assets of the page whose snapshot is not the announced one. */
@@ -262,6 +272,7 @@ export function reannouncementPostgresLayer(options: Options) {
               ? advance(db, support, limit)
               : 0
           ),
+        finished: run('find-unannounced', (db) => allCompared(db, support.revision)),
       });
     })
   );

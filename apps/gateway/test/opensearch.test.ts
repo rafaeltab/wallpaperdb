@@ -1,6 +1,6 @@
 import { it as effectIt } from '@effect/vitest';
 import { inspect } from 'node:util';
-import { Cause, Effect, Layer } from 'effect';
+import { Cause, Effect, Layer, Logger } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { openSearchLayer } from '../src/adapters/opensearch/index.js';
 import { TombstoneStore } from '../src/capabilities/tombstones/index.js';
@@ -381,6 +381,42 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
         expect(failure).toMatchObject({ _tag: 'TombstonesUnavailable' });
         expect(Cause.pretty(Cause.fail(failure))).not.toContain('private-profile-id');
         expect(inspect(failure, { depth: null })).not.toContain('private-profile-id');
+      }
+    );
+  });
+  it('logs HTTP status and error type without response reasons when a tombstone sweep fails', async () => {
+    const logged: string[] = [];
+    await withSearchEndpoint(
+      (_request, response) =>
+        json(
+          response,
+          {
+            error: {
+              type: 'circuit_breaking_exception',
+              reason: '[parent] Data too large for secret-doc-id',
+            },
+            status: 429,
+          },
+          429
+        ),
+      async (options) => {
+        const failure = await Effect.runPromise(
+          TombstoneStore.use((store) => store.removeStoredUntil('2026-01-01T00:00:00.000Z')).pipe(
+            Effect.flip,
+            Effect.provide(
+              Layer.merge(
+                openSearchLayer(options),
+                Logger.layer([Logger.map(Logger.formatJson, (line) => logged.push(line))])
+              )
+            )
+          )
+        );
+        expect(failure).toMatchObject({ _tag: 'TombstonesUnavailable' });
+        expect(logged.some((line) => line.includes('"statusCode":429'))).toBe(true);
+        expect(
+          logged.some((line) => line.includes('"errorType":"circuit_breaking_exception"'))
+        ).toBe(true);
+        expect(logged.join('\n')).not.toContain('secret-doc-id');
       }
     );
   });

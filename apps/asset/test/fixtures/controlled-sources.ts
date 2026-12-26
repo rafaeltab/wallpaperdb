@@ -103,7 +103,7 @@ export function controlledRenditionProcessor(
   const qualification = options.qualification ?? defaultRenditionQualification;
   const port: RenditionProcessorPort = {
     outputKey: (job) =>
-      options.repeats === false
+      options.repeats === false || (job.format === 'avif' && job.motion === 'animated')
         ? undefined
         : sha256(new TextEncoder().encode(canonicalJson([options.revision ?? 'processor-1', job]))),
     qualification,

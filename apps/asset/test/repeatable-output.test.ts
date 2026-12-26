@@ -57,15 +57,16 @@ interface Input {
   readonly supplementary: SupplementaryFacts;
 }
 
-/** Noise over a gradient, so encoders have detail to decide about. */
+/** Noise over a gradient, so encoders have detail to decide about, in a size they divide. */
+const size = { width: 1536, height: 1024 };
 const picture = () => {
   let seed = 7;
-  const samples = Buffer.alloc(96 * 64 * 3);
+  const samples = Buffer.alloc(size.width * size.height * 3);
   for (let i = 0; i < samples.length; i++) {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     samples[i] = ((i / samples.length) * 200 + (seed % 48)) & 255;
   }
-  return sharp(samples, { raw: { width: 96, height: 64, channels: 3 } });
+  return sharp(samples, { raw: { ...size, channels: 3 } });
 };
 
 async function sdrInputs(): Promise<Input[]> {
@@ -83,19 +84,19 @@ async function sdrInputs(): Promise<Input[]> {
     {
       name: 'jpeg',
       body: await picture().jpeg().toBuffer(),
-      facts: { mimeType: 'image/jpeg' },
+      facts: { mimeType: 'image/jpeg', ...size },
       supplementary,
     },
     {
       name: 'png',
       body: await picture().png().toBuffer(),
-      facts: { mimeType: 'image/png' },
+      facts: { mimeType: 'image/png', ...size },
       supplementary,
     },
     {
       name: 'webp',
       body: await picture().webp().toBuffer(),
-      facts: { mimeType: 'image/webp' },
+      facts: { mimeType: 'image/webp', ...size },
       supplementary,
     },
     {

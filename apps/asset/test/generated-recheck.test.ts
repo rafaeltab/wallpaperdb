@@ -100,6 +100,7 @@ describe('rechecking generated output', capabilityTests, () => {
     let digest = 'a'.repeat(64);
     const made = controlledRenditionProcessor();
     const changing: Options = {
+      rememberedOutputs: 1,
       processing: (job) =>
         made
           .process(job)
@@ -124,10 +125,12 @@ describe('rechecking generated output', capabilityTests, () => {
       digest = 'b'.repeat(64);
       const second = await next();
       expect(second.validator).not.toBe(first.validator);
-      // Both are held somewhere, so each recheck now compares new bytes.
+      // This kind of output is now compared each time, however much is made in between.
+      expect(second.validator.split('.')).toHaveLength(4);
+      await h.deliver({ ...webp, w: '640' }, { bytes: true });
       expect((await next([first.validator])).kind).toBe('rendition');
       expect((await next([second.validator])).kind).toBe('not-modified');
-      expect(h.jobs).toHaveLength(4);
+      expect(h.jobs).toHaveLength(5);
     });
   });
 

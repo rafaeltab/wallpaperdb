@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process';
+import syncFs from 'node:fs';
 import fs, { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,8 +10,10 @@ import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   MaterializedBytes,
   RenditionProcessor,
+  type RenditionProcessorPort,
   SourceBytes,
 } from '../src/capabilities/sources/index.js';
+import { outputKeyContract } from './contracts/output-key.js';
 import { controlledMaterializedBytes } from './fixtures/controlled-sources.js';
 import { half, hdrScratchDir, job, pq10, removeHdrScratch } from './fixtures/hdr-processing.js';
 import { markQualifiedBuild } from './fixtures/hdr-tools.js';
@@ -20,15 +21,14 @@ import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const { readExpiresAt: _, ...planned } = job('source', Buffer.from('source'), pq10, half);
 
-/** The output key of one job in a new process with these options. */
-async function outputKey(
-  options: {
-    readonly renditionCode?: string;
-    readonly hdrThreads?: number;
-    readonly hdrToolchainDir?: string;
-  },
-  changes: Partial<typeof planned> = {}
-) {
+interface Options {
+  readonly renditionCode?: string;
+  readonly hdrThreads?: number;
+  readonly hdrToolchainDir?: string;
+}
+
+/** Uses the processor of a new process with these options. */
+async function withPort<A>(options: Options, use: (port: RenditionProcessorPort) => A) {
   const unused = () => Effect.die('unused');
   const runtime = ManagedRuntime.make(
     renditionProcessorLayer({ timeoutMs: 60000, ...options }).pipe(
@@ -42,13 +42,18 @@ async function outputKey(
     )
   );
   try {
-    return await runtime.runPromise(
-      RenditionProcessor.use((port) => Effect.succeed(port.outputKey({ ...planned, ...changes })))
-    );
+    return use(await runtime.runPromise(RenditionProcessor));
   } finally {
     await runtime.dispose();
   }
 }
+
+const outputKey = (options: Options, changes?: Partial<typeof planned>) =>
+  withPort(options, (port) => port.outputKey({ ...planned, ...changes }));
+
+outputKeyContract(drivenAdapterIntegrationTests, (use) =>
+  withPort({ renditionCode: 'build-1' }, use)
+);
 
 describe('the output key of a rendition job', drivenAdapterIntegrationTests, () => {
   const build = { renditionCode: 'build-1' };
@@ -94,20 +99,45 @@ describe('the output key of a rendition job', drivenAdapterIntegrationTests, () 
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it('differs with the CPUs an encoder may use', async () => {
-    const status = await readFile('/proc/self/status', 'utf8');
-    const allowed = /^Cpus_allowed_list:\s*(\S+)$/m.exec(status)?.[1] ?? '';
-    const allow = (cpus: string) =>
-      promisify(execFile)('taskset', ['-cp', cpus, String(process.pid)]);
-    const [first = ''] = allowed.split(/[-,]/);
-    const key = await outputKey(build);
-    await allow(first);
+  it('follows the CPUs an encoder may use while the process runs', async () => {
+    let allowed = 'ff';
+    const read = syncFs.readFileSync;
+    const spy = vi
+      .spyOn(syncFs, 'readFileSync')
+      .mockImplementation((path, options) =>
+        path === '/proc/self/status'
+          ? `Name:\tnode\nCpus_allowed:\t${allowed}\n`
+          : read(path, options)
+      );
+    syncBuiltinESMExports();
     try {
-      expect(await outputKey(build)).not.toBe(key);
+      await withPort(build, (port) => {
+        const keyOf = () => port.outputKey(planned);
+        const eight = keyOf();
+        allowed = '1';
+        const one = keyOf();
+        expect(one).not.toBe(eight);
+        // Which CPUs they are decides nothing.
+        allowed = 'ff00,00000000';
+        expect(keyOf()).toBe(eight);
+        allowed = 'unreadable';
+        expect(keyOf()).toBeUndefined();
+      });
     } finally {
-      await allow(allowed);
+      spy.mockRestore();
+      syncBuiltinESMExports();
     }
-    expect(await outputKey(build)).toBe(key);
+  });
+
+  it('is shared with no other process when a library cannot be read', async () => {
+    const report = vi
+      .spyOn(process.report, 'getReport')
+      .mockReturnValue({ sharedObjects: [join(await hdrScratchDir('libraries-'), 'gone.so')] });
+    try {
+      expect(await outputKey(build)).not.toBe(await outputKey(build));
+    } finally {
+      report.mockRestore();
+    }
   });
 
   it('differs with the instructions of the CPU', async () => {

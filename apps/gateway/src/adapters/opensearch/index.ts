@@ -241,14 +241,24 @@ class SearchProjection implements CatalogueRead, ProjectionStore, TombstoneStore
   });
   readonly removeStoredUntil = (instant: string) =>
     this.removeDeletedUntil([this.indices.profiles, this.indices.wallpapers], instant);
+  /** Ended Assets are stored without a refresh, and the sweep only finds searchable records. */
   readonly removeEndedAssetsUntil = (instant: string) =>
-    this.removeDeletedUntil([this.indices.assetCapabilities], instant);
+    this.removeDeletedUntil(
+      [this.indices.assetCapabilities],
+      instant,
+      refreshIndex(this, this.indices.assetCapabilities)
+    );
   /** Each index must store as `deletedAt` when a tombstone was created. */
   private readonly removeDeletedUntil = Effect.fn('catalogue.storage.remove-tombstones')(
-    (index: string[], instant: string) =>
+    (
+      index: string[],
+      instant: string,
+      refresh: Effect.Effect<void, SearchRequestError | Schema.SchemaError> = Effect.void
+    ) =>
       measure(
         'remove_tombstones',
         Effect.gen({ self: this }, function* () {
+          yield* refresh;
           const result = yield* this.request(() =>
             this.client.deleteByQuery({
               index,

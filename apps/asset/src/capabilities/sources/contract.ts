@@ -28,7 +28,12 @@ export * from './contract/candidates.js';
 export * from './contract/characteristics.js';
 export * from './contract/failure.js';
 export * from './contract/analysis-input.js';
-import type { AnimationLimits, DescribedPolicy, SourcePolicy } from './contract/limits.js';
+import type {
+  AnimationLimits,
+  ConfiguredAnimationLimits,
+  DescribedPolicy,
+  SourcePolicy,
+} from './contract/limits.js';
 export * from './contract/limits.js';
 import type { RenditionRequest } from './contract/rendition-request.js';
 export * from './contract/rendition-request.js';
@@ -68,7 +73,7 @@ export interface QualifiedOutput {
   readonly gamut: RenditionGamut;
   readonly depth: SourceDepth;
   readonly alpha: RenditionAlpha;
-  /** Fits the path accepts; defaults to all selector fits. */
+  /** Fits the path accepts; defaults to all fits. */
   readonly fits?: readonly NonNullable<RenditionRequest['fit']>[];
   readonly animationLimits?: AnimationLimits;
 }
@@ -171,10 +176,11 @@ export interface RenditionPotentialInput {
 export interface RenditionQualification {
   readonly qualify: (input: RenditionQualificationInput) => QualifiedRenditionPath | undefined;
   readonly mayQualify: (input: RenditionPotentialInput) => boolean;
+  /** Distinct outputs at full frame; animated ones need animation limits. */
   readonly outputs: (
     facts: SourceFacts,
     supplementary: SupplementaryFacts | null,
-    limits: AnimationLimits
+    limits: ConfiguredAnimationLimits
   ) => readonly QualifiedOutput[];
 }
 export interface RenditionProcessingJob {

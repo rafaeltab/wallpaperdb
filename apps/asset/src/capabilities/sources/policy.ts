@@ -46,6 +46,7 @@ export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): Re
     timeoutMs: input.timeoutMs ?? initialRenditionLimits.timeoutMs,
     maxAnimationFrames: input.maxAnimationFrames ?? initialRenditionLimits.maxAnimationFrames,
     maxAnimationPixels: input.maxAnimationPixels ?? initialRenditionLimits.maxAnimationPixels,
+    ...(input.hdrAnimation ? { hdrAnimation: input.hdrAnimation } : {}),
   };
 }
 export const withoutHdrModels = (policy: SourcePolicy): SourcePolicy => ({

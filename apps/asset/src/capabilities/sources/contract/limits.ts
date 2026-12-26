@@ -11,7 +11,12 @@ export interface AnimationLimits {
   /** Frames times displayed Source pixels per frame. */
   readonly maxAnimationPixels: number;
 }
-export interface RenditionLimits extends AnimationLimits {
+/** The configured animation limits, with the ceiling animated HDR has under them. */
+export interface ConfiguredAnimationLimits extends AnimationLimits {
+  /** What the configured staged-byte budget can hold. Without it, what the default one can. */
+  readonly hdrAnimation?: AnimationLimits;
+}
+export interface RenditionLimits extends ConfiguredAnimationLimits {
   readonly maxWidth: number;
   readonly maxHeight: number;
   readonly maxPixels: number;

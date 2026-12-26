@@ -46,4 +46,9 @@ Sharp runs inspection, rendition and materialization work in child processes, so
 
 Default limits come from measurements on maximum admitted inputs: [inspection](scripts/measure-inspection.ts), [renditions](scripts/measure-renditions.ts), [stored-rendition reuse](scripts/measure-reuse.ts) and [materialization](scripts/measure-materialization.ts). Rerun them before changing limits, encoder settings or the native build, or before sizing a deployment. They do not qualify HDR.
 
+`sourceOperations.maxStagedBytes` also sets how long an animated HDR Profile picture may be. When you raise it:
+
+1. Raise `renditionProcessing.maxAnimationPixels` too for more than 50 megapixels over all frames. It also applies to SDR animations.
+2. Raise `renditionProcessing.timeoutMs`. At 512 MiB, 190 frames took up to 83 seconds, more than the default 60. A crop that runs out of time asks the user for a shorter animation and keeps their edit.
+
 Cleanup replaces deleted private objects with empty markers. Keep these markers for the installation's replay lifetime and exclude them from bucket lifecycle removal; deleting them would let a late write recreate the bytes. The [storage contracts](src/adapters/sources/storage.ts) qualify SeaweedFS. Another storage backend needs the same qualification.

@@ -241,6 +241,6 @@ export function describeCapabilities(support: {
   readonly hdrTools: boolean;
 }) {
   const limits = resolveRenditionLimits(support.limits);
-  const qualification = processorQualification(support.hdrTools);
+  const qualification = processorQualification(support.hdrTools, limits);
   return (asset: InspectedAsset) => capabilitySnapshot(asset, qualification, limits);
 }

@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest';
+import { parseAuthority } from '../src/authority.js';
 import {
   describeCapabilities,
   type InspectedAsset,
   type SupplementaryFacts,
 } from '../src/capabilities/inspection/index.js';
+import { authorityFixture } from './fixtures/authority.js';
 import { capabilityTests } from './helpers/tags.js';
 
 const pq10: SupplementaryFacts = {
@@ -28,6 +30,26 @@ const hdrAsset = (facts: SupplementaryFacts = pq10): InspectedAsset => ({
         digest: 'a'.repeat(64),
       },
       inspection: { status: 'inspected', facts },
+    },
+  ],
+});
+const animatedAsset = (frames: number, size: number): InspectedAsset => ({
+  assetId: 'asset_anim_hdr',
+  deliveryRevision: '1',
+  defaultSourceId: 'source_anim_hdr',
+  sources: [
+    {
+      sourceId: 'source_anim_hdr',
+      facts: {
+        model: 'animated-hdr-pq-avif',
+        mimeType: 'image/avif',
+        width: size,
+        height: size,
+        animation: { frames, loop: 0, delaysMs: Array.from({ length: frames }, () => 40) },
+        byteLength: 1000,
+        digest: 'd'.repeat(64),
+      },
+      inspection: { status: 'inspected', facts: pq10 },
     },
   ],
 });
@@ -183,26 +205,6 @@ it(
   'announces animated HDR outputs up to 95 frames / 25 MP and static-only above either bound',
   capabilityTests,
   () => {
-    const animatedAsset = (frames: number, size: number): InspectedAsset => ({
-      assetId: 'asset_anim_hdr',
-      deliveryRevision: '1',
-      defaultSourceId: 'source_anim_hdr',
-      sources: [
-        {
-          sourceId: 'source_anim_hdr',
-          facts: {
-            model: 'animated-hdr-pq-avif',
-            mimeType: 'image/avif',
-            width: size,
-            height: size,
-            animation: { frames, loop: 0, delaysMs: Array.from({ length: frames }, () => 40) },
-            byteLength: 1000,
-            digest: 'd'.repeat(64),
-          },
-          inspection: { status: 'inspected', facts: pq10 },
-        },
-      ],
-    });
     const describe = describeCapabilities({ hdrTools: true });
     const atLimit = describe(animatedAsset(95, 512));
     expect(atLimit.limits).toMatchObject([
@@ -229,5 +231,31 @@ it(
         )
       ).toBe(true);
     }
+  }
+);
+
+it(
+  'announces longer animated HDR for a larger configured staged-byte budget',
+  capabilityTests,
+  () => {
+    const { renditionProcessing } = parseAuthority({
+      ...authorityFixture(),
+      sourceOperations: { maxStagedBytes: 536870912 },
+    });
+    const describe = describeCapabilities({ limits: renditionProcessing, hdrTools: true });
+    const announced = describe(animatedAsset(190, 512));
+    expect(announced.limits).toContainEqual(
+      expect.objectContaining({
+        fits: ['inside', 'cover', 'fill'],
+        maxAnimationFrames: 190,
+        maxAnimationPixels: 50000000,
+      })
+    );
+    const motions = (frames: number) =>
+      describe(animatedAsset(frames, 512)).capabilities.flatMap((row) =>
+        row.kind === 'qualified' ? [row.motion] : []
+      );
+    expect(motions(190)).toContain('animated');
+    expect(motions(191)).not.toContain('animated');
   }
 );

@@ -1,5 +1,6 @@
 import type {
   AnimationLimits,
+  ConfiguredAnimationLimits,
   QualifiedOutput,
   QualifiedRenditionPath,
   QualifiedRenditionTarget,
@@ -40,26 +41,49 @@ interface HdrAvifSource {
  * pixel of scratch space and more in memory, so this bounds both until they are measured. */
 export const maxHdrSourcePixels = 16777216;
 
-/** Measured animated HDR picture crop bounds: 95 frames at 512x512 (24.9 MP) peaked at
- * 222.3 MiB of the 256 MiB staged budget and finished in 37.6 s worst case (10 fps 1% grain)
- * within the 60 s deadline. Capping frames at 95 = floor(25 MP / 512^2) refuses sub-512x512
- * high-frame-count uploads early before staging. */
-const hdrPictureCropAnimationLimits: AnimationLimits = {
-  maxAnimationFrames: 95,
-  maxAnimationPixels: 25000000,
-};
+/** What one animated HDR picture crop may stage at once. */
+interface HdrAnimationBudget {
+  readonly maxStagedBytes: number;
+  readonly maxInputBytes: number;
+  readonly maxOutputBytes: number;
+  readonly outputSize: number;
+  /** The configured limit of every animation. */
+  readonly maxAnimationPixels: number;
+}
 
-export function resolveHdrCropAnimationLimits(limits?: AnimationLimits): AnimationLimits {
-  if (!limits) return hdrPictureCropAnimationLimits;
+/** The longest animated HDR picture whose crop fits the staged-byte budget. A crop keeps every
+ * frame decoded or already resized as a 16-bit RGBA PNG, next to its input, its output and one
+ * more frame. The 1% covers small overruns, and whole megapixels keep the advertised limit
+ * readable. Time is not part of this: `timeoutMs` stops a crop that is too slow. */
+export function hdrAnimationCeiling(budget: HdrAnimationBudget): AnimationLimits {
+  const framePixels = budget.outputSize ** 2;
+  const frameBytes = framePixels * 8 + 65536;
+  const available =
+    budget.maxStagedBytes - budget.maxInputBytes - budget.maxOutputBytes - frameBytes;
+  const held = Math.floor(available / ((frameBytes / framePixels) * 1.01) / 1e6) * 1e6;
+  const pixels = Math.min(held, budget.maxAnimationPixels);
   return {
-    maxAnimationFrames: Math.min(
-      limits.maxAnimationFrames,
-      hdrPictureCropAnimationLimits.maxAnimationFrames
-    ),
-    maxAnimationPixels: Math.min(
-      limits.maxAnimationPixels,
-      hdrPictureCropAnimationLimits.maxAnimationPixels
-    ),
+    maxAnimationFrames: Math.max(1, Math.floor(pixels / framePixels)),
+    maxAnimationPixels: Math.max(1, pixels),
+  };
+}
+
+/** Under the default 256 MiB budget: 95 frames at 512x512, or 25 MP. Measured there, that peaked
+ * at 222.3 MiB and took 37.6 s of the 60 s deadline at worst (10 fps, 1% grain). */
+const defaultHdrAnimationCeiling = hdrAnimationCeiling({
+  maxStagedBytes: 268435456,
+  maxInputBytes: 52428800,
+  maxOutputBytes: 5242880,
+  outputSize: 512,
+  maxAnimationPixels: 50000000,
+});
+
+export function resolveHdrCropAnimationLimits(limits?: ConfiguredAnimationLimits): AnimationLimits {
+  const ceiling = limits?.hdrAnimation ?? defaultHdrAnimationCeiling;
+  if (!limits) return ceiling;
+  return {
+    maxAnimationFrames: Math.min(limits.maxAnimationFrames, ceiling.maxAnimationFrames),
+    maxAnimationPixels: Math.min(limits.maxAnimationPixels, ceiling.maxAnimationPixels),
   };
 }
 
@@ -102,9 +126,8 @@ function keepsDepth(target: QualifiedRenditionTarget, bits: HdrBits) {
 /** AVIF keeps every alpha coverage, so only an opaque composite changes Source alpha. */
 const keepsAlpha = (target: QualifiedRenditionTarget) => target.transparency.kind !== 'background';
 
-const motionAllowed = (facts: SourceFacts, src: HdrAvifSource, motion: RenditionMotion) =>
-  motion === 'static' ||
-  (src.animated && animationWithinLimits(facts, hdrPictureCropAnimationLimits));
+const motionAllowed = (src: HdrAvifSource, motion: RenditionMotion) =>
+  motion === 'static' || src.animated;
 
 function qualifyHdrAvif({
   source,
@@ -112,7 +135,7 @@ function qualifyHdrAvif({
   target,
 }: RenditionQualificationInput): QualifiedRenditionPath | undefined {
   const src = hdrAvifSource(source.facts, supplementary);
-  if (!src || !hdrFramings.has(target.framing) || !motionAllowed(source.facts, src, target.motion))
+  if (!src || !hdrFramings.has(target.framing) || !motionAllowed(src, target.motion))
     return undefined;
   // Static extraction from an animated Source changes motion even at the Source's exact size.
   if (target.exactGeometry && !(src.animated && target.motion === 'static')) return undefined;
@@ -182,11 +205,7 @@ const qualifyHdrToSdr =
   }: RenditionQualificationInput): QualifiedRenditionPath | undefined => {
     const src = hdrAvifSource(source.facts, supplementary);
     // Tone mapping changes the picture at any size, so the Source's own geometry runs too.
-    if (
-      !src ||
-      !hdrFramings.has(target.framing) ||
-      !motionAllowed(source.facts, src, target.motion)
-    )
+    if (!src || !hdrFramings.has(target.framing) || !motionAllowed(src, target.motion))
       return undefined;
     if (target.format !== format || target.range !== 'sdr') return undefined;
     if (!sdrMotionAllowed(format, target.motion) || !sdrAlphaAllowed(format, src.alpha))
@@ -240,14 +259,7 @@ function mayKeepEncoding(input: RenditionPotentialInput, format: SdrFormat) {
   const { request, source, reference } = input;
   if (requestedFormat(request, 'avif', reference.facts) !== format) return false;
   const motion = pendingMotion(input);
-  if (
-    motion === 'animated' &&
-    !(
-      animatedAvif(source.facts) &&
-      animationWithinLimits(source.facts, hdrPictureCropAnimationLimits)
-    )
-  )
-    return false;
+  if (motion === 'animated' && !animatedAvif(source.facts)) return false;
   if (!sdrMotionAllowed(format, motion)) return false;
   return keptTransparency.has(request.transparency);
 }
@@ -325,7 +337,7 @@ const hdrToSdrQualification = (format: SdrFormat): RenditionQualification => ({
 function hdrAvifOutputs(
   facts: SourceFacts,
   supplementary: SupplementaryFacts | null,
-  limits: AnimationLimits
+  limits: ConfiguredAnimationLimits
 ): readonly QualifiedOutput[] {
   const src = hdrAvifSource(facts, supplementary);
   if (!src) return [];
@@ -384,26 +396,46 @@ export function combinedQualification(
   };
 }
 
+/** Refuses animated output of Sources above the limits; static extraction still runs. */
+function withinAnimationLimits(
+  { qualify, mayQualify, outputs }: RenditionQualification,
+  limits: AnimationLimits
+): RenditionQualification {
+  const allowed = (motion: RenditionMotion | undefined, facts: SourceFacts) =>
+    motion !== 'animated' || animationWithinLimits(facts, limits);
+  return {
+    qualify: (input) =>
+      allowed(input.target.motion, input.source.facts) ? qualify(input) : undefined,
+    mayQualify: (input) => allowed(pendingMotion(input), input.source.facts) && mayQualify(input),
+    outputs,
+  };
+}
+
 /** What a processor can run with or without the native HDR tools. Announced and read capabilities
  * must both come from here. */
-export const processorQualification = (hdrTools: boolean): RenditionQualification =>
+export const processorQualification = (
+  hdrTools: boolean,
+  limits?: ConfiguredAnimationLimits
+): RenditionQualification =>
   hdrTools
     ? combinedQualification(
         defaultRenditionQualification,
         gainMapBaseQualification,
-        hdrAvifQualification,
-        hdrToSdrAvifQualification,
-        hdrToSdrWebpQualification,
-        hdrToSdrJpegQualification,
-        hdrToSdrPngQualification
+        withinAnimationLimits(
+          combinedQualification(
+            hdrAvifQualification,
+            hdrToSdrAvifQualification,
+            hdrToSdrWebpQualification,
+            hdrToSdrJpegQualification,
+            hdrToSdrPngQualification
+          ),
+          resolveHdrCropAnimationLimits(limits)
+        )
       )
     : combinedQualification(defaultRenditionQualification, gainMapBaseQualification);
 
 const jobMotionAllowed = (job: RenditionProcessingJob) =>
-  job.motion === 'static' ||
-  (job.motion === 'animated' &&
-    animatedAvif(job.sourceFacts) &&
-    animationWithinLimits(job.sourceFacts, hdrPictureCropAnimationLimits));
+  job.motion === 'static' || (job.motion === 'animated' && animatedAvif(job.sourceFacts));
 
 const writesHdrOutput = (job: RenditionProcessingJob, format: SdrFormat) =>
   job.format === format &&

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  type ConfiguredAnimationLimits,
   initialSourcePolicies,
   MandatoryInspection,
   PictureCrop,
@@ -48,6 +49,13 @@ const original: Omit<SourceFacts, 'digest' | 'byteLength'> = {
   height: 500,
   orientation: 6,
 };
+const animated = (size: number, frames: number) => ({
+  ...original,
+  model: 'animated-hdr-pq-avif',
+  width: size,
+  height: size,
+  animation: { frames, loop: 0, delaysMs: Array.from({ length: frames }, () => 40) },
+});
 const cropped = (content: string, facts: Partial<SourceFacts> = {}): PictureCropResult => ({
   kind: 'cropped',
   bytes: text(content),
@@ -67,7 +75,7 @@ function fixture(
     assetType?: 'picture' | 'wallpaper';
     policy?: SourcePolicy;
     supported?: boolean;
-    animationLimits?: { readonly maxAnimationFrames: number; readonly maxAnimationPixels: number };
+    animationLimits?: ConfiguredAnimationLimits;
   } = {}
 ) {
   const { assetType = 'picture', policy = initialSourcePolicies[assetType] } = options;
@@ -390,11 +398,7 @@ describe('temporary pictures', capabilityTests, () => {
       expect(await f.send(await f.propose('still'))).toMatchObject({
         candidate: { status: 'awaiting-crop' },
       });
-      f.behavior.facts = {
-        ...original,
-        model: 'animated-hdr-pq-avif',
-        animation: { frames: 2, loop: 0, delaysMs: [100, 100] },
-      };
+      f.behavior.facts = animated(512, 2);
       expect(await f.send(await f.propose('animated'))).toMatchObject({
         candidate: { status: 'rejected', reason: 'unsupported-source-model' },
       });
@@ -456,6 +460,28 @@ describe('temporary pictures', capabilityTests, () => {
     }
   });
 
+  it('takes a longer animated HDR upload when the configured ceiling allows it', async () => {
+    const f = fixture({
+      animationLimits: {
+        maxAnimationFrames: 10000,
+        maxAnimationPixels: 50000000,
+        hdrAnimation: { maxAnimationFrames: 190, maxAnimationPixels: 50000000 },
+      },
+    });
+    try {
+      f.behavior.facts = animated(512, 190);
+      expect(await f.send(await f.propose('longest'))).toMatchObject({
+        candidate: { status: 'awaiting-crop' },
+      });
+      f.behavior.facts = animated(512, 191);
+      expect(await f.send(await f.propose('longer'))).toMatchObject({
+        candidate: { status: 'rejected', reason: 'geometry-limit' },
+      });
+    } finally {
+      await f.dispose();
+    }
+  });
+
   it('clamps caller animation limits to the HDR crop ceiling when inspecting temporary uploads', async () => {
     const f = fixture({
       animationLimits: { maxAnimationFrames: 10000, maxAnimationPixels: 50000000 },
@@ -472,34 +498,24 @@ describe('temporary pictures', capabilityTests, () => {
   });
 
   it.each([
-    { name: 'more than 95 frames at small dimensions', width: 128, height: 128, frames: 96 },
+    { name: 'more than 95 frames at small dimensions', size: 128, frames: 96 },
     {
       name: 'more than 25 million animated pixels within 95 frames',
-      width: 540,
-      height: 540,
+      size: 540,
       frames: 90,
     },
-  ])(
-    'refuses an animated HDR upload with $name as a geometry limit',
-    async ({ width, height, frames }) => {
-      const f = fixture();
-      try {
-        f.behavior.facts = {
-          ...original,
-          model: 'animated-hdr-pq-avif',
-          width,
-          height,
-          animation: { frames, loop: 0, delaysMs: Array.from({ length: frames }, () => 40) },
-        };
-        const id = await f.propose();
-        expect(await f.send(id)).toMatchObject({
-          candidate: { status: 'rejected', reason: 'geometry-limit' },
-        });
-      } finally {
-        await f.dispose();
-      }
+  ])('refuses an animated HDR upload with $name as a geometry limit', async ({ size, frames }) => {
+    const f = fixture();
+    try {
+      f.behavior.facts = animated(size, frames);
+      const id = await f.propose();
+      expect(await f.send(id)).toMatchObject({
+        candidate: { status: 'rejected', reason: 'geometry-limit' },
+      });
+    } finally {
+      await f.dispose();
     }
-  );
+  });
 
   it('refuses a non-HDR animated upload over 95 frames as an unsupported model rather than a geometry limit', async () => {
     const f = fixture({ supported: false });

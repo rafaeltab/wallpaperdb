@@ -123,6 +123,7 @@ export interface NatsProjectionOptions {
   readonly quarantineStream?: string;
   readonly quarantineSubject?: string;
   readonly retryDelayMs?: number;
+  readonly inProgressIntervalMs?: number;
   readonly shutdownTimeoutMs?: number;
 }
 export interface NatsProjectionConsumer {
@@ -138,6 +139,10 @@ export class NatsProjectionStartupError extends Schema.TaggedError<NatsProjectio
 ) {}
 
 const quarantineMaxAge = 14 * 24 * 60 * 60 * 1_000_000_000;
+/** Renews the 30 s acknowledgement deadline while a delivery waits for its write. */
+const inProgressIntervalMs = 10_000;
+/** Enough for writes under way. Deliveries still waiting for a color bank return to the broker. */
+const shutdownTimeoutMs = 1000;
 
 /** Limits a stream created before the limit existed. An age an operator chose is kept. */
 const ensureQuarantine = Effect.fn('catalogue.events.ensureQuarantine')(function* (
@@ -212,7 +217,7 @@ const subscribe = Effect.fn('catalogue.events.subscribe')(function* (
     ack_wait: 30_000_000_000,
     max_deliver: -1,
     filter_subject: subscription.subject,
-    // Shared across replicas; retain NATS's default budget while each iterator handles one at a time.
+    // Shared across replicas; retain NATS's default budget.
     max_ack_pending: 1000,
   };
   yield* broker('inspect subscription', () =>
@@ -232,7 +237,10 @@ const subscribe = Effect.fn('catalogue.events.subscribe')(function* (
     js.consumers.get(stream, subscription.durable)
   );
   return yield* Effect.acquireRelease(
-    broker('consume subscription', () => consumer.consume({ max_messages: 1 })),
+    broker('consume subscription', () =>
+      // Buffered deliveries spend their ack deadline without in-progress signals.
+      consumer.consume({ max_messages: 1 })
+    ),
     (messages) => Effect.sync(() => messages.stop())
   );
 });
@@ -351,10 +359,15 @@ const processMessage = Effect.fn('catalogue.events.consume')(function* (
   };
   yield* Effect.annotateCurrentSpan(attributes);
   yield* Effect.gen(function* () {
-    const outcome = yield* deliverTranslatedProjection(translated, {
-      subject: message.subject,
-      attempt,
-    });
+    const outcome = yield* Effect.raceFirst(
+      deliverTranslatedProjection(translated, { subject: message.subject, attempt }),
+      Effect.forever(
+        Effect.delay(
+          Effect.sync(() => message.working()),
+          options.inProgressIntervalMs ?? inProgressIntervalMs
+        )
+      )
+    );
     yield* Effect.annotateCurrentSpan('event.outcome', outcome._tag);
     switch (outcome._tag) {
       case 'Completed':
@@ -434,7 +447,7 @@ export function natsProjectionLayer(
 > {
   return Layer.effectContext(
     Effect.gen(function* () {
-      const timeout = options.shutdownTimeoutMs ?? 5000;
+      const timeout = options.shutdownTimeoutMs ?? shutdownTimeoutMs;
       const connection = yield* Effect.acquireRelease(
         broker('connect', () =>
           connect({ servers: options.url, name: options.serviceName ?? 'gateway', timeout: 5000 })
@@ -464,11 +477,15 @@ export function natsProjectionLayer(
         const worker = yield* Stream.fromAsyncIterable(subscriptionMessages, (cause) =>
           brokerError('read subscription', cause)
         ).pipe(
-          Stream.runForEach((message) =>
-            Effect.gen(function* () {
-              if (yield* Ref.get(accepting)) yield* consumeMessage(message, js, options);
-            })
+          Stream.mapEffect(
+            (message) =>
+              Effect.gen(function* () {
+                if (yield* Ref.get(accepting)) yield* consumeMessage(message, js, options);
+                else message.nak();
+              }),
+            { concurrency: subscription.concurrency, unordered: true }
           ),
+          Stream.runDrain,
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               yield* Ref.set(healthy, false);

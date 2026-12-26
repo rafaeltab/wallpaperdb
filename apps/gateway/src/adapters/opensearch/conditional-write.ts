@@ -22,6 +22,19 @@ export interface SearchStorage {
 const protocolError = (message: string) =>
   new SearchRequestError({ cause: new SearchProtocolError({ message }) });
 
+const refreshResponse = Schema.decodeUnknownEffect(
+  Schema.Struct({ _shards: Schema.Struct({ failed: Schema.Literal(0) }) })
+);
+
+/** Makes every earlier write to the index searchable. */
+export const refreshIndex = Effect.fn('catalogue.storage.refresh')(function* (
+  storage: SearchStorage,
+  index: string
+) {
+  const response = yield* storage.request(() => storage.client.indices.refresh({ index }));
+  yield* refreshResponse(response.body);
+});
+
 const indexResponse = Schema.decodeUnknownEffect(
   Schema.Struct({
     _index: Schema.NonEmptyString,
@@ -69,6 +82,14 @@ interface ConditionalWrite<Document> {
   /** Returns null when the change is already reflected. */
   readonly next: (current: Document | null) => Document | null;
   readonly complete?: (document: Document) => object;
+  /**
+   * Sends the write, choosing when and whether it includes a refresh. Without it the write is only
+   * visible to reads by ID.
+   */
+  readonly commit?: <E>(
+    document: Document,
+    send: (refresh: boolean) => Effect.Effect<boolean, E>
+  ) => Effect.Effect<boolean, E | SearchRequestError | Schema.SchemaError>;
 }
 
 const isConflict = (error: SearchRequestError) => {
@@ -97,7 +118,8 @@ const replace = Effect.fnUntraced(function* <Document extends object>(
   storage: SearchStorage,
   { index, id }: ConditionalWrite<Document>,
   stored: StoredDocument<Document> | null,
-  body: object
+  body: object,
+  refresh: boolean
 ) {
   if (Buffer.byteLength(JSON.stringify(body)) > 5 * 1024 * 1024)
     return yield* protocolError('Indexing payload exceeds byte limit');
@@ -107,7 +129,7 @@ const replace = Effect.fnUntraced(function* <Document extends object>(
         index,
         id,
         body,
-        refresh: true,
+        refresh,
         ...(stored === null
           ? { op_type: 'create' as const }
           : { if_seq_no: stored._seq_no, if_primary_term: stored._primary_term }),
@@ -136,8 +158,13 @@ export const writeConditionally = Effect.fn('catalogue.storage.write-conditional
     const current = stored?._source ?? null;
     const document = write.next(current);
     if (document === null) return { written: false, document: current };
-    const body = write.complete === undefined ? document : write.complete(document);
-    if (yield* replace(storage, write, stored, body)) return { written: true, document };
+    const send = (refresh: boolean) =>
+      Effect.suspend(() => {
+        const body = write.complete === undefined ? document : write.complete(document);
+        return replace(storage, write, stored, body, refresh);
+      });
+    if (yield* write.commit === undefined ? send(false) : write.commit(document, send))
+      return { written: true, document };
   }
   return yield* protocolError('Concurrent projection retry limit reached');
 });

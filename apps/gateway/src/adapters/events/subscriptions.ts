@@ -24,7 +24,7 @@ export function subscriptions(projectionVersion: number): readonly Subscription[
       stream: 'WALLPAPER',
       subject: 'wallpaper.deleted',
       durable: versioned('gateway-wallpaper-deleted', projectionVersion),
-      concurrency: 1,
+      concurrency: 8,
     },
     {
       stream: 'WALLPAPER',

@@ -27,6 +27,7 @@ Additional contexts are documented lazily as their domain language is resolved.
 - **Creators -> Asset**: Asset verifies the configured identity provider's credentials and maps the authenticated subject into an Owner namespace. Matching Owners can add, replace and withdraw immutable Sources under the Source acceptance policy.
 - **User -> Asset**: User unlinks a removed Profile picture and durably requests Asset deletion without waiting for Asset. See [ADR 0011](./docs/adr/0011-unlink-profile-pictures-before-asynchronous-media-deletion.md).
 - **User -> Wallpaper and Asset**: User reads a User's Wallpapers and Assets from their owners for an Access export. See [ADR 0018](./docs/adr/0018-read-owners-synchronously-for-access-exports.md).
+- **User -> Wallpaper and Asset**: User coordinates a User erasure. Wallpaper and Asset delete their part and confirm it. See [ADR 0017](./docs/adr/0017-bound-event-retention-and-rebuild-projections-from-authoritative-snapshots.md).
 - **Wallpaper -> User**: User projects Wallpaper contributor facts to validate Biography embeds. They identify the contributor by Profile ID.
 - **User -> Web**: User accepts authenticated Profile commands; Web presents and edits Profiles.
 - **User <-> Web**: A [shared Markdown policy](./docs/adr/0005-share-the-profile-markdown-policy.md) keeps Biography acceptance and React rendering aligned.
@@ -36,6 +37,7 @@ Additional contexts are documented lazily as their domain language is resolved.
 - **Asset generation and delivery**: Asset materializes per-type `materialization.renditions` from accepted Sources and serves faithful Renditions from Sources or Materialized renditions under [the generation resolution](https://github.com/rafaeltab/wallpaperdb/issues/256#issuecomment-6320862525), with manual, pausable bulk application of policy changes.
 - **Asset -> Color Extractor**: Asset announces the first Default Source for wallpaper color extraction and supplies purpose-specific analysis inputs. Recorded measurements retain Asset, Source, and analysis provenance across later default changes, replacements, and withdrawals.
 - **Color Extractor -> Gateway**: Published matching-area and quality measurements provide the source for color-ranked discovery.
+- **Owning contexts -> Gateway**: Gateway fills a new Catalogue index from the services that own the data. See [ADR 0019](./docs/adr/0019-backfill-projections-from-owner-snapshots.md).
 
 ## Accepted target relationships
 

@@ -115,6 +115,9 @@ importers:
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@wallpaperdb/connections':
+        specifier: workspace:*
+        version: link:../../packages/connections
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
@@ -704,6 +707,9 @@ importers:
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@wallpaperdb/connections':
+        specifier: workspace:*
+        version: link:../../packages/connections
       '@wallpaperdb/openapi':
         specifier: workspace:*
         version: link:../../packages/openapi
@@ -855,6 +861,9 @@ importers:
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@wallpaperdb/connections':
+        specifier: workspace:*
+        version: link:../../packages/connections
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events
@@ -1030,6 +1039,9 @@ importers:
       '@wallpaperdb/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@wallpaperdb/connections':
+        specifier: workspace:*
+        version: link:../../packages/connections
       '@wallpaperdb/events':
         specifier: workspace:*
         version: link:../../packages/events

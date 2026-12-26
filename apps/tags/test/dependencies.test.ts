@@ -199,18 +199,58 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
     expect(result._tag).toBe('Failure');
     if (result._tag === 'Failure') expect(result.failure._tag).toBe('DependencyStartupFailure');
   });
+
+  it('discards a database connection terminated during SELECT 1 so the next probe succeeds', async () => {
+    const proxy = await databaseProxy(postgres.getHost(), postgres.getMappedPort(5432), () =>
+      admin.query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'tags' AND pid <> pg_backend_pid()"
+      )
+    );
+    const runtime = ManagedRuntime.make(
+      dependencyProbeLayer({
+        databaseUrl: databaseUrl(proxy.port),
+        natsUrl: nats.getConnectionUrl(),
+        serviceName: 'tags-terminated-dependency-test',
+        otelHealthy: true,
+      })
+    );
+    runtimes.push(runtime);
+    try {
+      expect(
+        await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
+      ).toMatchObject({ database: true });
+      proxy.terminateNextSelectOne();
+      expect(
+        await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
+      ).toMatchObject({ database: false });
+      expect(
+        await runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()))
+      ).toMatchObject({ database: true });
+    } finally {
+      await proxy.close();
+      await runtime.dispose();
+    }
+  });
 });
 
 /** Forward real PostgreSQL traffic, with an optional network stall after authentication. */
-async function databaseProxy(host: string, port: number) {
+async function databaseProxy(host: string, port: number, onSelectOne?: () => Promise<unknown>) {
   let blocked = false;
   let blockedTraffic = false;
+  let terminateNext = false;
   const sockets = new Set<Socket>();
   const server = createServer((incoming) => {
     const outgoing = createConnection({ host, port });
     sockets.add(incoming);
     sockets.add(outgoing);
     incoming.on('data', (data) => {
+      if (terminateNext && data.toString('utf8').includes('SELECT 1')) {
+        terminateNext = false;
+        void (onSelectOne?.() ?? Promise.resolve()).finally(() => {
+          if (!outgoing.destroyed) outgoing.write(data);
+        });
+        return;
+      }
       if (blocked) blockedTraffic = true;
       else outgoing.write(data);
     });
@@ -236,6 +276,9 @@ async function databaseProxy(host: string, port: number) {
     },
     unblock: () => {
       blocked = false;
+    },
+    terminateNextSelectOne: () => {
+      terminateNext = true;
     },
     hasBlockedTraffic: () => blockedTraffic,
     close: async () => {

@@ -1,11 +1,15 @@
+import { createConnection, createServer, type Socket } from "node:net";
 import {
   createDefaultTesterBuilder,
   DockerTesterBuilder,
   PostgresTesterBuilder,
 } from "@wallpaperdb/test-utils";
 import { pgTable, serial, text } from "drizzle-orm/pg-core";
+import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { checkPoolHealth, createPool } from "../../src/database.js";
 import { DatabaseConnection } from "../../src/database-connection.js";
+import { withPostgresClient } from "../../src/postgres.js";
 import type { DatabaseConfig } from "../../src/types.js";
 import { drivenAdapterIntegrationTests } from "../helpers/tags.js";
 
@@ -273,4 +277,174 @@ describe("DatabaseConnection (Integration)", drivenAdapterIntegrationTests, () =
 
     await connection.close();
   });
+
+  it("releases the checked-out client when checkPoolHealth fails during a query", async () => {
+    const upstream = new URL(createConfig().databaseUrl);
+    const admin = new Pool({ connectionString: createConfig().databaseUrl });
+    const proxy = await terminateOnSelectOneProxy(
+      upstream.hostname,
+      Number(upstream.port),
+      admin,
+      "connections-pool-health-test"
+    );
+    const proxiedUrl = new URL(createConfig().databaseUrl);
+    proxiedUrl.hostname = "127.0.0.1";
+    proxiedUrl.port = String(proxy.port);
+    const pool = createPool(
+      { databaseUrl: proxiedUrl.toString() },
+      { max: 1, connectionTimeoutMillis: 300 }
+    );
+    pool.on("error", () => {});
+    try {
+      // Warm one connection so the proxy knows which backend to terminate on the next SELECT 1.
+      expect(await checkPoolHealth(pool)).toBe(true);
+      proxy.arm();
+      expect(await checkPoolHealth(pool)).toBe(false);
+      // If the client was leaked or returned dead to the max:1 pool, this fails or times out.
+      expect(await checkPoolHealth(pool)).toBe(true);
+    } finally {
+      await proxy.close();
+      await pool.end();
+      await admin.end();
+    }
+  });
+
+  it("releases the checked-out client when DatabaseConnection.checkHealth fails during a query", async () => {
+    const upstream = new URL(createConfig().databaseUrl);
+    const admin = new Pool({ connectionString: createConfig().databaseUrl });
+    const proxy = await terminateOnSelectOneProxy(
+      upstream.hostname,
+      Number(upstream.port),
+      admin,
+      "connections-db-health-test"
+    );
+    const proxiedUrl = new URL(createConfig().databaseUrl);
+    proxiedUrl.hostname = "127.0.0.1";
+    proxiedUrl.port = String(proxy.port);
+    const connection = new DatabaseConnection({ databaseUrl: proxiedUrl.toString() }, testSchema, {
+      max: 1,
+      connectionTimeoutMillis: 300,
+    });
+    await connection.initialize();
+    connection.getClient().pool.on("error", () => {});
+    try {
+      expect(await connection.checkHealth()).toBe(true);
+      proxy.arm();
+      expect(await connection.checkHealth()).toBe(false);
+      expect(await connection.checkHealth()).toBe(true);
+    } finally {
+      await proxy.close();
+      await connection.close();
+      await admin.end();
+    }
+  });
+
+  it("discards a connection terminated during an active query and keeps it after ordinary SQL errors", async () => {
+    const admin = new Pool({ connectionString: createConfig().databaseUrl });
+    const pool = createPool(createConfig(), { max: 1 });
+    pool.on("error", () => {});
+    try {
+      const readPid = () =>
+        withPostgresClient(pool, async (client) => {
+          const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+          return rows[0]?.pid;
+        });
+
+      const initialPid = await readPid();
+      expect(initialPid).toBeTypeOf("number");
+
+      // Ordinary SQL error and caller error keep the same healthy backend pid.
+      await expect(
+        withPostgresClient(pool, (client) => client.query("SELECT 1 / 0"))
+      ).rejects.toThrow();
+      expect(await readPid()).toBe(initialPid);
+
+      await expect(
+        withPostgresClient(pool, async () => {
+          throw new Error("caller validation error");
+        })
+      ).rejects.toThrow("caller validation error");
+      expect(await readPid()).toBe(initialPid);
+
+      // Terminating the backend during an active query discards the dying client immediately.
+      const pending = withPostgresClient(pool, (client) =>
+        client.query("SELECT pg_sleep(60)")
+      ).then(
+        () => "completed",
+        () => "failed"
+      );
+      await expect
+        .poll(async () => {
+          const { rows } = await admin.query<{ count: number }>(
+            "SELECT count(*)::int AS count FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query = 'SELECT pg_sleep(60)'",
+            [initialPid]
+          );
+          return rows[0]?.count;
+        })
+        .toBe(1);
+      await admin.query("SELECT pg_terminate_backend($1)", [initialPid]);
+      expect(await pending).toBe("failed");
+
+      const recoveredPid = await readPid();
+      expect(recoveredPid).toBeTypeOf("number");
+      expect(recoveredPid).not.toBe(initialPid);
+    } finally {
+      await pool.end();
+      await admin.end();
+    }
+  });
 });
+
+/** Delays a SELECT 1 frame just long enough for Postgres to terminate the backend with 57P01. */
+async function terminateOnSelectOneProxy(host: string, port: number, admin: Pool, _label: string) {
+  let armed = false;
+  const sockets = new Set<Socket>();
+  const server = createServer((incoming) => {
+    const outgoing = createConnection({ host, port });
+    sockets.add(incoming);
+    sockets.add(outgoing);
+    incoming.on("data", (chunk) => {
+      if (armed && chunk.toString("utf8").includes("SELECT 1")) {
+        armed = false;
+        void admin
+          .query(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database()"
+          )
+          .then(() => {
+            if (!outgoing.destroyed) outgoing.write(chunk);
+          })
+          .catch(() => {
+            if (!outgoing.destroyed) outgoing.write(chunk);
+          });
+        return;
+      }
+      if (!outgoing.destroyed) outgoing.write(chunk);
+    });
+    outgoing.pipe(incoming);
+    incoming.on("error", () => outgoing.destroy());
+    outgoing.on("error", () => incoming.destroy());
+    incoming.on("close", () => {
+      sockets.delete(incoming);
+      outgoing.destroy();
+    });
+    outgoing.on("close", () => {
+      sockets.delete(outgoing);
+      incoming.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Proxy did not bind a TCP port");
+  return {
+    port: address.port,
+    arm: () => {
+      armed = true;
+    },
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve()))
+      );
+    },
+  };
+}

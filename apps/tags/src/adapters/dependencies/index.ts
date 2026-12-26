@@ -1,7 +1,8 @@
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { Effect, Layer, Schema } from 'effect';
 import { connect } from 'nats';
-import { Pool, type PoolClient } from 'pg';
+import { Pool } from 'pg';
 import { AvailabilityProbe } from '../../capabilities/availability/index.js';
 
 export interface DependencyProbeConfig {
@@ -82,23 +83,7 @@ export function dependencyProbeLayer(config: DependencyProbeConfig) {
 }
 
 async function checkDatabase(pool: Pool, signal: AbortSignal): Promise<boolean> {
-  const client: PoolClient = await pool.connect();
-  let released = false;
-  const cancel = () => {
-    if (released) return;
-    released = true;
-    client.release(true);
-  };
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    if (signal.aborted) {
-      cancel();
-      return false;
-    }
-    await client.query('SELECT 1');
-    return true;
-  } finally {
-    signal.removeEventListener('abort', cancel);
-    if (!released) client.release();
-  }
+  if (signal.aborted) return false;
+  await withPostgresClient(pool, (client) => client.query('SELECT 1'), { signal });
+  return !signal.aborted;
 }

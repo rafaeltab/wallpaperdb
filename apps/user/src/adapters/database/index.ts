@@ -1,6 +1,7 @@
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Effect, Layer, Schema } from 'effect';
-import { Pool, type PoolClient } from 'pg';
+import { Pool } from 'pg';
 import { z } from 'zod';
 import * as schema from '../../db/schema.js';
 import type { DatabaseClient as Client } from './types.js';
@@ -17,42 +18,6 @@ class DatabaseUnavailable extends Schema.TaggedError<DatabaseUnavailable>()('Dat
 
 const driverDiagnostic = z.object({ code: z.string().regex(/^[A-Z0-9]{5}$/) });
 const causalError = z.object({ cause: z.unknown() });
-const connectionErrorShape = z.object({
-  severity: z.string().optional(),
-  code: z.string().optional(),
-  message: z.string().optional(),
-});
-const fatalSeverity = /^(?:FATAL|PANIC)$/;
-const fatalSqlState = /^(?:08[A-Z0-9]{3}|57P0[123])$/;
-const transportErrorCode =
-  /^(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ERR_STREAM_WRITE_AFTER_END|ERR_SOCKET_CLOSED)$/;
-const pgConnectionMessage =
-  /^(?:Connection terminated(?: unexpectedly)?|Client (?:has encountered a connection error|was closed) and is not queryable|Query read timeout|timeout expired|Received unexpected (?:commandComplete|parseComplete) message from backend\.)$/;
-
-function isUnusableErrorFrame(cause: unknown): boolean {
-  const parsed = connectionErrorShape.safeParse(cause);
-  if (!parsed.success) return false;
-  const { severity = '', code = '', message = '' } = parsed.data;
-  return (
-    fatalSeverity.test(severity) ||
-    fatalSqlState.test(code) ||
-    transportErrorCode.test(code) ||
-    pgConnectionMessage.test(message)
-  );
-}
-
-function isUnusableConnectionError(cause: unknown): boolean {
-  const visited = new Set<unknown>();
-  let current = cause;
-  while (!visited.has(current)) {
-    visited.add(current);
-    if (isUnusableErrorFrame(current)) return true;
-    const wrapped = causalError.safeParse(current);
-    if (!wrapped.success) return false;
-    current = wrapped.data.cause;
-  }
-  return false;
-}
 
 /** Vendor exception messages, details and SQL parameters can contain private data. */
 export function databaseDiagnostic(cause: unknown): { sqlState?: string } {
@@ -76,54 +41,28 @@ async function withConnection<A>(
   signal: AbortSignal
 ): Promise<A> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-  deadline.throwIfAborted();
-  const client: PoolClient = await pool.connect();
-  let connectionLost = false;
-  // The pool stops listening while a client is checked out. A connection lost between
-  // queries must fail the next one, not crash the process, and be discarded on release.
-  const recordConnectionLoss = () => {
-    connectionLost = true;
-  };
-  client.on('error', recordConnectionLoss);
-  let released = false;
-  let discard = false;
   let backendPid: number | undefined;
-  let cancelled: Promise<unknown> | undefined;
-  const abort = () => {
-    if (!released) {
-      released = true;
+  return withPostgresClient(
+    pool,
+    async (client) => {
+      const backend = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+      backendPid = backend.rows[0]?.pid;
+      deadline.throwIfAborted();
+      return operation(drizzle(client, { schema }));
+    },
+    {
+      signal: deadline,
       // Closing a TCP socket alone does not interrupt a server-side query such
       // as pg_sleep. Use a separate bounded connection to stop the backend.
-      if (backendPid !== undefined)
-        cancelled = cancellationPool
-          .query('select pg_terminate_backend($1)', [backendPid])
-          .catch(() => undefined);
-      client.release(true);
+      onAbort: () => {
+        if (backendPid !== undefined)
+          return cancellationPool
+            .query('select pg_terminate_backend($1)', [backendPid])
+            .catch(() => undefined);
+        return undefined;
+      },
     }
-  };
-  deadline.addEventListener('abort', abort, { once: true });
-  try {
-    if (deadline.aborted) {
-      abort();
-      deadline.throwIfAborted();
-    }
-    const backend = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
-    backendPid = backend.rows[0]?.pid;
-    deadline.throwIfAborted();
-    return await operation(drizzle(client, { schema }));
-  } catch (cause) {
-    discard = isUnusableConnectionError(cause);
-    throw cause;
-  } finally {
-    await cancelled;
-    deadline.removeEventListener('abort', abort);
-    if (!released) {
-      released = true;
-      client.release(discard || connectionLost);
-    }
-    // Release restores pg-pool's idle listener before removing our checkout listener.
-    client.off('error', recordConnectionLoss);
-  }
+  );
 }
 
 export const databaseLayer = (config: { readonly databaseUrl: string }) =>

@@ -2,6 +2,7 @@ import { databaseFailure } from '@wallpaperdb/telemetry';
 import { createHash, randomUUID } from 'node:crypto';
 import { AssetCommandResultSchema, OwnerErasedSchema } from '@wallpaperdb/events/schemas';
 import { and, asc, eq, inArray, lte, isNull, sql } from 'drizzle-orm';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Clock, Context, Effect, Layer } from 'effect';
 import type { Pool } from 'pg';
@@ -59,34 +60,10 @@ async function connection<A>(
   signal: AbortSignal,
   run: (db: ReturnType<typeof drizzle>) => Promise<A>
 ): Promise<A> {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-  const client = await pool.connect();
-  let released = false;
-  let failed = false;
-  // pg rejects outstanding queries and also emits on the checked-out client.
-  // Keep that event owned until release; the operation records the typed failure.
-  const connectionError = () => {
-    failed = true;
-  };
-  client.on('error', connectionError);
-  const abort = () => {
-    if (!released) {
-      released = true;
-      client.release(true);
-    }
-  };
-  deadline.addEventListener('abort', abort, { once: true });
-  try {
-    if (deadline.aborted) {
-      abort();
-      throw new LifecyclePersistenceError({ message: 'Lifecycle operation cancelled' });
-    }
-    return await run(drizzle(client));
-  } finally {
-    deadline.removeEventListener('abort', abort);
-    client.off('error', connectionError);
-    if (!released) client.release(failed);
-  }
+  return withPostgresClient(pool, (client) => run(drizzle(client)), {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    onAborted: () => new LifecyclePersistenceError({ message: 'Lifecycle operation cancelled' }),
+  });
 }
 const storedResult = z.union([
   AssetCommandResultSchema,

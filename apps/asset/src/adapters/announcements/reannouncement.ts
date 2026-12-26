@@ -1,6 +1,7 @@
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
@@ -187,31 +188,11 @@ const advance = (db: Database, support: DescribedSupport, limit: number) =>
 
 /** Gives the work one connection, which it loses at the deadline or when interrupted. */
 async function connected<A>(pool: Pool, signal: AbortSignal, work: (db: Database) => Promise<A>) {
-  const client = await pool.connect();
-  let failed = false;
-  // Without a listener, a lost connection would end the process.
-  const onError = () => {
-    failed = true;
-  };
-  client.on('error', onError);
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-  let released = false;
-  const abort = () => {
-    released = true;
-    client.release(true);
-  };
-  deadline.addEventListener('abort', abort, { once: true });
-  try {
-    if (deadline.aborted) {
-      abort();
-      throw new ReannouncementError({ message: 'Reannouncement cancelled' });
-    }
-    return await work(drizzle(client));
-  } finally {
-    deadline.removeEventListener('abort', abort);
-    if (!released) client.release(failed);
-    client.off('error', onError);
-  }
+  return withPostgresClient(pool, (client) => work(drizzle(client)), {
+    signal: deadline,
+    onAborted: () => new ReannouncementError({ message: 'Reannouncement cancelled' }),
+  });
 }
 
 export function reannouncementPostgresLayer(options: Options) {

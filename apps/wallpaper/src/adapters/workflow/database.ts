@@ -1,5 +1,6 @@
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { Data, Effect } from 'effect';
 import { WorkflowFailure } from '../../capabilities/creation/index.js';
 import { databasePool } from '../database/index.js';
@@ -34,36 +35,13 @@ export const workflowDatabase = (databaseUrl: string) =>
     });
     const query: Query = (operation, run) =>
       Effect.tryPromise({
-        try: async (signal) => {
-          const client = await pool.connect();
-          let released = false;
-          let connectionFailure: Error | undefined;
-          // pg emits borrowed-client errors in addition to rejecting queries.
-          const connectionError = (cause: Error) => {
-            connectionFailure = cause;
-          };
-          client.on('error', connectionError);
-          const abort = () => {
-            if (!released) {
-              released = true;
-              client.release(true);
-            }
-          };
-          signal.addEventListener('abort', abort, { once: true });
-          try {
-            if (signal.aborted) {
-              abort();
-              throw new WorkflowPersistenceError({ message: 'Wallpaper operation cancelled' });
-            }
-            const result = await run(drizzle(client));
-            if (connectionFailure) throw connectionFailure;
-            return result;
-          } finally {
-            signal.removeEventListener('abort', abort);
-            if (!released) client.release(connectionFailure !== undefined);
-            client.off('error', connectionError);
-          }
-        },
+        try: (signal) =>
+          withPostgresClient(pool, (client) => run(drizzle(client)), {
+            signal,
+            onAborted: () =>
+              new WorkflowPersistenceError({ message: 'Wallpaper operation cancelled' }),
+            failOnConnectionError: true,
+          }),
         catch: (cause) => new WorkflowFailure({ operation, cause: databaseFailure(cause) }),
       }).pipe(
         Effect.catchTag('WorkflowFailure', (failure) =>

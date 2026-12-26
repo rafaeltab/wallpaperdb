@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, isNull, lte, notInArray, type SQL, sql } from 'drizzle-orm';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Cause, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
@@ -121,36 +122,12 @@ export function inspectionPostgresLayer(options: Options) {
       );
       const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
-          try: async (signal) => {
-            const client = await pool.connect();
-            let failed = false;
-            const onError = () => {
-              failed = true;
-            };
-            client.on('error', onError);
-            const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-            let released = false;
-            const abort = () => {
-              if (!released) {
-                released = true;
-                client.release(true);
-              }
-            };
-            deadline.addEventListener('abort', abort, { once: true });
-            try {
-              if (deadline.aborted) {
-                abort();
-                throw new InspectionPersistenceError({
-                  message: 'Inspection persistence cancelled',
-                });
-              }
-              return await work(drizzle(client));
-            } finally {
-              deadline.removeEventListener('abort', abort);
-              if (!released) client.release(failed);
-              client.off('error', onError);
-            }
-          },
+          try: (signal) =>
+            withPostgresClient(pool, (client) => work(drizzle(client)), {
+              signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+              onAborted: () =>
+                new InspectionPersistenceError({ message: 'Inspection persistence cancelled' }),
+            }),
           catch: (cause) => new InspectionFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>

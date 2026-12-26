@@ -277,7 +277,8 @@ export interface Summary {
   readonly max: number;
 }
 export function summarize(values: number[]): Summary {
-  const sorted = [...values].sort((x, y) => x - y);
+  // A typed array sorts numbers without a comparator, several times faster on a whole picture.
+  const sorted = Float64Array.from(values).sort();
   const rank = 0.95 * (sorted.length - 1);
   const low = sorted[Math.floor(rank)] ?? 0;
   const high = sorted[Math.ceil(rank)] ?? low;

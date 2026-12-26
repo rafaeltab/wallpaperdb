@@ -181,7 +181,8 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
       body: unversioned,
       refresh: true,
     });
-    await client.updateByQuery({
+    await client.indices.refresh({ index: search.options.assetColorsIndex });
+    const { body } = await client.updateByQuery({
       index: search.options.assetColorsIndex,
       body: {
         query: { term: { assetId: `asset-${id}` } },
@@ -189,6 +190,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
       },
       refresh: true,
     });
+    expect(body.updated).toBe(1);
     for (const change of [publication(id, 1, 'someone-else'), colors(id, 1, 'dark-red')])
       expect(await record(change)).toEqual({ _tag: 'Ignored' });
     expect(await document(id)).toEqual(unversioned);

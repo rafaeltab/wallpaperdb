@@ -88,6 +88,26 @@ describe("isUnusablePostgresClient", functionalDetailTests, () => {
     cyclic.cause = cyclic;
     expect(isUnusablePostgresClient(client, cyclic)).toBe(false);
   });
+
+  it("fails closed when pg private client fields are missing on a non-SQL error", () => {
+    const unknownClient = {} as unknown as PoolClient;
+    // Happy path (no error) and structured recoverable SQL errors remain reusable.
+    expect(isUnusablePostgresClient(unknownClient)).toBe(false);
+    expect(
+      isUnusablePostgresClient(unknownClient, {
+        severity: "ERROR",
+        code: "23505",
+        message: "duplicate key",
+      })
+    ).toBe(false);
+    // Unknown/unstructured errors discard rather than silently reusing a possibly dead client.
+    expect(
+      isUnusablePostgresClient(unknownClient, new Error("Connection terminated unexpectedly"))
+    ).toBe(true);
+    expect(isUnusablePostgresClient(unknownClient, { severity: "FATAL", code: "57P01" })).toBe(
+      true
+    );
+  });
 });
 
 describe("withPostgresClient", functionalDetailTests, () => {

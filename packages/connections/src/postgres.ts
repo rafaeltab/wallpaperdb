@@ -1,12 +1,16 @@
 import type { Pool, PoolClient } from "pg";
 
 const fatalSeverity = /^(?:FATAL|PANIC)$/;
+const recoverableSeverity = /^ERROR$/;
+const sqlStateCode = /^[A-Z0-9]{5}$/;
 const fatalSqlState = /^(?:08[A-Z0-9]{3}|57P0[123])$/;
 const transportErrorCode =
   /^(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ERR_STREAM_WRITE_AFTER_END|ERR_SOCKET_CLOSED)$/;
 // pg/lib/client.js constructs a plain Error('Query read timeout') with no code, no severity,
 // no 'error' event, and leaves _queryable === true while the timed-out query stays in flight.
 const queryReadTimeoutMessage = "Query read timeout";
+const clientBooleanFields = ["_queryable", "_ending", "_ended", "_connectionError"] as const;
+const streamBooleanFields = ["destroyed", "readableEnded", "writableEnded"] as const;
 
 function isRecord(value: unknown): value is object {
   return typeof value === "object" && value !== null;
@@ -24,6 +28,19 @@ function readString(target: unknown, property: string): string {
   return typeof value === "string" ? value : "";
 }
 
+function clientStream(client: PoolClient): unknown {
+  const connection: unknown = Reflect.get(client, "connection");
+  return isRecord(connection) ? Reflect.get(connection, "stream") : undefined;
+}
+
+function hasExpectedPgClientState(client: PoolClient): boolean {
+  const stream = clientStream(client);
+  return (
+    clientBooleanFields.every((field) => readBoolean(client, field) !== undefined) &&
+    streamBooleanFields.every((field) => readBoolean(stream, field) !== undefined)
+  );
+}
+
 function isClientStateUnusable(client: PoolClient): boolean {
   if (
     readBoolean(client, "_queryable") === false ||
@@ -33,20 +50,25 @@ function isClientStateUnusable(client: PoolClient): boolean {
   ) {
     return true;
   }
-  const connection: unknown = Reflect.get(client, "connection");
-  const stream: unknown = isRecord(connection) ? Reflect.get(connection, "stream") : undefined;
-  return (
-    readBoolean(stream, "destroyed") === true ||
-    readBoolean(stream, "readableEnded") === true ||
-    readBoolean(stream, "writableEnded") === true
-  );
+  const stream = clientStream(client);
+  return streamBooleanFields.some((field) => readBoolean(stream, field) === true);
 }
 
-function isUnusableErrorFrame(cause: unknown): boolean {
-  if (!isRecord(cause)) return false;
-  const severity = readString(cause, "severity");
-  const code = readString(cause, "code");
-  const message = readString(cause, "message");
+function someCauseFrame(cause: unknown, predicate: (frame: object) => boolean): boolean {
+  const visited = new Set<unknown>();
+  let current = cause;
+  while (isRecord(current) && !visited.has(current)) {
+    visited.add(current);
+    if (predicate(current)) return true;
+    current = Reflect.get(current, "cause");
+  }
+  return false;
+}
+
+function isUnusableErrorFrame(frame: object): boolean {
+  const severity = readString(frame, "severity");
+  const code = readString(frame, "code");
+  const message = readString(frame, "message");
   return (
     fatalSeverity.test(severity) ||
     fatalSqlState.test(code) ||
@@ -55,24 +77,25 @@ function isUnusableErrorFrame(cause: unknown): boolean {
   );
 }
 
-function isUnusableCause(cause: unknown): boolean {
-  const visited = new Set<unknown>();
-  let current = cause;
-  while (isRecord(current) && !visited.has(current)) {
-    visited.add(current);
-    if (isUnusableErrorFrame(current)) return true;
-    current = Reflect.get(current, "cause");
-  }
-  return false;
+function isRecoverableSqlErrorFrame(frame: object): boolean {
+  const severity = readString(frame, "severity");
+  const code = readString(frame, "code");
+  return recoverableSeverity.test(severity) && sqlStateCode.test(code) && !fatalSqlState.test(code);
 }
 
 /**
  * Reports whether a checked-out `pg` client must be discarded instead of returned to its pool.
- * Prefers `client` / socket state and structured error severity or codes; only `pg`'s plain
- * `'Query read timeout'` error falls back to message matching.
+ * Prefers `client`/socket state (`_queryable`, `_ending`, `_ended`, `_connectionError`,
+ * `connection.stream.{destroyed,readableEnded,writableEnded}`) and structured error severity/codes.
+ * Only `pg`'s plain `'Query read timeout'` falls back to message matching. If `pg`'s private state
+ * fields are missing when a non-SQL error occurs, fails closed by returning `true`.
  */
 export function isUnusablePostgresClient(client: PoolClient, cause?: unknown): boolean {
-  return isClientStateUnusable(client) || isUnusableCause(cause);
+  if (isClientStateUnusable(client) || someCauseFrame(cause, isUnusableErrorFrame)) return true;
+  if (cause !== undefined && !hasExpectedPgClientState(client)) {
+    return !someCauseFrame(cause, isRecoverableSqlErrorFrame);
+  }
+  return false;
 }
 
 export interface PostgresCheckoutOptions {

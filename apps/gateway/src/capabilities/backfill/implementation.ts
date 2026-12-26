@@ -33,32 +33,40 @@ class PageFailed extends Schema.TaggedError<PageFailed>()('PageFailed', {
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
+const pageFailureKeys: readonly [string, string][] = [
+  ['_tag', 'errorName'],
+  ['name', 'errorName'],
+  ['statusCode', 'statusCode'],
+  ['errorType', 'errorType'],
+  ['category', 'category'],
+  ['status', 'status'],
+  ['code', 'code'],
+];
+
+function asObject(value: unknown): object | undefined {
+  return typeof value === 'object' && value !== null ? value : undefined;
+}
+
+function pickFailureFields(record: object): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [source, target] of pageFailureKeys) {
+    const field: unknown = Reflect.get(record, source);
+    if (typeof field === 'string' || typeof field === 'number') out[target] = field;
+  }
+  return out;
+}
+
 function pageFailureDetails(cause: unknown): Record<string, string | number> {
   if (typeof cause === 'string') return { reason: cause };
-  let current: unknown = cause;
-  for (let depth = 0; depth < 6 && typeof current === 'object' && current !== null; depth++) {
-    const fields: Record<string, string | number> = {};
-    if ('name' in current && typeof current.name === 'string') fields.errorName = current.name;
-    if ('statusCode' in current && typeof current.statusCode === 'number')
-      fields.statusCode = current.statusCode;
-    if ('errorType' in current && typeof current.errorType === 'string')
-      fields.errorType = current.errorType;
-    if ('category' in current && typeof current.category === 'string')
-      fields.category = current.category;
-    if ('status' in current && typeof current.status === 'number') fields.status = current.status;
-    if ('code' in current && typeof current.code === 'string') fields.code = current.code;
-    const inner = 'cause' in current ? current.cause : undefined;
-    if (
-      fields.statusCode !== undefined ||
-      fields.errorType !== undefined ||
-      fields.category !== undefined ||
-      inner === undefined ||
-      inner === current
-    )
-      return fields;
-    current = inner;
+  let record = asObject(cause);
+  let best: Record<string, string | number> = {};
+  for (let depth = 0; record && depth < 6; depth++) {
+    best = { ...best, ...pickFailureFields(record) };
+    const inner = asObject(Reflect.get(record, 'cause'));
+    if (!inner || inner === record) break;
+    record = inner;
   }
-  return {};
+  return best;
 }
 
 export const backfillLayer: Layer.Layer<

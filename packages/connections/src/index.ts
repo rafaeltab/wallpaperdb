@@ -2,6 +2,11 @@ export { BaseConnection } from "./base/index.js";
 export * from "./types.js";
 export { createPool, checkPoolHealth, type PoolOptions } from "./database.js";
 export {
+  isUnusablePostgresClient,
+  withPostgresClient,
+  type PostgresCheckoutOptions,
+} from "./postgres.js";
+export {
   DatabaseConnection,
   type DatabaseConnectionOptions,
   type DatabaseClient,

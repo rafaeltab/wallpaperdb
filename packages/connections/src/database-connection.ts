@@ -3,6 +3,7 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type pg from "pg";
 import { BaseConnection } from "./base/base-connection.js";
 import { createPool } from "./database.js";
+import { withPostgresClient } from "./postgres.js";
 import type { DatabaseConfig } from "./types.js";
 
 export interface DatabaseConnectionOptions {
@@ -91,9 +92,7 @@ export class DatabaseConnection<
    */
   async checkHealth(): Promise<boolean> {
     try {
-      const connection = await this.getClient().pool.connect();
-      await connection.query("SELECT 1");
-      connection.release();
+      await withPostgresClient(this.getClient().pool, (connection) => connection.query("SELECT 1"));
       return true;
     } catch (error) {
       // Keep console.error here as this is low-level infrastructure

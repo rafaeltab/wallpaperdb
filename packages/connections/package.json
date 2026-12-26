@@ -16,6 +16,11 @@
       "types": "./src/base/index.ts",
       "workspace-source": "./src/base/index.ts",
       "import": "./dist/src/base/index.js"
+    },
+    "./postgres": {
+      "types": "./src/postgres.ts",
+      "workspace-source": "./src/postgres.ts",
+      "import": "./dist/src/postgres.js"
     }
   },
   "scripts": {

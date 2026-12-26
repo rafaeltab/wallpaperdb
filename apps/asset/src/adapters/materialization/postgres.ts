@@ -2,6 +2,7 @@ import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, inArray, isNull, lte, notInArray, type SQL, sql } from 'drizzle-orm';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Cause, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
@@ -113,36 +114,14 @@ export function materializationPostgresLayer(options: Options) {
       );
       const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
-          try: async (signal) => {
-            const client = await pool.connect();
-            let failed = false;
-            const onError = () => {
-              failed = true;
-            };
-            client.on('error', onError);
-            const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-            let released = false;
-            const abort = () => {
-              if (!released) {
-                released = true;
-                client.release(true);
-              }
-            };
-            deadline.addEventListener('abort', abort, { once: true });
-            try {
-              if (deadline.aborted) {
-                abort();
-                throw new MaterializationPersistenceError({
+          try: (signal) =>
+            withPostgresClient(pool, (client) => work(drizzle(client)), {
+              signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+              onAborted: () =>
+                new MaterializationPersistenceError({
                   message: 'Materialization persistence cancelled',
-                });
-              }
-              return await work(drizzle(client));
-            } finally {
-              deadline.removeEventListener('abort', abort);
-              if (!released) client.release(failed);
-              client.off('error', onError);
-            }
-          },
+                }),
+            }),
           catch: (cause) =>
             new MaterializationFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(

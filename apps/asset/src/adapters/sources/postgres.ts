@@ -2,6 +2,7 @@ import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { and, asc, desc, gt, lt, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Context, Effect, Layer } from 'effect';
 import {
@@ -362,37 +363,13 @@ export function sourcePostgresLayer(options: Options) {
       const pool = yield* databasePool(options.databaseUrl, 'asset.sources');
       const run = <A>(operation: string, work: (db: ReturnType<typeof drizzle>) => Promise<A>) =>
         Effect.tryPromise({
-          try: async (signal) => {
-            const client = await pool.connect();
-            let released = false;
-            let connectionFailure: Error | undefined;
-            // pg also emits errors on borrowed clients, outside query rejection.
-            const connectionError = (cause: Error) => {
-              connectionFailure = cause;
-            };
-            client.on('error', connectionError);
-            const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-            const abort = () => {
-              if (!released) {
-                released = true;
-                client.release(true);
-              }
-            };
-            deadline.addEventListener('abort', abort, { once: true });
-            try {
-              if (deadline.aborted) {
-                abort();
-                throw new SourcePersistenceError({ message: 'Source operation cancelled' });
-              }
-              const result = await work(drizzle(client));
-              if (connectionFailure) throw connectionFailure;
-              return result;
-            } finally {
-              deadline.removeEventListener('abort', abort);
-              if (!released) client.release(connectionFailure !== undefined);
-              client.off('error', connectionError);
-            }
-          },
+          try: (signal) =>
+            withPostgresClient(pool, (client) => work(drizzle(client)), {
+              signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+              onAborted: () =>
+                new SourcePersistenceError({ message: 'Source operation cancelled' }),
+              failOnConnectionError: true,
+            }),
           catch: (cause) => new SourceFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.catchTag('SourceFailure', (failure) =>

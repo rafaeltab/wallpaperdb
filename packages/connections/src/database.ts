@@ -1,4 +1,5 @@
 import pg from "pg";
+import { withPostgresClient } from "./postgres.js";
 import type { DatabaseConfig } from "./types.js";
 
 const { Pool } = pg;
@@ -40,9 +41,7 @@ export function createPool(config: DatabaseConfig, options: PoolOptions = {}): p
  */
 export async function checkPoolHealth(pool: pg.Pool): Promise<boolean> {
   try {
-    const connection = await pool.connect();
-    await connection.query("SELECT 1");
-    connection.release();
+    await withPostgresClient(pool, (connection) => connection.query("SELECT 1"));
     return true;
   } catch {
     return false;

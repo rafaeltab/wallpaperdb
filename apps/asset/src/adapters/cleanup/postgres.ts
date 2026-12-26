@@ -1,6 +1,7 @@
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Clock, Data, Effect, Layer } from 'effect';
 import { Pool } from 'pg';
@@ -160,34 +161,11 @@ export function cleanupPostgresLayer(options: Options) {
       );
       const run = <A>(operation: string, work: (db: ReturnType<typeof drizzle>) => Promise<A>) =>
         Effect.tryPromise({
-          try: async (signal) => {
-            const client = await pool.connect();
-            let failed = false;
-            const onError = () => {
-              failed = true;
-            };
-            client.on('error', onError);
-            const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-            let released = false;
-            const abort = () => {
-              if (!released) {
-                released = true;
-                client.release(true);
-              }
-            };
-            deadline.addEventListener('abort', abort, { once: true });
-            try {
-              if (deadline.aborted) {
-                abort();
-                throw new CleanupOperationCancelledError({ message: 'Cleanup cancelled' });
-              }
-              return await work(drizzle(client));
-            } finally {
-              deadline.removeEventListener('abort', abort);
-              if (!released) client.release(failed);
-              client.off('error', onError);
-            }
-          },
+          try: (signal) =>
+            withPostgresClient(pool, (client) => work(drizzle(client)), {
+              signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+              onAborted: () => new CleanupOperationCancelledError({ message: 'Cleanup cancelled' }),
+            }),
           catch: (cause) => new CleanupFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>

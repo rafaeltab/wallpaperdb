@@ -1,5 +1,5 @@
 import syncFs from 'node:fs';
-import fs, { mkdir, readFile, writeFile } from 'node:fs/promises';
+import fs, { mkdir, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
@@ -51,6 +51,33 @@ async function withPort<A>(options: Options, use: (port: RenditionProcessorPort)
 const outputKey = (options: Options, changes?: Partial<typeof planned>) =>
   withPort(options, (port) => port.outputKey({ ...planned, ...changes }));
 
+/** Runs with these contents of `/proc/cpuinfo` and mask of allowed CPUs. */
+async function onMachine(cpuinfo: string, allowed: () => string, run: () => Promise<void>) {
+  const read = fs.readFile;
+  const readSync = syncFs.readFileSync;
+  const spies = [
+    vi
+      .spyOn(fs, 'readFile')
+      .mockImplementation((path, options) =>
+        path === '/proc/cpuinfo' ? Promise.resolve(cpuinfo) : read(path, options)
+      ),
+    vi
+      .spyOn(syncFs, 'readFileSync')
+      .mockImplementation((path, options) =>
+        path === '/proc/self/status'
+          ? `Name:\tnode\nCpus_allowed:\t${allowed()}\n`
+          : readSync(path, options)
+      ),
+  ];
+  syncBuiltinESMExports();
+  try {
+    await run();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    syncBuiltinESMExports();
+  }
+}
+
 outputKeyContract(drivenAdapterIntegrationTests, (use) =>
   withPort({ renditionCode: 'build-1' }, use)
 );
@@ -99,68 +126,43 @@ describe('the output key of a rendition job', drivenAdapterIntegrationTests, () 
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it('follows the CPUs an encoder may use while the process runs', async () => {
-    let allowed = 'ff';
-    const read = syncFs.readFileSync;
-    const spy = vi
-      .spyOn(syncFs, 'readFileSync')
-      .mockImplementation((path, options) =>
-        path === '/proc/self/status'
-          ? `Name:\tnode\nCpus_allowed:\t${allowed}\n`
-          : read(path, options)
-      );
-    syncBuiltinESMExports();
-    try {
-      await withPort(build, (port) => {
-        const keyOf = () => port.outputKey(planned);
-        const eight = keyOf();
-        allowed = '1';
-        const one = keyOf();
-        expect(one).not.toBe(eight);
-        // Which CPUs they are decides nothing.
-        allowed = 'ff00,00000000';
-        expect(keyOf()).toBe(eight);
-        allowed = 'unreadable';
-        expect(keyOf()).toBeUndefined();
-      });
-    } finally {
-      spy.mockRestore();
-      syncBuiltinESMExports();
-    }
+  it('follows the CPUs this process may use while it runs', async () => {
+    const cpu = (number: number, flags: string) =>
+      `processor\t: ${number}\nmodel\t\t: 1\ncpu MHz\t\t: ${number}.5\nflags\t\t: ${flags}\n\n`;
+    const machine = [...Array(16).keys()].map((n) => cpu(n, n < 8 ? 'sse2 avx2' : 'sse2'));
+    let allowed = '';
+    await onMachine(
+      machine.join(''),
+      () => allowed,
+      () =>
+        withPort(build, (port) => {
+          const on = (mask: string) => {
+            allowed = mask;
+            return port.outputKey(planned);
+          };
+          const key = on('00ff');
+          expect(key).toBeDefined();
+          expect(on('0001')).not.toBe(key);
+          expect(on('ff00')).not.toBe(key);
+          expect(on('0003')).toBe(on('000c'));
+          // CPUs that are not online run nothing.
+          expect(on('ffffffff,000000ff')).toBe(key);
+          // Which of two kinds of CPU encodes a job is chance.
+          expect(on('ffff')).toBeUndefined();
+          expect(on('unreadable')).toBeUndefined();
+        })
+    );
   });
 
-  it('is shared with no other process when a library cannot be read', async () => {
+  it('is absent when a library cannot be read', async () => {
     const report = vi
       .spyOn(process.report, 'getReport')
       .mockReturnValue({ sharedObjects: [join(await hdrScratchDir('libraries-'), 'gone.so')] });
     try {
-      expect(await outputKey(build)).not.toBe(await outputKey(build));
+      expect(await outputKey(build)).toBeUndefined();
     } finally {
       report.mockRestore();
     }
-  });
-
-  it('differs with the instructions of the CPU', async () => {
-    const cpuinfo = await readFile('/proc/cpuinfo', 'utf8');
-    const on = async (contents: string) => {
-      const read = fs.readFile;
-      const spy = vi
-        .spyOn(fs, 'readFile')
-        .mockImplementation((path, options) =>
-          path === '/proc/cpuinfo' ? Promise.resolve(contents) : read(path, options)
-        );
-      syncBuiltinESMExports();
-      try {
-        return await outputKey(build);
-      } finally {
-        spy.mockRestore();
-        syncBuiltinESMExports();
-      }
-    };
-    const key = await outputKey(build);
-    // The clock changes by the moment and decides nothing.
-    expect(await on(cpuinfo.replace(/^cpu MHz.*$/gm, 'cpu MHz\t\t: 1.000'))).toBe(key);
-    expect(await on(cpuinfo.replace(/^((?:flags|Features)\s*:.*) \S+$/gm, '$1'))).not.toBe(key);
   });
 
   it('differs with the bytes of a loaded library, wherever it is', async () => {

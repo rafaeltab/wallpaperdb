@@ -19,6 +19,7 @@ import {
   MandatoryInspection,
   normalizeRenditionRequest,
   processorQualification,
+  type RenditionLimits,
   type RenditionProcessingJob,
   RenditionProcessor,
   SourceBytes,
@@ -81,15 +82,26 @@ const stateWith = (pending = false, source: AcceptedSource = animatedPqSource): 
   },
 });
 
+const animatedPq = (size: number, frames: number): AcceptedSource => ({
+  ...animatedPqSource,
+  facts: {
+    ...animatedPqSource.facts,
+    width: size,
+    height: size,
+    animation: { frames, loop: 0, delaysMs: Array.from({ length: frames }, () => 40) },
+  },
+});
+
 async function deliver(
   query: Record<string, unknown>,
   pending = false,
   hdrTools = true,
-  source: AcceptedSource = animatedPqSource
+  source: AcceptedSource = animatedPqSource,
+  renditionLimits: RenditionLimits = initialRenditionLimits
 ) {
   const jobs: RenditionProcessingJob[] = [];
   const runtime = ManagedRuntime.make(
-    sourcesLayer({ revision: 'rev-1', types: initialSourcePolicies }).pipe(
+    sourcesLayer({ revision: 'rev-1', types: initialSourcePolicies, renditionLimits }).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(SourceStore, controlledSources(stateWith(pending, source)).port),
@@ -103,7 +115,7 @@ async function deliver(
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
-              qualification: processorQualification(hdrTools),
+              qualification: processorQualification(hdrTools, renditionLimits),
               onJob: (job) => jobs.push(job),
             })
           )
@@ -376,15 +388,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
   });
 
   it('allows animated HDR delivery at the 95-frame / 25 MP boundary', async () => {
-    const atLimit: AcceptedSource = {
-      ...animatedPqSource,
-      facts: {
-        ...animatedPqSource.facts,
-        width: 512,
-        height: 512,
-        animation: { frames: 95, loop: 0, delaysMs: Array.from({ length: 95 }, () => 40) },
-      },
-    };
+    const atLimit = animatedPq(512, 95);
     expect((await deliver({ w: '256' }, false, true, atLimit)).job).toMatchObject({
       path: 'hdr-resize',
       format: 'avif',
@@ -417,11 +421,11 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
       },
     };
     const sdrSup = {
-      range: 'sdr' as const,
-      gamut: 'srgb' as const,
-      depth: { kind: 'single' as const, bits: 8 },
-      alpha: 'fractional' as const,
-    };
+      range: 'sdr',
+      gamut: 'srgb',
+      depth: { kind: 'single', bits: 8 },
+      alpha: 'fractional',
+    } as const;
     const snapshot = describeCapabilities({ hdrTools: true })({
       assetId: 'asset_sdr_anim',
       deliveryRevision: '1',
@@ -491,49 +495,22 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
   });
 
   it('refuses animated delivery above the HDR animation limits while still allowing static extraction', async () => {
-    const overLimits: readonly AcceptedSource[] = [
-      {
-        ...animatedPqSource,
-        facts: {
-          ...animatedPqSource.facts,
-          width: 128,
-          height: 128,
-          animation: { frames: 96, loop: 0, delaysMs: Array.from({ length: 96 }, () => 40) },
-        },
-      },
-      {
-        ...animatedPqSource,
-        facts: {
-          ...animatedPqSource.facts,
-          width: 540,
-          height: 540,
-          animation: { frames: 90, loop: 0, delaysMs: Array.from({ length: 90 }, () => 40) },
-        },
-      },
-    ];
+    const overLimits = [animatedPq(128, 96), animatedPq(540, 90)];
     for (const source of overLimits) {
       expect(await deliver({ range: 'sdr', gamut: 'srgb' }, false, true, source)).toEqual({
         kind: 'unsupported',
         job: undefined,
       });
-      for (const pending of [false, true]) {
-        expect(await deliver({ w: '64' }, pending, true, source)).toEqual({
-          kind: 'unsupported',
-          job: undefined,
-        });
-        expect(
-          await deliver({ w: '64', range: 'sdr', gamut: 'srgb' }, pending, true, source)
-        ).toEqual({
-          kind: 'unsupported',
-          job: undefined,
-        });
-        expect(
-          await deliver({ format: 'webp', range: 'sdr', gamut: 'srgb' }, pending, true, source)
-        ).toEqual({
-          kind: 'unsupported',
-          job: undefined,
-        });
-      }
+      for (const pending of [false, true])
+        for (const query of [
+          { w: '64' },
+          { w: '64', range: 'sdr', gamut: 'srgb' },
+          { format: 'webp', range: 'sdr', gamut: 'srgb' },
+        ])
+          expect(await deliver(query, pending, true, source)).toEqual({
+            kind: 'unsupported',
+            job: undefined,
+          });
       expect((await deliver({ motion: 'static' }, false, true, source)).job).toMatchObject({
         path: 'hdr-resize',
         format: 'avif',
@@ -552,6 +529,22 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
         path: 'hdr-to-sdr',
         format: 'webp',
         motion: 'static',
+      });
+    }
+  });
+
+  it('delivers longer animated HDR up to a higher configured ceiling', async () => {
+    const limits: RenditionLimits = {
+      ...initialRenditionLimits,
+      hdrAnimation: { maxAnimationFrames: 190, maxAnimationPixels: 50000000 },
+    };
+    for (const query of [{ w: '256' }, { format: 'webp', range: 'sdr', gamut: 'srgb' }]) {
+      expect((await deliver(query, false, true, animatedPq(512, 190), limits)).job).toMatchObject({
+        motion: 'animated',
+      });
+      expect(await deliver(query, false, true, animatedPq(512, 191), limits)).toEqual({
+        kind: 'unsupported',
+        job: undefined,
       });
     }
   });

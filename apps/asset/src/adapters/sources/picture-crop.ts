@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { Cause, Effect, Layer } from 'effect';
 import {
   animationWithinLimits,
-  resolveHdrCropAnimationLimits,
+  type ConfiguredAnimationLimits,
   maxHdrSourcePixels,
   PictureCrop,
   type PictureCropJob,
   type PictureCropResult,
   type RenditionLimits,
+  resolveHdrCropAnimationLimits,
   resolvePictureCrop,
   type SourceFacts,
   SourceFailure,
@@ -35,7 +36,7 @@ interface Options {
   readonly hdrToolchainDir?: string;
   readonly hdrThreads?: number;
   readonly stagingDir?: string;
-  readonly animationLimits?: AnimationLimits;
+  readonly animationLimits?: ConfiguredAnimationLimits;
 }
 
 const operation = 'crop-picture';

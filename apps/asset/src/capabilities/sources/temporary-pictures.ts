@@ -11,8 +11,8 @@ import { candidateUpload } from './candidate-upload.js';
 import { PictureCrop, type PictureCropResult } from './contract/picture-crop.js';
 import { TemporaryPictureBytes, TemporaryPictures } from './contract/temporary-pictures.js';
 import {
-  type AnimationLimits,
   type Candidate,
+  type ConfiguredAnimationLimits,
   MandatoryInspection,
   type PictureCropRegion,
   SourceBytes,
@@ -73,7 +73,7 @@ function checkCrop(crop: PictureCropResult, policy: SourcePolicy): UsableCrop {
 
 export function temporaryPicturesLayer(configuration: {
   readonly types: Readonly<Record<string, SourcePolicy>>;
-  readonly animationLimits?: AnimationLimits;
+  readonly animationLimits?: ConfiguredAnimationLimits;
 }) {
   const { types } = configuration;
   const animationLimits = resolveHdrCropAnimationLimits(configuration.animationLimits);

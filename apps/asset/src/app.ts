@@ -170,6 +170,7 @@ function authorityComposition(config: Config) {
   const renditionProcessor = renditionProcessorLayer({
     timeoutMs: authority.renditionProcessing.timeoutMs,
     stagedBudget,
+    animationLimits: authority.renditionProcessing,
     ...hdrTools,
   }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));
   // Without the HDR tools nothing HDR can be admitted, so Asset must not offer it either.

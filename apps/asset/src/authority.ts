@@ -6,9 +6,12 @@ import { largestCapabilitiesMessage } from './adapters/capability-message/index.
 import { initialNativeLimits, nativeLimitsSchema } from './adapters/native/index.js';
 import {
   canonicalJson,
+  hdrAnimationCeiling,
   initialInspectionTimeoutMs,
   initialRenditionLimits,
   initialReuseQualityGate,
+  initialSourcePolicies,
+  type RenditionLimits,
   resolveMaterialization,
   resolveRenditionLimits,
   resolveReuseQualityGate,
@@ -142,6 +145,8 @@ const schema = z
         reclamationTimeoutMs: positive.max(30000).optional(),
         transferTimeoutMs: z.number().int().min(1000).max(600000).optional(),
         maxConcurrentTransfers: z.number().int().min(1).max(512).optional(),
+        // Also decides how long an animated HDR picture may be. A longer one takes longer to crop,
+        // so raise `renditionProcessing.timeoutMs` with it.
         maxStagedBytes: z.number().int().min(1).max(4294967296).optional(),
       })
       .strict()
@@ -224,6 +229,20 @@ function validateAuthorityRelationships(parsed: z.infer<typeof schema>) {
   return users;
 }
 
+function processingLimits(parsed: z.infer<typeof schema>): RenditionLimits {
+  const { admission, temporaryInput } = parsed.assetTypes.picture ?? initialSourcePolicies.picture;
+  return {
+    ...parsed.renditionProcessing,
+    hdrAnimation: hdrAnimationCeiling({
+      maxStagedBytes: parsed.sourceOperations.maxStagedBytes,
+      maxInputBytes: temporaryInput.maxBytes,
+      maxOutputBytes: admission.maxBytes,
+      maxAnimationPixels: parsed.renditionProcessing.maxAnimationPixels,
+      outputSize: admission.squareSize ?? initialSourcePolicies.picture.admission.squareSize,
+    }),
+  };
+}
+
 export function parseAuthority(input: unknown) {
   const parsed = schema.parse(input);
   const picture = parsed.assetTypes.picture;
@@ -247,6 +266,7 @@ export function parseAuthority(input: unknown) {
       'Picture policy requires one canonical WebP or HDR AVIF Source and full-set replacement'
     );
   const users = validateAuthorityRelationships(parsed);
+  const renditionProcessing = processingLimits(parsed);
   const materialization = resolveMaterialization({
     types: Object.fromEntries(
       Object.entries(parsed.assetTypes).map(([type, policy]) => [
@@ -264,7 +284,7 @@ export function parseAuthority(input: unknown) {
     // Far more Sources than any message holds, so the bound only keeps this check cheap.
     maxActiveSources: Math.min(1024, Math.max(1, ...policies.map((type) => type.maxActiveSources))),
     maxAxis: Math.max(1, ...policies.map((type) => type.admission.maxAxis)),
-    limits: parsed.renditionProcessing,
+    limits: renditionProcessing,
   });
   if (largest.kind === 'unpublishable')
     throw new Error(`Asset capabilities could not be announced: ${largest.cause}`);
@@ -323,6 +343,7 @@ export function parseAuthority(input: unknown) {
   };
   return {
     ...parsed,
+    renditionProcessing,
     applications,
     materialization: active,
     // The materialization revision also pins code-owned stored profiles, so it joins the identity.

@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer, Semaphore } from 'effect';
 import {
+  animationWithinLimits,
+  type ConfiguredAnimationLimits,
   MaterializedBytes,
   processorQualification,
   qualifiedGainMapBaseJob,
@@ -12,6 +14,7 @@ import {
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   RenditionProcessor,
+  resolveHdrCropAnimationLimits,
   resolveSourceOperations,
   SourceBytes,
   SourceFailure,
@@ -66,6 +69,7 @@ interface Options {
   /** The pinned HDR toolchain bundle. Without the qualified build, HDR paths stay unqualified. */
   readonly hdrToolchainDir?: string;
   readonly hdrThreads?: number;
+  readonly animationLimits?: ConfiguredAnimationLimits;
 }
 
 /** The native path a job runs on, with the coded depth it writes. */
@@ -169,11 +173,14 @@ export function renditionProcessorLayer(options: Options) {
       const hdrStillWorkerPath = nativeWorkerPath('hdr-sdr-still-worker', import.meta.url);
       const gainMapBaseWorkerPath = nativeWorkerPath('gain-map-base-worker', import.meta.url);
       const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
+      const hdrAnimation = resolveHdrCropAnimationLimits(options.animationLimits);
       const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
         const depthBits = qualifiedJobDepthBits(job);
         if (depthBits) return { kind: 'sdr', depthBits };
         if (qualifiedGainMapBaseJob(job)) return { kind: 'gain-map-base' };
         if (!hdrToolchain) return undefined;
+        if (job.motion === 'animated' && !animationWithinLimits(job.sourceFacts, hdrAnimation))
+          return undefined;
         const hdr = { kind: 'hdr-avif', toolchain: hdrToolchain } as const;
         const kept = qualifiedHdrJobDepthBits(job);
         if (kept) return { ...hdr, output: { format: 'avif', bits: kept, toSdr: false } };
@@ -461,7 +468,7 @@ export function renditionProcessorLayer(options: Options) {
         );
 
       return RenditionProcessor.of({
-        qualification: processorQualification(hdrToolchain !== undefined),
+        qualification: processorQualification(hdrToolchain !== undefined, options.animationLimits),
         process: (job) => process(job),
         forAsset: (assetId) =>
           Effect.gen(function* () {

@@ -99,6 +99,7 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
       maxPixels: 16777216,
       maxAnimationFrames: 500,
       maxAnimationPixels: 20000000,
+      hdrAnimation: { maxAnimationFrames: 76, maxAnimationPixels: 20000000 },
     });
     for (const renditionProcessing of [
       { maxOutputBytes: 0 },
@@ -118,6 +119,45 @@ describe('trusted Asset authority file', functionalDetailTests, () => {
       { extra: true },
     ])
       expect(() => parseAuthority({ ...raw, renditionProcessing })).toThrow();
+  });
+  it('keeps the measured animated HDR limits under the default staged-byte budget', () => {
+    expect(parseAuthority(authorityFixture()).renditionProcessing.hdrAnimation).toEqual({
+      maxAnimationFrames: 95,
+      maxAnimationPixels: 25000000,
+    });
+  });
+  it.each([
+    { budget: '128 MiB', maxStagedBytes: 134217728, frames: 30, pixels: 8000000 },
+    { budget: '512 MiB', maxStagedBytes: 536870912, frames: 190, pixels: 50000000 },
+    {
+      budget: '1 GiB with a higher limit for every animation',
+      maxStagedBytes: 1073741824,
+      maxAnimationPixels: 1000000000,
+      frames: 461,
+      pixels: 121000000,
+    },
+    { budget: '1 byte', maxStagedBytes: 1, frames: 1, pixels: 1 },
+  ])(
+    'allows animated HDR of $frames frames and $pixels pixels with $budget to stage',
+    ({ maxStagedBytes, maxAnimationPixels, frames, pixels }) => {
+      const { renditionProcessing } = parseAuthority({
+        ...authorityFixture(),
+        sourceOperations: { maxStagedBytes },
+        renditionProcessing: maxAnimationPixels ? { maxAnimationPixels } : {},
+      });
+      expect(renditionProcessing.hdrAnimation).toEqual({
+        maxAnimationFrames: frames,
+        maxAnimationPixels: pixels,
+      });
+    }
+  );
+  it('allows shorter animated HDR when an upload may take more of the staged bytes', () => {
+    const raw = authorityFixture();
+    raw.assetTypes.picture.temporaryInput.maxBytes = 104857600;
+    expect(parseAuthority(raw).renditionProcessing.hdrAnimation).toEqual({
+      maxAnimationFrames: 68,
+      maxAnimationPixels: 18000000,
+    });
   });
   it('defaults the strict stored-input reuse quality gate and validates overrides', () => {
     const raw = authorityFixture();

@@ -103,14 +103,15 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     await run(ErasureStore.use((store) => store.confirmIdentityDeletion('owner', now, now)));
     await confirmDue();
     await recordEntry();
-    // An unpublished profile.deleted announcement keeps the fence row alive so pendingEvents sees it.
+    // Removing the expired fence must not strand an unpublished profile.deleted announcement.
     await run(ErasureStore.use((store) => store.removeExpired(now, new Date(now.getTime() - 1))));
-    expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1, outbox_events: 1 });
+    expect(await rowsMentioning('owner')).toEqual({ outbox_events: 1 });
+    expect(await run(MaintenanceStore.use((store) => store.pendingEvents()))).toEqual([
+      announcement,
+    ]);
     await run(
       MaintenanceStore.use((store) => store.markPublished(announcement?.id ?? '', new Date()))
     );
-    expect(await rowsMentioning('owner')).toEqual({ profile_erasures: 1 });
-    await run(ErasureStore.use((store) => store.removeExpired(now, new Date(now.getTime() - 1))));
     expect(await rowsMentioning('owner')).toEqual({});
     expect(await run(ErasureStore.use((store) => store.receipt('token-hash')))).toEqual({
       deletedWallpapers: 2,

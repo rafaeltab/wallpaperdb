@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import fs, { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -405,5 +406,45 @@ describe('rendition processing of one Asset', drivenAdapterIntegrationTests, () 
     expect(Cause.squash(exit.cause)).toMatchObject({ bound: 'shutdown' });
     expect(workers()).toEqual([]);
     expect(await asset.staged()).toEqual([]);
+  });
+
+  it('reads no Source when the service shuts down as a worker is about to start', async () => {
+    const bytes = await photo(size.width, size.height);
+    const asset = await openAsset(bytes);
+    // The session makes its own directory after the job's, then starts the worker.
+    const create = fs.mkdtemp;
+    let reached!: () => void;
+    let resume!: () => void;
+    const atSession = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let made = 0;
+    const paused = async (prefix: string) => {
+      if (prefix.endsWith('wallpaperdb-rendition-') && ++made === 2) {
+        reached();
+        await gate;
+      }
+      return create(prefix);
+    };
+    const spy = vi.spyOn(fs, 'mkdtemp').mockImplementation(paused as typeof fs.mkdtemp);
+    syncBuiltinESMExports();
+    cleanups.push(async () => {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    });
+
+    const running = Effect.runPromiseExit(asset.process(storedJob(bytes, size, 300)));
+    await atSession;
+    await asset.runtime.dispose();
+    resume();
+    const exit = await running;
+    if (!Exit.isFailure(exit)) throw new Error('Expected shutdown failure');
+    expect(Cause.squash(exit.cause)).toMatchObject({ bound: 'shutdown' });
+    expect(workers()).toEqual([]);
+    expect(await asset.staged()).toEqual([]);
+    expect(asset.reads()).toBe(0);
   });
 });

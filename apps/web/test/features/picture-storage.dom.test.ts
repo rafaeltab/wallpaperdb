@@ -143,6 +143,18 @@ describe('picture policy', drivenAdapterUnitTests, () => {
     });
   });
 
+  it('leaves out animated HDR when Asset admits only still HDR', async () => {
+    const sourceModels = ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'];
+    const admission = { ...policy.policy.admission, sourceModels };
+    serve({
+      'GET /asset/asset-types/picture/policy': {
+        body: { ...policy, policy: { ...policy.policy, admission } },
+      },
+    });
+    const { temporaryInput } = await pictureStorage.policy({ tokenProvider });
+    expect(temporaryInput.models).toEqual(['pq-avif', 'hlg-avif']);
+  });
+
   it('turns animation off when Asset does not admit it', async () => {
     const admission = { ...policy.policy.admission, sourceModels: ['sdr-webp'] };
     serve({

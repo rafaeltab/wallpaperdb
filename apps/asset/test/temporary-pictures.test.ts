@@ -369,6 +369,29 @@ describe('temporary pictures', capabilityTests, () => {
     }
   });
 
+  it('refuses animated HDR and still takes still HDR when only still HDR is configured', async () => {
+    const { picture } = initialSourcePolicies;
+    const sourceModels = ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'];
+    const f = fixture({
+      policy: { ...picture, admission: { ...picture.admission, sourceModels } },
+    });
+    try {
+      expect(await f.send(await f.propose('still'))).toMatchObject({
+        candidate: { status: 'awaiting-crop' },
+      });
+      f.behavior.facts = {
+        ...original,
+        model: 'animated-hdr-pq-avif',
+        animation: { frames: 2, loop: 0, delaysMs: [100, 100] },
+      };
+      expect(await f.send(await f.propose('animated'))).toMatchObject({
+        candidate: { status: 'rejected', reason: 'unsupported-source-model' },
+      });
+    } finally {
+      await f.dispose();
+    }
+  });
+
   it('refuses pictures Asset cannot crop and types without canonical pictures', async () => {
     const f = fixture({ supported: false });
     const { picture } = initialSourcePolicies;

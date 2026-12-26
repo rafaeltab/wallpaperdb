@@ -323,6 +323,19 @@ describe('framing an HDR picture that Asset crops', capabilityTests, () => {
     expect(context.hdrDecodes).toEqual([]);
   });
 
+  it('refuses an animated HDR picture without uploading it when only still HDR is admitted', async () => {
+    const context = setup();
+    const temporaryInput = { ...policy.temporaryInput, models: ['pq-avif', 'hlg-avif'] as const };
+    await choose(context, { ...policy, temporaryInput }, 'animated-pq-avif');
+    expect(context.editor.getSnapshot()).toMatchObject({
+      selection: null,
+      refusal:
+        'Profile pictures do not support this kind of HDR picture yet. Choose another picture.',
+    });
+    expect(context.hdrDecodes).toEqual([]);
+    expect(context.requests).toEqual([]);
+  });
+
   it.each(['cancel', 'close', 'owner'])('drops a preview that arrives after %s', async (event) => {
     const context = setup();
     let disposed = false;

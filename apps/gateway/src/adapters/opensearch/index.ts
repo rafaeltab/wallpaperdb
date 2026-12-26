@@ -45,6 +45,7 @@ import { searchDiagnostic, searchFailure } from './failures.js';
 import { type OpenSearchStartupError, startupFailure } from './indices.js';
 import { readProfile, readProfileByHandle, readProfiles, readSearchProfiles } from './profiles.js';
 import { searchBody } from './query.js';
+import { retryRejectedRead } from './rejected-reads.js';
 import { profileUpdate } from './scripts.js';
 import { storageRecovery } from './recovery.js';
 import { measure, recordTelemetry } from './telemetry.js';
@@ -404,7 +405,7 @@ function read<T, E>(
   operation: string,
   request: Effect.Effect<T, E>
 ): Effect.Effect<T, CatalogueUnavailable> {
-  return measure(operation, request).pipe(
+  return retryRejectedRead(measure(operation, request)).pipe(
     Effect.mapError((cause) => new CatalogueUnavailable({ cause }))
   );
 }

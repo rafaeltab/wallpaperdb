@@ -2,7 +2,6 @@ import { Clock, Effect, Layer, Option } from 'effect';
 import {
   authenticationRequired,
   ErasureCommands,
-  ErasureFailure,
   ErasureLedger,
   ErasureLedgerHistory,
   Erasures,
@@ -58,7 +57,7 @@ const nowMs = Clock.currentTimeMillis;
 const nowDate = nowMs.pipe(Effect.map((time) => new Date(time)));
 const receiptCutoff = (at: Date) => new Date(at.getTime() - RECEIPT_MS);
 const missingPort = (operation: string) =>
-  Effect.fail(new ErasureFailure({ operation, cause: 'unconfigured' }));
+  Effect.die(`Erasures.${operation} requires its external port to be provided`);
 
 export const erasuresLayer = Layer.effect(
   Erasures,

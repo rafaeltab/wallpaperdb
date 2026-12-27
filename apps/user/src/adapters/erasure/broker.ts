@@ -7,14 +7,12 @@ import {
 } from '@wallpaperdb/events/schemas';
 import { Cause, Clock, Context, Effect, Fiber, Layer, Ref } from 'effect';
 import { connect, type JsMsg } from 'nats';
-import { ErasureCommands, ErasureFailure } from '../../capabilities/erasure/index.js';
+import { ErasureCommands, ErasureFailure, Erasures } from '../../capabilities/erasure/index.js';
 import {
   AttachmentDelivery,
   type AttachmentFailure,
 } from '../../capabilities/picture-attachments/index.js';
-import { Database } from '../database/index.js';
 import { monitorDependency, observeWorkflow } from '../observations/index.js';
-import { confirmCommand } from './persistence.js';
 import { decodeContributorErased, erasureCommandEvent } from './translation.js';
 
 export interface ErasureBrokerOptions {
@@ -51,7 +49,7 @@ const attempt = <A>(operation: string, run: () => Promise<A>) =>
 export const erasureBrokerLayer = (options: ErasureBrokerOptions) =>
   Layer.effectContext(
     Effect.gen(function* () {
-      const database = yield* Database;
+      const erasures = yield* Erasures;
       const delivery = yield* AttachmentDelivery;
       const open = (
         name: string,
@@ -133,7 +131,7 @@ export const erasureBrokerLayer = (options: ErasureBrokerOptions) =>
           ? quarantine(message, 'invalid-erasure')
           : message.info.deliveryCount > options.maxAttempts
             ? quarantine(message, 'exhausted-erasure')
-            : confirmCommand(database, decoded.confirmation);
+            : erasures.confirmed(decoded.confirmation);
         return observeWorkflow(
           'erasure.consume-result',
           decoded

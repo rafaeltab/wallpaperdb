@@ -246,6 +246,29 @@ describe("boat sandbox", commandTests, () => {
 		expect(result.stdout).toBe(`ran ${command}\n`);
 	});
 
+	test("make boat-run does not run Make's shell function on the host", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		const hostFile = join(f.root, "ran-on-host");
+		const command = `echo $(shell touch ${hostFile})`;
+
+		const result = f.makeBoatRun(command);
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toBe(`ran ${command}\n`);
+		expect(existsSync(hostFile)).toBe(false);
+	});
+
+	test("make boat-run passes a substitution that is an invalid Make function call", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+
+		const result = f.makeBoatRun("out=$(join -t: a b)");
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toBe("ran out=$(join -t: a b)\n");
+	});
+
 	test("make boat-run accepts a command that is only a shell variable", (t) => {
 		const f = fixture(t);
 		expect(f.boat("start").status).toBe(0);

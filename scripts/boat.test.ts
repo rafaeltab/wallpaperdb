@@ -129,7 +129,11 @@ function fixture(t: TestContext) {
 		return spawnSync(
 			"make",
 			["-f", makefile, "SHELL=/bin/sh", "boat-run", `ARGS=${args}`],
-			{ cwd: checkout, encoding: "utf8", env: { ...makeEnv, ...boatEnv } },
+			{
+				cwd: checkout,
+				encoding: "utf8",
+				env: { ...makeEnv, ...boatEnv, BOAT: "" },
+			},
 		);
 	};
 	const sandbox = join(state, "home");

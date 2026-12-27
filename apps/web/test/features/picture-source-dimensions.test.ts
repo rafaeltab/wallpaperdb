@@ -1,0 +1,239 @@
+import { Blob as NativeBlob } from 'node:buffer';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openPicture } from '@/features/picture-editor/adapters/browser';
+import { picturePolicy } from '../fixtures/picture-policy';
+import { drivenAdapterUnitTests } from '../helpers/tags';
+
+const limits = { maxPixels: 20_000_000, maxDecodedBytes: 80_000_000 };
+
+function stubWorker(width = 64, height = 64) {
+  vi.stubGlobal('OffscreenCanvas', class {});
+  vi.stubGlobal(
+    'Worker',
+    class {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      terminate() {}
+      postMessage() {
+        queueMicrotask(() =>
+          this.onmessage?.(
+            new MessageEvent('message', {
+              data: { ok: true, blob: new Blob(['preview']), width, height },
+            })
+          )
+        );
+      }
+    }
+  );
+}
+
+const open = (bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>) =>
+  openPicture(new Blob([bytes]), picturePolicy, limits, new AbortController().signal);
+
+function pngHeader(width: number, height: number) {
+  const bytes = Buffer.alloc(45);
+  bytes.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write('IHDR', 12);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  bytes.write('IEND', 37);
+  return bytes;
+}
+
+function jpegHeader(width: number, height: number, progressive = false) {
+  const bytes = Buffer.from([
+    255,
+    216,
+    255,
+    225,
+    0,
+    4,
+    0,
+    0,
+    255,
+    progressive ? 194 : 192,
+    0,
+    11,
+    8,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    17,
+    0,
+    255,
+    217,
+  ]);
+  bytes.writeUInt16BE(height, 13);
+  bytes.writeUInt16BE(width, 15);
+  return bytes;
+}
+
+function webpLosslessChunk(width: number, height: number) {
+  const lossless = Buffer.alloc(14);
+  lossless.write('VP8L');
+  lossless.writeUInt32LE(5, 4);
+  lossless[8] = 47;
+  lossless.writeUInt32LE(width - 1 + (height - 1) * 16384, 9);
+  return lossless;
+}
+
+function webpContainer(chunks: Buffer<ArrayBuffer>[], trailing = Buffer.alloc(0)) {
+  const bodySize = chunks.reduce((size, chunk) => size + chunk.length, 0) + trailing.length;
+  const header = Buffer.alloc(12);
+  header.write('RIFF');
+  header.writeUInt32LE(4 + bodySize, 4);
+  header.write('WEBP', 8);
+  return Buffer.concat([header, ...chunks, trailing]);
+}
+
+function webpHeader(width: number, height: number, format: 'VP8 ' | 'VP8L' | 'VP8X') {
+  const chunks: Buffer<ArrayBuffer>[] = [];
+  if (format === 'VP8X') {
+    const extended = Buffer.alloc(18);
+    extended.write('VP8X');
+    extended.writeUInt32LE(10, 4);
+    extended.writeUIntLE(width - 1, 12, 3);
+    extended.writeUIntLE(height - 1, 15, 3);
+    chunks.push(extended);
+  }
+  if (format === 'VP8 ') {
+    const lossy = Buffer.alloc(18);
+    lossy.write('VP8 ');
+    lossy.writeUInt32LE(10, 4);
+    lossy.set([157, 1, 42], 11);
+    lossy.writeUInt16LE(width, 14);
+    lossy.writeUInt16LE(height, 16);
+    chunks.push(lossy);
+  } else {
+    chunks.push(webpLosslessChunk(width, height));
+  }
+  return webpContainer(chunks);
+}
+
+beforeEach(() => {
+  vi.stubGlobal('Blob', NativeBlob);
+  stubWorker();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTests, () => {
+  const formats = [
+    { name: 'PNG', build: pngHeader },
+    { name: 'JPEG', build: jpegHeader },
+    { name: 'progressive JPEG', build: (w: number, h: number) => jpegHeader(w, h, true) },
+    { name: 'lossy WebP', build: (w: number, h: number) => webpHeader(w, h, 'VP8 ') },
+    { name: 'lossless WebP', build: (w: number, h: number) => webpHeader(w, h, 'VP8L') },
+    { name: 'extended WebP', build: (w: number, h: number) => webpHeader(w, h, 'VP8X') },
+  ];
+
+  it.each(formats)('refuses $name over 100 MP before decoding', async ({ build }) => {
+    const decode = vi.fn(() => {
+      throw new Error('Source reached the decoder.');
+    });
+    vi.stubGlobal('createImageBitmap', decode);
+    vi.stubGlobal('Worker', undefined);
+    expect(await open(build(10001, 10000))).toMatchObject({
+      ok: false,
+      refusal: expect.stringContaining('100 million pixels'),
+    });
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'PNG width', bytes: pngHeader(20001, 1) },
+    { name: 'PNG height', bytes: pngHeader(1, 20001) },
+    { name: 'JPEG width', bytes: jpegHeader(20001, 1) },
+    { name: 'JPEG height', bytes: jpegHeader(1, 20001) },
+    { name: 'WebP canvas width', bytes: webpHeader(20001, 1, 'VP8X') },
+    { name: 'WebP canvas height', bytes: webpHeader(1, 20001, 'VP8X') },
+  ])('refuses $name over 20,000 px per side before starting a worker', async ({ bytes }) => {
+    const worker = vi.fn(
+      class {
+        constructor() {
+          throw new Error('Source reached the worker.');
+        }
+      }
+    );
+    vi.stubGlobal('Worker', worker);
+    expect(await open(bytes)).toMatchObject({
+      ok: false,
+      refusal: expect.stringContaining('20,000 pixels per side'),
+    });
+    expect(worker).not.toHaveBeenCalled();
+  });
+
+  it.each(formats)('accepts $name at the 100 MP boundary', async ({ build }) => {
+    stubWorker(10000, 10000);
+    const result = await open(build(10000, 10000));
+    expect(result).toEqual({
+      ok: true,
+      source: expect.objectContaining({ width: 10000, height: 10000 }),
+    });
+    if (result.ok) result.source.dispose();
+  });
+
+  it.each([pngHeader, jpegHeader])(
+    'accepts the exact 20,000-pixel axis boundary',
+    async (build) => {
+      stubWorker(20000, 1);
+      const result = await open(build(20000, 1));
+      expect(result).toEqual({
+        ok: true,
+        source: expect.objectContaining({ width: 20000, height: 1 }),
+      });
+      if (result.ok) result.source.dispose();
+    }
+  );
+
+  it('checks the WebP bitstream dimensions even when the extended canvas declares a small image', async () => {
+    const bytes = Uint8Array.from(webpHeader(10001, 10000, 'VP8X'));
+    bytes.fill(0, 24, 30);
+    expect(await open(bytes)).toMatchObject({
+      ok: false,
+      refusal: expect.stringContaining('100 million pixels'),
+    });
+  });
+
+  it('refuses a WebP whose first bitstream chunk exceeds limits even when a smaller chunk follows', async () => {
+    const multiChunk = webpContainer([webpLosslessChunk(10001, 10000), webpLosslessChunk(64, 64)]);
+    expect(await open(multiChunk)).toMatchObject({
+      ok: false,
+      refusal: expect.stringContaining('100 million pixels'),
+    });
+  });
+
+  it('refuses a WebP with a malformed VP8X chunk length', async () => {
+    const badVp8x = Buffer.alloc(16);
+    badVp8x.write('VP8X');
+    badVp8x.writeUInt32LE(8, 4);
+    expect(await open(webpContainer([badVp8x, webpLosslessChunk(64, 64)]))).toMatchObject({
+      ok: false,
+      refusal: 'Choose a picture with valid dimensions.',
+    });
+  });
+
+  it('refuses a WebP with trailing unparsed bytes inside the RIFF size', async () => {
+    const trailing = webpContainer([webpLosslessChunk(64, 64)], Buffer.from([1, 2, 3]));
+    expect(await open(trailing)).toMatchObject({
+      ok: false,
+      refusal: 'Choose a picture with valid dimensions.',
+    });
+  });
+
+  it.each([new Uint8Array([255, 216, 255, 192, 0, 30]), pngHeader(0, 10)])(
+    'refuses missing or zero dimensions before decoding',
+    async (bytes) => {
+      const decode = vi.fn();
+      vi.stubGlobal('createImageBitmap', decode);
+      vi.stubGlobal('Worker', undefined);
+      expect(await open(bytes)).toMatchObject({
+        ok: false,
+        refusal: expect.stringContaining('valid dimensions'),
+      });
+      expect(decode).not.toHaveBeenCalled();
+    }
+  );
+});

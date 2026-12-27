@@ -25,6 +25,51 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     expect(context.requests).toEqual([]);
   });
 
+  it('preserves retryable local refusals across apply retries and clears non-retryable ones', async () => {
+    const context = setup();
+    const invalid = file('invalid.png');
+    const selecting = context.editor.select(invalid, policy);
+    await expect.poll(() => context.opens.length).toBe(1);
+    context.opens[0].result.resolve({
+      ok: false,
+      refusal: 'Choose a valid PNG picture.',
+      retryable: true,
+    });
+    await selecting;
+    expect(context.editor.getSnapshot()).toMatchObject({
+      error: 'Choose a valid PNG picture.',
+      refusal: null,
+      selection: { file: invalid, source: null },
+    });
+
+    const firstRetry = context.editor.apply(policy);
+    await expect.poll(() => context.opens.length).toBe(2);
+    context.opens[1].result.resolve({
+      ok: false,
+      refusal: 'Still invalid PNG.',
+      retryable: true,
+    });
+    await firstRetry;
+    expect(context.editor.getSnapshot()).toMatchObject({
+      error: 'Still invalid PNG.',
+      refusal: null,
+      selection: { file: invalid, source: null },
+    });
+
+    const secondRetry = context.editor.apply(policy);
+    await expect.poll(() => context.opens.length).toBe(3);
+    context.opens[2].result.resolve({
+      ok: false,
+      refusal: 'HEIC pictures are not supported.',
+    });
+    await secondRetry;
+    expect(context.editor.getSnapshot()).toMatchObject({
+      error: null,
+      refusal: 'HEIC pictures are not supported.',
+      selection: null,
+    });
+  });
+
   it('keeps an open edit exactly as it was, and still saves it', async () => {
     const context = setup();
     const decoded = await selectReady(context);

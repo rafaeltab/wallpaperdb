@@ -175,7 +175,8 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       return null;
     }
     if (!result.ok) {
-      update({ selection: null, refusal: result.refusal });
+      if (result.retryable) update({ error: result.refusal });
+      else update({ selection: null, refusal: result.refusal });
       return null;
     }
     return frame(selected, result.source);

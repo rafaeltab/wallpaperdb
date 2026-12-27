@@ -75,35 +75,55 @@ function isStandaloneMarker(marker: number, entropy: boolean): boolean {
   return (marker === 0 && entropy) || marker === 1 || (marker >= 208 && marker <= 215);
 }
 
+async function readSegmentPayload(
+  bytes: PictureBytes,
+  header: JpegHeader,
+  marker: number,
+  offset: number,
+  length: number,
+  extractDimensions: boolean
+) {
+  if (marker === 0xe1 || marker === 0xe2) {
+    readMetadata(header, marker, await bytes.read(offset + 4, length - 2), offset + 4);
+  } else if (extractDimensions && !header.dimensions && sofMarkers.has(marker)) {
+    if (length < 8) throw new DamagedPicture();
+    const frame = await bytes.read(offset + 4, 5);
+    header.dimensions = { width: frame.getUint16(3), height: frame.getUint16(1) };
+  }
+}
+
+async function nextHeaderMarker(bytes: PictureBytes, from: number) {
+  let offset = from;
+  for (;;) {
+    const start = await bytes.read(offset, 2);
+    if (start.getUint8(0) !== 0xff) throw new DamagedPicture();
+    const marker = start.getUint8(1);
+    if (marker === 0xff) {
+      offset++;
+      continue;
+    }
+    return { marker, offset };
+  }
+}
+
 /** Reads JPEG segments up to SOS or EOI in one pass, extracting metadata and SOF dimensions. */
 async function readHeader(bytes: PictureBytes, position: number, extractDimensions: boolean) {
   const header: JpegHeader = { gainMaps: new Set(), pictures: null, profile: [], dimensions: null };
   try {
     for (let offset = position + 2; ; ) {
-      const start = await bytes.read(offset, 2);
-      const marker = start.getUint8(1);
-      if (start.getUint8(0) !== 0xff) throw new DamagedPicture();
-      if (marker === 0xff) {
-        offset++;
-        continue;
-      }
-      if (marker === 0xd9) return { ...header, stop: 'eoi' as const, stopOffset: offset + 2 };
-      if (isStandaloneMarker(marker, false)) {
+      const next = await nextHeaderMarker(bytes, offset);
+      offset = next.offset;
+      if (next.marker === 0xd9) return { ...header, stop: 'eoi' as const, stopOffset: offset + 2 };
+      if (isStandaloneMarker(next.marker, false)) {
         offset += 2;
         continue;
       }
-      if (marker === 0xd8 || marker === 0) throw new DamagedPicture();
+      if (next.marker === 0xd8 || next.marker === 0) throw new DamagedPicture();
       const length = (await bytes.read(offset + 2, 2)).getUint16(0);
       if (length < 2 || offset + 2 + length > bytes.size) throw new DamagedPicture();
-      if (marker === 0xda)
+      if (next.marker === 0xda)
         return { ...header, stop: 'sos' as const, stopOffset: offset + 2 + length };
-      if (marker === 0xe1 || marker === 0xe2)
-        readMetadata(header, marker, await bytes.read(offset + 4, length - 2), offset + 4);
-      else if (extractDimensions && !header.dimensions && sofMarkers.has(marker)) {
-        if (length < 8) throw new DamagedPicture();
-        const frame = await bytes.read(offset + 4, 5);
-        header.dimensions = { width: frame.getUint16(3), height: frame.getUint16(1) };
-      }
+      await readSegmentPayload(bytes, header, next.marker, offset, length, extractDimensions);
       offset += 2 + length;
     }
   } catch (cause) {
@@ -178,33 +198,49 @@ function gainMapResult(
   return first.size + attached.size > 0 ? 'unclear' : null;
 }
 
+async function readEntropySegmentEnd(
+  bytes: PictureBytes,
+  marker: number,
+  offset: number
+): Promise<number> {
+  if (marker === 0xd8 || marker === 0 || offset + 2 > bytes.size) return -1;
+  const length = (await bytes.read(offset, 2)).getUint16(0);
+  return length < 2 || offset + length > bytes.size ? -1 : offset + length;
+}
+
 /** Continues from SOS through entropy data to EOI, refusing truncated JPEGs. */
 async function hasEndOfImage(bytes: PictureBytes, from: number): Promise<boolean> {
   let offset = from;
-  let entropy = true;
   while (offset < bytes.size) {
-    if (entropy) {
-      offset = await bytes.findByte(0xff, offset);
-      if (offset === -1) return false;
-    }
-    if (offset + 2 > bytes.size) return false;
-    const markerBytes = await bytes.read(offset, 2);
-    if (markerBytes.getUint8(0) !== 0xff) return false;
-    const marker = markerBytes.getUint8(1);
+    offset = await bytes.findByte(0xff, offset);
+    if (offset === -1 || offset + 2 > bytes.size) return false;
+    const marker = (await bytes.read(offset, 2)).getUint8(1);
     if (marker === 0xff) {
       offset++;
       continue;
     }
     offset += 2;
     if (marker === 0xd9) return true;
-    if (isStandaloneMarker(marker, entropy)) continue;
-    if (marker === 0xd8 || marker === 0 || offset + 2 > bytes.size) return false;
-    const length = (await bytes.read(offset, 2)).getUint16(0);
-    if (length < 2 || offset + length > bytes.size) return false;
-    offset += length;
-    if (marker === 0xda) entropy = true;
+    if (isStandaloneMarker(marker, true)) continue;
+    offset = await readEntropySegmentEnd(bytes, marker, offset);
+    if (offset === -1) return false;
   }
   return false;
+}
+
+function inspectGainMapJpeg(
+  model: HdrPictureModel,
+  fileSize: number,
+  dimensions: PictureDimensions | null,
+  temporaryInput: PictureSelectionPolicy['temporaryInput']
+): SourceInspection {
+  const admission = checkHdrAdmission(model, fileSize, temporaryInput);
+  if (admission) return admission;
+  if (dimensions) {
+    const extent = checkHdrExtent(dimensions.width * dimensions.height, 1, temporaryInput);
+    if (extent) return extent;
+  }
+  return { kind: 'hdr' };
 }
 
 export async function inspectJpeg(
@@ -216,19 +252,8 @@ export async function inspectJpeg(
   const header = await readHeader(bytes, 0, true);
   const gainMap = gainMapResult(header.gainMaps, await attachedGainMaps(bytes, header.pictures));
   if (gainMap === 'unclear') return unclearHdr;
-  if (gainMap) {
-    const admission = checkHdrAdmission(gainMap, bytes.size, policy.temporaryInput);
-    if (admission) return admission;
-    if (header.dimensions) {
-      const extent = checkHdrExtent(
-        header.dimensions.width * header.dimensions.height,
-        1,
-        policy.temporaryInput
-      );
-      if (extent) return extent;
-    }
-    return { kind: 'hdr' };
-  }
+  if (gainMap)
+    return inspectGainMapJpeg(gainMap, bytes.size, header.dimensions, policy.temporaryInput);
   if (await profileTransfer(pictureBytes(new Blob(header.profile), signal))) return unsupportedHdr;
   const format = checkFormatAllowed(declaredType, 'image/jpeg', policy.acceptedSourceFormats);
   if (format) return format;

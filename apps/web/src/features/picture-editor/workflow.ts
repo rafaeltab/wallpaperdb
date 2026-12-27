@@ -270,6 +270,31 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     frame(pending, result.source);
   }
 
+  async function openSelected(
+    file: Input,
+    policy: PicturePolicy,
+    originatingSession: number,
+    framed: boolean,
+    pending: PictureSelection<Input, Bytes>
+  ) {
+    const controller = startOpening(framed);
+    let result: PictureOpenResult<Bytes>;
+    try {
+      result = await dependencies.openPicture(file, policy, profile.limits, controller.signal);
+    } catch (cause) {
+      if (controller.signal.aborted || !current(originatingSession)) return;
+      finishOpening(controller);
+      reportOpenFailure(cause, framed, pending);
+      return;
+    }
+    if (controller.signal.aborted || !current(originatingSession)) {
+      if (result.ok) result.source.dispose();
+      return;
+    }
+    finishOpening(controller);
+    settleOpen(result, framed, pending);
+  }
+
   return {
     getSnapshot: () => state,
     subscribe(listener: () => void) {
@@ -388,25 +413,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
         clear();
         return;
       }
-      const originatingSession = session;
-      const framed = Boolean(state.selection?.source);
-      const pending = selection(file);
-      const controller = startOpening(framed);
-      let result: PictureOpenResult<Bytes>;
-      try {
-        result = await dependencies.openPicture(file, policy, profile.limits, controller.signal);
-      } catch (cause) {
-        if (controller.signal.aborted || !current(originatingSession)) return;
-        finishOpening(controller);
-        reportOpenFailure(cause, framed, pending);
-        return;
-      }
-      if (controller.signal.aborted || !current(originatingSession)) {
-        if (result.ok) result.source.dispose();
-        return;
-      }
-      finishOpening(controller);
-      settleOpen(result, framed, pending);
+      await openSelected(file, policy, session, Boolean(state.selection?.source), selection(file));
     },
   };
 }

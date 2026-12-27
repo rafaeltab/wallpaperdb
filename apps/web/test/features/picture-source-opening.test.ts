@@ -3,7 +3,16 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PictureSelectionPolicy } from '@/features/picture-editor';
 import { openPicture } from '@/features/picture-editor/adapters/browser';
-import { avif, box, fixture, nclx } from '../fixtures/picture-containers';
+import {
+  avif,
+  box,
+  CountedBlob,
+  fixture,
+  multiPicture,
+  nclx,
+  withSegments,
+  xmp,
+} from '../fixtures/picture-containers';
 import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
@@ -418,5 +427,43 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
     });
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();
+  });
+
+  it('jumps over 32 MiB of pixels to a JPEG gain map or AVIF header without reading them', async () => {
+    stubPreviewWorker();
+    const pixels = Buffer.alloc(32 * 1024 * 1024, 1);
+    const jpeg = await fixture('profile-jpeg-colors/profile-sdr.jpg');
+    const photo = Buffer.concat([jpeg.subarray(0, -2), pixels, jpeg.subarray(-2)]);
+    const map = withSegments(jpeg, xmp("xmlns:a='urn:com:apple:photo:2020:aux:hdrgainmap'>"));
+    const mpFile = new CountedBlob([multiPicture(photo, [{ type: 0, bytes: map }])]);
+    expect(await openPicture(mpFile, picturePolicy, limits, new AbortController().signal)).toEqual({
+      ok: false,
+      refusal: expect.stringContaining('do not support this kind of HDR picture yet'),
+    });
+    expect(mpFile.bytesRead).toBeLessThanOrEqual(2 * 65536);
+
+    const ispe = Buffer.alloc(12);
+    ispe.writeUInt32BE(64, 4);
+    ispe.writeUInt32BE(64, 8);
+    for (const data of [
+      box('mdat', pixels),
+      Buffer.concat([
+        Buffer.from([0, 0, 0, 1]),
+        Buffer.from('mdat'),
+        Buffer.from([0, 0, 0, 0, 2, 0, 0, 16]),
+        pixels,
+      ]),
+      Buffer.concat([Buffer.alloc(4), Buffer.from('mdat'), pixels]),
+    ]) {
+      const avifFile = new CountedBlob([avif([box('ispe', ispe), nclx(16)]), data]);
+      const avifResult = await openPicture(
+        avifFile,
+        allHdrPolicy,
+        limits,
+        new AbortController().signal
+      );
+      expect(avifResult.ok && 'original' in avifResult.source).toBe(true);
+      expect(avifFile.bytesRead).toBeLessThanOrEqual(65536);
+    }
   });
 });

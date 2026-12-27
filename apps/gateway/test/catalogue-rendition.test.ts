@@ -1,20 +1,11 @@
-import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { RenditionFilter } from '../src/capabilities/catalogue/index.js';
-import { setup } from './helpers/catalogue.js';
+import { catalogueDsl } from './dsl/catalogue.js';
 import { capabilityTests } from './helpers/tags.js';
 
 type CoverageFilter = NonNullable<RenditionFilter['coverage']>;
 
 describe('Catalogue Rendition filter', capabilityTests, () => {
-  async function search(coverage: CoverageFilter) {
-    const { read, catalogue } = await setup();
-    const outcome = await Effect.runPromise(
-      catalogue.search({ rendition: { format: 'avif', coverage } })
-    );
-    return { outcome, selections: read.selections };
-  }
-
   it.each<[string, CoverageFilter, object]>([
     [
       'a landscape shape',
@@ -29,17 +20,22 @@ describe('Catalogue Rendition filter', capabilityTests, () => {
     ['only a minimum width', { minWidth: 1 }, { minWidth: 1 }],
     ['nothing', {}, {}],
   ])('looks for %s with the other characteristics', async (_name, coverage, selected) => {
-    const { outcome, selections } = await search(coverage);
-    expect(outcome._tag).toBe('Found');
-    expect(selections).toEqual([
+    const catalogue = await catalogueDsl.inProcess();
+
+    const outcome = await catalogue.browse({ rendition: { format: 'avif', coverage } });
+
+    catalogue.expectFoundWallpapers(outcome);
+    expect(catalogue.driver.wallpaperSelections).toEqual([
       { size: 11, sortOrder: 'asc', rendition: { format: 'avif', coverage: selected } },
     ]);
   });
 
   it('looks for characteristics without a size', async () => {
-    const { read, catalogue } = await setup();
-    await Effect.runPromise(catalogue.search({ rendition: { format: 'avif' } }));
-    expect(read.selections).toEqual([
+    const catalogue = await catalogueDsl.inProcess();
+
+    await catalogue.browse({ rendition: { format: 'avif' } });
+
+    expect(catalogue.driver.wallpaperSelections).toEqual([
       { size: 11, sortOrder: 'asc', rendition: { format: 'avif' } },
     ]);
   });
@@ -54,8 +50,11 @@ describe('Catalogue Rendition filter', capabilityTests, () => {
     [{ aspectRatio: { width: 16, height: 0 } }, ratio],
     [{ aspectRatio: { width: 1.6, height: 1 } }, ratio],
   ])('rejects %j without searching', async (coverage, reason) => {
-    const { outcome, selections } = await search(coverage);
-    expect(outcome).toEqual({ _tag: 'InvalidSearch', reason });
-    expect(selections).toEqual([]);
+    const catalogue = await catalogueDsl.inProcess();
+
+    const outcome = await catalogue.browse({ rendition: { format: 'avif', coverage } });
+
+    catalogue.expectInvalidSearch(outcome, reason);
+    expect(catalogue.driver.wallpaperSelections).toEqual([]);
   });
 });

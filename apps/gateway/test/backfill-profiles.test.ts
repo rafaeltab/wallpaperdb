@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { profileCollection } from '../src/adapters/backfill-sources/index.js';
+import { backfillDsl } from './dsl/backfill.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
-const { toChange } = profileCollection('http://user.example.test');
+const { toChange } = backfillDsl.collections.profiles();
 const snapshot = {
   id: 'user_ada',
   displayName: 'Ada',

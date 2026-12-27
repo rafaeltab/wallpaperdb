@@ -1,10 +1,9 @@
-import { createServer } from 'node:http';
-import type { Socket } from 'node:net';
-import { context, metrics, propagation, trace } from '@opentelemetry/api';
+import { metrics, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { initializeOtel } from '../../src/otel-init.js';
+import { otelDsl } from '../dsl/otel.js';
 import { functionalDetailTests, serviceCompositionTests } from '../helpers/tags.js';
 
 describe('Gateway telemetry configuration', functionalDetailTests, () => {
@@ -27,80 +26,38 @@ describe('Gateway telemetry configuration', functionalDetailTests, () => {
 
 describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
   it('owns log export through the configured collector instead of an implicit SDK transport', async () => {
-    const requests: string[] = [];
-    const payloads: Buffer[] = [];
-    const collector = createServer((request, response) => {
-      requests.push(request.url ?? '');
-      request.on('data', (chunk: Buffer) => payloads.push(chunk));
-      request.on('end', () => {
-        response.writeHead(200);
-        response.end();
-      });
-    });
-    await new Promise<void>((resolve, reject) => {
-      collector.once('error', reject);
-      collector.listen(0, '127.0.0.1', resolve);
-    });
+    const collector = await otelDsl.startCollector();
     vi.stubEnv('OTEL_LOGS_EXPORTER', 'otlp');
     vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_PROTOCOL', 'grpc');
     vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_ENDPOINT', 'not a URL');
     try {
-      const address = collector.address();
-      if (!address || typeof address === 'string')
-        throw new Error('Expected a TCP collector address');
-      expect(
-        await Effect.runPromise(
-          Effect.gen(function* () {
-            const status = yield* initializeOtel({
-              otelServiceName: 'gateway-contract',
-              otelEndpoint: `http://127.0.0.1:${address.port}`,
-            });
-            logs.getLogger('gateway-contract').emit({ body: 'collector ownership contract' });
-            return status;
-          }).pipe(Effect.scoped)
-        )
-      ).toEqual({ _tag: 'Started' });
-      expect(requests).toContain('/v1/logs');
-      expect(Buffer.concat(payloads).toString()).toContain('service.instance.id');
+      const status = await Effect.runPromise(
+        Effect.gen(function* () {
+          const started = yield* initializeOtel({
+            otelServiceName: 'gateway-contract',
+            otelEndpoint: collector.endpoint,
+          });
+          logs.getLogger('gateway-contract').emit({ body: 'collector ownership contract' });
+          return started;
+        }).pipe(Effect.scoped)
+      );
+
+      expect(status).toEqual({ _tag: 'Started' });
+      expect(collector.requests).toContain('/v1/logs');
+      expect(collector.rawPayloadText).toContain('service.instance.id');
     } finally {
       vi.unstubAllEnvs();
-      logs.disable();
-      trace.disable();
-      metrics.disable();
-      context.disable();
-      propagation.disable();
-      await new Promise<void>((resolve, reject) =>
-        collector.close((error) => (error ? reject(error) : resolve()))
-      );
+      otelDsl.resetGlobals();
+      await collector.close();
     }
   });
 
-  it.each(['success', 'startup-failure', 'streaming-response'])(
+  it.each(['success', 'startup-failure', 'streaming-response'] as const)(
     'releases stalled collector transports before finishing scope cleanup: %s',
     async (outcome) => {
-      const sockets = new Set<Socket>();
-      const requests = new Set<string>();
-      const collector = createServer((request, response) => {
-        requests.add(request.url ?? '');
-        request.resume();
-        if (outcome === 'streaming-response') {
-          response.writeHead(200);
-          response.write(' ');
-          const interval = setInterval(() => response.write(' '), 100);
-          response.once('close', () => clearInterval(interval));
-        }
+      const collector = await otelDsl.startCollector({
+        mode: outcome === 'streaming-response' ? 'streaming' : 'stall',
       });
-      collector.on('connection', (socket) => {
-        sockets.add(socket);
-        socket.once('close', () => sockets.delete(socket));
-      });
-      await new Promise<void>((resolve, reject) => {
-        collector.once('error', reject);
-        collector.listen(0, '127.0.0.1', resolve);
-      });
-      const address = collector.address();
-      if (!address || typeof address === 'string')
-        throw new Error('Expected a TCP collector address');
       try {
         const startedAt = performance.now();
         const finished = await Effect.runPromiseExit(
@@ -108,65 +65,52 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
             Effect.gen(function* () {
               const status = yield* initializeOtel({
                 otelServiceName: 'gateway-contract',
-                otelEndpoint: `http://127.0.0.1:${address.port}`,
+                otelEndpoint: collector.endpoint,
               });
               expect(status).toEqual({ _tag: 'Started' });
               trace.getTracer('gateway-contract').startSpan('shutdown.contract').end();
               metrics.getMeter('gateway-contract').createCounter('shutdown.contract').add(1);
               logs.getLogger('gateway-contract').emit({ body: 'shutdown contract' });
-              if (outcome === 'startup-failure')
+              if (outcome === 'startup-failure') {
                 return yield* Effect.fail('controlled startup failure');
+              }
             })
           )
         );
+
         expect(performance.now() - startedAt).toBeLessThan(6000);
         expect(finished._tag).toBe(outcome === 'startup-failure' ? 'Failure' : 'Success');
-        expect(requests).toEqual(new Set(['/v1/traces', '/v1/metrics', '/v1/logs']));
-        // Allow the peer's close notification to arrive after local socket teardown.
-        await vi.waitFor(() => expect(sockets.size).toBe(0), { timeout: 500 });
-      } finally {
-        logs.disable();
-        trace.disable();
-        metrics.disable();
-        context.disable();
-        propagation.disable();
-        for (const socket of sockets) socket.destroy();
-        await new Promise<void>((resolve, reject) =>
-          collector.close((error) => (error ? reject(error) : resolve()))
+        expect(new Set(collector.requests)).toEqual(
+          new Set(['/v1/traces', '/v1/metrics', '/v1/logs'])
         );
+        // Allow the peer's close notification to arrive after local socket teardown.
+        await vi.waitFor(() => expect(collector.sockets.size).toBe(0), { timeout: 500 });
+      } finally {
+        otelDsl.resetGlobals();
+        await collector.close();
       }
     }
   );
 
-  it.each(['success', 'import-failure', 'cleanup-failure', 'collector-unavailable'])(
+  it.each(['success', 'import-failure', 'cleanup-failure', 'collector-unavailable'] as const)(
     'finishes telemetry cleanup when the bootstrap scope exits: %s',
     async (outcome) => {
-      const requests: string[] = [];
-      const collector = createServer((request, response) => {
-        requests.push(request.url ?? '');
-        request.resume();
-        response.writeHead(outcome === 'collector-unavailable' ? 503 : 200);
-        response.end();
+      const collector = await otelDsl.startCollector({
+        mode: outcome === 'collector-unavailable' ? 'unavailable' : 'ok',
       });
-      await new Promise<void>((resolve, reject) => {
-        collector.once('error', reject);
-        collector.listen(0, '127.0.0.1', resolve);
-      });
-      const address = collector.address();
-      if (!address || typeof address === 'string')
-        throw new Error('Expected a TCP collector address');
       try {
         const finished = await Effect.runPromiseExit(
           Effect.scoped(
             Effect.gen(function* () {
               const status = yield* initializeOtel({
                 otelServiceName: 'gateway-contract',
-                otelEndpoint: `http://127.0.0.1:${address.port}/`,
+                otelEndpoint: `${collector.endpoint}/`,
               });
               expect(status).toEqual({ _tag: 'Started' });
               trace.getTracer('gateway-contract').startSpan('gateway.bootstrap.contract').end();
-              if (outcome === 'cleanup-failure')
+              if (outcome === 'cleanup-failure') {
                 yield* Effect.addFinalizer(() => Effect.die('controlled cleanup failure'));
+              }
               if (outcome === 'import-failure') {
                 const missingAdapter = new URL('../missing-adapter.mjs', import.meta.url).href;
                 yield* Effect.tryPromise(() => import(missingAdapter));
@@ -174,19 +118,14 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
             })
           )
         );
+
         expect(finished._tag).toBe(
           outcome === 'success' || outcome === 'collector-unavailable' ? 'Success' : 'Failure'
         );
-        expect(requests).toContain('/v1/traces');
+        expect(collector.requests).toContain('/v1/traces');
       } finally {
-        logs.disable();
-        trace.disable();
-        metrics.disable();
-        context.disable();
-        propagation.disable();
-        await new Promise<void>((resolve, reject) =>
-          collector.close((error) => (error ? reject(error) : resolve()))
-        );
+        otelDsl.resetGlobals();
+        await collector.close();
       }
     }
   );

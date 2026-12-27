@@ -1,68 +1,34 @@
 import { it as effectIt } from '@effect/vitest';
-import { Client } from '@opensearch-project/opensearch';
 import { DateTime, Effect } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
 import type { Profile, ProfileSearchSelection } from '../../src/capabilities/catalogue/index.js';
-import type { ProjectCatalogue } from '../../src/capabilities/projection/index.js';
+import { buildProfile } from '../dsl/domain/catalogue.js';
 import {
-  acquireSearchFixture,
-  createSearchFixture,
-  searchSetupTimeout,
-} from '../search-fixture.js';
-import { announced, published } from '../helpers/capabilities.js';
+  buildAssetCapabilitiesAnnounced,
+  buildProfilePublished,
+  buildWallpaperPublished,
+} from '../dsl/domain/events.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
-const timestamp = '2026-01-01T00:00:00.000Z';
-
 describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationTests, () => {
-  const searchFixture = createSearchFixture();
-  let adapter: OpenSearchGateway;
-  let project: ProjectCatalogue;
-  let client: Client;
-  let fixture: Awaited<ReturnType<typeof acquireSearchFixture>>;
-  beforeAll(async () => {
-    await searchFixture.connect();
-    fixture = await acquireSearchFixture(searchFixture.options);
-    adapter = fixture.adapter;
-    project = fixture.project;
-    client = new Client({ node: searchFixture.options.url });
-  }, searchSetupTimeout);
-  afterAll(async () => {
-    await client?.close();
-    await fixture?.dispose();
-    await searchFixture.destroy();
-  });
+  const store = openSearchDsl.live();
+  beforeAll(() => store.connect(), openSearchDsl.setupTimeout);
+  afterAll(() => store.disconnect());
 
   async function publish(overrides: Partial<Profile> & Pick<Profile, 'id' | 'handle'>) {
-    const profile: Profile = {
+    const profile = buildProfile(overrides.id, overrides.handle, {
       displayName: 'Contributor',
-      claimGeneration: 1,
       aliases: [],
-      biographyMarkdown: '',
-      pictureAssetId: null,
-      version: 1,
-      createdAt: timestamp,
-      updatedAt: timestamp,
       ...overrides,
-    };
-    await Effect.runPromise(
-      project.record({
-        _tag: 'ProfilePublished',
-        profile,
-        occurrence: {
-          source: 'wallpaperdb/profile',
-          id: `${profile.id}-${profile.version}`,
-          occurredAt: timestamp,
-        },
-      })
-    );
+    });
+    await store.record(buildProfilePublished(profile));
     return profile;
   }
-  function search(query: string, selection: Partial<ProfileSearchSelection> = {}) {
-    return Effect.runPromise(adapter.read.searchProfiles({ query, size: 50, ...selection }));
-  }
+
+  const search = (query: string, selection: Partial<ProfileSearchSelection> = {}) =>
+    store.searchProfiles({ query, size: 50, ...selection });
 
   it('ranks current Handles, active aliases and Display names in strict non-additive tiers', async () => {
     await publish({ id: 'rank-7', handle: 'aurora', displayName: 'Aurora' });
@@ -87,6 +53,7 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
     await publish({ id: 'rank-3', handle: 'phrase-artist', displayName: 'The Aurora Artist' });
     await publish({ id: 'rank-2', handle: 'prefix-artist', displayName: 'Auroral Painter' });
     await publish({ id: 'rank-1', handle: 'fuzzy-artist', displayName: 'Aurorra' });
+
     const result = await search('aurora');
     expect(
       result.entries.map(({ profile, cursor }) => ({ id: profile.id, score: cursor[0] }))
@@ -110,6 +77,7 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
       'constellation-01',
       'constellation-02',
     ]);
+
     await publish({
       id: 'constellation-name',
       handle: 'sky-painter',
@@ -123,6 +91,7 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
       'constellation-03',
       'constellation-04',
     ]);
+
     const third = await search('constellation', {
       size: 2,
       searchAfter: second.entries.at(-1)?.cursor,
@@ -157,14 +126,22 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
           ],
         })
       );
+
       yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(expiresAt)) - 1);
-      const before = yield* adapter.read.searchProfiles({ query: 'expirydiscovery', size: 10 });
+      const before = yield* store.fixture.adapter.read.searchProfiles({
+        query: 'expirydiscovery',
+        size: 10,
+      });
       expect(before.entries.map(({ profile }) => profile.id)).toEqual([
         'expiry-scheduled',
         'expiry-retained',
       ]);
+
       yield* TestClock.adjust(1);
-      const after = yield* adapter.read.searchProfiles({ query: 'expirydiscovery', size: 10 });
+      const after = yield* store.fixture.adapter.read.searchProfiles({
+        query: 'expirydiscovery',
+        size: 10,
+      });
       expect(after.entries.map(({ profile }) => profile.id)).toEqual(['expiry-retained']);
     })
   );
@@ -195,9 +172,7 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
       alias,
       stale,
     ]);
-    expect(await Effect.runPromise(adapter.read.profileByHandle('reclaimeddiscovery'))).toEqual(
-      alias
-    );
+    expect(await store.readProfileByHandle('reclaimeddiscovery')).toEqual(alias);
   });
 
   it('returns canonical snapshots for active alias matches without searching Biography', async () => {
@@ -226,32 +201,34 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
       ['same-name-wallpaper', 'other-profile'],
       ['prefix-wallpaper', `${selected.id}-extra`],
     ]) {
-      await Effect.runPromise(project.record({ ...published(wallpaperId, timestamp), profileId }));
-      await Effect.runPromise(project.record(announced(`asset-${wallpaperId}`, '1')));
+      await store.recordAll([
+        buildWallpaperPublished(wallpaperId, { profileId }),
+        buildAssetCapabilitiesAnnounced(`asset-${wallpaperId}`, '1'),
+      ]);
     }
     const selectedId = (await search('skyartis')).entries[0].profile.id;
     await publish({ ...selected, handle: 'eveningartist', version: 2 });
-    const wallpapers = await Effect.runPromise(
-      adapter.read.search({ profileId: selectedId, size: 10, sortOrder: 'asc' })
-    );
+    const wallpapers = await store.searchWallpapers({
+      profileId: selectedId,
+      size: 10,
+      sortOrder: 'asc',
+    });
     expect(
       wallpapers.entries.map(({ wallpaper }) => [wallpaper.wallpaperId, wallpaper.profileId])
     ).toEqual([['selected-wallpaper', selected.id]]);
-    expect((await Effect.runPromise(adapter.read.profile(selectedId)))?.handle).toBe(
-      'eveningartist'
-    );
+    expect((await store.readProfile(selectedId))?.handle).toBe('eveningartist');
   });
 
   it('rejects malformed projected discovery results as a typed storage failure', async () => {
-    await client.index({
-      index: searchFixture.index('profiles'),
+    await store.indexDocument(store.options.profileIndex, 'malformed-discovery', {
       id: 'malformed-discovery',
-      body: { id: 'malformed-discovery', handle: 'malformeddiscovery' },
-      refresh: true,
+      handle: 'malformeddiscovery',
     });
     expect(
       await Effect.runPromise(
-        Effect.flip(adapter.read.searchProfiles({ query: 'malformeddiscovery', size: 10 }))
+        Effect.flip(
+          store.fixture.adapter.read.searchProfiles({ query: 'malformeddiscovery', size: 10 })
+        )
       )
     ).toMatchObject({ _tag: 'CatalogueUnavailable' });
   });

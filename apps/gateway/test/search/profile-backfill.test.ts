@@ -4,17 +4,14 @@ import {
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
-import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApp } from '../../src/app.js';
+import { gatewayDsl } from '../dsl/gateway.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
 import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { startUserApplication } from '../helpers/user-application.js';
-import { searchSetupTimeout } from '../search-fixture.js';
-import { createGatewayTester } from '../setup.js';
 
-const token = 'gateway-backfill-token-of-more-than-32-characters';
 const waiting = { timeout: 20_000 };
 const PostgresTester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
@@ -22,33 +19,26 @@ const PostgresTester = createDefaultTesterBuilder()
   .build();
 
 describe('Gateway filling a new Profile index from User', serviceCompositionTests, () => {
-  const tester = createGatewayTester({ app: false });
+  const stack = gatewayDsl.withRealAdapters({ app: false });
   const database = new PostgresTester().withPostgres();
   let user: Awaited<ReturnType<typeof startUserApplication>>;
+
   beforeAll(async () => {
-    await Promise.all([tester.setup(), database.setup()]);
+    await Promise.all([stack.setup(), database.setup()]);
     user = await startUserApplication({
       databaseUrl: database.postgres.config.connectionStrings.fromHost,
-      natsUrl: tester.nats.config.endpoints.fromHost,
-      token,
+      natsUrl: stack.nats.config.endpoints.fromHost,
+      token: gatewayDsl.backfillToken,
     });
-  }, searchSetupTimeout);
+  }, openSearchDsl.setupTimeout);
+
   afterAll(async () => {
     await user?.stop();
-    await Promise.all([database.destroy(), tester.destroy()]);
+    await Promise.all([database.destroy(), stack.destroy()]);
   });
 
-  async function query(gateway: FastifyInstance, body: string) {
-    const response = await gateway.inject({
-      method: 'POST',
-      url: '/graphql',
-      payload: { query: `{ ${body} }` },
-    });
-    return response.json().data;
-  }
-
   it('matches User after Profiles changed, appeared and were erased behind a stale page', async () => {
-    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    const manager = await (await stack.nats.getConnection()).jetstreamManager();
     const published = async () => (await manager.streams.info('PROFILE')).state.last_seq;
 
     const erased = await user.ensure('user_erased');
@@ -61,18 +51,15 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
 
     const network = await slowNetwork(user.url);
     const others = await serveEmptyOwners();
-    const gateway = await createApp(
-      {
-        ...tester.getGatewayConfig(),
-        projectionVersion: 2,
-        userServiceUrl: network.origin,
-        wallpaperServiceUrl: others.origin,
-        colorExtractorServiceUrl: others.origin,
-        assetPrivateUrl: others.origin,
-        backfillServiceToken: Redacted.make(token),
-      },
-      { logger: false, enableOtel: false }
-    );
+    const gateway = await stack.startGateway({
+      ...stack.getGatewayConfig(),
+      projectionVersion: 2,
+      userServiceUrl: network.origin,
+      wallpaperServiceUrl: others.origin,
+      colorExtractorServiceUrl: others.origin,
+      assetPrivateUrl: others.origin,
+      backfillServiceToken: Redacted.make(gatewayDsl.backfillToken),
+    });
     try {
       await expect.poll(network.answers, waiting).toBe(1);
       const changed = await user.changeDetails('user_changed', 'Newer', stale.version);
@@ -84,33 +71,29 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
           return [consumer.delivered.consumer_seq, consumer.num_pending, consumer.num_ack_pending];
         }, waiting)
         .toEqual([3, 0, 0]);
-      expect((await gateway.inject({ url: '/ready' })).statusCode).toBe(503);
+      expect((await gateway.ready()).statusCode).toBe(503);
 
       network.deliver();
-      await expect
-        .poll(async () => (await gateway.inject({ url: '/ready' })).statusCode, waiting)
-        .toBe(200);
+      await gateway.expectEventuallyReady(waiting.timeout);
 
-      for (const profile of [steady, changed, appeared])
-        expect(
-          await query(
-            gateway,
-            `profile(id: "${profile.id}") { id handle displayName biographyMarkdown version createdAt updatedAt }`
-          )
-        ).toEqual({ profile });
-      expect(
-        await query(
-          gateway,
-          `profile(id: "user_erased") { id }
-           profileByHandle(handle: "${erased.handle}") { profile { id } }`
-        )
-      ).toEqual({ profile: null, profileByHandle: null });
-      expect(
-        await query(
-          gateway,
-          'profileByHandle(handle: "name-of-user-steady") { isAlias canonicalHandle }'
-        )
-      ).toEqual({ profileByHandle: { isAlias: true, canonicalHandle: 'steady-address' } });
+      for (const profile of [steady, changed, appeared]) {
+        const result = await gateway.query(
+          `{ profile(id: "${profile.id}") { id handle displayName biographyMarkdown version createdAt updatedAt } }`
+        );
+        expect(result.body.data).toEqual({ profile });
+      }
+      const erasedResult = await gateway.query(
+        `{ profile(id: "user_erased") { id } profileByHandle(handle: "${erased.handle}") { profile { id } } }`
+      );
+      expect(erasedResult.body.data).toEqual({ profile: null, profileByHandle: null });
+
+      const aliasResult = await gateway.profileByHandle(
+        'name-of-user-steady',
+        'isAlias canonicalHandle'
+      );
+      expect(aliasResult.data).toEqual({
+        profileByHandle: { isAlias: true, canonicalHandle: 'steady-address' },
+      });
     } finally {
       network.deliver();
       await gateway.close();

@@ -1,0 +1,191 @@
+import {
+  COLOR_ANCHORS_SHA256,
+  COLOR_CUTOFFS,
+  COLOR_FEATURE_NAMES,
+  COLOR_REFERENCE_COMMIT,
+  ColorMeasurementsSchema,
+} from '@wallpaperdb/events';
+import { headers, type MsgHdrs } from 'nats';
+import type { Profile } from '../../../src/capabilities/catalogue/index.js';
+import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
+import reference from '../../helpers/color-reference.js';
+import { type AssetDeliveryCapabilities, emptyDelivery, originalOnlyDelivery } from './assets.js';
+import { DEFAULT_TIMESTAMP } from './catalogue.js';
+
+export function buildWallpaperPublished(
+  wallpaperId: string,
+  options: {
+    occurredAt?: string;
+    version?: number;
+    profileId?: string;
+    assetId?: string;
+    sourceId?: string;
+    eventId?: string;
+    source?: string;
+  } = {}
+): Extract<ProjectionChange, { _tag: 'WallpaperPublished' }> {
+  return {
+    _tag: 'WallpaperPublished',
+    wallpaperId,
+    version: options.version ?? 1,
+    profileId: options.profileId ?? `owner-${wallpaperId}`,
+    assetId: options.assetId ?? `asset-${wallpaperId}`,
+    sourceId: options.sourceId ?? `source-${wallpaperId}`,
+    occurrence: {
+      source: options.source ?? 'https://wallpaperdb/wallpaper',
+      id: options.eventId ?? `published-${wallpaperId}`,
+      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
+    },
+  };
+}
+
+export function buildWallpaperDeleted(
+  wallpaperId: string,
+  options: {
+    assetId?: string;
+    occurredAt?: string;
+    eventId?: string;
+    source?: string;
+  } = {}
+): Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }> {
+  return {
+    _tag: 'WallpaperDeleted',
+    wallpaperId,
+    assetId: options.assetId ?? `asset-${wallpaperId}`,
+    occurrence: {
+      source: options.source ?? 'https://wallpaperdb/wallpaper',
+      id: options.eventId ?? `deleted-${wallpaperId}`,
+      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
+    },
+  };
+}
+
+export function buildAssetCapabilitiesAnnounced(
+  assetId: string,
+  revision: string,
+  delivery: AssetDeliveryCapabilities | 'terminal' = originalOnlyDelivery,
+  options: { occurredAt?: string; eventId?: string; source?: string } = {}
+): Extract<ProjectionChange, { _tag: 'AssetCapabilitiesAnnounced' }> {
+  const terminal = delivery === 'terminal';
+  return {
+    _tag: 'AssetCapabilitiesAnnounced',
+    snapshot: { assetId, revision, terminal, ...(terminal ? emptyDelivery : delivery) },
+    occurrence: {
+      source: options.source ?? 'https://wallpaperdb/asset',
+      id: options.eventId ?? `announced-${assetId}-${revision}`,
+      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
+    },
+  };
+}
+
+export function buildAssetColorsMeasured(
+  assetId: string,
+  sourceId: string,
+  options: {
+    occurredAt?: string;
+    name?: string;
+    revision?: number;
+    eventId?: string;
+    source?: string;
+  } = {}
+): Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }> {
+  const colorName = options.name ?? 'red';
+  const occurredAt = options.occurredAt ?? DEFAULT_TIMESTAMP;
+  const fixture = reference.cases.find((value) => value.name === colorName);
+  if (!fixture) throw new Error(`Unknown color fixture: ${colorName}`);
+  return {
+    _tag: 'AssetColorsMeasured',
+    assetId,
+    sourceId,
+    revision: options.revision ?? 1,
+    occurrence: {
+      source: options.source ?? 'https://wallpaperdb/color-extractor',
+      id: options.eventId ?? `${assetId}-${colorName}-${occurredAt}`,
+      occurredAt,
+    },
+    descriptor: fixture.descriptor,
+    provenance: {
+      referenceCommit: COLOR_REFERENCE_COMMIT,
+      anchorsSha256: COLOR_ANCHORS_SHA256,
+      originalSha256: 'a'.repeat(64),
+    },
+  };
+}
+
+export function buildProfilePublished(
+  profile: Profile,
+  options: { source?: string; eventId?: string; occurredAt?: string } = {}
+): Extract<ProjectionChange, { _tag: 'ProfilePublished' }> {
+  return {
+    _tag: 'ProfilePublished',
+    profile,
+    occurrence: {
+      source: options.source ?? 'wallpaperdb/profile',
+      id: options.eventId ?? `${profile.id}-${profile.version}`,
+      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
+    },
+  };
+}
+
+export function emptyColorMeasurements() {
+  return ColorMeasurementsSchema.parse({
+    version: 'shade-hue-256-v1',
+    sampleCount: 16384,
+    layers: COLOR_CUTOFFS.map((cutoff) => ({
+      cutoff,
+      coverage: Array(256).fill(0),
+      quality: Array(256).fill(0),
+    })),
+    named: Object.fromEntries(
+      COLOR_FEATURE_NAMES.map((name) => [name, { coverage: 0, quality: 0 }])
+    ),
+  });
+}
+
+export function buildCloudEvent<T extends object>(options: {
+  source: string;
+  id: string;
+  type: string;
+  data: T;
+  time?: string;
+  datacontenttype?: string;
+  correlationid?: string;
+  causationid?: string;
+  causationsource?: string;
+}) {
+  return {
+    specversion: '1.0' as const,
+    source: options.source,
+    id: options.id,
+    type: options.type,
+    time: options.time ?? DEFAULT_TIMESTAMP,
+    ...(options.datacontenttype !== undefined
+      ? { datacontenttype: options.datacontenttype }
+      : { datacontenttype: 'application/json' }),
+    ...(options.correlationid !== undefined ? { correlationid: options.correlationid } : {}),
+    ...(options.causationid !== undefined ? { causationid: options.causationid } : {}),
+    ...(options.causationsource !== undefined ? { causationsource: options.causationsource } : {}),
+    data: options.data,
+  };
+}
+
+export function buildBinaryCloudEventHeaders(options: {
+  id: string;
+  type: string;
+  source: string;
+  time?: string;
+  extra?: Record<string, string>;
+}): MsgHdrs {
+  const metadata = headers();
+  for (const [name, value] of Object.entries({
+    'ce-specversion': '1.0',
+    'ce-source': options.source,
+    'ce-id': options.id,
+    'ce-type': options.type,
+    'ce-time': options.time ?? DEFAULT_TIMESTAMP,
+    ...options.extra,
+  })) {
+    metadata.set(name, value);
+  }
+  return metadata;
+}

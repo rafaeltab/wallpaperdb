@@ -1,40 +1,24 @@
-import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { measuredAsset } from './helpers/colors.js';
 import {
-  ProjectCatalogue,
-  projectionLayer,
-  ProjectionStore,
   ProjectionUnavailable,
-  type ProjectionChange,
   type ProjectionWrite,
 } from '../src/capabilities/projection/index.js';
+import { buildProfile } from './dsl/domain/catalogue.js';
+import {
+  buildAssetColorsMeasured,
+  buildProfilePublished,
+  buildWallpaperPublished,
+} from './dsl/domain/events.js';
+import { projectionDsl } from './dsl/projection.js';
 import { capabilityTests } from './helpers/tags.js';
 
-class ControlledProjection implements ProjectionStore {
-  readonly changes: ProjectionChange[] = [];
-  constructor(
-    private readonly result: ProjectionWrite | ProjectionUnavailable = { _tag: 'Applied' }
-  ) {}
-  apply = Effect.fn('test.projection.apply')(function* (
-    this: ControlledProjection,
-    change: ProjectionChange
-  ) {
-    if (this.result._tag === 'ProjectionUnavailable') return yield* this.result;
-    this.changes.push(change);
-    return this.result;
-  });
-}
-function layer(store: ProjectionStore) {
-  return projectionLayer.pipe(Layer.provide(Layer.succeed(ProjectionStore, store)));
-}
 const occurrence = {
   source: 'wallpaperdb/color-extractor',
   id: 'colors-1',
   occurredAt: '2026-01-01T00:00:00.000Z',
 };
 
-const valid = measuredAsset('asset', 'source');
+const valid = buildAssetColorsMeasured('asset', 'source');
 // The frozen red descriptor measures anchor 4 at every cutoff; anchor 0 is unmeasured.
 const measuredAnchor = 4;
 const strictest = valid.descriptor.layers.length - 1;
@@ -51,6 +35,7 @@ function withLayer(level: number, change: (layer: MeasuredLayer) => Partial<Meas
     },
   };
 }
+
 function withAnchor({
   level,
   anchor,
@@ -67,9 +52,11 @@ function withAnchor({
     quality: layer.quality.map((value, index) => (index === anchor ? quality : value)),
   }));
 }
+
 function withNamed(named: Record<string, { coverage: number; quality: number }>) {
   return { descriptor: { ...valid.descriptor, named: { ...valid.descriptor.named, ...named } } };
 }
+
 function withoutRed(replacement: Record<string, { coverage: number; quality: number }>) {
   const { red: _red, ...named } = valid.descriptor.named;
   return { descriptor: { ...valid.descriptor, named: { ...named, ...replacement } } };
@@ -132,31 +119,29 @@ describe('Catalogue projection', capabilityTests, () => {
       { provenance: { ...valid.provenance, originalSha256: 'a'.repeat(65) } },
     ],
   ])('rejects %s without changing persistence', async (_name, invalid) => {
-    const store = new ControlledProjection();
-    const outcome = await Effect.runPromise(
-      ProjectCatalogue.use((projection) => projection.record({ ...valid, ...invalid })).pipe(
-        Effect.provide(layer(store))
-      )
-    );
-    expect(outcome).toEqual({ _tag: 'Rejected', reason: 'incompatible-color-measurements' });
-    expect(store.changes).toEqual([]);
+    const projection = projectionDsl.inProcess();
+
+    const result = await projection.record({ ...valid, ...invalid });
+
+    projection.expectRejected(result, 'incompatible-color-measurements');
+    projection.expectNoChanges();
   });
+
   it('rejects Asset colors from another algorithm revision without changing persistence', async () => {
-    const store = new ControlledProjection();
-    const measured = measuredAsset('asset', 'source');
-    const outcome = await Effect.runPromise(
-      ProjectCatalogue.use((projection) =>
-        projection.record({
-          ...measured,
-          descriptor: { ...measured.descriptor, version: 'unsupported' },
-        })
-      ).pipe(Effect.provide(layer(store)))
-    );
-    expect(outcome).toEqual({ _tag: 'Rejected', reason: 'incompatible-color-measurements' });
-    expect(store.changes).toEqual([]);
+    const projection = projectionDsl.inProcess();
+    const measured = buildAssetColorsMeasured('asset', 'source');
+
+    const result = await projection.record({
+      ...measured,
+      descriptor: { ...measured.descriptor, version: 'unsupported' },
+    });
+
+    projection.expectRejected(result, 'incompatible-color-measurements');
+    projection.expectNoChanges();
   });
+
   it('accepts a float32 quality that rounds just below its cutoff', async () => {
-    const store = new ControlledProjection();
+    const projection = projectionDsl.inProcess();
     // The extractor emits float32 qualities, and float32 0.9 is below the cutoff 0.9.
     const event = {
       ...valid,
@@ -167,28 +152,26 @@ describe('Catalogue projection', capabilityTests, () => {
         quality: Math.fround(0.9),
       }),
     };
-    const outcome = await Effect.runPromise(
-      ProjectCatalogue.use((projection) => projection.record(event)).pipe(
-        Effect.provide(layer(store))
-      )
-    );
-    expect(outcome).toEqual({ _tag: 'Completed' });
-    expect(store.changes).toEqual([event]);
+
+    const result = await projection.record(event);
+
+    projection.expectCompleted(result);
+    expect(projection.recordedChanges).toEqual([event]);
   });
+
   it('publishes validated measurements with their provenance for complete atomic indexing', async () => {
-    const store = new ControlledProjection();
-    const event = measuredAsset('asset', 'source');
-    const outcome = await Effect.runPromise(
-      ProjectCatalogue.use((projection) => projection.record(event)).pipe(
-        Effect.provide(layer(store))
-      )
-    );
-    expect(outcome).toEqual({ _tag: 'Completed' });
-    expect(store.changes).toEqual([event]);
+    const projection = projectionDsl.inProcess();
+    const event = buildAssetColorsMeasured('asset', 'source');
+
+    const result = await projection.record(event);
+
+    projection.expectCompleted(result);
+    expect(projection.recordedChanges).toEqual([event]);
   });
+
   it('publishes quantized named strength while preserving its nonzero quality', async () => {
-    const store = new ControlledProjection();
-    const measured = measuredAsset('asset', 'source');
+    const projection = projectionDsl.inProcess();
+    const measured = buildAssetColorsMeasured('asset', 'source');
     // Frozen corpus-features: hue counts [1366 x 4, 1365 x 8] round strength to 0 bp, quality 1.
     const event = {
       ...measured,
@@ -200,42 +183,39 @@ describe('Catalogue projection', capabilityTests, () => {
         },
       },
     };
-    const outcome = await Effect.runPromise(
-      ProjectCatalogue.use((projection) => projection.record(event)).pipe(
-        Effect.provide(layer(store))
-      )
-    );
-    expect(outcome).toEqual({ _tag: 'Completed' });
-    expect(store.changes).toEqual([event]);
+
+    const result = await projection.record(event);
+
+    projection.expectCompleted(result);
+    expect(projection.recordedChanges).toEqual([event]);
   });
+
   it('preserves occurrence identity and creates a deterministic publication snapshot', async () => {
-    const store = new ControlledProjection();
-    const published = {
-      _tag: 'WallpaperPublished' as const,
-      occurrence,
-      wallpaperId: 'wallpaper',
-      version: 1,
+    const projection = projectionDsl.inProcess();
+    const published = buildWallpaperPublished('wallpaper', {
       profileId: 'profile',
       assetId: 'asset',
       sourceId: 'source',
-    };
-    const outcome = await Effect.runPromise(
-      ProjectCatalogue.use((projection) => projection.record(published)).pipe(
-        Effect.provide(layer(store))
-      )
-    );
-    expect(outcome).toEqual({ _tag: 'Completed' });
-    expect(store.changes).toEqual([published]);
+      source: occurrence.source,
+      eventId: occurrence.id,
+      occurredAt: occurrence.occurredAt,
+    });
+
+    const result = await projection.record(published);
+
+    projection.expectCompleted(result);
+    expect(projection.recordedChanges).toEqual([published]);
   });
+
   it('propagates typed persistence unavailability', async () => {
     const unavailable = new ProjectionUnavailable({ cause: 'controlled outage' });
-    const outcome = await Effect.runPromise(
-      ProjectCatalogue.use((projection) =>
-        projection.record(measuredAsset('asset', 'source'))
-      ).pipe(Effect.flip, Effect.provide(layer(new ControlledProjection(unavailable))))
-    );
-    expect(outcome).toBe(unavailable);
+    const projection = projectionDsl.inProcess(unavailable);
+
+    const result = await projection.record(buildAssetColorsMeasured('asset', 'source'));
+
+    projection.expectUnavailable(result, unavailable);
   });
+
   it.each([
     { write: { _tag: 'Unchanged' }, outcome: { _tag: 'Ignored' } },
     { write: { _tag: 'Rejected' }, outcome: { _tag: 'Rejected', reason: 'invalid-projection' } },
@@ -243,43 +223,33 @@ describe('Catalogue projection', capabilityTests, () => {
     write: ProjectionWrite;
     outcome: object;
   }>)('translates persistence result $write._tag', async ({ write, outcome }) => {
-    expect(
-      await Effect.runPromise(
-        ProjectCatalogue.use((projection) =>
-          projection.record({
-            _tag: 'WallpaperPublished',
-            occurrence,
-            wallpaperId: 'wallpaper',
-            version: 1,
-            profileId: 'profile',
-            assetId: 'asset',
-            sourceId: 'source',
-          })
-        ).pipe(Effect.provide(layer(new ControlledProjection(write))))
-      )
-    ).toEqual(outcome);
+    const projection = projectionDsl.inProcess(write);
+    const published = buildWallpaperPublished('wallpaper', {
+      profileId: 'profile',
+      assetId: 'asset',
+      sourceId: 'source',
+      source: occurrence.source,
+      eventId: occurrence.id,
+      occurredAt: occurrence.occurredAt,
+    });
+
+    const result = await projection.record(published);
+
+    expect(result).toEqual({ _tag: 'Ok', outcome });
   });
+
   it('publishes profile snapshots through the transactional port', async () => {
-    const store = new ControlledProjection();
-    const profile = {
-      id: 'profile',
-      handle: 'artist',
-      displayName: 'Artist',
-      biographyMarkdown: '',
-      pictureAssetId: null,
-      version: 1,
-      claimGeneration: 1,
-      createdAt: occurrence.occurredAt,
-      updatedAt: occurrence.occurredAt,
-    };
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const projection = yield* ProjectCatalogue;
-        expect(yield* projection.record({ _tag: 'ProfilePublished', occurrence, profile })).toEqual(
-          { _tag: 'Completed' }
-        );
-      }).pipe(Effect.provide(layer(store)))
-    );
-    expect(store.changes).toEqual([{ _tag: 'ProfilePublished', occurrence, profile }]);
+    const projection = projectionDsl.inProcess();
+    const profile = buildProfile('profile', 'artist');
+    const change = buildProfilePublished(profile, {
+      source: occurrence.source,
+      eventId: occurrence.id,
+      occurredAt: occurrence.occurredAt,
+    });
+
+    const result = await projection.record(change);
+
+    projection.expectCompleted(result);
+    expect(projection.recordedChanges).toEqual([change]);
   });
 });

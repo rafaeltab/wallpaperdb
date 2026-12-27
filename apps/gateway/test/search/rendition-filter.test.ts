@@ -1,4 +1,3 @@
-import { Client } from '@opensearch-project/opensearch';
 import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -9,34 +8,39 @@ import {
   type RenditionSelection,
   type SearchWallpapers,
 } from '../../src/capabilities/catalogue/index.js';
-import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
 import { signedCursorsLayer } from '../../src/cursors/index.js';
-import { announced, originalOnly, published, qualified } from '../helpers/capabilities.js';
-import { measuredAsset } from '../helpers/colors.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import {
-  acquireSearchFixture,
-  createSearchFixture,
-  searchSetupTimeout,
-} from '../search-fixture.js';
+  type AssetDeliveryCapabilities,
+  originalOnlyDelivery,
+  qualifiedDelivery,
+} from '../dsl/domain/assets.js';
+import {
+  buildAssetCapabilitiesAnnounced,
+  buildAssetColorsMeasured,
+  buildWallpaperPublished,
+} from '../dsl/domain/events.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
+import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
+import { acquireSearchFixture } from '../search-fixture.js';
 
-type Delivery = typeof originalOnly;
-type Output = Delivery['capabilities'][number];
+type Output = AssetDeliveryCapabilities['capabilities'][number];
 
-const converted = qualified.capabilities[0];
-const delivering = (...outputs: Array<Partial<Output>>): Delivery => ({
-  ...qualified,
+const converted = qualifiedDelivery.capabilities[0];
+const delivering = (...outputs: Array<Partial<Output>>): AssetDeliveryCapabilities => ({
+  ...qualifiedDelivery,
   capabilities: outputs.map((facts) => ({ ...converted, ...facts })),
 });
 type Size = readonly [width: number, height: number];
 /** Each output can only be made from its own native sizes. */
-const madeFrom = (...outputs: Array<Partial<Output> & { sizes: Size[] }>): Delivery => {
+const madeFrom = (
+  ...outputs: Array<Partial<Output> & { sizes: Size[] }>
+): AssetDeliveryCapabilities => {
   const nativeCoverage = outputs.flatMap(({ sizes }) =>
     sizes.map(([width, height]) => ({ width, height }))
   );
   let nativeIndex = 0;
   return {
-    ...qualified,
+    ...qualifiedDelivery,
     nativeCoverage,
     capabilities: outputs.map(({ sizes, ...facts }) => ({
       ...converted,
@@ -52,41 +56,42 @@ const preset = (width: number, height: number): RenditionFilter => ({
   coverage: { minWidth: width, minHeight: height, aspectRatio: { width, height } },
 });
 /** Only unchanged delivery can have unknown characteristics. */
-const unknown = (facts: Partial<Output>): Delivery => ({
-  ...originalOnly,
-  capabilities: [{ ...originalOnly.capabilities[0], format: 'webp', range: 'sdr', ...facts }],
+const unknown = (facts: Partial<Output>): AssetDeliveryCapabilities => ({
+  ...originalOnlyDelivery,
+  capabilities: [
+    { ...originalOnlyDelivery.capabilities[0], format: 'webp', range: 'sdr', ...facts },
+  ],
 });
 
 describe('Rendition filter', drivenAdapterIntegrationTests, () => {
-  const search = createSearchFixture();
-  let fixture: Awaited<ReturnType<typeof acquireSearchFixture>>;
+  const store = openSearchDsl.live();
   let catalogue: Catalogue;
+
   beforeAll(async () => {
-    await search.connect();
-    fixture = await acquireSearchFixture(search.options);
+    await store.connect();
     catalogue = await Effect.runPromise(
       Effect.service(Catalogue).pipe(
         Effect.provide(
           catalogueLayer().pipe(
             Layer.provide([
-              Layer.succeed(CatalogueRead, fixture.adapter.read),
+              Layer.succeed(CatalogueRead, store.fixture.adapter.read),
               signedCursorsLayer({ secret: 'rendition-filter', expirationMs: 60_000 }),
             ])
           )
         )
       )
     );
-  }, searchSetupTimeout);
-  afterAll(async () => {
-    await fixture?.dispose();
-    await search.destroy();
-  });
+  }, openSearchDsl.setupTimeout);
 
-  const record = (change: ProjectionChange) => Effect.runPromise(fixture.project.record(change));
-  async function list(id: string, profileId: string, delivery: Delivery) {
-    await record({ ...published(id), profileId });
-    await record(announced(`asset-${id}`, '1', delivery));
+  afterAll(() => store.disconnect());
+
+  async function list(id: string, profileId: string, delivery: AssetDeliveryCapabilities) {
+    await store.recordAll([
+      buildWallpaperPublished(id, { profileId }),
+      buildAssetCapabilitiesAnnounced(`asset-${id}`, '1', delivery),
+    ]);
   }
+
   async function page(query: SearchWallpapers) {
     const outcome = await Effect.runPromise(catalogue.search(query));
     if (outcome._tag !== 'Found') throw new Error(`Search was ${outcome._tag}`);
@@ -95,6 +100,7 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
       ...outcome.value.pageInfo,
     };
   }
+
   const matching = async (profileId: string, rendition?: RenditionFilter) =>
     (await page({ profileId, rendition, first: 100 })).ids;
 
@@ -115,8 +121,8 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
   it('matches a conversion that Asset can make and not one it cannot', async () => {
     const owner = 'conversion';
     // Both have a PNG original. Only one can also become a WebP.
-    await list('convertible', owner, qualified);
-    await list('unchanged', owner, originalOnly);
+    await list('convertible', owner, qualifiedDelivery);
+    await list('unchanged', owner, originalOnlyDelivery);
     expect(await matching(owner, { format: 'webp' })).toEqual(['convertible']);
     expect(await matching(owner, { format: 'png' })).toEqual(['convertible', 'unchanged']);
     expect(await matching(owner, { format: 'avif' })).toEqual([]);
@@ -140,8 +146,9 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
 
   it('finds binary and fractional alpha as transparent', async () => {
     const owner = 'transparency';
-    for (const alpha of ['binary', 'fractional', 'opaque'] as const)
+    for (const alpha of ['binary', 'fractional', 'opaque'] as const) {
       await list(`alpha-${alpha}`, owner, delivering({ alpha }));
+    }
     expect(await matching(owner, { transparency: 'transparent' })).toEqual([
       'alpha-binary',
       'alpha-fractional',
@@ -163,8 +170,9 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
   });
 
   async function matchingSizes(owner: string, filter: RenditionFilter, sizes: Size[]) {
-    for (const [width, height] of sizes)
+    for (const [width, height] of sizes) {
       await list(`${owner}-${width}x${height}`, owner, madeFrom({ sizes: [[width, height]] }));
+    }
     return (await matching(owner, filter)).map((id) => id.slice(owner.length + 1)).sort();
   }
 
@@ -280,8 +288,10 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
   it('follows the newest snapshot', async () => {
     const id = 'changing';
     await list(id, id, delivering({ format: 'avif' }));
-    await record(announced(`asset-${id}`, '2', delivering({ format: 'gif' })));
-    await record(announced(`asset-${id}`, '1', delivering({ format: 'avif' })));
+    await store.recordAll([
+      buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', delivering({ format: 'gif' })),
+      buildAssetCapabilitiesAnnounced(`asset-${id}`, '1', delivering({ format: 'avif' })),
+    ]);
     expect(await matching(id, { format: 'gif' })).toEqual([id]);
     expect(await matching(id, { format: 'avif' })).toEqual([]);
   });
@@ -290,7 +300,7 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     const owner = 'paged';
     const rendition: RenditionFilter = { format: 'avif', transparency: 'transparent' };
     const match = delivering({ format: 'avif', alpha: 'fractional' });
-    const colored: Array<[string, string, Delivery, string]> = [
+    const colored: Array<[string, string, AssetDeliveryCapabilities, string]> = [
       ['red-1', 'red', match, owner],
       ['red-2', 'red', match, owner],
       ['dark-1', 'dark-red', match, owner],
@@ -301,7 +311,7 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     ];
     for (const [id, color, delivery, profileId] of colored) {
       await list(id, profileId, delivery);
-      await record(measuredAsset(`asset-${id}`, `source-${id}`, undefined, color));
+      await store.record(buildAssetColorsMeasured(`asset-${id}`, `source-${id}`, { name: color }));
     }
     const query = {
       profileId: owner,
@@ -325,49 +335,41 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
 
   it('adds the filter to an index from before it, and to each Wallpaper once it changes', async () => {
     const id = 'earlier';
-    const { wallpaperIndex } = search.options;
-    const earlierIndex = search.index('unfiltered_wallpapers');
-    await list(id, id, qualified);
-    const client = new Client({ node: search.options.url });
-    try {
-      const { body: mapping } = await client.indices.getMapping({ index: wallpaperIndex });
-      const { mappings } = mapping[wallpaperIndex];
-      const { outputs } = mappings.properties.asset.properties;
-      expect(outputs.type).toBe('nested');
-      delete mappings.properties.asset.properties.outputs;
-      const settings = { 'index.mapping.total_fields.limit': 10100 };
-      await client.indices.create({ index: earlierIndex, body: { settings, mappings } });
-      const { body: stored } = await client.get({ index: wallpaperIndex, id });
-      const { outputs: _added, ...asset } = stored._source.asset;
-      await client.index({
-        index: earlierIndex,
-        id,
-        body: { ...stored._source, asset },
-        refresh: true,
-      });
+    const { wallpaperIndex } = store.options;
+    const earlierIndex = store.search.index('unfiltered_wallpapers');
+    await list(id, id, qualifiedDelivery);
 
-      const upgraded = await acquireSearchFixture({
-        ...search.options,
-        wallpaperIndex: earlierIndex,
-      });
-      try {
-        const { body: added } = await client.indices.getMapping({ index: earlierIndex });
-        expect(added[earlierIndex].mappings.properties.asset.properties.outputs).toEqual(outputs);
-        const found = async (rendition?: RenditionSelection) =>
-          (
-            await Effect.runPromise(
-              upgraded.adapter.read.search({ size: 10, sortOrder: 'asc', rendition })
-            )
-          ).entries.map(({ wallpaper }) => wallpaper.wallpaperId);
-        expect(await found()).toEqual([id]);
-        expect(await found({ format: 'webp' })).toEqual([]);
-        await Effect.runPromise(upgraded.project.record(announced(`asset-${id}`, '2', qualified)));
-        expect(await found({ format: 'webp' })).toEqual([id]);
-      } finally {
-        await upgraded.dispose();
-      }
+    const { body: mapping } = await store.client.indices.getMapping({ index: wallpaperIndex });
+    const { mappings } = mapping[wallpaperIndex];
+    const { outputs } = mappings.properties.asset.properties;
+    expect(outputs.type).toBe('nested');
+    delete mappings.properties.asset.properties.outputs;
+    const settings = { 'index.mapping.total_fields.limit': 10100 };
+    await store.client.indices.create({ index: earlierIndex, body: { settings, mappings } });
+    const { body: stored } = await store.client.get({ index: wallpaperIndex, id });
+    const { outputs: _added, ...asset } = stored._source.asset;
+    await store.indexDocument(earlierIndex, id, { ...stored._source, asset });
+
+    const upgraded = await acquireSearchFixture({ ...store.options, wallpaperIndex: earlierIndex });
+    try {
+      const { body: added } = await store.client.indices.getMapping({ index: earlierIndex });
+      expect(added[earlierIndex].mappings.properties.asset.properties.outputs).toEqual(outputs);
+      const found = async (rendition?: RenditionSelection) =>
+        (
+          await Effect.runPromise(
+            upgraded.adapter.read.search({ size: 10, sortOrder: 'asc', rendition })
+          )
+        ).entries.map(({ wallpaper }) => wallpaper.wallpaperId);
+      expect(await found()).toEqual([id]);
+      expect(await found({ format: 'webp' })).toEqual([]);
+      await Effect.runPromise(
+        upgraded.project.record(
+          buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', qualifiedDelivery)
+        )
+      );
+      expect(await found({ format: 'webp' })).toEqual([id]);
     } finally {
-      await client.close();
+      await upgraded.dispose();
     }
   });
 });

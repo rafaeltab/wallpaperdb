@@ -1,37 +1,35 @@
-import { Client } from '@opensearch-project/opensearch';
 import type { ProfileUpdatedEvent } from '@wallpaperdb/events';
 import { Effect } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
-import { createGatewayTester } from '../setup.js';
 import { createApp } from '../../src/app.js';
+import { buildProfile } from '../dsl/domain/catalogue.js';
 import {
-  acquireSearchFixture,
-  createSearchFixture,
-  searchSetupTimeout,
-} from '../search-fixture.js';
-import { announced, originalOnly, published } from '../helpers/capabilities.js';
-import { measuredAsset } from '../helpers/colors.js';
+  buildAssetCapabilitiesAnnounced,
+  buildAssetColorsMeasured,
+  buildProfilePublished,
+  buildWallpaperPublished,
+} from '../dsl/domain/events.js';
+import { gatewayDsl } from '../dsl/gateway.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from '../helpers/tags.js';
+import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
 
 const timestamp = '2026-09-15T12:00:00.000Z';
 
 describe('Gateway composition with real adapters', () => {
-  const tester = createGatewayTester();
+  const stack = gatewayDsl.withRealAdapters();
   const adapters: Array<Awaited<ReturnType<typeof acquireSearchFixture>>> = [];
-  beforeAll(async () => {
-    await tester.setup();
-  }, searchSetupTimeout);
+
+  beforeAll(() => stack.setup(), openSearchDsl.setupTimeout);
   afterEach(async () => {
     await Promise.all(adapters.splice(0).map((adapter) => adapter.dispose()));
   });
-  afterAll(async () => {
-    await tester.destroy();
-  });
+  afterAll(() => stack.destroy());
 
   async function adapter(wallpaperIndex: string, profileIndex: string) {
     const value = await acquireSearchFixture({
-      url: tester.search.options.url,
+      url: stack.search.options.url,
       wallpaperIndex,
       profileIndex,
     });
@@ -43,47 +41,22 @@ describe('Gateway composition with real adapters', () => {
     'projects a published Wallpaper and its Asset capabilities without any retired Variant subject',
     serviceCompositionTests,
     async () => {
-      const js = await tester.nats.getJsClient();
-      const publish = (source: string, type: string, id: string, data: object) =>
-        js.publish(
-          type,
-          JSON.stringify({
-            specversion: '1.0',
-            source: `https://wallpaperdb/${source}`,
-            id,
-            type,
-            time: timestamp,
-            datacontenttype: 'application/json',
-            data,
-          })
-        );
-      await publish('wallpaper', 'wallpaper.published', 'evt_gateway_published', {
+      await stack.publishDeliverableWallpaper({
         wallpaperId: 'wlpr_gateway_integration',
-        contributorId: 'user_gateway_integration',
+        profileId: 'user_gateway_integration',
         assetId: 'asset_gateway_integration',
-        firstSourceId: 'source_gateway_integration',
-        initialAnalysisSourceId: 'source_gateway_integration',
+        sourceId: 'source_gateway_integration',
+        eventId: 'evt_gateway_published',
       });
-      await publish('asset', 'asset.capabilities', 'evt_gateway_capabilities', {
-        assetId: 'asset_gateway_integration',
-        revision: '1',
-        terminal: false,
-        ...originalOnly,
-      });
-      const app = tester.getApp();
+
       await expect
         .poll(
-          async () => {
-            const response = await app.inject({
-              method: 'POST',
-              url: '/graphql',
-              payload: {
-                query:
-                  '{ getWallpaper(wallpaperId: "wlpr_gateway_integration") { wallpaperId profileId asset { id } } }',
-              },
-            });
-            return response.json();
-          },
+          async () =>
+            (
+              await stack.app.query(
+                '{ getWallpaper(wallpaperId: "wlpr_gateway_integration") { wallpaperId profileId asset { id } } }'
+              )
+            ).body,
           { timeout: 10000, interval: 25 }
         )
         .toEqual({
@@ -95,19 +68,21 @@ describe('Gateway composition with real adapters', () => {
             },
           },
         });
-      const jsm = await (await tester.nats.getConnection()).jetstreamManager();
+
+      const jsm = await (await stack.nats.getConnection()).jetstreamManager();
       const consumers = await jsm.consumers.list('WALLPAPER').next();
       expect(consumers.map((consumer) => consumer.name)).not.toContain(
         'gateway-wallpaper-variant-available'
       );
-      const health = await app.inject({ method: 'GET', url: '/health' });
+
+      const health = await stack.app.health();
       expect(health.statusCode).toBe(200);
       expect(health.json()).toMatchObject({
         status: 'healthy',
         checks: { opensearch: true, nats: true, otel: true },
       });
       await expect
-        .poll(async () => (await app.inject({ url: '/ready' })).json(), { timeout: 10_000 })
+        .poll(async () => (await stack.app.ready()).json(), { timeout: 10_000 })
         .toMatchObject({ ready: true });
     }
   );
@@ -120,61 +95,40 @@ describe('Gateway composition with real adapters', () => {
       const profileId = 'user_color_composition';
       const assetId = 'asset_color_composition';
       const sourceId = 'source_color_composition';
-      const measured = measuredAsset(assetId, sourceId, timestamp);
+      const measured = buildAssetColorsMeasured(assetId, sourceId, { occurredAt: timestamp });
       // This descriptor is the frozen extraction result of color-extractor's red.png.
       // Its decoding/publication contracts run in that workspace; this seam starts at the event.
       const provenance = {
         ...measured.provenance,
         originalSha256: '3a980711ab31ee89a710d34a74683686cfcae15a9ef3905245e3439837e5d54a',
       };
-      const js = await tester.nats.getJsClient();
-      const publish = (source: string, type: string, eventId: string, data: object) =>
-        js.publish(
-          type,
-          JSON.stringify({
-            specversion: '1.0',
-            source: `https://wallpaperdb/${source}`,
-            id: eventId,
-            type,
-            time: timestamp,
-            datacontenttype: 'application/json',
-            data,
-          })
-        );
-      await publish('color-extractor', 'wallpaper.colors.extracted', measured.occurrence.id, {
-        schemaVersion: 2,
+      await stack.publishCloudEvent(
+        'color-extractor',
+        'wallpaper.colors.extracted',
+        measured.occurrence.id,
+        {
+          schemaVersion: 2,
+          assetId,
+          sourceId,
+          provenance,
+          measurements: measured.descriptor,
+        }
+      );
+      await stack.publishDeliverableWallpaper({
+        wallpaperId: id,
+        profileId,
         assetId,
         sourceId,
-        provenance,
-        measurements: measured.descriptor,
+        eventId: 'evt_color_composition_published',
       });
-      await publish('wallpaper', 'wallpaper.published', 'evt_color_composition_published', {
-        wallpaperId: id,
-        contributorId: profileId,
-        assetId,
-        firstSourceId: sourceId,
-        initialAnalysisSourceId: sourceId,
-      });
-      await publish('asset', 'asset.capabilities', 'evt_color_composition_capabilities', {
-        assetId,
-        revision: '1',
-        terminal: false,
-        ...originalOnly,
-      });
+
       await expect
         .poll(
           async () => {
-            const response = await tester.getApp().inject({
-              method: 'POST',
-              url: '/graphql',
-              payload: {
-                query: `{
+            const { body } = await stack.app.query(`{
               vibe: searchWallpapers(filter:{profileId:"${profileId}"},sort:{color:{targets:[{color:"#ff0000"}]}}) { edges {node{wallpaperId profileId}} pageInfo{endCursor} }
               repeated: searchWallpapers(filter:{profileId:"${profileId}"},sort:{color:{mode:PROPORTIONS,targets:[{color:"#ff0000",percent:100},{name:RED,percent:100}]}}) { edges {node{wallpaperId profileId}} pageInfo{endCursor} }
-          }`,
-              },
-            });
-            const body = response.json();
+            }`);
             if (body.errors) throw new Error(JSON.stringify(body.errors));
             return body;
           },
@@ -192,9 +146,10 @@ describe('Gateway composition with real adapters', () => {
             },
           },
         });
-      const client = new Client({ node: tester.search.options.url });
+
+      const client = stack.searchClient();
       try {
-        const result = await client.get({ index: tester.search.options.wallpaperIndex, id });
+        const result = await client.get({ index: stack.search.options.wallpaperIndex, id });
         expect(result.body._source).toMatchObject({
           colorReady: 'linked-3-linear-10-v1',
           colorSnapshot: { descriptor: measured.descriptor, provenance },
@@ -211,41 +166,29 @@ describe('Gateway composition with real adapters', () => {
     serviceCompositionTests,
     async () => {
       const id = 'wlpr_asset_colors';
-      const measured = measuredAsset('asset_colors', 'source_first', timestamp);
-      const publish = async (source: string, type: string, data: object) =>
-        (await tester.nats.getJsClient()).publish(
-          type,
-          JSON.stringify({
-            specversion: '1.0',
-            source: `https://wallpaperdb/${source}`,
-            id: `evt_${source}_asset_colors`,
-            type,
-            time: timestamp,
-            datacontenttype: 'application/json',
-            data,
-          })
-        );
-      await publish('wallpaper', 'wallpaper.published', {
-        wallpaperId: id,
-        contributorId: 'user_asset_colors',
-        assetId: measured.assetId,
-        firstSourceId: measured.sourceId,
-        initialAnalysisSourceId: measured.sourceId,
+      const measured = buildAssetColorsMeasured('asset_colors', 'source_first', {
+        occurredAt: timestamp,
       });
-      await publish('color-extractor', 'wallpaper.colors.extracted', {
-        schemaVersion: 2,
+      await stack.publishWallpaper({
+        wallpaperId: id,
+        profileId: 'user_asset_colors',
         assetId: measured.assetId,
         sourceId: measured.sourceId,
-        provenance: measured.provenance,
-        measurements: measured.descriptor,
+        eventId: 'evt_wallpaper_asset_colors',
       });
-      const client = new Client({ node: tester.search.options.url });
+      await stack.publishAssetColors({
+        assetId: measured.assetId,
+        sourceId: measured.sourceId,
+        eventId: 'evt_color-extractor_asset_colors',
+      });
+
+      const client = stack.searchClient();
       try {
         await expect
           .poll(
             async () => {
               const { body } = await client.mget({
-                index: tester.search.options.wallpaperIndex,
+                index: stack.search.options.wallpaperIndex,
                 body: { ids: [id] },
               });
               return body.docs[0];
@@ -301,28 +244,23 @@ describe('Gateway composition with real adapters', () => {
           updatedAt: timestamp,
         },
       };
-      const js = await tester.nats.getJsClient();
+      const js = await stack.nats.getJsClient();
       await js.publish(event.eventType, JSON.stringify(event));
+
       await expect
         .poll(
-          async () => {
-            const response = await tester.getApp().inject({
-              method: 'POST',
-              url: '/graphql',
-              payload: {
-                query: `{
-            profileByHandle(handle:"FORMER-INTEGRATION-ARTIST") {
-              requestedHandle isAlias canonicalHandle
-              profile {id version biographyMarkdown picture{id}}
-            }
-            searchProfiles(query:"integration-artist") {
-              edges {node {id handle}}
-            }
-          }`,
-              },
-            });
-            return response.json();
-          },
+          async () =>
+            (
+              await stack.app.query(`{
+                profileByHandle(handle:"FORMER-INTEGRATION-ARTIST") {
+                  requestedHandle isAlias canonicalHandle
+                  profile {id version biographyMarkdown picture{id}}
+                }
+                searchProfiles(query:"integration-artist") {
+                  edges {node {id handle}}
+                }
+              }`)
+            ).body,
           { timeout: 10000, interval: 25 }
         )
         .toEqual({
@@ -350,13 +288,14 @@ describe('Gateway composition with real adapters', () => {
     'creates named indexes with independent Profile and color-search mappings, and starts idempotently',
     drivenAdapterIntegrationTests,
     async () => {
-      const wallpaperIndex = tester.search.index('lifecycle_wallpapers');
-      const profileIndex = tester.search.index('lifecycle_profiles');
+      const wallpaperIndex = stack.search.index('lifecycle_wallpapers');
+      const profileIndex = stack.search.index('lifecycle_profiles');
       const search = await adapter(wallpaperIndex, profileIndex);
       const repeated = await adapter(wallpaperIndex, profileIndex);
       expect(await Effect.runPromise(search.check())).toBe(true);
       expect(await Effect.runPromise(repeated.check())).toBe(true);
-      const client = new Client({ node: tester.search.options.url });
+
+      const client = stack.searchClient();
       try {
         const mappings = await client.indices.getMapping({
           index: `${wallpaperIndex},${profileIndex}`,
@@ -398,8 +337,8 @@ describe('Gateway composition with real adapters', () => {
     'converges concurrent gateway startup on the same index names',
     drivenAdapterIntegrationTests,
     async () => {
-      const wallpaperIndex = tester.search.index('concurrent_wallpapers');
-      const profileIndex = tester.search.index('concurrent_profiles');
+      const wallpaperIndex = stack.search.index('concurrent_wallpapers');
+      const profileIndex = stack.search.index('concurrent_profiles');
       const [first, second] = await Promise.all([
         adapter(wallpaperIndex, profileIndex),
         adapter(wallpaperIndex, profileIndex),
@@ -413,27 +352,26 @@ describe('Gateway composition with real adapters', () => {
     'fails safely after acquiring search resources when broker startup fails',
     serviceCompositionTests,
     async () => {
-      const wallpaperIndex = tester.search.index('failed_startup_wallpapers');
+      const wallpaperIndex = stack.search.index('failed_startup_wallpapers');
       await expect(
         createApp(
           {
-            ...tester.getGatewayConfig(),
+            ...stack.getGatewayConfig(),
             opensearchIndex: wallpaperIndex,
             natsUrl: 'nats://127.0.0.1:1',
           },
           { logger: false, enableOtel: false }
         )
       ).rejects.toMatchObject({ _tag: 'NatsProjectionStartupError' });
-      const client = new Client({ node: tester.search.options.url });
+
+      const client = stack.searchClient();
       try {
         expect((await client.indices.exists({ index: wallpaperIndex })).body).toBe(true);
       } finally {
         await client.close();
       }
       // The already-running gateway remains independently owned and healthy.
-      expect((await tester.getApp().inject({ method: 'GET', url: '/health' })).statusCode).toBe(
-        200
-      );
+      expect((await stack.app.health()).statusCode).toBe(200);
     }
   );
 
@@ -451,7 +389,7 @@ describe('Gateway composition with real adapters', () => {
       adapters.push(firstResource, secondResource);
       const first = firstResource.adapter;
       const second = secondResource.adapter;
-      const client = new Client({ node: firstFixture.options.url });
+      const client = stack.searchClient();
       try {
         for (const [search, name] of [
           [first, 'first'],
@@ -459,37 +397,37 @@ describe('Gateway composition with real adapters', () => {
         ] satisfies [OpenSearchGateway, string][]) {
           expect(
             await Effect.runPromise(
-              search.projectionStore.apply({
-                ...published('shared-wallpaper', timestamp),
-                profileId: name,
-              })
+              search.projectionStore.apply(
+                buildWallpaperPublished('shared-wallpaper', {
+                  profileId: name,
+                  occurredAt: timestamp,
+                })
+              )
             )
           ).toEqual({ _tag: 'Applied' });
           expect(
             await Effect.runPromise(
-              search.projectionStore.apply(announced('asset-shared-wallpaper', '1'))
+              search.projectionStore.apply(
+                buildAssetCapabilitiesAnnounced('asset-shared-wallpaper', '1')
+              )
             )
           ).toEqual({ _tag: 'Applied' });
           expect(
             await Effect.runPromise(
-              search.projectionStore.apply({
-                _tag: 'ProfilePublished',
-                profile: {
-                  id: 'shared-profile',
-                  displayName: name,
-                  handle: name,
-                  claimGeneration: 1,
-                  biographyMarkdown: '',
-                  pictureAssetId: null,
-                  version: 1,
-                  createdAt: timestamp,
-                  updatedAt: timestamp,
-                },
-                occurrence: { source: 'test', id: `profile-${name}`, occurredAt: timestamp },
-              })
+              search.projectionStore.apply(
+                buildProfilePublished(
+                  buildProfile('shared-profile', name, {
+                    displayName: name,
+                    createdAt: timestamp,
+                    updatedAt: timestamp,
+                  }),
+                  { source: 'test', eventId: `profile-${name}`, occurredAt: timestamp }
+                )
+              )
             )
           ).toEqual({ _tag: 'Applied' });
         }
+
         expect(await Effect.runPromise(first.read.wallpaper('shared-wallpaper'))).toMatchObject({
           profileId: 'first',
         });
@@ -504,10 +442,12 @@ describe('Gateway composition with real adapters', () => {
         });
         expect(await Effect.runPromise(first.read.profileByHandle('second'))).toBeNull();
         expect(await Effect.runPromise(second.read.profileByHandle('first'))).toBeNull();
+
         const closedIndex = firstFixture.index('closed');
         await client.indices.create({ index: closedIndex });
         await client.indices.close({ index: closedIndex });
         await firstFixture.destroy();
+
         expect(
           (await client.indices.exists({ index: firstFixture.options.wallpaperIndex })).body
         ).toBe(false);

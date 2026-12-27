@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { setup as setupCatalogue } from './helpers/catalogue.js';
-import { applications, closeApplications, setup } from './helpers/graphql.js';
-import { createTestHttpApp } from './helpers/http-fixture.js';
+import { graphqlGateway } from './dsl/graphql.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 
-afterEach(closeApplications);
+afterEach(graphqlGateway.closeAll);
 
 describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
   it.each([
@@ -28,16 +26,15 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
     ['coverage:null', {}],
     ['', {}],
   ])('translates {%s} into the inbound query', async (filter, rendition) => {
-    const { query, inbound } = await setup();
-    const response = await query(
-      `{searchWallpapers(filter:{rendition:{${filter}}}){edges{node{wallpaperId}}}}`
-    );
-    expect(response.body.errors).toBeUndefined();
-    expect(inbound.calls).toEqual([{ operation: 'search', input: { rendition } }]);
+    const gateway = await graphqlGateway.controlled();
+
+    const response = await gateway.searchWallpapers(`filter:{rendition:{${filter}}}`);
+
+    gateway.expectNoErrors(response);
+    expect(gateway.inbound.calls).toEqual([{ operation: 'search', input: { rendition } }]);
   });
 
   it('admits the shipped browse query with every filter under the production limits', async () => {
-    const { read, catalogue } = await setupCatalogue();
     const config = loadConfig({
       NODE_ENV: 'production',
       TRUSTED_PROXIES: '10.0.0.1',
@@ -50,21 +47,19 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
       ASSET_PRIVATE_URL: 'http://127.0.0.1:3003',
       CURSOR_SECRET: 'test-secret-000000000000000000000000',
     });
-    const app = await createTestHttpApp(config, { catalogue });
-    applications.push(app);
-    const response = await app.inject({
-      method: 'POST',
-      url: '/graphql',
-      payload: {
-        query: `query($filter:WallpaperFilter,$sort:WallpaperSort,$first:Int,$after:String) {
-          searchWallpapers(filter:$filter,sort:$sort,first:$first,after:$after) {
-            edges {node {
-              wallpaperId profileId
-              asset {url capabilities {kind format range gamut coverage {width height}}}
-            }}
-            pageInfo {hasNextPage hasPreviousPage startCursor endCursor}
-          }
-        }`,
+    const gateway = await graphqlGateway.withRealCatalogue(config);
+
+    const response = await gateway.query(
+      `query($filter:WallpaperFilter,$sort:WallpaperSort,$first:Int,$after:String) {
+        searchWallpapers(filter:$filter,sort:$sort,first:$first,after:$after) {
+          edges {node {
+            wallpaperId profileId
+            asset {url capabilities {kind format range gamut coverage {width height}}}
+          }}
+          pageInfo {hasNextPage hasPreviousPage startCursor endCursor}
+        }
+      }`,
+      {
         variables: {
           first: 20,
           filter: {
@@ -83,10 +78,11 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
           },
           sort: { color: { targets: Array.from({ length: 10 }, () => ({ color: '#FF0000' })) } },
         },
-      },
-    });
-    expect(response.json().errors).toBeUndefined();
-    expect(read.selections).toMatchObject([
+      }
+    );
+
+    gateway.expectNoErrors(response);
+    expect(gateway.catalogueDriver.wallpaperSelections).toMatchObject([
       {
         size: 21,
         profileId: 'profile_a',

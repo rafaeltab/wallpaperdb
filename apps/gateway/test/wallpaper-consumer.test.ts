@@ -1,25 +1,18 @@
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  NatsTesterBuilder,
-} from '@wallpaperdb/test-utils';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Effect } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { NatsProjectionConsumer, natsProjectionLayer } from '../src/adapters/events/index.js';
 import {
-  ProjectCatalogue,
   type ProjectionChange,
   ProjectionUnavailable,
 } from '../src/capabilities/projection/index.js';
-import { originalOnly } from './helpers/capabilities.js';
-import { measuredAsset } from './helpers/colors.js';
+import { originalOnlyDelivery } from './dsl/domain/assets.js';
+import { buildAssetColorsMeasured, buildCloudEvent } from './dsl/domain/events.js';
+import { natsDsl } from './dsl/nats.js';
 import { drivingAdapterIntegrationTests } from './helpers/tags.js';
 
-const time = '2026-01-01T00:00:00.000Z';
 const wallpaperId = 'wallpaper-1';
 const assetId = 'asset-1';
 const sourceId = 'source-1';
-const { descriptor, provenance } = measuredAsset(assetId, sourceId, time);
+const { descriptor, provenance } = buildAssetColorsMeasured(assetId, sourceId);
 const events = {
   'wallpaper.published': {
     wallpaperId,
@@ -36,7 +29,7 @@ const events = {
     measurements: descriptor,
   },
   'wallpaper.deleted': { wallpaperId, assetId, version: 2 },
-  'asset.capabilities': { assetId, revision: '1', terminal: false, ...originalOnly },
+  'asset.capabilities': { assetId, revision: '1', terminal: false, ...originalOnlyDelivery },
 };
 const everyChange = [
   'AssetCapabilitiesAnnounced',
@@ -45,73 +38,50 @@ const everyChange = [
   'WallpaperPublished',
 ];
 
-function envelope(type: string, data: object, id = `event-${type}`) {
-  return JSON.stringify({
-    specversion: '1.0',
-    source: 'https://wallpaperdb/test',
-    id,
-    type,
-    time,
-    data,
-  });
+function cloudEnvelope(type: string, data: object, id = `event-${type}`) {
+  return buildCloudEvent({ source: 'https://wallpaperdb/test', id, type, data });
 }
 
 describe('Wallpaper event consumers', drivingAdapterIntegrationTests, () => {
-  const Tester = createDefaultTesterBuilder()
-    .with(DockerTesterBuilder)
-    .with(NatsTesterBuilder)
-    .build();
-  const tester = new Tester()
-    .withNats((nats) => nats.withJetstream())
-    .withStream('WALLPAPER')
-    .withStream('ASSET')
-    .withStream('PROFILE');
-  const running: Array<ManagedRuntime.ManagedRuntime<NatsProjectionConsumer, unknown>> = [];
-  beforeAll(() => tester.setup());
-  afterEach(async () => {
-    await Promise.all(running.splice(0).map((runtime) => runtime.dispose()));
-    await tester.nats.purgeAllStreams();
-  });
-  afterAll(() => tester.destroy());
+  const broker = natsDsl.broker();
+  beforeAll(() => broker.setup());
+  afterEach(() => broker.resetStreams());
+  afterAll(() => broker.destroy());
 
   async function start(
     projectionVersion: number,
     unavailable: (change: ProjectionChange) => boolean = () => false
   ) {
     const changes: string[] = [];
-    const project = ProjectCatalogue.of({
-      record: (change) =>
-        Effect.suspend(() => {
-          changes.push(change._tag);
-          return unavailable(change)
-            ? Effect.fail(new ProjectionUnavailable({ cause: 'controlled outage' }))
-            : Effect.succeed({ _tag: 'Completed' as const });
-        }),
-    });
-    const runtime = ManagedRuntime.make(
-      natsProjectionLayer({
-        url: tester.nats.config.endpoints.fromHost,
-        projectionVersion,
-        retryDelayMs: 5,
-      }).pipe(Layer.provide(Layer.succeed(ProjectCatalogue, project)))
+    await broker.startConsumer(
+      {
+        record: (change) =>
+          Effect.suspend(() => {
+            changes.push(change._tag);
+            return unavailable(change)
+              ? Effect.fail(new ProjectionUnavailable({ cause: 'controlled outage' }))
+              : Effect.succeed({ _tag: 'Completed' as const });
+          }),
+      },
+      { projectionVersion }
     );
-    running.push(runtime);
-    await runtime.runPromise(NatsProjectionConsumer);
     return changes;
   }
 
   it('gives deployments with different versions every wallpaper event', async () => {
     const first = await start(1);
     const second = await start(2);
-    const js = await tester.nats.getJsClient();
-    for (const [type, data] of Object.entries(events)) await js.publish(type, envelope(type, data));
+    for (const [type, data] of Object.entries(events)) {
+      await broker.publish(type, cloudEnvelope(type, data));
+    }
     await expect.poll(() => [...first].sort(), { timeout: 10_000 }).toEqual(everyChange);
     await expect.poll(() => [...second].sort(), { timeout: 10_000 }).toEqual(everyChange);
-    const manager = await (await tester.nats.getConnection()).jetstreamManager();
-    const names: string[] = [];
-    for (const stream of ['WALLPAPER', 'ASSET'])
-      for await (const { name } of manager.consumers.list(stream)) names.push(name);
-    expect(names.sort()).toEqual([
+
+    const names = [
+      ...(await broker.listConsumers('WALLPAPER')),
+      ...(await broker.listConsumers('ASSET')),
+    ].sort();
+    expect(names).toEqual([
       'gateway-asset-capabilities-v1',
       'gateway-asset-capabilities-v2',
       'gateway-wallpaper-colors-extracted-v1',
@@ -131,16 +101,22 @@ describe('Wallpaper event consumers', drivingAdapterIntegrationTests, () => {
       if (fails) retries++;
       return fails;
     });
-    const js = await tester.nats.getJsClient();
+
     const type = 'wallpaper.deleted';
-    await js.publish(type, envelope(type, { ...events[type], wallpaperId: stuck }, 'stuck'));
+    await broker.publish(
+      type,
+      cloudEnvelope(type, { ...events[type], wallpaperId: stuck }, 'stuck')
+    );
     // More attempts than any other event gets before it is quarantined.
     await expect.poll(() => retries, { timeout: 10_000 }).toBeGreaterThan(4);
+
     const handled = () => changes.length - retries;
-    for (const [subject, data] of Object.entries(events))
-      await js.publish(subject, envelope(subject, data));
+    for (const [subject, data] of Object.entries(events)) {
+      await broker.publish(subject, cloudEnvelope(subject, data));
+    }
     await expect.poll(handled, { timeout: 10_000 }).toBe(everyChange.length);
-    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+
+    const manager = await broker.manager();
     expect((await manager.streams.info('GATEWAY_QUARANTINE')).state.messages).toBe(0);
   });
 });

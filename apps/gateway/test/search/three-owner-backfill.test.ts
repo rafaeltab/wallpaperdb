@@ -4,21 +4,17 @@ import {
   DockerTesterBuilder,
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
-import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApp } from '../../src/app.js';
 import type { Config } from '../../src/config.js';
+import { gatewayDsl } from '../dsl/gateway.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
 import { startAssetApplication } from '../helpers/asset-application.js';
 import { startColorExtractor } from '../helpers/color-extractor-application.js';
 import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { slowNetwork } from '../helpers/slow-network.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { startWallpaperApplication } from '../helpers/wallpaper-application.js';
-import { searchSetupTimeout } from '../search-fixture.js';
-import { createGatewayTester } from '../setup.js';
 
-const token = 'gateway-backfill-token-of-more-than-32-characters';
-const operatorToken = 'gateway-operator-token-of-more-than-32-characters';
 const contributor = 'user_contributor';
 const waiting = { timeout: 60_000, interval: 100 };
 const sources = ['wallpapers', 'asset-capabilities', 'asset-colors'] as const;
@@ -34,7 +30,7 @@ describe.each(orders)(
   'Gateway filling a new Wallpaper index in the order %s, %s, %s',
   serviceCompositionTests,
   (...order) => {
-    const tester = createGatewayTester({ app: false });
+    const stack = gatewayDsl.withRealAdapters({ app: false });
     const databases = [
       new PostgresTester().withPostgres(),
       new PostgresTester().withPostgres(),
@@ -44,12 +40,13 @@ describe.each(orders)(
     let wallpapers: Awaited<ReturnType<typeof startWallpaperApplication>>;
     let assets: Awaited<ReturnType<typeof startAssetApplication>>;
     let colors: Awaited<ReturnType<typeof startColorExtractor>>;
+
     beforeAll(async () => {
-      await Promise.all([tester.setup(), ...databases.map((database) => database.setup())]);
+      await Promise.all([stack.setup(), ...databases.map((database) => database.setup())]);
       const [forWallpapers, forAssets, forColors] = databases.map((database) => ({
         databaseUrl: database.postgres.config.connectionStrings.fromHost,
-        natsUrl: tester.nats.config.endpoints.fromHost,
-        token,
+        natsUrl: stack.nats.config.endpoints.fromHost,
+        token: gatewayDsl.backfillToken,
       }));
       if (!forWallpapers || !forAssets || !forColors) throw new Error('Expected every database');
       wallpapers = await startWallpaperApplication(forWallpapers);
@@ -58,10 +55,11 @@ describe.each(orders)(
       closing.push(assets.stop);
       colors = await startColorExtractor(forColors);
       closing.push(colors.stop);
-    }, searchSetupTimeout);
+    }, openSearchDsl.setupTimeout);
+
     afterAll(async () => {
       for (const close of closing.reverse()) await close();
-      await Promise.all([...databases.map((database) => database.destroy()), tester.destroy()]);
+      await Promise.all([...databases.map((database) => database.destroy()), stack.destroy()]);
     });
 
     /**
@@ -77,6 +75,7 @@ describe.each(orders)(
         assetIds.map((assetId) => ({ assetId, sourceId: `source-${assetId}`, image: 'red' }))
       );
     }
+
     /** Publishes Wallpapers whose Assets are accepted and measured. */
     async function contribute(count: number) {
       const published = await wallpapers.publish(contributor, count);
@@ -90,9 +89,10 @@ describe.each(orders)(
       );
       return published;
     }
+
     /** Every consumer handled every event. */
     async function handled(versions: number) {
-      const manager = await (await tester.nats.getConnection()).jetstreamManager();
+      const manager = await (await stack.nats.getConnection()).jetstreamManager();
       await expect
         .poll(async () => {
           const consumers = await Promise.all(
@@ -109,58 +109,33 @@ describe.each(orders)(
 
     /** Fills its new indices from the owners, or from events only if there are none. */
     async function start(projectionVersion: number, owners?: Partial<Config>) {
-      const name = `three_owners_${projectionVersion}`;
-      const app = await createApp(
-        {
-          ...tester.getGatewayConfig(),
-          projectionVersion,
-          opensearchIndex: tester.search.index(`wallpapers_${name}`),
-          opensearchProfileIndex: tester.search.index(`profiles_${name}`),
-          opensearchAssetColorsIndex: tester.search.index(`asset-colors_${name}`),
-          opensearchAssetCapabilitiesIndex: tester.search.index(`asset-capabilities_${name}`),
-          backfillServiceToken: Redacted.make(token),
-          operatorToken: Redacted.make(operatorToken),
-          ...owners,
-        },
-        { logger: false, enableOtel: false, ...(owners ? {} : { backfills: [] }) }
+      const gateway = await stack.startGateway(
+        stack.versionConfig(projectionVersion, `three_owners_${projectionVersion}`, owners),
+        owners ? {} : { backfills: [] }
       );
-      closing.push(() => app.close());
       async function pages(arguments_: string, fields: string) {
         const nodes: Array<{ wallpaperId: string; updatedAt?: string }> = [];
         let after = '';
         do {
-          const response = await app.inject({
-            method: 'POST',
-            url: '/graphql',
-            payload: {
-              query: `{ searchWallpapers(${arguments_}, first: 50${after}) {
-              edges { node { ${fields} } } pageInfo { hasNextPage endCursor }
-            } }`,
-            },
-          });
-          const { edges, pageInfo } = response.json().data.searchWallpapers;
+          const response =
+            await gateway.query(`{ searchWallpapers(${arguments_}, first: 50${after}) {
+            edges { node { ${fields} } } pageInfo { hasNextPage endCursor }
+          } }`);
+          const { edges, pageInfo } = response.body.data.searchWallpapers;
           nodes.push(...edges.map(({ node }: { node: (typeof nodes)[number] }) => node));
           after = pageInfo.hasNextPage ? `, after: "${pageInfo.endCursor}"` : '';
         } while (after);
         return nodes.sort((left, right) => (left.wallpaperId < right.wallpaperId ? -1 : 1));
       }
-      const operate = async (method: 'GET' | 'POST', path = '') => {
-        const response = await app.inject({
-          method,
-          url: `/internal/backfills${path}`,
-          headers: { authorization: `Bearer ${operatorToken}` },
-        });
-        return response.json();
-      };
+      const operate = async (method: 'GET' | 'POST', path = '') =>
+        (await gateway.operateBackfills(method, path)).json();
       return {
-        status: async () => (await app.inject({ url: '/ready' })).statusCode,
+        status: async () => (await gateway.ready()).statusCode,
         operate,
         run: async (source: string) => {
-          const states: Array<{
-            source: string;
-            state?: string;
-            startedAt?: string;
-          }> = (await operate('GET')).backfills;
+          const states: Array<{ source: string; state?: string; startedAt?: string }> = (
+            await operate('GET')
+          ).backfills;
           return states.find((state) => state.source === source);
         },
         /** Everything a visitor can see, with the Wallpapers that have colors apart. */
@@ -211,7 +186,7 @@ describe.each(orders)(
     }
 
     it('matches the live version and restores nothing on a rollback', async () => {
-      const manager = await (await tester.nats.getConnection()).jetstreamManager();
+      const manager = await (await stack.nats.getConnection()).jetstreamManager();
       const purge = async () => {
         for (const stream of ['WALLPAPER', 'ASSET']) await manager.streams.purge(stream);
       };
@@ -236,8 +211,9 @@ describe.each(orders)(
 
       const canary = await startNew(2);
       // The new version has asked every owner for its first page before anything below happens.
-      for (const network of Object.values(canary.networks))
+      for (const network of Object.values(canary.networks)) {
         await expect.poll(network.answers, waiting).toBe(1);
+      }
       const [appeared] = await contribute(1);
       if (!appeared) throw new Error('Expected the new Wallpaper');
       await assets.inspect();

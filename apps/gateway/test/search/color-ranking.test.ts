@@ -1,20 +1,14 @@
-import { once } from 'node:events';
-import { createServer, request } from 'node:http';
-import { Client } from '@opensearch-project/opensearch';
 import { Effect, Schema } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   COLOR_UTILITY_VERSION,
   type SearchSelection,
 } from '../../src/capabilities/catalogue/index.js';
-import {
-  acquireSearchFixture,
-  createSearchFixture,
-  searchSetupTimeout,
-} from '../search-fixture.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
+import { startRankingFaultProxy } from '../dsl/protocols/color-ranking-proxy.js';
 import { deliverableAssetDocument as assetFor } from '../helpers/capabilities.js';
-import utilitiesReference from '../helpers/color-reference.js';
 import { rankingCases as references } from '../helpers/color-ranking.js';
+import utilitiesReference from '../helpers/color-reference.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 
 const referenceQuery = Schema.decodeUnknownSync(
@@ -50,9 +44,7 @@ const filters = [
 ];
 
 describe('Native wallpaper search port contract', drivenAdapterIntegrationTests, () => {
-  const fixture = createSearchFixture();
-  let client: Client;
-  let resource: Awaited<ReturnType<typeof acquireSearchFixture>>;
+  const store = openSearchDsl.live();
   const selection = (color = references[0].ranking): SearchSelection => ({
     color,
     profileId: 'ranking',
@@ -60,10 +52,9 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     size: 100,
     sortOrder: 'desc',
   });
+
   beforeAll(async () => {
-    await fixture.connect();
-    client = new Client({ node: fixture.options.url });
-    resource = await acquireSearchFixture(fixture.options);
+    await store.connect();
     const zeroBank = Object.fromEntries(
       Object.keys(utilitiesReference.cases[0].utilities).map((key) => [key, 0])
     );
@@ -72,8 +63,8 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       utilities: Record<string, number>,
       extra: Record<string, unknown> = {}
     ) => {
-      await client.index({
-        index: fixture.options.wallpaperIndex,
+      await store.client.index({
+        index: store.options.wallpaperIndex,
         id,
         body: {
           wallpaperId: id,
@@ -87,8 +78,9 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         },
       });
     };
-    for (const entry of utilitiesReference.cases)
+    for (const entry of utilitiesReference.cases) {
       await index(`fixture-${entry.name}`, entry.utilities);
+    }
     await index('tie-z', utilitiesReference.cases[0].utilities);
     await index('tie-a', utilitiesReference.cases[0].utilities);
     await index('zero-score', zeroBank);
@@ -102,27 +94,18 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     await index('outside-rendition', highBank, {
       asset: assetFor('outside-rendition', 800, 720),
     });
-    await client.indices.refresh({ index: fixture.options.wallpaperIndex });
-  }, searchSetupTimeout);
-  afterAll(async () => {
-    try {
-      await client?.close();
-    } finally {
-      try {
-        await resource?.dispose();
-      } finally {
-        await fixture.destroy();
-      }
-    }
-  });
+    await store.client.indices.refresh({ index: store.options.wallpaperIndex });
+  }, openSearchDsl.setupTimeout);
+
+  afterAll(() => store.disconnect());
 
   it.each(['relaxed', 'favorite', 'strict'] as const)(
     'matches every complete frozen %s ordered ranking and score',
     async (quality) => {
       for (const entry of references.filter((reference) => reference.quality === quality)) {
         const query = referenceQuery(entry.body.query);
-        const reference = await client.search({
-          index: fixture.options.wallpaperIndex,
+        const reference = await store.client.search({
+          index: store.options.wallpaperIndex,
           body: { ...entry.body, query: { bool: { ...query.bool, filter: filters } } },
         });
         expect(reference.body.timed_out).toBe(false);
@@ -133,9 +116,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
             score: hit._score,
           })
         );
-        const actual = await Effect.runPromise(
-          resource.adapter.read.search(selection(entry.ranking))
-        );
+        const actual = await store.searchWallpapers(selection(entry.ranking));
         expect(
           actual.entries.map((hit) => ({ id: hit.wallpaper.wallpaperId, score: hit.cursor[0] })),
           entry.name
@@ -152,18 +133,21 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       }
     }
   );
+
   it('pages an unchanged global ranking in either direction with stable score ties and near ties', async () => {
     const color = references.find(
       (reference) => reference.name === 'hex-#ff0000-vibe' && reference.quality === 'favorite'
     )?.ranking;
     if (!color) throw new Error('Missing favorite reference');
-    const full = await Effect.runPromise(resource.adapter.read.search(selection(color)));
+    const full = await store.searchWallpapers(selection(color));
     const all: typeof full.entries = [];
     let after: SearchSelection['searchAfter'];
     while (true) {
-      const page = await Effect.runPromise(
-        resource.adapter.read.search({ ...selection(color), size: 3, searchAfter: after })
-      );
+      const page = await store.searchWallpapers({
+        ...selection(color),
+        size: 3,
+        searchAfter: after,
+      });
       all.push(...page.entries);
       if (page.entries.length < 3) break;
       after = page.entries.at(-1)?.cursor;
@@ -175,61 +159,54 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     expect(all.findIndex((hit) => hit.wallpaper.wallpaperId === 'tie-a')).toBeLessThan(
       all.findIndex((hit) => hit.wallpaper.wallpaperId === 'tie-z')
     );
+
     const backward: typeof full.entries = [];
     let before: SearchSelection['searchAfter'];
     while (true) {
-      const page = await Effect.runPromise(
-        resource.adapter.read.search({
-          ...selection(color),
-          size: 3,
-          sortOrder: 'asc',
-          searchAfter: before,
-        })
-      );
+      const page = await store.searchWallpapers({
+        ...selection(color),
+        size: 3,
+        sortOrder: 'asc',
+        searchAfter: before,
+      });
       backward.push(...page.entries);
       if (page.entries.length < 3) break;
       before = page.entries.at(-1)?.cursor;
     }
     expect(backward.reverse()).toEqual(full.entries);
   });
+
   it('continues after a cursor document is removed from an otherwise unchanged ranking', async () => {
     const id = 'removed-cursor';
     const bank = Object.fromEntries(
       Object.keys(utilitiesReference.cases[0].utilities).map((key) => [key, 1])
     );
-    await client.index({
-      index: fixture.options.wallpaperIndex,
-      id,
-      refresh: true,
-      body: {
-        wallpaperId: id,
-        userId: 'ranking',
-        asset: assetFor(id),
-        uploadedAt: timestamp,
-        updatedAt: timestamp,
-        colorReady: COLOR_UTILITY_VERSION,
-        utilities: bank,
-      },
+    await store.indexDocument(store.options.wallpaperIndex, id, {
+      wallpaperId: id,
+      userId: 'ranking',
+      asset: assetFor(id),
+      uploadedAt: timestamp,
+      updatedAt: timestamp,
+      colorReady: COLOR_UTILITY_VERSION,
+      utilities: bank,
     });
     let removed = false;
     try {
-      const full = await Effect.runPromise(resource.adapter.read.search(selection()));
+      const full = await store.searchWallpapers(selection());
       const position = full.entries.findIndex((entry) => entry.wallpaper.wallpaperId === id);
       expect(position).toBeGreaterThanOrEqual(0);
       expect(full.entries.length - position).toBeGreaterThan(3);
       const cursor = full.entries[position]?.cursor;
       if (!cursor) throw new Error('Expected an indexed cursor document');
-      await client.delete({ index: fixture.options.wallpaperIndex, id, refresh: true });
+      await store.deleteDocument(store.options.wallpaperIndex, id);
       removed = true;
-      const page = await Effect.runPromise(
-        resource.adapter.read.search({ ...selection(), size: 3, searchAfter: cursor })
-      );
+      const page = await store.searchWallpapers({ ...selection(), size: 3, searchAfter: cursor });
       expect(page.entries).toEqual(full.entries.slice(position + 1, position + 4));
     } finally {
-      if (!removed)
-        await client.delete({ index: fixture.options.wallpaperIndex, id, refresh: true });
+      if (!removed) await store.deleteDocument(store.options.wallpaperIndex, id);
     }
   });
+
   it('rejects a ready bank missing a requested utility', async () => {
     const color = references.find((reference) => reference.ranking.utilities.length > 1)?.ranking;
     const missing = color?.utilities.at(-1)?.key;
@@ -241,152 +218,33 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     );
     const id = 'missing-requested-utility';
     try {
-      await client.index({
-        index: fixture.options.wallpaperIndex,
-        id,
-        refresh: true,
-        body: {
-          wallpaperId: id,
-          userId: 'ranking',
-          asset: assetFor(id),
-          uploadedAt: timestamp,
-          updatedAt: timestamp,
-          colorReady: COLOR_UTILITY_VERSION,
-          utilities,
-        },
+      await store.indexDocument(store.options.wallpaperIndex, id, {
+        wallpaperId: id,
+        userId: 'ranking',
+        asset: assetFor(id),
+        uploadedAt: timestamp,
+        updatedAt: timestamp,
+        colorReady: COLOR_UTILITY_VERSION,
+        utilities,
       });
       expect(
-        await Effect.runPromise(Effect.flip(resource.adapter.read.search(selection(color))))
+        await Effect.runPromise(Effect.flip(store.fixture.adapter.read.search(selection(color))))
       ).toMatchObject({ _tag: 'CatalogueUnavailable' });
     } finally {
-      await client.delete({ index: fixture.options.wallpaperIndex, id, refresh: true });
+      await store.deleteDocument(store.options.wallpaperIndex, id);
     }
   });
+
   describe('Malformed ranking responses', () => {
-    let fault: string | undefined;
-    let firstHit: unknown;
-    let referenceHits: Array<{ _id: string }> = [];
-    let proxied: Awaited<ReturnType<typeof acquireSearchFixture>> | undefined;
-    const proxy = createServer((incoming, outgoing) => {
-      const requestChunks: Buffer[] = [];
-      let hasCursor = false;
-      let scoreOrder: string | undefined;
-      incoming.on('data', (chunk) => requestChunks.push(Buffer.from(chunk)));
-      incoming.on('end', () => {
-        if (incoming.url?.includes('/_search')) {
-          const requested = JSON.parse(Buffer.concat(requestChunks).toString());
-          hasCursor = requested.search_after !== undefined;
-          scoreOrder = requested.sort?.[0]?._score;
-        }
-      });
-      const forwarded = request(
-        new URL(incoming.url ?? '/', fixture.options.url),
-        { method: incoming.method, headers: incoming.headers },
-        (response) => {
-          if (incoming.url?.includes('/_search')) {
-            const chunks: Buffer[] = [];
-            response.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-            response.on('end', () => {
-              const body = JSON.parse(Buffer.concat(chunks).toString());
-              if (fault === undefined) {
-                firstHit = body.hits.hits[0];
-                if (!hasCursor) referenceHits = body.hits.hits;
-              } else {
-                if (fault === 'timeout') body.timed_out = true;
-                if (fault === 'non-color-first-reverse-timeout' && hasCursor) body.timed_out = true;
-                if (fault === 'shards') body._shards.failed = 1;
-                if (fault === 'missing-id') delete body.hits.hits[0].fields.wallpaperId;
-                if (fault === 'duplicate-id') body.hits.hits.push(body.hits.hits[0]);
-                if (fault === 'score') body.hits.hits[0]._score = -1;
-                if (fault === 'score-and-sort') {
-                  const changed = body.hits.hits[0]._score + 0.01;
-                  body.hits.hits[0]._score = changed;
-                  body.hits.hits[0].sort[0] = changed;
-                }
-                if (fault === 'utility-above-one') {
-                  const key = references[0].ranking.utilities[0].key;
-                  body.hits.hits[0].fields[`utilities.${key}`] = [2];
-                  body.hits.hits[0]._score = 2;
-                  body.hits.hits[0].sort[0] = 2;
-                }
-                if (fault === 'missing-ready') delete body.hits.hits[0]._source.colorReady;
-                if (fault === 'incompatible-ready')
-                  body.hits.hits[0]._source.colorReady = 'older-utility-version';
-                if (fault.includes('wrong-profile'))
-                  body.hits.hits[0]._source.userId = 'outside-profile';
-                if (fault.includes('wrong-rendition'))
-                  body.hits.hits[0]._source.asset = assetFor('wrong-rendition', 800, 720);
-                if (fault === 'sort') body.hits.hits[0].sort[1] = 'different';
-                if (fault.startsWith('order')) body.hits.hits.reverse();
-                if (fault.startsWith('stale')) body.hits.hits[0] = firstHit;
-                if (
-                  fault.startsWith('cursor-skip-full') &&
-                  hasCursor &&
-                  scoreOrder === (fault.endsWith('-asc') ? 'asc' : 'desc')
-                ) {
-                  const lastId = body.hits.hits.at(-1)?._id;
-                  const lastPosition = referenceHits.findIndex((hit) => hit._id === lastId);
-                  const replacement = referenceHits[lastPosition + 1];
-                  if (replacement) {
-                    body.hits.hits.splice(1, 1);
-                    body.hits.hits.push(replacement);
-                  }
-                }
-                if (
-                  fault.startsWith('first-skip-full') &&
-                  !hasCursor &&
-                  scoreOrder === (fault.endsWith('-asc') ? 'asc' : 'desc')
-                ) {
-                  const lastId = body.hits.hits.at(-1)?._id;
-                  const lastPosition = referenceHits.findIndex((hit) => hit._id === lastId);
-                  const replacement = referenceHits[lastPosition + 1];
-                  if (replacement) {
-                    body.hits.hits.shift();
-                    body.hits.hits.push(replacement);
-                  }
-                }
-                if (fault.includes('cursor') && hasCursor) {
-                  if (fault.includes('interior')) body.hits.hits.splice(1, 1);
-                  if (fault.includes('terminal')) body.hits.hits.pop();
-                  if (fault.includes('empty')) body.hits.hits = [];
-                }
-                if (fault === 'total') body.hits.total.relation = 'gte';
-                if (fault === 'truncated') body.hits.hits.pop();
-              }
-              outgoing.writeHead(response.statusCode ?? 500, {
-                'content-type': 'application/json',
-              });
-              outgoing.end(JSON.stringify(body));
-            });
-          } else {
-            outgoing.writeHead(response.statusCode ?? 500, response.headers);
-            response.pipe(outgoing);
-          }
-        }
-      );
-      forwarded.on('error', () => outgoing.destroy());
-      incoming.pipe(forwarded);
-    });
+    let proxy: Awaited<ReturnType<typeof startRankingFaultProxy>>;
+
     beforeAll(async () => {
-      proxy.listen(0, '127.0.0.1');
-      await once(proxy, 'listening');
-      const address = proxy.address();
-      if (address === null || typeof address === 'string') throw new Error('Expected TCP listener');
-      proxied = await acquireSearchFixture({
-        ...fixture.options,
-        url: `http://127.0.0.1:${address.port}`,
-      });
+      proxy = await startRankingFaultProxy(store.options);
     });
     afterAll(async () => {
-      try {
-        await proxied?.dispose();
-      } finally {
-        proxy.closeAllConnections();
-        await new Promise<void>((resolve, reject) =>
-          proxy.close((error) => (error ? reject(error) : resolve()))
-        );
-      }
+      await proxy?.close();
     });
+
     it.each([
       'timeout',
       'shards',
@@ -421,17 +279,16 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       'total',
       'truncated',
     ] as const)('rejects an incomplete or malformed %s ranking', async (selectedFault) => {
-      if (!proxied) throw new Error('Expected an acquired proxy fixture');
       const orderedSelection: SearchSelection = {
         ...selection(),
         sortOrder: selectedFault.endsWith('-asc') ? 'asc' : 'desc',
       };
-      const full = await Effect.runPromise(resource.adapter.read.search(orderedSelection));
+      const full = await store.searchWallpapers(orderedSelection);
       try {
         expect(
-          (await Effect.runPromise(proxied.adapter.read.search(orderedSelection))).entries.length
+          (await Effect.runPromise(proxy.adapter.read.search(orderedSelection))).entries.length
         ).toBe(12);
-        fault = selectedFault;
+        proxy.injectFault(selectedFault);
         const cursor = full.entries[selectedFault.startsWith('cursor') ? 6 : 3]?.cursor;
         if (!cursor) throw new Error('Expected a complete ranking fixture');
         const requested =
@@ -445,29 +302,27 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
               ? { ...orderedSelection, size: 3 }
               : orderedSelection;
         expect(
-          await Effect.runPromise(Effect.flip(proxied.adapter.read.search(requested)))
+          await Effect.runPromise(Effect.flip(proxy.adapter.read.search(requested)))
         ).toMatchObject({ _tag: 'CatalogueUnavailable' });
       } finally {
-        fault = undefined;
-        firstHit = undefined;
+        proxy.reset();
       }
     });
 
     it('serves a full non-color first page without requiring a reverse query', async () => {
-      if (!proxied) throw new Error('Expected an acquired proxy fixture');
       const uncolored: SearchSelection = {
         profileId: 'ranking',
         rendition,
         size: 3,
         sortOrder: 'asc',
       };
-      const expected = await Effect.runPromise(resource.adapter.read.search(uncolored));
+      const expected = await store.searchWallpapers(uncolored);
       try {
-        fault = 'non-color-first-reverse-timeout';
-        const actual = await Effect.runPromise(proxied.adapter.read.search(uncolored));
+        proxy.injectFault('non-color-first-reverse-timeout');
+        const actual = await Effect.runPromise(proxy.adapter.read.search(uncolored));
         expect(actual).toEqual(expected);
       } finally {
-        fault = undefined;
+        proxy.reset();
       }
     });
 
@@ -481,28 +336,26 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     ] as const)(
       'rejects an incomplete non-color %s cursor page in %s order',
       async (omission, sortOrder) => {
-        if (!proxied) throw new Error('Expected an acquired proxy fixture');
         const uncolored: SearchSelection = {
           profileId: 'ranking',
           rendition,
           size: 100,
           sortOrder,
         };
-        const full = await Effect.runPromise(resource.adapter.read.search(uncolored));
+        const full = await store.searchWallpapers(uncolored);
         const cursor = full.entries.at(-5)?.cursor;
         if (!cursor) throw new Error('Expected a complete non-color fixture');
         const requested = { ...uncolored, size: 6, searchAfter: cursor };
         expect(
-          (await Effect.runPromise(proxied.adapter.read.search(requested))).entries
+          (await Effect.runPromise(proxy.adapter.read.search(requested))).entries
         ).toHaveLength(4);
         try {
-          fault = `non-color-cursor-${omission}`;
+          proxy.injectFault(`non-color-cursor-${omission}`);
           expect(
-            await Effect.runPromise(Effect.flip(proxied.adapter.read.search(requested)))
+            await Effect.runPromise(Effect.flip(proxy.adapter.read.search(requested)))
           ).toMatchObject({ _tag: 'CatalogueUnavailable' });
         } finally {
-          fault = undefined;
-          firstHit = undefined;
+          proxy.reset();
         }
       }
     );
@@ -510,7 +363,6 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     it.each(['wrong-profile', 'wrong-rendition'] as const)(
       'rejects a non-color hit with %s despite a matching ID and cursor',
       async (selectedFault) => {
-        if (!proxied) throw new Error('Expected an acquired proxy fixture');
         const uncolored: SearchSelection = {
           profileId: 'ranking',
           rendition,
@@ -518,13 +370,12 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
           sortOrder: 'asc',
         };
         try {
-          fault = selectedFault;
+          proxy.injectFault(selectedFault);
           expect(
-            await Effect.runPromise(Effect.flip(proxied.adapter.read.search(uncolored)))
+            await Effect.runPromise(Effect.flip(proxy.adapter.read.search(uncolored)))
           ).toMatchObject({ _tag: 'CatalogueUnavailable' });
         } finally {
-          fault = undefined;
-          firstHit = undefined;
+          proxy.reset();
         }
       }
     );

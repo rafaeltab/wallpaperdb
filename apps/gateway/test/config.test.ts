@@ -1,19 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigProvider, Effect } from 'effect';
-import { gatewayConfig, loadConfig } from '../src/config.js';
-import { gatewayEnvironment } from './helpers/environment.js';
+import { configDsl } from './dsl/config.js';
 import { functionalDetailTests } from './helpers/tags.js';
-const environment = { ...gatewayEnvironment, REDIS_ENABLED: 'false' };
+
 describe('startup configuration', functionalDetailTests, () => {
   it('allows direct development access and parses explicit proxy addresses', () => {
-    expect(loadConfig(environment).trustedProxies).toEqual([]);
+    expect(configDsl.load().trustedProxies).toEqual([]);
     expect(
-      loadConfig({
-        ...environment,
+      configDsl.load({
         TRUSTED_PROXIES: ' 10.0.0.1, 192.0.2.0/24, ::1, 2001:db8::/32 ',
       }).trustedProxies
     ).toEqual(['10.0.0.1', '192.0.2.0/24', '::1', '2001:db8::/32']);
   });
+
   it.each([
     undefined,
     '',
@@ -28,49 +26,28 @@ describe('startup configuration', functionalDetailTests, () => {
     'proxy.example',
     '10.0.0.1,',
   ])('rejects unsafe or missing production proxy configuration: %s', async (proxies) => {
-    const error = await Effect.runPromise(
-      gatewayConfig.pipe(
-        Effect.provideService(
-          ConfigProvider.ConfigProvider,
-          ConfigProvider.fromUnknown(
-            { ...environment, NODE_ENV: 'production', TRUSTED_PROXIES: proxies },
-            { preserveEmptyStrings: true }
-          )
-        ),
-        Effect.flip
-      )
+    const error = await configDsl.loadFailure(
+      { NODE_ENV: 'production', TRUSTED_PROXIES: proxies },
+      { preserveEmptyStrings: true }
     );
     expect(error.fields).toContain('TRUSTED_PROXIES');
   });
+
   it('identifies invalid configuration fields without retaining supplied secrets', async () => {
     const secret = 'private';
-    const error = await Effect.runPromise(
-      gatewayConfig.pipe(
-        Effect.provideService(
-          ConfigProvider.ConfigProvider,
-          ConfigProvider.fromUnknown({ ...environment, CURSOR_SECRET: secret })
-        ),
-        Effect.flip
-      )
-    );
+    const error = await configDsl.loadFailure({ CURSOR_SECRET: secret });
     expect(error.fields).toContain('CURSOR_SECRET');
     expect(JSON.stringify(error)).not.toContain(secret);
   });
+
   it('reports provider failures without retaining connection details', async () => {
-    const provider = ConfigProvider.make(() =>
-      Effect.fail(new ConfigProvider.SourceError({ message: 'private connection details' }))
-    );
-    const error = await Effect.runPromise(
-      gatewayConfig.pipe(
-        Effect.provideService(ConfigProvider.ConfigProvider, provider),
-        Effect.flip
-      )
-    );
+    const error = await configDsl.loadFromFailingProvider('private connection details');
     expect(error).toMatchObject({ _tag: 'GatewayConfigurationError', fields: [] });
     expect(JSON.stringify(error)).not.toContain('private connection details');
   });
+
   it('parses defaults once without reading ambient configuration', () => {
-    expect(loadConfig(environment)).toMatchObject({
+    expect(configDsl.load()).toMatchObject({
       assetServiceUrl: 'http://127.0.0.1:3003',
       userServiceUrl: 'http://127.0.0.1:3009',
       wallpaperServiceUrl: 'http://127.0.0.1:3010',
@@ -96,26 +73,27 @@ describe('startup configuration', functionalDetailTests, () => {
       cursorExpirationMs: 604800000,
     });
   });
+
   it('gives a later projection version its own indices', () => {
-    expect(loadConfig({ ...environment, PROJECTION_VERSION: '2' })).toMatchObject({
+    expect(configDsl.load({ PROJECTION_VERSION: '2' })).toMatchObject({
       opensearchIndex: 'wallpapers_v2',
       opensearchProfileIndex: 'profiles_v2',
       opensearchAssetColorsIndex: 'asset-colors_v2',
       opensearchAssetCapabilitiesIndex: 'asset-capabilities_v2',
     });
   });
+
   it('treats an empty internal credential as not configured', () => {
-    const config = loadConfig({
-      ...environment,
+    const config = configDsl.load({
       GATEWAY_OPERATOR_TOKEN: '',
       GATEWAY_BACKFILL_SERVICE_TOKEN: '',
     });
     expect(config.operatorToken).toBeUndefined();
     expect(config.backfillServiceToken).toBeUndefined();
   });
+
   it('redacts successfully loaded credentials when configuration is inspected', () => {
-    const config = loadConfig({
-      ...environment,
+    const config = configDsl.load({
       OPENSEARCH_PASSWORD: 'search-private',
       REDIS_PASSWORD: 'quota-private',
       GATEWAY_OPERATOR_TOKEN: 'operator-private'.repeat(2),
@@ -126,12 +104,12 @@ describe('startup configuration', functionalDetailTests, () => {
     expect(serialized).not.toContain('quota-private');
     expect(serialized).not.toContain('operator-private');
     expect(serialized).not.toContain('backfill-private');
-    expect(serialized).not.toContain(environment.CURSOR_SECRET);
+    expect(serialized).not.toContain(configDsl.baseEnvironment.CURSOR_SECRET);
   });
+
   it('parses explicit values and production introspection defaults', () => {
     expect(
-      loadConfig({
-        ...environment,
+      configDsl.load({
         NODE_ENV: 'production',
         TRUSTED_PROXIES: '10.0.0.1',
         PORT: '7000',
@@ -161,14 +139,14 @@ describe('startup configuration', functionalDetailTests, () => {
       redisEnabled: true,
     });
     expect(
-      loadConfig({
-        ...environment,
+      configDsl.load({
         NODE_ENV: 'production',
         TRUSTED_PROXIES: '10.0.0.1',
         REDIS_ENABLED: 'true',
       }).graphqlIntrospectionEnabled
     ).toBe(false);
   });
+
   it.each([
     { QUOTA_CAPACITY: '99', GRAPHQL_MAX_COMPLEXITY: '10' },
     { QUOTA_CAPACITY: '100', GRAPHQL_MAX_COMPLEXITY: '101' },
@@ -203,9 +181,7 @@ describe('startup configuration', functionalDetailTests, () => {
     { ASSET_PUBLIC_BASE_URL: 'invalid' },
     { PORT: '65536' },
   ])('fails invalid startup configuration without exposing supplied values %j', (invalid) => {
-    expect(() => loadConfig({ ...environment, ...invalid })).toThrow(
-      'Invalid gateway configuration'
-    );
+    expect(() => configDsl.load(invalid)).toThrow('Invalid gateway configuration');
   });
 });
 
@@ -214,19 +190,13 @@ it.each(['RATE_LIMIT_ENABLED', 'REDIS_ENABLED'])(
   functionalDetailTests,
   async (field) => {
     const overrides = {
-      ...environment,
       NODE_ENV: 'production',
       TRUSTED_PROXIES: '10.0.0.1',
       REDIS_ENABLED: 'true',
       [field]: 'false',
     };
-    const error = await Effect.runPromise(
-      gatewayConfig.pipe(
-        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(overrides)),
-        Effect.flip
-      )
-    );
+    const error = await configDsl.loadFailure(overrides);
     expect(error.fields).toContain(field);
-    expect(() => loadConfig({ ...overrides, NODE_ENV: 'development' })).not.toThrow();
+    expect(() => configDsl.load({ ...overrides, NODE_ENV: 'development' })).not.toThrow();
   }
 );

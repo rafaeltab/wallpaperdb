@@ -3,6 +3,7 @@ import { Client } from '@opensearch-project/opensearch';
 import { OpenSearchContainer } from '@wallpaperdb/testcontainers';
 import { DateTime, Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { openSearchDsl } from '../dsl/opensearch.js';
 import {
   deleted,
   profile,
@@ -10,45 +11,29 @@ import {
   published,
 } from '../helpers/profile-tombstone-contract.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
-import {
-  acquireSearchFixture,
-  createSearchFixture,
-  searchSetupTimeout,
-} from '../search-fixture.js';
+import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
 
 describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
-  const empty = Effect.gen(function* () {
-    const indices = yield* Effect.acquireRelease(
-      Effect.promise(async () => {
-        const fixture = createSearchFixture();
-        await fixture.connect();
-        return fixture;
-      }),
-      (fixture) => Effect.promise(() => fixture.destroy())
-    );
-    const catalogue = yield* Effect.acquireRelease(
-      Effect.promise(() => acquireSearchFixture(indices.options)),
-      (fixture) => Effect.promise(() => fixture.dispose())
-    );
-    return {
-      ...catalogue,
-      indices,
-      read: (id: string) => catalogue.adapter.read.profile(id),
-    };
-  });
-  beforeAll(() => createSearchFixture().connect(), searchSetupTimeout);
+  const empty = openSearchDsl.scoped().pipe(
+    Effect.map((scoped) => ({
+      ...scoped,
+      read: (id: string) => scoped.adapter.read.profile(id),
+    }))
+  );
+  beforeAll(() => createSearchFixture().connect(), openSearchDsl.setupTimeout);
 
   profileTombstoneContract(empty);
 
   effectIt.effect('hides a deleted Profile from every read and keeps no other Profile data', () =>
     Effect.gen(function* () {
-      const { adapter, project, indices } = yield* empty;
+      const { adapter, project, indices, client } = yield* empty;
       const erased = profile('erased', 2, {
         aliases: [{ handle: 'former-handle', claimGeneration: 1 }],
       });
       const other = profile('other', 1);
       yield* project.record(published(erased));
       yield* project.record(published(other));
+
       const reads = Effect.gen(function* () {
         const search = (query: string) =>
           adapter.read
@@ -66,6 +51,7 @@ describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
           ],
         };
       });
+
       expect(yield* reads).toEqual({
         byId: erased,
         byHandle: erased,
@@ -73,6 +59,7 @@ describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
         batch: [erased, other],
         searches: [['erased'], ['erased'], ['erased']],
       });
+
       yield* project.record(deleted(erased.id, 3));
       expect(yield* reads).toEqual({
         byId: null,
@@ -81,10 +68,10 @@ describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
         batch: [null, other],
         searches: [[], [], []],
       });
-      const client = new Client({ node: indices.options.url });
+
       const stored = yield* Effect.promise(() =>
         client.get({ index: indices.options.profileIndex, id: erased.id })
-      ).pipe(Effect.ensuring(Effect.promise(() => client.close())));
+      );
       expect(stored.body._source).toEqual({
         id: erased.id,
         version: 3,
@@ -101,10 +88,11 @@ describe('OpenSearch restart after a Profile deletion', drivenAdapterIntegration
     container = await new OpenSearchContainer('opensearchproject/opensearch:2')
       .withSecurityEnabled(false)
       .start();
-  }, searchSetupTimeout);
+  }, openSearchDsl.setupTimeout);
   afterAll(async () => {
     await container?.stop();
   });
+
   const options = () => ({ url: container.getHttpUrl('host'), profileIndex: 'profiles' });
 
   it('still rejects an older snapshot after a flush and a restart', async () => {

@@ -1,112 +1,54 @@
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, request as forwardHttpRequest } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createServer } from 'node:net';
-import { headers } from 'nats';
-import { Cause, ConfigProvider, Effect, Exit, Fiber, Layer, Scope } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
+import { Cause, ConfigProvider, Effect, Exit, Fiber, Layer, Scope } from 'effect';
+import { headers } from 'nats';
 import { openSearchLayer } from '../../src/adapters/opensearch/index.js';
+import { gatewayProgram } from '../../src/bootstrap.js';
 import { loadConfig } from '../../src/config.js';
 import { startGateway } from '../../src/server.js';
-import { gatewayProgram } from '../../src/bootstrap.js';
-import { createGatewayTester } from '../setup.js';
-import { searchSetupTimeout } from '../search-fixture.js';
+import { gatewayDsl } from '../dsl/gateway.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
+import {
+  closeHttpServer,
+  findAvailablePort,
+  reserveHttpPort,
+  runFailedGatewayExecutable,
+  startGatewayExecutable,
+  waitUntilOriginReady,
+} from '../dsl/protocols/process-protocol.js';
 import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 
-async function availablePort(): Promise<number> {
-  const reservation = createServer();
-  await new Promise<void>((resolve, reject) => {
-    reservation.once('error', reject);
-    reservation.listen(0, '127.0.0.1', resolve);
-  });
-  const address = reservation.address();
-  if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
-  await new Promise<void>((resolve, reject) =>
-    reservation.close((error) => (error ? reject(error) : resolve()))
-  );
-  return address.port;
-}
-
-/** A new index opens once caught up. */
-const untilReady = (origin: string) =>
-  Effect.promise((signal) =>
-    expect
-      .poll(
-        () =>
-          fetch(`${origin}/ready`, { signal }).then(
-            ({ status }) => status,
-            () => 0
-          ),
-        { timeout: 15000, interval: 50 }
-      )
-      .toBe(200)
-  );
-
 describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, () => {
-  const tester = createGatewayTester({ app: false });
+  const stack = gatewayDsl.withRealAdapters({ app: false });
   let owner: Awaited<ReturnType<typeof serveEmptyOwners>>;
+
   beforeAll(async () => {
-    [owner] = await Promise.all([serveEmptyOwners(), tester.setup()]);
-  }, searchSetupTimeout);
+    [owner] = await Promise.all([serveEmptyOwners(), stack.setup()]);
+  }, openSearchDsl.setupTimeout);
+
   afterAll(async () => {
     await owner?.close();
-    await tester.destroy();
+    await stack.destroy();
   });
 
   function environment(): Record<string, string> {
     return {
-      ...tester.getEnvironment(),
-      OPENSEARCH_INDEX: tester.search.index('bootstrap_wallpapers'),
+      ...stack.getEnvironment(),
+      OPENSEARCH_INDEX: stack.search.index('bootstrap_wallpapers'),
       RATE_LIMIT_ENABLED: 'false',
       ...owner.environment,
     };
   }
 
-  async function failedExecutable(overrides: Record<string, string>) {
-    const directory = await mkdtemp(join(tmpdir(), 'gateway-startup-failure-'));
-    const child = spawn(process.execPath, [resolve('dist/compiled/src/index.mjs')], {
-      cwd: directory,
-      env: { ...environment(), ...overrides, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let output = '';
-    child.stdout.on('data', (chunk) => {
-      output += String(chunk);
-    });
-    child.stderr.on('data', (chunk) => {
-      output += String(chunk);
-    });
-    const closed = once(child, 'close');
-    try {
-      await expect.poll(() => child.exitCode, { timeout: 15000, interval: 25 }).toBe(1);
-      await closed;
-      const records = output.split('\n').flatMap((line) => {
-        try {
-          return [JSON.parse(line)];
-        } catch {
-          return [];
-        }
-      });
-      const failure = records.find(
-        (record) => record.message === 'Gateway failed to start or stop'
-      );
-      expect(failure, output).toBeDefined();
-      return { output, failures: failure.annotations.failures };
-    } finally {
-      if (child.exitCode === null) child.kill('SIGKILL');
-      await closed;
-      await rm(directory, { recursive: true, force: true });
-    }
-  }
+  const failedExecutable = (overrides: Record<string, string>) =>
+    runFailedGatewayExecutable({ ...environment(), ...overrides });
 
   it('reports safe dependency context from the failed executable without a telemetry collector', async () => {
     const password = 'startup-private-opensearch-password';
     const cursorSecret = 'startup-private-cursor-secret-over-thirty-two-characters';
-    const port = await availablePort();
+    const port = await findAvailablePort();
     const { output, failures } = await failedExecutable({
       OPENSEARCH_URL: `http://private-user:${password}@127.0.0.1:${port}`,
       OPENSEARCH_USERNAME: 'private-user',
@@ -132,8 +74,9 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
       cursorSecret,
       'private-user',
       Buffer.from(`private-user:${password}`).toString('base64'),
-    ])
+    ]) {
       expect(output).not.toContain(secret);
+    }
   });
 
   it.each(['inspect-index', 'update-index-mapping', 'create-index', 'recheck-index'])(
@@ -146,7 +89,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         await Effect.runPromise(
           Layer.build(
             openSearchLayer({
-              ...tester.search.options,
+              ...stack.search.options,
               wallpaperIndex: environment().OPENSEARCH_INDEX,
             })
           ).pipe(Effect.scoped)
@@ -158,7 +101,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
           (request.method === 'GET' || request.url?.includes(environment().OPENSEARCH_INDEX))
         ) {
           const forwarded = forwardHttpRequest(
-            new URL(request.url ?? '', tester.search.options.url),
+            new URL(request.url ?? '', stack.search.options.url),
             { method: request.method, headers: request.headers },
             (upstream) => {
               upstream.pipe(response.writeHead(upstream.statusCode ?? 500, upstream.headers));
@@ -211,15 +154,13 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         );
       } finally {
         dependency.closeAllConnections();
-        await new Promise<void>((resolve, reject) =>
-          dependency.close((error) => (error ? reject(error) : resolve()))
-        );
+        await closeHttpServer(dependency);
       }
     }
   );
 
   it('reports retained-message remediation from the executable without exposing the original', async () => {
-    const manager = await (await tester.nats.getConnection()).jetstreamManager();
+    const manager = await (await stack.nats.getConnection()).jetstreamManager();
     const { config } = await manager.streams.info('WALLPAPER');
     await manager.streams.update('WALLPAPER', { max_msg_size: -1, metadata: {} });
     const payloadSecret = 'startup-private-retained-payload';
@@ -229,7 +170,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
     const hdrs = headers();
     hdrs.set('X-Private', headerSecret);
     const headerBytes = Buffer.byteLength(`NATS/1.0\r\nX-Private: ${headerSecret}\r\n\r\n`);
-    const published = await (await tester.nats.getJsClient()).publish(
+    const published = await (await stack.nats.getJsClient()).publish(
       'wallpaper.published',
       payload,
       { headers: hdrs }
@@ -256,8 +197,9 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
           ],
         })
       );
-      for (const secret of [payloadSecret, headerSecret, payload.toString('base64')])
+      for (const secret of [payloadSecret, headerSecret, payload.toString('base64')]) {
         expect(output).not.toContain(secret);
+      }
       const retained = await manager.streams.getMessage('WALLPAPER', { seq: published.seq });
       expect(Buffer.from(retained.data)).toEqual(payload);
       expect(retained.header.get('X-Private')).toBe(headerSecret);
@@ -276,13 +218,9 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
   });
 
   it('reports the listener operation, port and native error code from the executable', async () => {
-    const reservation = createHttpServer((_request, response) => response.end('reserved'));
-    reservation.listen(0, '0.0.0.0');
-    await once(reservation, 'listening');
-    const address = reservation.address();
-    if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
+    const reservation = await reserveHttpPort('0.0.0.0');
     try {
-      const { failures } = await failedExecutable({ PORT: String(address.port) });
+      const { failures } = await failedExecutable({ PORT: String(reservation.port) });
       expect(failures).toContainEqual(
         expect.objectContaining({
           kind: 'GatewayStartupError',
@@ -292,17 +230,14 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
               dependency: 'http',
               operation: 'listen',
               code: 'EADDRINUSE',
-              port: address.port,
+              port: reservation.port,
             },
           ],
         })
       );
-      expect(await (await fetch(`http://127.0.0.1:${address.port}`)).text()).toBe('reserved');
+      expect(await (await fetch(`http://127.0.0.1:${reservation.port}`)).text()).toBe('reserved');
     } finally {
-      reservation.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        reservation.close((error) => (error ? reject(error) : resolve()))
-      );
+      await reservation.close();
     }
   });
 
@@ -313,7 +248,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         Scope.provide(scope)
       );
       const address = running.address.replace('0.0.0.0', '127.0.0.1');
-      yield* untilReady(address);
+      yield* waitUntilOriginReady(address);
       yield* Scope.close(scope, Exit.void);
       yield* Scope.close(scope, Exit.void);
       yield* Effect.promise((signal) =>
@@ -391,9 +326,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
       expect(requests).toBe(1);
     } finally {
       dependency.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        dependency.close((error) => (error ? reject(error) : resolve()))
-      );
+      await closeHttpServer(dependency);
       await Effect.runPromise(Fiber.interrupt(pending));
     }
   });
@@ -405,30 +338,14 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         const config = yield* Effect.scoped(
           Effect.gen(function* () {
             const reservation = yield* Effect.acquireRelease(
-              Effect.sync(() => createHttpServer((_request, response) => response.end('reserved'))),
-              (server) =>
-                Effect.promise(
-                  () =>
-                    new Promise<void>((resolve, reject) => {
-                      if (!server.listening) return resolve();
-                      server.close((error) => (error ? reject(error) : resolve()));
-                    })
-                )
+              Effect.promise(() => reserveHttpPort('127.0.0.1')),
+              (reserved) => Effect.promise(() => reserved.close())
             );
-            yield* Effect.promise(
-              () =>
-                new Promise<void>((resolve, reject) => {
-                  reservation.once('error', reject);
-                  reservation.listen(0, '127.0.0.1', resolve);
-                })
-            );
-            const address = reservation.address();
-            if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
-            const config = { ...loadConfig(environment()), port: address.port };
+            const config = { ...loadConfig(environment()), port: reservation.port };
             const failure = yield* startGateway(config).pipe(Effect.scoped, Effect.flip);
             expect(failure).toMatchObject({ _tag: 'GatewayStartupError', stage: 'listener' });
             const response = yield* Effect.promise((signal) =>
-              fetch(`http://127.0.0.1:${address.port}`, { signal })
+              fetch(`http://127.0.0.1:${reservation.port}`, { signal })
             );
             expect(yield* Effect.promise(() => response.text())).toBe('reserved');
             return config;
@@ -438,7 +355,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         yield* Effect.scoped(
           Effect.gen(function* () {
             yield* startGateway(config);
-            yield* untilReady(url);
+            yield* waitUntilOriginReady(url);
           })
         );
         yield* Effect.promise((signal) =>
@@ -449,7 +366,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
 
   it.live('runs the source bootstrap until interruption and releases its real listener', () =>
     Effect.gen(function* () {
-      const port = yield* Effect.promise(availablePort);
+      const port = yield* Effect.promise(findAvailablePort);
       const pending = yield* Effect.forkScoped(
         gatewayProgram.pipe(
           Effect.provideService(
@@ -459,13 +376,14 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
         )
       );
       const address = `http://127.0.0.1:${port}`;
-      yield* untilReady(address);
+      yield* waitUntilOriginReady(address);
       const response = yield* Effect.promise((signal) => fetch(`${address}/health`, { signal }));
       expect(response.status).toBe(200);
       yield* Fiber.interrupt(pending);
       const result = yield* Fiber.await(pending);
-      if (!Exit.isFailure(result))
+      if (!Exit.isFailure(result)) {
         throw new Error('Interrupted bootstrap should return interruption');
+      }
       expect(Cause.hasInterruptsOnly(result.cause)).toBe(true);
       yield* Effect.promise((signal) =>
         expect(fetch(`${address}/ready`, { signal })).rejects.toThrow()
@@ -491,52 +409,14 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
     })
   );
 
-  it.each(['environment', 'dotenv'])(
+  it.each(['environment', 'dotenv'] as const)(
     'starts the built service with %s configuration, serves GraphQL, and exits cleanly on SIGINT',
     async (source) => {
-      const port = await availablePort();
-      const directory = await mkdtemp(join(tmpdir(), 'gateway-bootstrap-'));
-      const config = { ...environment(), PORT: String(port) };
-      if (source === 'dotenv') {
-        await writeFile(
-          join(directory, '.env'),
-          Object.entries(config)
-            .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
-            .join('\n')
-        );
-      }
-      const child = spawn(process.execPath, [resolve('dist/compiled/src/index.mjs')], {
-        cwd: directory,
-        env: {
-          ...(source === 'dotenv' ? {} : config),
-          NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE,
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let output = '';
-      child.stdout.on('data', (chunk) => {
-        output += String(chunk);
-      });
-      child.stderr.on('data', (chunk) => {
-        output += String(chunk);
-      });
-      const exited = once(child, 'exit');
+      const port = await findAvailablePort();
+      const proc = await startGatewayExecutable({ env: environment(), source, port });
       try {
-        await expect
-          .poll(
-            async () => {
-              if (child.exitCode !== null)
-                throw new Error(`Built gateway exited prematurely: ${output}`);
-              try {
-                return (await fetch(`http://127.0.0.1:${port}/ready`)).status;
-              } catch {
-                return 0;
-              }
-            },
-            { timeout: 15000, interval: 50 }
-          )
-          .toBe(200);
-        const response = await fetch(`http://127.0.0.1:${port}/graphql`, {
+        await proc.waitUntilReady();
+        const response = await fetch(`${proc.origin}/graphql`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -544,13 +424,9 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
           }),
         });
         expect(await response.json()).toEqual({ data: { searchWallpapers: { edges: [] } } });
-        child.kill('SIGINT');
-        await expect.poll(() => child.exitCode, { timeout: 10000, interval: 25 }).toBe(0);
-        expect(await exited).toEqual([0, null]);
+        expect(await proc.stopWithSigint()).toEqual([0, null]);
       } finally {
-        if (child.exitCode === null) child.kill('SIGKILL');
-        await exited;
-        await rm(directory, { recursive: true, force: true });
+        await proc.cleanup();
       }
     }
   );

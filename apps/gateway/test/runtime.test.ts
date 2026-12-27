@@ -1,32 +1,16 @@
-import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
+import { Deferred, Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Admission } from '../src/capabilities/admission/index.js';
-import { Availability } from '../src/capabilities/availability/index.js';
-import { Backfills } from '../src/capabilities/backfill/index.js';
-import { Catalogue } from '../src/capabilities/catalogue/index.js';
-import { HttpExecution, httpExecutionLayer } from '../src/runtime.js';
-import { EmptyCatalogue, noBackfills } from './helpers/http-fixture.js';
+import { httpDsl } from './dsl/http.js';
 import { functionalDetailTests } from './helpers/tags.js';
-
-const services = Layer.mergeAll(
-  Layer.succeed(Catalogue, new EmptyCatalogue()),
-  Layer.succeed(Backfills, noBackfills),
-  Layer.succeed(Admission, {
-    admit: () => Effect.succeed({ _tag: 'Allowed', remaining: 1, reset: 1 }),
-  }),
-  Layer.succeed(Availability, {
-    health: () => Effect.die('unused'),
-    ready: () => Effect.die('unused'),
-  })
-);
 
 describe('HTTP execution ownership', functionalDetailTests, () => {
   it('interrupts an in-flight request and runs its finalizer when its runtime closes', async () => {
-    const runtime = ManagedRuntime.make(httpExecutionLayer.pipe(Layer.provide(services)));
-    const execution = await runtime.runPromise(HttpExecution);
+    const runtime = await httpDsl.executionRuntime(httpDsl.minimalServices());
     const started = Deferred.makeUnsafe<void>();
     let released = false;
-    const result = execution.run(
+
+    const result = runtime.execution.run(
       Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Effect.never),
         Effect.ensuring(
@@ -46,12 +30,11 @@ describe('HTTP execution ownership', functionalDetailTests, () => {
   });
 
   it('cancels abandoned requests without disposing services used by other requests', async () => {
-    const runtime = ManagedRuntime.make(httpExecutionLayer.pipe(Layer.provide(services)));
+    const runtime = await httpDsl.executionRuntime(httpDsl.minimalServices());
     try {
-      const execution = await runtime.runPromise(HttpExecution);
       const controller = new AbortController();
       let cancelled = false;
-      const pending = execution.run(
+      const pending = runtime.execution.run(
         Effect.never.pipe(
           Effect.ensuring(
             Effect.sync(() => {
@@ -67,8 +50,9 @@ describe('HTTP execution ownership', functionalDetailTests, () => {
       controller.abort();
       await rejected;
       expect(cancelled).toBe(true);
+
       expect(
-        await execution.run(
+        await runtime.execution.run(
           Admission.use((admission) => admission.admit('a', { _tag: 'Valid', cost: 1 }))
         )
       ).toMatchObject({ _tag: 'Allowed' });

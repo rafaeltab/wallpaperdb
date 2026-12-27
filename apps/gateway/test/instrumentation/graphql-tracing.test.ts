@@ -1,60 +1,30 @@
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { trace } from '@opentelemetry/api';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Catalogue, CatalogueUnavailable } from '../../src/capabilities/catalogue/index.js';
 import { initializeOtel } from '../../src/otel-init.js';
+import { DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
+import { otelDsl } from '../dsl/otel.js';
+import type { ExportedOtlpSpan, OtlpCollectorProtocol } from '../dsl/protocols/otel-protocol.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 
-interface ExportedSpan {
-  readonly traceId: string;
-  readonly spanId: string;
-  readonly parentSpanId?: string;
-  readonly name: string;
-  readonly kind: number;
-  readonly status: { readonly code?: number };
-  readonly events?: ReadonlyArray<{
-    readonly name: string;
-    readonly attributes: ReadonlyArray<{ key: string; value: { stringValue?: string } }>;
-  }>;
-}
-interface TraceExport {
-  readonly resourceSpans: ReadonlyArray<{
-    readonly scopeSpans: ReadonlyArray<{ readonly spans: readonly ExportedSpan[] }>;
-  }>;
-}
 const serverKind = 2;
 const errorStatus = 2;
 
-const exported: ExportedSpan[] = [];
-const collector = createServer((request, response) => {
-  const chunks: Buffer[] = [];
-  request.on('data', (chunk: Buffer) => chunks.push(chunk));
-  request.on('end', () => {
-    if (request.url === '/v1/traces') {
-      const body: TraceExport = JSON.parse(Buffer.concat(chunks).toString());
-      for (const resource of body.resourceSpans)
-        for (const scope of resource.scopeSpans) exported.push(...scope.spans);
-    }
-    response.writeHead(200);
-    response.end();
-  });
-});
+let collector: OtlpCollectorProtocol;
 let telemetry: ManagedRuntime.ManagedRuntime<never, never>;
 let app: FastifyInstance;
 let address: string;
 
 beforeAll(async () => {
-  await new Promise<void>((resolve) => collector.listen(0, '127.0.0.1', resolve));
-  const { port } = collector.address() as AddressInfo;
+  collector = await otelDsl.startCollector({ parseTraces: true });
   vi.stubEnv('OTEL_BSP_SCHEDULE_DELAY', '50');
   telemetry = ManagedRuntime.make(
     Layer.effectDiscard(
       initializeOtel({
         otelServiceName: 'gateway-contract',
-        otelEndpoint: `http://127.0.0.1:${port}`,
+        otelEndpoint: collector.endpoint,
       })
     )
   );
@@ -81,20 +51,20 @@ beforeAll(async () => {
   app = await createTestHttpApp(httpConfig, { catalogue });
   address = await app.listen({ port: 0, host: '127.0.0.1' });
 });
+
 afterAll(async () => {
   await app.close();
   await telemetry.dispose();
   vi.unstubAllEnvs();
-  await new Promise((resolve) => collector.close(resolve));
+  await collector.close();
 });
 
 function wallpaper(index: number) {
-  const timestamp = '2026-01-01T00:00:00.000Z';
   return {
     wallpaperId: `wlpr_${index}`,
     profileId: `profile_${index}`,
-    uploadedAt: timestamp,
-    updatedAt: timestamp,
+    uploadedAt: DEFAULT_TIMESTAMP,
+    updatedAt: DEFAULT_TIMESTAMP,
     asset: {
       id: `asset_${index}`,
       capabilities: (['avif', 'webp', 'jpg', 'png'] as const).map((format) => ({
@@ -110,6 +80,7 @@ function wallpaper(index: number) {
     },
   };
 }
+
 const gallery = (first: number) => `query Gallery {
   searchWallpapers(first: ${first}) {
     edges { node { wallpaperId profileId uploadedAt updatedAt
@@ -119,7 +90,7 @@ const gallery = (first: number) => `query Gallery {
 }`;
 
 /** Sends one query inside a visitor's trace and returns the server span and everything below it. */
-async function requestTrace(query: string): Promise<ExportedSpan[]> {
+async function requestTrace(query: string): Promise<ExportedOtlpSpan[]> {
   const traceId = await trace.getTracer('visitor').startActiveSpan('visitor', async (visitor) => {
     const response = await fetch(`${address}/graphql`, {
       method: 'POST',
@@ -132,19 +103,23 @@ async function requestTrace(query: string): Promise<ExportedSpan[]> {
   });
   // The server span ends last, so everything below it was exported before it.
   const server = await vi.waitFor(() => {
-    const span = exported.find((span) => span.traceId === traceId && span.kind === serverKind);
+    const span = collector.exportedSpans.find(
+      (candidate) => candidate.traceId === traceId && candidate.kind === serverKind
+    );
     if (!span) throw new Error('The HTTP server span never reached the collector');
     return span;
   });
-  const below = (parent: ExportedSpan): ExportedSpan[] =>
-    exported
+  const below = (parent: ExportedOtlpSpan): ExportedOtlpSpan[] =>
+    collector.exportedSpans
       .filter((span) => span.traceId === traceId && span.parentSpanId === parent.spanId)
       .flatMap((span) => [span, ...below(span)]);
   return [server, ...below(server)];
 }
-const names = (spans: ExportedSpan[]) => spans.map((span) => span.name).sort();
-function operation(spans: ExportedSpan[]) {
-  const span = spans.find((span) => span.name === 'query Gallery');
+
+const names = (spans: ExportedOtlpSpan[]) => spans.map((span) => span.name).sort();
+
+function operation(spans: ExportedOtlpSpan[]) {
+  const span = spans.find((candidate) => candidate.name === 'query Gallery');
   if (!span) throw new Error('The GraphQL operation span is missing');
   return {
     status: span.status.code,

@@ -1,30 +1,12 @@
-import { Effect, Redacted } from 'effect';
+import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
   type BackfillStatus,
   BackfillStoreUnavailable,
 } from '../src/capabilities/backfill/index.js';
-import { createTestHttpApp, httpConfig, noBackfills } from './helpers/http-fixture.js';
+import { backfillDsl } from './dsl/backfill.js';
+import { httpConfig } from './helpers/http-fixture.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
-
-const token = 'operator-token-of-more-than-thirty-two-characters';
-const authorization = `Bearer ${token}`;
-const config = { ...httpConfig, projectionVersion: 2, operatorToken: Redacted.make(token) };
-
-async function respond(
-  request: { method: 'GET' | 'POST'; url: string; headers?: Record<string, string> },
-  backfills: Partial<typeof noBackfills> = {},
-  configuration: Parameters<typeof createTestHttpApp>[0] = config
-) {
-  const app = await createTestHttpApp(configuration, {
-    backfills: { ...noBackfills, ...backfills },
-  });
-  try {
-    return await app.inject({ headers: { authorization }, ...request });
-  } finally {
-    await app.close();
-  }
-}
 
 describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
   it('shows the catalogue and the progress of each source', async () => {
@@ -36,13 +18,15 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
       },
       { source: 'extras', required: false },
     ];
-    const response = await respond(
+
+    const response = await backfillDsl.http(
       { method: 'GET', url: '/internal/backfills' },
       {
         catalogue: () => Effect.succeed('backfilling'),
         status: () => Effect.succeed(statuses),
       }
     );
+
     expect(response.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.json()).toEqual({
@@ -68,7 +52,8 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
     ['UnknownSource', 404, { title: 'Not found' }],
   ] as const)('answers a start that is %s with %i', async (_tag, status, body) => {
     const started: [string, string][] = [];
-    const response = await respond(
+
+    const response = await backfillDsl.http(
       { method: 'POST', url: '/internal/backfills/profiles' },
       {
         start: ({ operator }, source) =>
@@ -78,6 +63,7 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
           }),
       }
     );
+
     expect(started).toEqual([['operator', 'profiles']]);
     expect(response.statusCode).toBe(status);
     expect(response.json()).toMatchObject(body);
@@ -97,11 +83,11 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
       { authorization: `Bearer ${'x'.repeat(40)}` },
     ];
     for (const headers of credentials) {
-      const response = await respond({ method, url, headers }, untouched);
+      const response = await backfillDsl.http({ method, url, headers }, untouched);
       expect(response.statusCode).toBe(401);
       expect(response.headers['content-type']).toContain('application/problem+json');
     }
-    expect((await respond({ method, url }, untouched, httpConfig)).statusCode).toBe(401);
+    expect((await backfillDsl.http({ method, url }, untouched, httpConfig)).statusCode).toBe(401);
   });
 
   it.each([
@@ -109,10 +95,12 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
     ['POST', '/internal/backfills/profiles'],
   ] as const)('answers %s %s with 503 when the state is unavailable', async (method, url) => {
     const failure = Effect.fail(new BackfillStoreUnavailable({ cause: 'private cause' }));
-    const response = await respond(
+
+    const response = await backfillDsl.http(
       { method, url },
       { start: () => failure, status: () => failure }
     );
+
     expect(response.statusCode).toBe(503);
     expect(response.body).not.toContain('private');
   });

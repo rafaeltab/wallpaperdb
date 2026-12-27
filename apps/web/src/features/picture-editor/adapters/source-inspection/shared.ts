@@ -85,7 +85,9 @@ export function pictureBytes(file: Blob, signal: AbortSignal): PictureBytes {
         await load(offset, 1);
         const index = windowBytes.indexOf(byte, offset - start);
         if (index !== -1) return start + index;
-        offset = start + windowBytes.length;
+        const next = start + windowBytes.length;
+        if (next <= offset) return -1;
+        offset = next;
       }
       return -1;
     },

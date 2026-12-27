@@ -2,8 +2,13 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Quota } from '../src/capabilities/admission/index.js';
+import { admissionContract } from './dsl/contracts/admission-contract.js';
 import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests } from './tags.js';
+
+describe('Admission domain contract (in-process driver)', capabilityTests, () => {
+  admissionContract((options) => gatewayDsl.admission.inProcessDriver(options));
+});
 
 describe('request admission', capabilityTests, () => {
   it.effect('charges resolved cost and 100 points for inspection rejection without refunds', () =>

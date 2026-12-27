@@ -13,6 +13,7 @@ import type {
   ProjectionOutcome,
 } from '../../../src/capabilities/projection/index.js';
 import type { AssetDeliveryCapabilities } from '../domain/assets.js';
+import type { CatalogueReadinessState } from '../protocols/availability-protocol.js';
 import type { CatalogueOutcome, ProfileByHandleLookup } from '../protocols/catalogue-protocol.js';
 import type { ProjectionResult } from '../protocols/projection-protocol.js';
 
@@ -109,5 +110,32 @@ export interface AvailabilityDriver {
   checkReady(): Promise<AvailabilityReadySnapshot>;
   markInitialized(): void;
   beginShutdown(): void;
+  close(): Promise<void>;
+}
+
+export type BackfillStartOutcome = 'Started' | 'AlreadyRunning' | 'UnknownSource';
+
+export interface BackfillOperatorStatus {
+  readonly catalogue: CatalogueReadinessState;
+  readonly backfills: ReadonlyArray<{
+    readonly source: string;
+    readonly required: boolean;
+    readonly state: 'not-started' | 'running' | 'completed' | 'failed';
+  }>;
+}
+
+export interface BackfillOperatorDriver {
+  readonly kind: 'in-process' | 'http';
+  status(): Promise<BackfillOperatorStatus>;
+  start(source: string): Promise<BackfillStartOutcome>;
+  close(): Promise<void>;
+}
+
+export type AdmissionDecision = 'Allowed' | 'Limited';
+
+export interface AdmissionDriver {
+  readonly kind: 'in-process' | 'http';
+  admitValid(visitor: string): Promise<AdmissionDecision>;
+  admitInvalid(visitor: string): Promise<AdmissionDecision>;
   close(): Promise<void>;
 }

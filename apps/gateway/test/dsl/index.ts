@@ -21,9 +21,19 @@ import {
 } from './adapter-dsls.js';
 import { CatalogueDomainDsl, ScopedCatalogueDsl } from './catalogue-dsl.js';
 import {
+  createHttpAdmissionDriver,
+  createInProcessAdmissionDriver,
+  type SharedAdmissionDriverOptions,
+} from './drivers/admission-drivers.js';
+import {
   createHttpAvailabilityDriver,
   createInProcessAvailabilityDriver,
 } from './drivers/availability-drivers.js';
+import {
+  type BackfillOperatorDriverOptions,
+  createHttpBackfillOperatorDriver,
+  createInProcessBackfillOperatorDriver,
+} from './drivers/backfill-drivers.js';
 import {
   createGraphqlCatalogueDriver,
   type GraphqlCatalogueDriver,
@@ -39,7 +49,11 @@ import {
   OpenSearchCatalogueDriver,
 } from './drivers/opensearch-catalogue-driver.js';
 import { RealStackCatalogueDriver } from './drivers/real-stack-catalogue-driver.js';
-import type { AvailabilityDriver } from './drivers/types.js';
+import type {
+  AdmissionDriver,
+  AvailabilityDriver,
+  BackfillOperatorDriver,
+} from './drivers/types.js';
 import {
   type AdmissionPolicy,
   ControllableQuota,
@@ -70,6 +84,13 @@ import {
   profilePagesOf,
 } from './protocols/backfill-protocol.js';
 import { ControlledBackfillStore } from './protocols/controlled-backfills.js';
+import {
+  createCursorAdapters,
+  cursorsDsl,
+  defaultCursorConfig,
+  forgeSignedCursor,
+  signedCursorAdapter,
+} from './protocols/cursor-protocol.js';
 import {
   defaultGatewayBackfillToken,
   defaultGatewayOperatorToken,
@@ -122,7 +143,6 @@ import { RedisQuotaClusterProtocol } from './protocols/redis-protocol.js';
 export { gatewayEnvironment };
 
 export const gatewayDsl = {
-  /** Unified Catalogue & Projection domain DSL with swappable protocol drivers. */
   catalogue: {
     async inProcess(): Promise<CatalogueDomainDsl<InProcessCatalogueDriver>> {
       return new CatalogueDomainDsl(await createInProcessCatalogueDriver());
@@ -163,14 +183,12 @@ export const gatewayDsl = {
     },
   },
 
-  /** Full real Gateway stack (NATS + OpenSearch + Fastify/GraphQL) for service composition tests. */
   backfillToken: defaultGatewayBackfillToken,
   operatorToken: defaultGatewayOperatorToken,
   withRealStack(options?: { app?: boolean; configOverrides?: Partial<Config> }) {
     return new GatewayStackProtocol(options);
   },
 
-  /** GraphQL driving-adapter test harness (controlled or real catalogue). */
   graphql: {
     async controlled(asset: Partial<AssetUrls> = {}) {
       return new GraphqlGatewayDsl(await graphqlProtocolFactory.withControlledCatalogue(asset));
@@ -181,7 +199,6 @@ export const gatewayDsl = {
     closeAll: closeGraphqlApps,
   },
 
-  /** Projection capability and NATS event-delivery translation harnesses. */
   projection: {
     inProcess(result?: ProjectionWrite | ProjectionUnavailable) {
       return new ProjectionDsl(new InProcessProjectionProtocol(result));
@@ -195,7 +212,6 @@ export const gatewayDsl = {
     },
   },
 
-  /** Availability capability, probe adapter, HTTP endpoints, and swappable drivers. */
   availability: {
     inProcess(options: ControlledProbeOptions = {}) {
       return createInProcessAvailability(options);
@@ -215,12 +231,11 @@ export const gatewayDsl = {
     async overHttp(ports: Partial<HttpTestServices> = {}) {
       return new HttpAvailabilityDsl(await createHttpAvailabilityProtocol(ports));
     },
-    overHttpDriver(ports: Partial<HttpTestServices> = {}): Promise<AvailabilityDriver> {
-      return createHttpAvailabilityDriver(ports);
+    overHttpDriver(options: ControlledProbeOptions = {}): Promise<AvailabilityDriver> {
+      return createHttpAvailabilityDriver(options);
     },
   },
 
-  /** Request admission capability, quota test doubles, and telemetry observers. */
   admission: {
     defaultFallback: defaultFallbackPolicy,
     defaultPolicy: defaultAdmissionPolicy,
@@ -239,6 +254,12 @@ export const gatewayDsl = {
         Effect.map((admission) => new InProcessAdmissionDsl(admission, built.events))
       );
     },
+    inProcessDriver(options: SharedAdmissionDriverOptions = {}): Promise<AdmissionDriver> {
+      return createInProcessAdmissionDriver(options);
+    },
+    overHttpDriver(options: SharedAdmissionDriverOptions = {}): Promise<AdmissionDriver> {
+      return createHttpAdmissionDriver(options);
+    },
     freshReplica(
       built: ReturnType<typeof createAdmissionLayer>
     ): Effect.Effect<InProcessAdmissionDsl> {
@@ -254,13 +275,22 @@ export const gatewayDsl = {
     startUsageTelemetry: startQuotaUsageTelemetry,
   },
 
-  /** Backfill capability, store contract double, HTTP operator API, and owner fixtures. */
   backfills: {
     operator: backfillOperator,
     defaultOperatorToken,
     defaultSourceToken: defaultBackfillSourceToken,
     profilePagesOf,
     inProcess: createInProcessBackfill,
+    inProcessOperatorDriver(
+      options: BackfillOperatorDriverOptions = {}
+    ): Promise<BackfillOperatorDriver> {
+      return createInProcessBackfillOperatorDriver(options);
+    },
+    overHttpOperatorDriver(
+      options: BackfillOperatorDriverOptions = {}
+    ): Promise<BackfillOperatorDriver> {
+      return createHttpBackfillOperatorDriver(options);
+    },
     controlledStore: (required: readonly string[] = ['profiles']) =>
       Effect.sync(() => new ControlledBackfillStore(required)),
     http: callBackfillHttp,
@@ -268,7 +298,14 @@ export const gatewayDsl = {
     collections: backfillCollections,
   },
 
-  /** OpenSearch driven adapter fixtures (live indices and controlled HTTP endpoints). */
+  cursors: {
+    ...cursorsDsl,
+    defaultConfig: defaultCursorConfig,
+    forgeSigned: forgeSignedCursor,
+    adapters: createCursorAdapters,
+    signedAdapter: signedCursorAdapter,
+  },
+
   openSearch: {
     live: () => new LiveOpenSearchProtocol(),
     scoped: acquireScopedOpenSearch,
@@ -282,7 +319,6 @@ export const gatewayDsl = {
     json: writeJsonResponse,
   },
 
-  /** HTTP security, server lifecycle, and runtime execution harnesses. */
   http: {
     observedCatalogue: () => new ObservedCatalogue(),
     controlledProfileCatalogue: createControlledProfileCatalogue,
@@ -300,19 +336,16 @@ export const gatewayDsl = {
     closeAll: closeHttpApps,
   },
 
-  /** NATS broker and JetStream consumer harnesses. */
   nats: {
     broker: (options?: { defaultStreams?: boolean }) => new NatsBrokerProtocol(options),
     controlledProjection: () => new ControlledNatsProjection(),
     proxy: startNatsBrokerProxy,
   },
 
-  /** Redis shared quota cluster harness. */
   redis: {
     cluster: () => new RedisQuotaClusterProtocol(),
   },
 
-  /** OpenTelemetry collector, tracer, and privacy probe harnesses. */
   otel: {
     startCollector: startOtlpCollector,
     inMemoryTracer: createInMemoryTracer,
@@ -320,6 +353,5 @@ export const gatewayDsl = {
     resetGlobals: resetOtelGlobals,
   },
 
-  /** Gateway configuration loader harness. */
   config: configHelpers,
 };

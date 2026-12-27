@@ -64,10 +64,6 @@ function captureProjection(
   );
 }
 
-/**
- * Swappable CatalogueDomainDriver backed by live OpenSearch indices wired through the
- * real Catalogue, Projection, and TombstoneRetention capabilities.
- */
 export class OpenSearchCatalogueDriver implements CatalogueDomainDriver {
   readonly kind = 'opensearch' as const;
   private catalogueService: Catalogue | undefined;

@@ -308,6 +308,7 @@ export class GatewayStackProtocol {
     assetId: string;
     sourceId: string;
     colorName?: string;
+    descriptor?: import('../../../src/capabilities/catalogue/index.js').ColorDescriptor;
     revision?: number;
     eventId?: string;
     time?: string;
@@ -326,7 +327,7 @@ export class GatewayStackProtocol {
         sourceId: options.sourceId,
         revision: measured.revision,
         provenance: measured.provenance,
-        measurements: measured.descriptor,
+        measurements: options.descriptor ?? measured.descriptor,
       },
       options.time
     );

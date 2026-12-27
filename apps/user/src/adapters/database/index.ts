@@ -122,14 +122,7 @@ export const databaseLayer = (config: { readonly databaseUrl: string }) =>
   );
 
 export {
-  addErasureCommands,
-  announceDeletion,
-  erasureCommandId,
-  eraseProfile,
-  isProfileErased,
-  lockProfileIdentity,
-} from './profile-erasure.js';
-export {
+  eraseAttachments,
   fencePendingAttachment,
   isPendingAttachment,
   persistAttachment,
@@ -137,6 +130,7 @@ export {
   selectedAttachment,
 } from './attachment-transactions.js';
 export { endPictureImport } from './picture-imports.js';
+export { isProfileErased, lockProfileIdentity } from './profile-erasure.js';
 export {
   activeProfileAliases,
   appendProfileEvent,

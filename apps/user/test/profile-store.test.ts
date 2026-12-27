@@ -1,23 +1,23 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { inspect } from 'node:util';
-import { readFileSync, readdirSync } from 'node:fs';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Effect, Layer, Logger, ManagedRuntime, Tracer } from 'effect';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { databaseLayer } from '../src/adapters/database/index.js';
-import { erasureStoreLayer } from '../src/adapters/erasure/index.js';
-import { profileStoreLayer } from '../src/adapters/profiles/index.js';
+import { erasuresLayer } from '../src/adapters/erasure/index.js';
 import { eventStoreLayer } from '../src/adapters/events/index.js';
-import { ErasureStore } from '../src/capabilities/erasure/index.js';
+import { profileStoreLayer } from '../src/adapters/profiles/index.js';
+import { Erasures } from '../src/capabilities/erasure/index.js';
 import { MaintenanceStore } from '../src/capabilities/maintenance/index.js';
-import { profileStoreContract } from './contracts/profile-store.js';
 import {
   Identities,
-  Profiles,
-  ProfileStore,
-  profilesLayer,
   type ProfilePolicy,
+  ProfileStore,
+  Profiles,
+  profilesLayer,
 } from '../src/capabilities/profile/index.js';
+import { profileStoreContract } from './contracts/profile-store.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const policy: ProfilePolicy = {
@@ -35,7 +35,7 @@ const testLayer = (databaseUrl: string, settings: ProfilePolicy = policy) =>
   profilesLayer(settings).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        Layer.mergeAll(profileStoreLayer(settings), eventStoreLayer(), erasureStoreLayer).pipe(
+        Layer.mergeAll(profileStoreLayer(settings), eventStoreLayer(), erasuresLayer).pipe(
           Layer.provide(databaseLayer({ databaseUrl }))
         ),
         Layer.succeed(Identities, {
@@ -55,7 +55,7 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
   let database: StartedPostgreSqlContainer;
   let sql: ReturnType<typeof postgres>;
   let runtime: ManagedRuntime.ManagedRuntime<
-    Profiles | ProfileStore | Identities | MaintenanceStore | ErasureStore,
+    Profiles | ProfileStore | Identities | MaintenanceStore | Erasures,
     unknown
   >;
   beforeAll(async () => {
@@ -97,7 +97,7 @@ describe('PostgreSQL profile transactions', drivenAdapterIntegrationTests, () =>
           )
         ),
       erase: (profileId) =>
-        runtime.runPromise(ErasureStore.use((store) => store.begin(profileId, new Date()))),
+        runtime.runPromise(Erasures.use((erasures) => erasures.identityDeleted(profileId))),
     }));
   });
 

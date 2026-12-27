@@ -1,12 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { AssetCapabilities } from '@wallpaperdb/events';
 import { createNatsContainer } from '@wallpaperdb/testcontainers';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { connect, headers, type NatsConnection } from 'nats';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { Database, databaseLayer, eraseProfile } from '../src/adapters/database/index.js';
+import { type Database, databaseLayer } from '../src/adapters/database/index.js';
+import { erasuresLayer } from '../src/adapters/erasure/index.js';
 import {
   brokerLayer,
   ConsumerHealth,
@@ -15,9 +16,10 @@ import {
   ownershipConsumerLayer,
 } from '../src/adapters/events/index.js';
 import { clerkIdentitiesLayer, profileStoreLayer } from '../src/adapters/profiles/index.js';
+import { Erasures } from '../src/capabilities/erasure/index.js';
 import {
-  maintenanceLayer,
   MaintenanceStore,
+  maintenanceLayer,
   WallpaperHistory,
 } from '../src/capabilities/maintenance/index.js';
 import {
@@ -112,7 +114,7 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
   let sql: postgres.Sql;
   let connection: NatsConnection;
   let runtime: ManagedRuntime.ManagedRuntime<
-    Database | ProfileStore | MaintenanceStore | ConsumerHealth,
+    Database | Erasures | ProfileStore | MaintenanceStore | ConsumerHealth,
     unknown
   >;
 
@@ -159,7 +161,9 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
     const consumer = ownershipConsumerLayer(options).pipe(
       Layer.provide(Layer.merge(maintenance, broker))
     );
-    runtime = ManagedRuntime.make(Layer.mergeAll(db, profiles, store, consumer));
+    runtime = ManagedRuntime.make(
+      Layer.mergeAll(db, erasuresLayer.pipe(Layer.provide(db)), profiles, store, consumer)
+    );
     expect(
       await runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check()))
     ).toBe(true);
@@ -397,19 +401,7 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
         )
       );
 
-    await runtime.runPromise(
-      Database.use((database) =>
-        Effect.promise((signal) =>
-          database.run(
-            (client) =>
-              client.transaction((tx) =>
-                eraseProfile(tx, 'owner_erase', new Date(), { traceParent: null, traceState: null })
-              ),
-            signal
-          )
-        )
-      )
-    );
+    await runtime.runPromise(Erasures.use((erasures) => erasures.identityDeleted('owner_erase')));
 
     const rows =
       await sql`SELECT asset_id, terminal, hdr_format, hdr_motion, hdr_gamut FROM picture_asset_capabilities ORDER BY asset_id`;

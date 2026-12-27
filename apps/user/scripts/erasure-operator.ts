@@ -3,12 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { Layer, ManagedRuntime } from 'effect';
 import { z } from 'zod';
 import { databaseLayer } from '../src/adapters/database/index.js';
-import { erasureLedgerHistoryLayer, erasureStoreLayer } from '../src/adapters/erasure/index.js';
-import {
-  ErasureReplay,
-  erasureReplayLayer,
-  type ReplayOutcome,
-} from '../src/capabilities/erasure/index.js';
+import { erasureLedgerHistoryLayer, erasuresLayer } from '../src/adapters/erasure/index.js';
+import { Erasures, type ReplayOutcome } from '../src/capabilities/erasure/index.js';
 import { type Config, loadConfig } from '../src/config.js';
 
 const moment = z.string().datetime({ offset: true });
@@ -26,10 +22,10 @@ export async function runErasureOperator(
   if (!attachmentWorkflow) throw new Error('User Asset workflow configuration is required');
   const { credential, natsUrl = config.natsUrl } = attachmentWorkflow.erasureLedger;
   const runtime = ManagedRuntime.make(
-    erasureReplayLayer.pipe(
+    erasuresLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
-          erasureStoreLayer.pipe(Layer.provide(databaseLayer({ databaseUrl: config.databaseUrl }))),
+          databaseLayer({ databaseUrl: config.databaseUrl }),
           erasureLedgerHistoryLayer({ ...credential, natsUrl })
         )
       )
@@ -37,7 +33,7 @@ export async function runErasureOperator(
   );
   try {
     return await runtime.runPromise(
-      ErasureReplay.use((replay) => replay.run(new Date(restoredTo.data)))
+      Erasures.use((erasures) => erasures.replay(new Date(restoredTo.data)))
     );
   } finally {
     await runtime.dispose();

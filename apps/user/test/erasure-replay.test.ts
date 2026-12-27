@@ -1,97 +1,208 @@
 import { Effect, Fiber, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
+import { Database } from '../src/adapters/database/index.js';
+import { erasuresLayer } from '../src/adapters/erasure/index.js';
 import {
+  type ErasureCommand,
+  ErasureCommands,
   type ErasureFailure,
+  ErasureLedger,
   ErasureLedgerHistory,
-  ErasureReplay,
-  ErasureStore,
-  erasureReplayLayer,
+  Erasures,
+  IdentityDeletion,
   type LedgerEntry,
 } from '../src/capabilities/erasure/index.js';
-import { controlledErasures } from './helpers/erasures.js';
-import { capabilityTests } from './helpers/tags.js';
+import { ProfileStore } from '../src/capabilities/profile/index.js';
+import { erasureDatabase } from './helpers/erasure-database.js';
+import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const DAY = 86_400_000;
 const start = new Date('2040-02-01T00:00:00.000Z');
 const daysBefore = (days: number) => new Date(start.getTime() - days * DAY);
 const entry = (profileId: string): LedgerEntry => ({ profileId, startedAt: daysBefore(3) });
+const tick = Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
 
-function replays(entries: readonly LedgerEntry[], { createdAt = daysBefore(100) } = {}) {
-  const controlled = controlledErasures();
-  const { store } = controlled;
-  const layer = erasureReplayLayer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(ErasureStore, store),
-        Layer.succeed(ErasureLedgerHistory, {
-          read: () => Effect.succeed({ createdAt, entries }),
-        })
+describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => {
+  const database = erasureDatabase();
+
+  async function replays(entries: readonly LedgerEntry[], { createdAt = daysBefore(100) } = {}) {
+    const db = await database.runtime().runPromise(Database);
+    const sent: ErasureCommand[] = [];
+    const layer = erasuresLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Database, db),
+          Layer.succeed(IdentityDeletion, { delete: () => Effect.void }),
+          Layer.succeed(ErasureLedger, { record: () => Effect.void }),
+          Layer.succeed(ErasureCommands, {
+            send: (command) =>
+              Effect.sync(() => {
+                sent.push(command);
+              }),
+          }),
+          Layer.succeed(ErasureLedgerHistory, {
+            read: () => Effect.succeed({ createdAt, entries }),
+          })
+        )
       )
-    )
-  );
-  const confirmAll = Effect.gen(function* () {
-    for (;;) {
-      const command = yield* store.claimCommand(new Date(start.getTime() + DAY), daysBefore(-2));
-      if (!command) return;
-      const { id: commandId, target } = command;
-      yield* store.confirmCommand(
-        target === 'wallpapers'
-          ? { commandId, target, deletedWallpapers: 0 }
-          : { commandId, target },
-        start
-      );
-    }
-  });
-  /** Runs the replay while the clock moves on by the given time. */
-  const run = (restoredTo: Date, whileWaiting: Effect.Effect<unknown, ErasureFailure>) =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(start.getTime());
-        const replay = yield* ErasureReplay;
-        const running = yield* Effect.forkChild(replay.run(restoredTo));
-        yield* TestClock.adjust(1);
-        yield* whileWaiting;
-        return yield* Fiber.join(running);
-      }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())))
     );
-  return { ...controlled, confirmAll, run };
-}
+    const openCommandCount = Effect.promise(async () => {
+      const [row] = await database.sql()`select count(*)::int as n from erasure_commands`;
+      return row?.n ?? 0;
+    });
+    const confirmAll = Effect.gen(function* () {
+      const erasures = yield* Erasures;
+      yield* erasures.sendDue();
+      for (const command of sent.splice(0)) {
+        const { id: commandId, target } = command;
+        yield* erasures.confirmed(
+          target === 'wallpapers'
+            ? { commandId, target, deletedWallpapers: 2 }
+            : { commandId, target }
+        );
+      }
+    });
+    /** Runs the replay, stepping while waiting until the fiber finishes. */
+    const run = (restoredTo: Date, step: Effect.Effect<unknown, ErasureFailure, Erasures>) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(start.getTime());
+          const erasures = yield* Erasures;
+          let done = false;
+          const running = yield* Effect.forkChild(
+            erasures.replay(restoredTo).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  done = true;
+                })
+              )
+            )
+          );
+          while (!done) {
+            yield* step;
+            yield* tick;
+          }
+          return yield* Fiber.join(running);
+        }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())))
+      );
+    const runWithClock = <A>(at: Date, effect: Effect.Effect<A, ErasureFailure, Erasures>) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(at.getTime());
+          return yield* effect;
+        }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())))
+      );
+    return {
+      sent,
+      openCommandCount,
+      confirmAll,
+      run,
+      runWithClock,
+      isErased: (profileId: string) =>
+        database.run(ProfileStore.use((store) => store.isErased(profileId))),
+    };
+  }
 
-describe('erasure replay after a restore', capabilityTests, () => {
   it('erases every User in the ledger once and waits until both services confirmed', async () => {
-    const test = replays([entry('first'), entry('second'), entry('first')]);
+    const test = await replays([entry('first'), entry('second'), entry('first')]);
+    let observedFour = false;
     const outcome = await test.run(
       daysBefore(1),
       Effect.gen(function* () {
-        expect(yield* test.store.openCommands(['first', 'second'])).toBe(4);
-        yield* test.confirmAll;
+        if (!observedFour) {
+          if ((yield* test.openCommandCount) < 4) return;
+          observedFour = true;
+          yield* test.confirmAll;
+        }
         yield* TestClock.adjust(1_000);
       })
     );
+    expect(observedFour).toBe(true);
     expect(outcome).toEqual({ _tag: 'Replayed', erasures: 2 });
     expect(await test.isErased('first')).toBe(true);
     expect(await test.isErased('second')).toBe(true);
   });
 
-  it('gives an existing fence another 14 days', async () => {
-    const test = replays([entry('owner')]);
-    const run = Effect.runPromise;
-    await run(test.store.begin('owner', daysBefore(13)));
-    await run(test.store.confirmIdentityDeletion('owner', daysBefore(13), daysBefore(-1)));
+  it('gives an existing fence another 14 days without changing a completed receipt', async () => {
+    const test = await replays([entry('owner')]);
+    const token = await test.runWithClock(
+      daysBefore(13),
+      Effect.gen(function* () {
+        const erasures = yield* Erasures;
+        const outcome = yield* erasures.request({ profileId: 'owner' });
+        if (outcome._tag !== 'Accepted') throw new Error(outcome.reason);
+        yield* erasures.recordDue();
+        yield* erasures.deleteIdentities();
+        yield* test.confirmAll;
+        yield* erasures.recordDue();
+        return outcome.receiptToken;
+      })
+    );
+    const before = await test.runWithClock(
+      daysBefore(13),
+      Erasures.use((e) => e.receipt(token))
+    );
+    expect(before).toMatchObject({ deletedWallpapers: 4, completedAt: daysBefore(13) });
+
     await test.run(daysBefore(1), test.confirmAll.pipe(Effect.andThen(TestClock.adjust(1_000))));
-    const closing = await run(test.store.claimLedgerEntry(start, start));
-    if (!closing) throw new Error('fixture entry missing');
-    await run(test.store.ledgerEntryStored(closing, start, start));
-    await run(test.store.removeExpired(daysBefore(-13.9), start));
+    await test.runWithClock(
+      new Date(start.getTime() + 60_000),
+      Erasures.use((e) => e.recordDue())
+    );
+    expect(
+      await test.runWithClock(
+        daysBefore(13),
+        Erasures.use((e) => e.receipt(token))
+      )
+    ).toEqual(before);
+
+    await test.runWithClock(
+      daysBefore(-13.9),
+      Erasures.use((e) => e.removeExpired())
+    );
     expect(await test.isErased('owner')).toBe(true);
-    await run(test.store.removeExpired(daysBefore(-14.1), start));
+    await test.runWithClock(
+      daysBefore(-14.1),
+      Erasures.use((e) => e.removeExpired())
+    );
     expect(await test.isErased('owner')).toBe(false);
   });
 
+  it('never shortens a fence by a replay and makes waiting commands due again', async () => {
+    const test = await replays([entry('owner')]);
+    await test.runWithClock(
+      daysBefore(0.5),
+      Effect.gen(function* () {
+        const erasures = yield* Erasures;
+        yield* erasures.identityDeleted('owner');
+        yield* erasures.recordDue();
+        yield* erasures.sendDue();
+        yield* erasures.deleteIdentities();
+      })
+    );
+    await test.run(daysBefore(1), test.confirmAll.pipe(Effect.andThen(TestClock.adjust(1_000))));
+    await test.runWithClock(
+      new Date(start.getTime() + 60_000),
+      Erasures.use((e) => e.recordDue())
+    );
+    await test.runWithClock(
+      daysBefore(-13.9),
+      Erasures.use((e) => e.removeExpired())
+    );
+    expect(await test.isErased('owner')).toBe(true);
+  });
+
   it('gives up after 10 minutes and says what is left, and can run again', async () => {
-    const test = replays([entry('owner')]);
-    expect(await test.run(daysBefore(1), TestClock.adjust(601_000))).toEqual({
+    const test = await replays([entry('owner')]);
+    expect(
+      await test.run(
+        daysBefore(1),
+        Effect.gen(function* () {
+          if ((yield* test.openCommandCount) >= 2) yield* TestClock.adjust(10_000);
+        })
+      )
+    ).toEqual({
       _tag: 'Unfinished',
       erasures: 1,
       openCommands: 2,
@@ -102,7 +213,7 @@ describe('erasure replay after a restore', capabilityTests, () => {
   });
 
   it('succeeds at once when nobody was erased', async () => {
-    expect(await replays([]).run(daysBefore(1), Effect.void)).toEqual({
+    expect(await (await replays([])).run(daysBefore(1), Effect.void)).toEqual({
       _tag: 'Replayed',
       erasures: 0,
     });
@@ -113,7 +224,7 @@ describe('erasure replay after a restore', capabilityTests, () => {
     ['restored-too-far-back', new Date(daysBefore(20).getTime() - 60_000), daysBefore(100)],
     ['ledger-too-new', daysBefore(2), new Date(daysBefore(2).getTime() + 1)],
   ])('refuses with %s and erases nothing', async (reason, restoredTo, createdAt) => {
-    const test = replays([entry('owner')], { createdAt });
+    const test = await replays([entry('owner')], { createdAt });
     expect(await test.run(restoredTo, Effect.void)).toEqual({ _tag: 'Refused', reason });
     expect(await test.isErased('owner')).toBe(false);
   });
@@ -123,7 +234,7 @@ describe('erasure replay after a restore', capabilityTests, () => {
     ['20 days ago', new Date(daysBefore(20).getTime() + 1), daysBefore(100)],
     ['the moment that the ledger was made', daysBefore(2), daysBefore(2)],
   ])('accepts a restore to %s', async (_moment, restoredTo, createdAt) => {
-    expect(await replays([], { createdAt }).run(restoredTo, Effect.void)).toMatchObject({
+    expect(await (await replays([], { createdAt })).run(restoredTo, Effect.void)).toMatchObject({
       _tag: 'Replayed',
     });
   });

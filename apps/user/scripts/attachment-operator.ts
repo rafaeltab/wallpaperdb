@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Layer, ManagedRuntime } from 'effect';
 import { databaseLayer } from '../src/adapters/database/index.js';
+import { erasuresLayer } from '../src/adapters/erasure/index.js';
 import {
   attachmentPostgresLayer,
   recoverConfirmation,
@@ -10,8 +11,6 @@ import {
   AttachmentDelivery,
   pictureAttachmentsLayer,
 } from '../src/capabilities/picture-attachments/index.js';
-import { erasureStoreLayer } from '../src/adapters/erasure/index.js';
-import { erasureResultsLayer } from '../src/capabilities/erasure/index.js';
 import { loadConfig } from '../src/config.js';
 /** Trusted local operator entry point. No author HTTP route exposes recovery. */
 export async function runAttachmentOperator(
@@ -37,7 +36,7 @@ export async function runAttachmentOperator(
   const runtime = ManagedRuntime.make(
     Layer.merge(
       pictureAttachmentsLayer.pipe(Layer.provideMerge(store)),
-      erasureResultsLayer.pipe(Layer.provide(erasureStoreLayer), Layer.provide(database))
+      erasuresLayer.pipe(Layer.provide(database))
     )
   );
   try {

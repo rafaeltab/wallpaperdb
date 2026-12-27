@@ -2,7 +2,7 @@ import { Effect, Layer } from 'effect';
 import { AccessExports } from '../src/capabilities/access-export/index.js';
 import { Availability, type Health } from '../src/capabilities/availability/index.js';
 import { Erasures } from '../src/capabilities/erasure/index.js';
-import { Profiles, type OwnerProfile } from '../src/capabilities/profile/index.js';
+import { type OwnerProfile, Profiles } from '../src/capabilities/profile/index.js';
 export const profile: OwnerProfile = {
   id: 'user_owner',
   displayName: 'Owner',
@@ -47,8 +47,13 @@ export function services(
       request: unexpected,
       identityDeleted: unexpected,
       receipt: unexpected,
+      recordDue: unexpected,
       deleteIdentities: unexpected,
+      sendDue: unexpected,
+      confirmed: unexpected,
+      refused: unexpected,
       removeExpired: unexpected,
+      replay: unexpected,
       ...erasures,
     }),
     Layer.succeed(Profiles, {

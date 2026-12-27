@@ -1,12 +1,11 @@
 import { writeFile } from 'node:fs/promises';
 import { Effect, Layer } from 'effect';
-import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
-import { Profiles } from './capabilities/profile/index.js';
-import { Erasures } from './capabilities/erasure/index.js';
 import { AccessExports } from './capabilities/access-export/index.js';
-import { PictureAttachments, AttachmentHealth } from './capabilities/picture-attachments/index.js';
-import { registerAttachmentHttp } from './http/index.js';
-import { createHttpApp } from './http/index.js';
+import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
+import { Erasures } from './capabilities/erasure/index.js';
+import { AttachmentHealth, PictureAttachments } from './capabilities/picture-attachments/index.js';
+import { Profiles } from './capabilities/profile/index.js';
+import { createHttpApp, registerAttachmentHttp } from './http/index.js';
 
 const unavailable = () => Effect.die('Schema generation does not execute commands');
 const services = Layer.mergeAll(
@@ -33,8 +32,13 @@ const services = Layer.mergeAll(
     request: unavailable,
     identityDeleted: unavailable,
     receipt: unavailable,
+    recordDue: unavailable,
     deleteIdentities: unavailable,
+    sendDue: unavailable,
+    confirmed: unavailable,
+    refused: unavailable,
     removeExpired: unavailable,
+    replay: unavailable,
   }),
   Layer.succeed(AccessExports, { export: unavailable })
 );

@@ -329,7 +329,11 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
     );
 
     const tight = { maxAnimationFrames: 1, maxAnimationPixels: 50000000 };
-    const staticOnly = processingSupport(true, tight).outputs(animatedPqSource.facts, sup, tight);
+    const staticOnly = processingSupport(true, tight).outputs(
+      animatedPqSource.facts,
+      sup,
+      initialRenditionLimits
+    );
     expect(staticOnly.every((output) => output.motion === 'static')).toBe(true);
   });
 

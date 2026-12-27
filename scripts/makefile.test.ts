@@ -1296,7 +1296,7 @@ test(
 	commandTests,
 	() => {
 		const source = readFileSync("Makefile", "utf8");
-		const targets = [...source.matchAll(/^([a-z][a-z0-9-]*):.*$/gm)];
+		const targets = [...source.matchAll(/^([a-z][a-z0-9-]*):(?!.*:=).*$/gm)];
 		const declaration = source.replace(/\\\n/g, " ").match(/^\.PHONY: (.*)$/m);
 		assert.ok(declaration, "Expected the Makefile .PHONY declaration");
 		const phony = declaration[1].split(/\s+/);
@@ -1307,7 +1307,7 @@ test(
 		expect(help.status, help.stderr).toBe(0);
 		for (const [line, name] of targets) {
 			expect(line, `${name} needs a help description`).toMatch(/## /);
-			expect(phony.includes(name), `${name} must be phony`).toBeTruthy();
+			expect(phony, `${name} must be phony`).toContain(name);
 			expect(help.stdout).toMatch(new RegExp(`^  ${name}\\s`, "m"));
 		}
 	},

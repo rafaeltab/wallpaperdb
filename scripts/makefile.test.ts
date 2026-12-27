@@ -1189,17 +1189,16 @@ test.each([
 	["check"],
 	["coverage"],
 	["coverage-tasks"],
+	["check-crap"],
 	["check-package", "PACKAGE=web"],
 ])(
 	"%s shows only failed task logs unless COMPACT_OUTPUT=0",
 	commandTests,
 	(target, ...selectors) => {
-		const turboRuns = (...args: string[]) =>
-			output(target, ...selectors, ...args)
+		const outputLogs = (...args: string[]) => {
+			const runs = output(target, ...selectors, ...args)
 				.split("\n")
 				.filter((line) => line.includes("/.bin/turbo"));
-		const outputLogs = (...args: string[]) => {
-			const runs = turboRuns(...args);
 			expect(runs).not.toHaveLength(0);
 			return runs.map((line) =>
 				[...line.matchAll(/ --output-logs=(\S+)/g)].map(([, mode]) => mode),

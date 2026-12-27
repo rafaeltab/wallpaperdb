@@ -1,13 +1,27 @@
-import type { RecognizedPicture } from '../../index';
-import { DamagedPicture, type PictureBytes, pictureBytes, text, UnclearRange } from './bytes';
-import { profileTransfer } from './color';
+import type { HdrPictureModel, PictureDimensions, PictureSelectionPolicy } from '../../index';
+import {
+  checkFormatAllowed,
+  checkHdrAdmission,
+  checkHdrExtent,
+  checkLocalDimensions,
+  DamagedPicture,
+  type PictureBytes,
+  pictureBytes,
+  profileTransfer,
+  refused,
+  type SourceInspection,
+  text,
+  UnclearRange,
+  unclearHdr,
+  unsupportedHdr,
+} from './shared';
 
 type GainMap = 'android' | 'old-apple' | 'new-apple';
 
 const isoHeader = 'urn:iso:std:iso:ts:21496:-1\0';
 const xmpHeaders = ['http://ns.adobe.com/xap/1.0/\0', 'http://ns.adobe.com/xmp/extension/\0'];
+const sofMarkers = new Set([192, 193, 194, 195, 197, 198, 199, 201, 202, 203, 205, 206, 207]);
 
-/** Asks for the namespace declaration, because a caption may mention the same address. */
 function declares(xmp: string, namespace: string): boolean {
   return new RegExp(`xmlns(?::[\\w.-]+)?\\s*=\\s*(['"])${namespace}\\1`).test(xmp);
 }
@@ -23,7 +37,6 @@ function xmpGainMap(xmp: string): GainMap | null {
   return xmp.includes('HDRGainMapHeadroom') ? 'new-apple' : 'old-apple';
 }
 
-/** The gain-map format that one APP segment declares. */
 function declaredGainMap(marker: number, payload: DataView): GainMap | null {
   const start = text(payload, 0, Math.min(payload.byteLength, 40));
   if (marker === 0xe2) return start.startsWith(isoHeader) ? 'android' : null;
@@ -36,6 +49,7 @@ interface JpegHeader {
   /** The index of further pictures in the file. Its offsets are relative to `start`. */
   pictures: { readonly start: number; readonly length: number } | null;
   readonly profile: Uint8Array<ArrayBuffer>[];
+  dimensions: PictureDimensions | null;
 }
 
 function readMetadata(
@@ -57,29 +71,44 @@ function readMetadata(
     );
 }
 
-/** Stops at the compressed pixels, because decoders ignore metadata after them. */
-async function readHeader(bytes: PictureBytes, position: number) {
-  const header: JpegHeader = { gainMaps: new Set(), pictures: null, profile: [] };
+function isStandaloneMarker(marker: number, entropy: boolean): boolean {
+  return (marker === 0 && entropy) || marker === 1 || (marker >= 208 && marker <= 215);
+}
+
+/** Reads JPEG segments up to SOS or EOI in one pass, extracting metadata and SOF dimensions. */
+async function readHeader(bytes: PictureBytes, position: number, extractDimensions: boolean) {
+  const header: JpegHeader = { gainMaps: new Set(), pictures: null, profile: [], dimensions: null };
   try {
     for (let offset = position + 2; ; ) {
       const start = await bytes.read(offset, 2);
       const marker = start.getUint8(1);
       if (start.getUint8(0) !== 0xff) throw new DamagedPicture();
-      if (marker === 0xda || marker === 0xd9) return { ...header, complete: true };
-      // Any number of fill bytes may precede a marker.
       if (marker === 0xff) {
         offset++;
         continue;
       }
+      if (marker === 0xd9) return { ...header, stop: 'eoi' as const, stopOffset: offset + 2 };
+      if (isStandaloneMarker(marker, false)) {
+        offset += 2;
+        continue;
+      }
+      if (marker === 0xd8 || marker === 0) throw new DamagedPicture();
       const length = (await bytes.read(offset + 2, 2)).getUint16(0);
-      if (length < 2) throw new DamagedPicture();
+      if (length < 2 || offset + 2 + length > bytes.size) throw new DamagedPicture();
+      if (marker === 0xda)
+        return { ...header, stop: 'sos' as const, stopOffset: offset + 2 + length };
       if (marker === 0xe1 || marker === 0xe2)
         readMetadata(header, marker, await bytes.read(offset + 4, length - 2), offset + 4);
+      else if (extractDimensions && !header.dimensions && sofMarkers.has(marker)) {
+        if (length < 8) throw new DamagedPicture();
+        const frame = await bytes.read(offset + 4, 5);
+        header.dimensions = { width: frame.getUint16(3), height: frame.getUint16(1) };
+      }
       offset += 2 + length;
     }
   } catch (cause) {
     if (!(cause instanceof DamagedPicture)) throw cause;
-    return { ...header, complete: false };
+    return { ...header, stop: 'damaged' as const, stopOffset: 0 };
   }
 }
 
@@ -128,8 +157,8 @@ async function attachedGainMaps(bytes: PictureBytes, pictures: JpegHeader['pictu
   if (!pictures) return found;
   for (const { position, type } of await otherPictures(bytes, pictures)) {
     if ((await bytes.read(position, 2)).getUint16(0) !== 0xffd8) throw new DamagedPicture();
-    const { gainMaps, complete } = await readHeader(bytes, position);
-    if (!complete) throw new DamagedPicture();
+    const { gainMaps, stop } = await readHeader(bytes, position, false);
+    if (stop === 'damaged') throw new DamagedPicture();
     if (type === gainMapType && gainMaps.size === 0) throw new UnclearRange();
     for (const gainMap of gainMaps) found.add(gainMap);
   }
@@ -137,24 +166,76 @@ async function attachedGainMaps(bytes: PictureBytes, pictures: JpegHeader['pictu
 }
 
 /** Android and ISO name the gain map in both pictures, Apple only in the gain map itself. */
-function gainMapModel(first: Set<GainMap>, attached: Set<GainMap>): RecognizedPicture | null {
-  if (first.has('android') && attached.has('android'))
-    return { kind: 'hdr', model: 'android-gain-map-jpeg' };
+function gainMapResult(
+  first: Set<GainMap>,
+  attached: Set<GainMap>
+): HdrPictureModel | 'unclear' | null {
+  if (first.has('android') && attached.has('android')) return 'android-gain-map-jpeg';
   if (!first.has('android')) {
-    if (attached.has('new-apple')) return { kind: 'hdr', model: 'new-apple-gain-map-jpeg' };
-    if (attached.has('old-apple')) return { kind: 'hdr', model: 'old-apple-gain-map-jpeg' };
+    if (attached.has('new-apple')) return 'new-apple-gain-map-jpeg';
+    if (attached.has('old-apple')) return 'old-apple-gain-map-jpeg';
   }
-  return first.size + attached.size > 0 ? { kind: 'refused', reason: 'unclear' } : null;
+  return first.size + attached.size > 0 ? 'unclear' : null;
 }
 
-export async function recognizeJpeg(
+/** Continues from SOS through entropy data to EOI, refusing truncated JPEGs. */
+async function hasEndOfImage(bytes: PictureBytes, from: number): Promise<boolean> {
+  let offset = from;
+  let entropy = true;
+  while (offset < bytes.size) {
+    if (entropy) {
+      offset = await bytes.findByte(0xff, offset);
+      if (offset === -1) return false;
+    }
+    if (offset + 2 > bytes.size) return false;
+    const markerBytes = await bytes.read(offset, 2);
+    if (markerBytes.getUint8(0) !== 0xff) return false;
+    const marker = markerBytes.getUint8(1);
+    if (marker === 0xff) {
+      offset++;
+      continue;
+    }
+    offset += 2;
+    if (marker === 0xd9) return true;
+    if (isStandaloneMarker(marker, entropy)) continue;
+    if (marker === 0xd8 || marker === 0 || offset + 2 > bytes.size) return false;
+    const length = (await bytes.read(offset, 2)).getUint16(0);
+    if (length < 2 || offset + length > bytes.size) return false;
+    offset += length;
+    if (marker === 0xda) entropy = true;
+  }
+  return false;
+}
+
+export async function inspectJpeg(
   bytes: PictureBytes,
+  declaredType: string,
+  policy: PictureSelectionPolicy,
   signal: AbortSignal
-): Promise<RecognizedPicture> {
-  const { gainMaps, pictures, profile } = await readHeader(bytes, 0);
-  const gainMap = gainMapModel(gainMaps, await attachedGainMaps(bytes, pictures));
-  if (gainMap) return gainMap;
-  return (await profileTransfer(pictureBytes(new Blob(profile), signal)))
-    ? { kind: 'refused', reason: 'unsupported-hdr' }
-    : { kind: 'sdr' };
+): Promise<SourceInspection> {
+  const header = await readHeader(bytes, 0, true);
+  const gainMap = gainMapResult(header.gainMaps, await attachedGainMaps(bytes, header.pictures));
+  if (gainMap === 'unclear') return unclearHdr;
+  if (gainMap) {
+    const admission = checkHdrAdmission(gainMap, bytes.size, policy.temporaryInput);
+    if (admission) return admission;
+    if (header.dimensions) {
+      const extent = checkHdrExtent(
+        header.dimensions.width * header.dimensions.height,
+        1,
+        policy.temporaryInput
+      );
+      if (extent) return extent;
+    }
+    return { kind: 'hdr' };
+  }
+  if (await profileTransfer(pictureBytes(new Blob(header.profile), signal))) return unsupportedHdr;
+  const format = checkFormatAllowed(declaredType, 'image/jpeg', policy.acceptedSourceFormats);
+  if (format) return format;
+  const dimensions = checkLocalDimensions(header.dimensions);
+  if (dimensions) return dimensions;
+  if (header.stop === 'eoi') return { kind: 'local' };
+  if (header.stop === 'damaged' || !(await hasEndOfImage(bytes, header.stopOffset)))
+    return refused('Choose a valid JPEG picture.');
+  return { kind: 'local' };
 }

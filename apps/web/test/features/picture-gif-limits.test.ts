@@ -1,9 +1,25 @@
 import { Blob as NativeBlob } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { initialPictureCrop, type PictureEncodingPolicy } from '@/features/picture-editor';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import {
+  initialPictureCrop,
+  type LocalPictureSource,
+  type PictureDecodedLimits,
+  type PictureEncodingPolicy,
+} from '@/features/picture-editor';
+import { openPicture } from '@/features/picture-editor/adapters/browser';
+import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterUnitTests } from '../helpers/tags';
+
+async function openLocal(
+  file: Blob,
+  signal: AbortSignal,
+  limits?: PictureDecodedLimits
+): Promise<LocalPictureSource<Blob>> {
+  const result = await openPicture(file, picturePolicy, limits, signal);
+  if (!result.ok || !('process' in result.source)) throw new Error('Expected local source');
+  return result.source;
+}
 
 const resolvedLimits = { maxPixels: 20_000_000, maxDecodedBytes: 80_000_000 };
 
@@ -62,7 +78,7 @@ it.each([
         toBlob: (callback: (blob: Blob) => void) => callback(encoded),
       }),
     });
-    const source = await openPictureSource(
+    const source = await openLocal(
       new Blob([Buffer.from(hex, 'hex')]),
       new AbortController().signal,
       { maxPixels: 2, maxDecodedBytes: budget }
@@ -100,7 +116,7 @@ it(
       '47494638396102000100800000000000ffffff2c00000000010001000002024401003b',
       'hex'
     );
-    const source = await openPictureSource(new Blob([bytes]), new AbortController().signal, {
+    const source = await openLocal(new Blob([bytes]), new AbortController().signal, {
       maxPixels: 2,
       maxDecodedBytes: 1048591,
     });
@@ -154,7 +170,7 @@ it(
       '47494638396101000100800000000000ffffff2c00000000010001000002024401003b',
       'hex'
     );
-    const source = await openPictureSource(new Blob([bytes]), operation.signal, resolvedLimits);
+    const source = await openLocal(new Blob([bytes]), operation.signal, resolvedLimits);
     try {
       await expect(
         source.process(
@@ -197,7 +213,7 @@ it(
       'hex'
     );
     await expect(
-      openPictureSource(new Source([bytes]), new AbortController().signal)
+      openPicture(new Source([bytes]), picturePolicy, undefined, new AbortController().signal)
     ).rejects.toThrow('resource limits');
     expect(copy).not.toHaveBeenCalled();
     expect(allocate).not.toHaveBeenCalled();
@@ -224,7 +240,7 @@ it(
     }
     const file = new OversizedGif(['GIF89a']);
     await expect(
-      openPictureSource(file, new AbortController().signal, resolvedLimits)
+      openPicture(file, picturePolicy, resolvedLimits, new AbortController().signal)
     ).rejects.toThrow('50 MiB');
     expect(copy).not.toHaveBeenCalled();
     expect(allocate).not.toHaveBeenCalled();
@@ -253,7 +269,7 @@ it(
         return copy();
       }
     }
-    const source = await openPictureSource(
+    const source = await openLocal(
       new LargeGif([bytes]),
       new AbortController().signal,
       resolvedLimits
@@ -297,7 +313,7 @@ it.each([false, true])(
       ...(looping ? [Buffer.from('21ff0b4e45545343415045322e300301000000', 'hex')] : []),
       Buffer.from('2c00000000010001000002024401003b', 'hex'),
     ]);
-    const picture = await openPictureSource(
+    const picture = await openLocal(
       new Blob([bytes]),
       new AbortController().signal,
       resolvedLimits
@@ -333,10 +349,12 @@ it(
       'hex'
     );
     await expect(
-      openPictureSource(new Blob([bytes]), new AbortController().signal, {
-        maxPixels: 3,
-        maxDecodedBytes: 100,
-      })
+      openPicture(
+        new Blob([bytes]),
+        picturePolicy,
+        { maxPixels: 3, maxDecodedBytes: 100 },
+        new AbortController().signal
+      )
     ).rejects.toThrow('pixel limit');
     expect(allocate).not.toHaveBeenCalled();
   }
@@ -373,7 +391,7 @@ it(
       '47494638396101000100800000000000ffffff2c00000000010001000002024401002c00000000010001000002024401003b',
       'hex'
     );
-    const picture = await openPictureSource(new Blob([bytes]), new AbortController().signal, {
+    const picture = await openLocal(new Blob([bytes]), new AbortController().signal, {
       maxPixels: 1,
       maxDecodedBytes: 512 * 512 * 4 + 9,
     });
@@ -427,11 +445,7 @@ it(
       'hex'
     );
     const limits = { maxPixels: 9, maxDecodedBytes: 36 };
-    const picture = await openPictureSource(
-      new Blob([bytes]),
-      new AbortController().signal,
-      limits
-    );
+    const picture = await openLocal(new Blob([bytes]), new AbortController().signal, limits);
     const policy: PictureEncodingPolicy = {
       output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
       maxOutputBytes: 5242880,

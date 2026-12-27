@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfilePictureSettings } from '@/components/profile/profile-picture-settings';
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { PictureSaveError } from '@/features/picture-editor';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { openPicture } from '@/features/picture-editor/adapters/browser';
 import { pictureStorage } from '@/features/picture-editor/adapters/storage';
 import type { Profile } from '@/lib/api/user';
 import { picturePolicy } from '../../fixtures/picture-policy';
@@ -15,10 +15,6 @@ import { componentTests } from '../../helpers/tags';
 vi.mock('@/features/picture-editor/adapters/browser');
 vi.mock('@/features/picture-editor/adapters/storage', () => ({
   pictureStorage: { policy: vi.fn(), asset: vi.fn(), save: vi.fn() },
-}));
-// jsdom cannot read the bytes of a file.
-vi.mock('@/features/picture-editor/adapters/recognition', () => ({
-  recognizePicture: async () => ({ kind: 'sdr' }),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -64,14 +60,17 @@ describe('saving an edited Profile picture', componentTests, () => {
     vi.mocked(pictureStorage.asset).mockReset();
     vi.mocked(pictureStorage.save).mockReset();
     processPicture.mockReset().mockResolvedValue(new Blob(['webp'], { type: 'image/webp' }));
-    vi.mocked(openPictureSource)
+    vi.mocked(openPicture)
       .mockReset()
       .mockResolvedValue({
-        width: 800,
-        height: 400,
-        preview: new Blob(['preview']),
-        process: processPicture,
-        dispose: () => undefined,
+        ok: true,
+        source: {
+          width: 800,
+          height: 400,
+          preview: new Blob(['preview']),
+          process: processPicture,
+          dispose: () => undefined,
+        },
       });
   });
 

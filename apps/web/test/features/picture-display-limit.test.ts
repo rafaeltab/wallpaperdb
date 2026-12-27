@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initialPictureCrop } from '@/features/picture-editor';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { openPicture } from '@/features/picture-editor/adapters/browser';
 import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
@@ -59,10 +59,14 @@ describe('an animation with more frames than Asset can display', drivenAdapterUn
 
   async function process(delays: number[], maxFrames: number) {
     const signal = new AbortController().signal;
-    const source = await openPictureSource(animation(delays), signal, {
-      maxPixels: 20000000,
-      maxDecodedBytes: 536870912,
-    });
+    const opened = await openPicture(
+      animation(delays),
+      picturePolicy,
+      { maxPixels: 20000000, maxDecodedBytes: 536870912 },
+      signal
+    );
+    if (!opened.ok || !('process' in opened.source)) throw new Error('Expected local source');
+    const { source } = opened;
     try {
       const policy = { ...picturePolicy, animation: { available: true, maxFrames } };
       return await source.process(initialPictureCrop(source), policy, signal);

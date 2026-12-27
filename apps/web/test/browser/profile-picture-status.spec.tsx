@@ -6,7 +6,7 @@ import type {} from '@vitest/browser-playwright';
 import { ProfilePictureSettings } from '../../src/components/profile/profile-picture-settings';
 import { profileQueryKey } from '../../src/features/profile-management/adapters/query';
 import { PictureSaveError } from '../../src/features/picture-editor';
-import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
+import { openPicture } from '../../src/features/picture-editor/adapters/browser';
 import { pictureStorage } from '../../src/features/picture-editor/adapters/storage';
 import { userApi, type Profile } from '../../src/lib/api/user';
 import '../../src/index.css';
@@ -15,7 +15,7 @@ import { uiCompositionTests } from '../helpers/tags';
 
 vi.mock(import('../../src/features/picture-editor/adapters/browser'), async (importOriginal) => {
   const original = await importOriginal();
-  return { ...original, openPictureSource: vi.fn(original.openPictureSource) };
+  return { ...original, openPicture: vi.fn(original.openPicture) };
 });
 
 const profile: Profile = {
@@ -34,7 +34,7 @@ const clients: QueryClient[] = [];
 const pngBlobs = new Map<string, Blob>();
 
 beforeEach(() => {
-  vi.mocked(openPictureSource).mockReset();
+  vi.mocked(openPicture).mockReset();
   vi.spyOn(pictureStorage, 'policy').mockResolvedValue(picturePolicy);
   vi.spyOn(pictureStorage, 'asset').mockResolvedValue({ assetId: 'saved', sourceSetRevision: '1' });
 });
@@ -71,12 +71,15 @@ function png(width = 800, height = 400) {
 
 async function openMockedCrop(process: () => Promise<Blob>) {
   const file = png();
-  vi.mocked(openPictureSource).mockResolvedValueOnce({
-    width: 800,
-    height: 400,
-    preview: file,
-    process,
-    dispose: () => undefined,
+  vi.mocked(openPicture).mockResolvedValueOnce({
+    ok: true,
+    source: {
+      width: 800,
+      height: 400,
+      preview: file,
+      process,
+      dispose: () => undefined,
+    },
   });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },

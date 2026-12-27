@@ -12,8 +12,7 @@ import {
   PictureSaveError,
   type PictureSaveResult,
 } from '../index';
-import { openHdrPictureSource, openPictureSource } from './browser';
-import { recognizePicture } from './recognition';
+import { openPicture } from './browser';
 import { pictureStorage } from './storage';
 
 type TokenProvider = () => Promise<string | null>;
@@ -110,9 +109,7 @@ export function usePictureEditor(profile: Profile, tokenProvider: TokenProvider)
             return { version: updated.version, asset };
           },
           notify: (message) => toast.success(message),
-          recognize: recognizePicture,
-          openSource: openPictureSource,
-          openHdrSource: openHdrPictureSource,
+          openPicture,
           previews: {
             create: (preview) => URL.createObjectURL(preview),
             release: (url) => URL.revokeObjectURL(url),

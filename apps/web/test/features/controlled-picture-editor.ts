@@ -5,10 +5,11 @@ import {
   type PictureAsset,
   type PictureCommand,
   type PictureCrop,
+  type PictureDecodedLimits,
+  type PictureOpenResult,
   type PicturePolicy,
   type PictureSaveResult,
-  type PictureSource,
-  type RecognizedPicture,
+  type PictureSelectionPolicy,
 } from '@/features/picture-editor';
 
 export function deferred<T>() {
@@ -43,18 +44,13 @@ export const profile = {
 };
 
 export function setup() {
-  /** Recognitions a test wants to settle itself, by file name. */
-  const recognitions = new Map<
-    string,
-    { signal?: AbortSignal; result: ReturnType<typeof deferred<RecognizedPicture>> }
-  >();
-  const decodes: {
+  const opens: {
     file: File;
+    policy: PictureSelectionPolicy;
+    limits: PictureDecodedLimits;
     signal: AbortSignal;
-    result: ReturnType<typeof deferred<PictureSource<Blob>>>;
+    result: ReturnType<typeof deferred<PictureOpenResult<Blob>>>;
   }[] = [];
-  /** HDR pictures a test opens itself. */
-  const hdrDecodes: typeof decodes = [];
   const previews = new Set<string>();
   let previewId = 0;
   let busy = false;
@@ -114,20 +110,9 @@ export function setup() {
         .then(({ version, asset }) => ({ version, asset: Promise.resolve(asset) }))
         .finally(() => setBusy(false));
     },
-    recognize(file, signal) {
-      const held = recognitions.get(file.name);
-      if (!held) return Promise.resolve({ kind: 'sdr' });
-      held.signal = signal;
-      return held.result.promise;
-    },
-    openSource(file, signal) {
-      const result = deferred<PictureSource<Blob>>();
-      decodes.push({ file, signal, result });
-      return result.promise;
-    },
-    openHdrSource(file, signal) {
-      const result = deferred<PictureSource<Blob>>();
-      hdrDecodes.push({ file, signal, result });
+    openPicture(file, selectionPolicy, limits, signal) {
+      const result = deferred<PictureOpenResult<Blob>>();
+      opens.push({ file, policy: selectionPolicy, limits, signal, result });
       return result.promise;
     },
     previews: {
@@ -144,15 +129,8 @@ export function setup() {
   const deactivate = editor.activate();
   editor.open();
   return {
-    holdRecognition(name: string) {
-      const held: { signal?: AbortSignal; result: ReturnType<typeof deferred<RecognizedPicture>> } =
-        { result: deferred<RecognizedPicture>() };
-      recognitions.set(name, held);
-      return held;
-    },
     editor,
-    decodes,
-    hdrDecodes,
+    opens,
     previews,
     deactivate,
     requests,
@@ -193,14 +171,14 @@ export function source() {
 }
 
 export async function selectReady(context: ReturnType<typeof setup>) {
-  const earlier = context.decodes.length;
+  const earlier = context.opens.length;
   const selected = context.editor.select(
     new File(['source'], 'portrait.png', { type: 'image/png' }),
     policy
   );
   const decoded = source();
-  await expect.poll(() => context.decodes.length).toBe(earlier + 1);
-  context.decodes[earlier].result.resolve(decoded.picture);
+  await expect.poll(() => context.opens.length).toBe(earlier + 1);
+  context.opens[earlier].result.resolve({ ok: true, source: decoded.picture });
   await selected;
   return decoded;
 }

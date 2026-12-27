@@ -14,7 +14,6 @@ const publicAdapters = new Set([
   'profile-editor/adapters/react.ts',
   'picture-editor/adapters/browser.ts',
   'picture-editor/adapters/react.ts',
-  'picture-editor/adapters/recognition/index.ts',
   'picture-editor/adapters/storage.ts',
   'profile-management/adapters/query.ts',
   'public-profile/adapters/routes.ts',

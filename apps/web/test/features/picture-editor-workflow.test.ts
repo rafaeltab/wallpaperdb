@@ -15,8 +15,8 @@ describe('picture workflow recovery and lifetimes', capabilityTests, () => {
     const context = setup();
     const file = new File(['source'], 'portrait.png', { type: 'image/png' });
     const selecting = context.editor.select(file, policy);
-    await expect.poll(() => context.decodes.length).toBe(1);
-    context.decodes[0].result.reject(new Error('Decode failed'));
+    await expect.poll(() => context.opens.length).toBe(1);
+    context.opens[0].result.reject(new Error('Decode failed'));
     await selecting;
     expect(context.editor.getSnapshot()).toMatchObject({
       error: 'Decode failed',
@@ -26,12 +26,12 @@ describe('picture workflow recovery and lifetimes', capabilityTests, () => {
     const applying = context.editor.apply(policy);
     context.editor.cancel();
     const obsolete = source();
-    context.decodes[1].result.resolve(obsolete.picture);
+    context.opens[1].result.resolve({ ok: true, source: obsolete.picture });
     await applying;
     expect(obsolete.isDisposed()).toBe(true);
     const retrying = context.editor.apply(policy);
     const decoded = source();
-    context.decodes[2].result.resolve(decoded.picture);
+    context.opens[2].result.resolve({ ok: true, source: decoded.picture });
     await expect.poll(() => decoded.encodes.length).toBe(1);
     decoded.encodes[0].result.resolve(canonical);
     await expect.poll(() => context.requests.length).toBe(1);
@@ -48,8 +48,8 @@ describe('picture workflow recovery and lifetimes', capabilityTests, () => {
         policy
       );
       const decoded = source();
-      await expect.poll(() => context.decodes.length).toBe(1);
-      context.decodes[0].result.resolve(decoded.picture);
+      await expect.poll(() => context.opens.length).toBe(1);
+      context.opens[0].result.resolve({ ok: true, source: decoded.picture });
       await selecting;
       const crop = { x: 300, y: 100, size: 200, zoom: 2, maxZoom: 6.25, lowResolution: false };
       context.editor.setCrop(crop);
@@ -110,7 +110,7 @@ describe('picture workflow recovery and lifetimes', capabilityTests, () => {
     await context.editor.apply(policy);
     await context.editor.select(new File(['other'], 'other.png', { type: 'image/png' }), policy);
     context.editor.requestRemoval();
-    expect(context.decodes).toHaveLength(1);
+    expect(context.opens).toHaveLength(1);
     expect(decoded.encodes).toEqual([]);
     expect(context.editor.getSnapshot().removeVersion).toBeNull();
     context.setBusy(false);
@@ -283,7 +283,7 @@ describe('picture editing session', capabilityTests, () => {
           new File(['source'], 'portrait.png', { type: 'image/png' }),
           policy
         );
-        await expect.poll(() => context.decodes.length).toBe(1);
+        await expect.poll(() => context.opens.length).toBe(1);
       } else {
         decoded = await selectReady(context);
         if (restriction === 'processing') pending = context.editor.apply(policy);
@@ -298,7 +298,7 @@ describe('picture editing session', capabilityTests, () => {
       if (pending) {
         context.editor.cancel();
         if (decoded) decoded.encodes[0].result.resolve(canonical);
-        else context.decodes[0].result.resolve(source().picture);
+        else context.opens[0].result.resolve({ ok: true, source: source().picture });
         await pending;
       }
       context.deactivate();
@@ -429,19 +429,19 @@ describe('picture editing session', capabilityTests, () => {
     expect(context.notices).toEqual(['Profile picture saved']);
   });
   it('replaces a source immediately, disposes its late decode, and resets the crop', async () => {
-    const { editor, decodes, previews } = setup();
+    const { editor, opens, previews } = setup();
     const first = editor.select(new File(['first'], 'first.png', { type: 'image/png' }), policy);
-    await expect.poll(() => decodes.length).toBe(1);
+    await expect.poll(() => opens.length).toBe(1);
     editor.receiveProfile({ ...profile, version: 2 });
     const second = editor.select(new File(['second'], 'second.png', { type: 'image/png' }), policy);
-    expect(decodes[0].signal.aborted).toBe(true);
-    await expect.poll(() => decodes.length).toBe(2);
+    expect(opens[0].signal.aborted).toBe(true);
+    await expect.poll(() => opens.length).toBe(2);
     const obsolete = source();
-    decodes[0].result.resolve(obsolete.picture);
+    opens[0].result.resolve({ ok: true, source: obsolete.picture });
     await first;
     expect(obsolete.isDisposed()).toBe(true);
     expect(previews.size).toBe(0);
-    decodes[1].result.resolve(source().picture);
+    opens[1].result.resolve({ ok: true, source: source().picture });
     await second;
     expect(editor.getSnapshot().selection).toMatchObject({
       file: { name: 'second.png' },

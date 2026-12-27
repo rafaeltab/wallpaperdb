@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initialPictureCrop } from '../index';
-import { openPictureSource } from './browser';
+import { openPicture } from './browser';
 import { gifPictureJob } from './gif';
 import { picturePolicy } from '../../../../test/fixtures/picture-policy';
 import { drivenAdapterUnitTests } from '../../../../test/helpers/tags';
@@ -52,10 +52,14 @@ describe('fitting an animation within the output byte limit', drivenAdapterUnitT
     policy: Partial<typeof picturePolicy>,
     { maxDecodedBytes = 536870912, controller = new AbortController() } = {}
   ) {
-    const source = await openPictureSource(animation(frames), controller.signal, {
-      maxPixels: 20000000,
-      maxDecodedBytes,
-    });
+    const opened = await openPicture(
+      animation(frames),
+      picturePolicy,
+      { maxPixels: 20000000, maxDecodedBytes },
+      controller.signal
+    );
+    if (!opened.ok || !('process' in opened.source)) throw new Error('Expected local source');
+    const { source } = opened;
     try {
       return await source.process(
         initialPictureCrop(source),

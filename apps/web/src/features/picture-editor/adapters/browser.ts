@@ -2,86 +2,17 @@ import type {
   FramedPictureSource,
   LocalPictureSource,
   PictureDecodedLimits,
+  PictureOpenResult,
   PictureSelectionPolicy,
 } from '../index';
-import type { PictureJob, PictureJobResult } from './protocol';
 import { gifPictureJob } from './gif';
+import type { PictureJob, PictureJobResult } from './protocol';
+import { inspectPictureSource } from './source-inspection';
 import { staticPictureJob } from './static';
-import { pictureBytes } from './recognition/bytes';
-import { avifExtent } from './recognition/heif';
 import { yieldPictureWork } from './yield';
-import { validateSourceDimensions } from './source';
-import { validateCompleteJpeg } from './jpeg';
 
 function cancelled() {
   return new DOMException('Picture processing cancelled.', 'AbortError');
-}
-
-const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
-
-function sourceFormat(bytes: Uint8Array) {
-  const text = (start: number, end: number) => String.fromCharCode(...bytes.slice(start, end));
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpeg';
-  if (pngSignature.every((byte, index) => byte === bytes[index])) return 'png';
-  if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'webp';
-  if (['GIF87a', 'GIF89a'].includes(text(0, 6))) return 'gif';
-  return undefined;
-}
-
-async function validatePngSource(file: Blob, signal: AbortSignal) {
-  let offset = 8;
-  while (offset + 12 <= file.size) {
-    const header = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
-    signal.throwIfAborted();
-    const size = new DataView(header.buffer).getUint32(0);
-    const type = String.fromCharCode(...header.slice(4, 8));
-    if (offset + 12 + size > file.size) break;
-    if (type === 'acTL')
-      throw new Error(
-        'Animated PNG pictures are not supported as an editor source. Choose a GIF to preserve animation.'
-      );
-    offset += 12 + size;
-    if (type === 'IEND') {
-      await validateSourceDimensions(file, 'png', signal);
-      return;
-    }
-  }
-  throw new Error('Choose a valid PNG picture.');
-}
-
-async function validateWebpSource(file: Blob, bytes: Uint8Array, signal: AbortSignal) {
-  let chunks = 0;
-  if (String.fromCharCode(...bytes.slice(12, 16)) === 'VP8X' && bytes[20] & 2)
-    throw new Error(
-      'Animated WebP pictures are not supported as an editor source. Choose a GIF to preserve animation.'
-    );
-  for (let offset = 12; offset + 8 <= file.size; ) {
-    if (++chunks % 256 === 0) await yieldPictureWork(signal);
-    const header = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
-    signal.throwIfAborted();
-    const type = String.fromCharCode(...header.slice(0, 4));
-    if (type === 'ANMF')
-      throw new Error(
-        'Animated WebP pictures are not supported as an editor source. Choose a GIF to preserve animation.'
-      );
-    const size = new DataView(header.buffer).getUint32(4, true);
-    const next = offset + 8 + size + (size % 2);
-    if (next > file.size) throw new Error('Unable to decode this WebP picture.');
-    offset = next;
-  }
-  return validateSourceDimensions(file, 'webp', signal);
-}
-
-async function validateSource(file: Blob, signal: AbortSignal) {
-  const bytes = new Uint8Array(await file.slice(0, 30).arrayBuffer());
-  signal.throwIfAborted();
-  const format = sourceFormat(bytes);
-  if (!format) throw new Error('Choose a valid JPEG, PNG, WebP, or GIF picture.');
-  if (format === 'gif') return;
-  if (format === 'png') return validatePngSource(file, signal);
-  if (format === 'webp') return validateWebpSource(file, bytes, signal);
-  await validateSourceDimensions(file, 'jpeg', signal);
-  await validateCompleteJpeg(file, signal);
 }
 
 let fallbackReservation: Promise<void> | undefined;
@@ -214,13 +145,11 @@ async function runJob(
   throw new Error(`Unable to process this picture. ${result.message}`);
 }
 
-/** Public browser adapter: source pixels stay local; only process() returns uploadable bytes. */
-export async function openPictureSource(
+async function openLocalSource(
   file: Blob,
-  signal: AbortSignal,
-  limits?: PictureDecodedLimits
+  limits: PictureDecodedLimits | undefined,
+  signal: AbortSignal
 ): Promise<LocalPictureSource<Blob>> {
-  await validateSource(file, signal);
   const preview = await runJob({ action: 'preview', file, limits }, signal);
   let disposed = false;
   const work = new Set<AbortController>();
@@ -260,29 +189,36 @@ export async function openPictureSource(
   };
 }
 
-/** Decodes an HDR picture as this browser shows it, only to frame it. Asset crops the original. */
-export async function openHdrPictureSource(
-  file: Blob,
-  signal: AbortSignal,
-  { maxPixels, animation }: PictureSelectionPolicy['temporaryInput']
-): Promise<FramedPictureSource<Blob>> {
-  const { pixels, frames } = await avifExtent(pictureBytes(file, signal));
-  if (pixels > maxPixels)
-    throw new Error(
-      `This HDR picture has more than ${Math.floor(maxPixels / 1_000_000)} million pixels. Choose a smaller picture.`
-    );
-  if (frames > 1 && (frames > animation.maxFrames || frames * pixels > animation.maxPixels))
-    throw new Error(
-      `This HDR animation is too long or too large: ${frames} frames of ${(pixels / 1_000_000).toFixed(1)} million pixels. Choose a shorter or smaller one.`
-    );
+async function openFramedSource(file: Blob, signal: AbortSignal): Promise<PictureOpenResult<Blob>> {
   try {
     const { width, height, blob } = await runJob({ action: 'preview', file }, signal);
-    return { width, height, preview: blob, original: file, dispose: () => undefined };
+    const source: FramedPictureSource<Blob> = {
+      width,
+      height,
+      preview: blob,
+      original: file,
+      dispose: () => undefined,
+    };
+    return { ok: true, source };
   } catch (cause) {
     if (signal.aborted) throw cause;
-    throw new Error(
-      'This browser cannot show a preview of this HDR picture. Try another browser or choose another picture.',
-      { cause }
-    );
+    return {
+      ok: false,
+      refusal:
+        'This browser cannot show a preview of this HDR picture. Try another browser or choose another picture.',
+    };
   }
+}
+
+/** Public browser adapter: inspects a chosen file once and opens it as local SDR or framed HDR. */
+export async function openPicture(
+  file: Blob,
+  policy: PictureSelectionPolicy,
+  limits: PictureDecodedLimits | undefined,
+  signal: AbortSignal
+): Promise<PictureOpenResult<Blob>> {
+  const inspection = await inspectPictureSource(file, policy, signal);
+  if (inspection.kind === 'refused') return { ok: false, refusal: inspection.refusal };
+  if (inspection.kind === 'hdr') return openFramedSource(file, signal);
+  return { ok: true, source: await openLocalSource(file, limits, signal) };
 }

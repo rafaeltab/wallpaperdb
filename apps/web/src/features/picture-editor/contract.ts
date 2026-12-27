@@ -97,11 +97,10 @@ export type HdrPictureModel =
   | 'old-apple-gain-map-jpeg'
   | 'new-apple-gain-map-jpeg';
 
-/** What a chosen file's own metadata says, read without decoding it. */
-export type RecognizedPicture =
-  | { readonly kind: 'sdr' }
-  | { readonly kind: 'hdr'; readonly model: HdrPictureModel }
-  | { readonly kind: 'refused'; readonly reason: 'unsupported-hdr' | 'heic' | 'unclear' };
+/** Outcome of inspecting and opening a chosen file for editing. */
+export type PictureOpenResult<Bytes> =
+  | { readonly ok: true; readonly source: PictureSource<Bytes> }
+  | { readonly ok: false; readonly refusal: string };
 
 export interface PictureSelection<Input, Bytes> {
   file: Input;
@@ -131,19 +130,13 @@ export interface PictureEditorDependencies<Input, Bytes> {
   /** Only an edit needs `asset`, which can fail or hang while Asset is down. */
   refresh: () => Promise<{ version: number; asset: Promise<PictureAsset | null> }>;
   notify: (message: string) => void;
-  recognize: (file: Input, signal: AbortSignal) => Promise<RecognizedPicture>;
-  /** Reads an SDR picture. It would turn an HDR one into SDR. */
-  openSource: (
+  /** Inspects a chosen file and opens it as a local SDR or framed HDR source. */
+  openPicture: (
     file: Input,
-    signal: AbortSignal,
-    limits: PictureDecodedLimits
-  ) => Promise<PictureSource<Bytes>>;
-  /** Decodes an HDR picture only to frame it. */
-  openHdrSource: (
-    file: Input,
-    signal: AbortSignal,
-    limits: PictureSelectionPolicy['temporaryInput']
-  ) => Promise<PictureSource<Bytes>>;
+    policy: PictureSelectionPolicy,
+    limits: PictureDecodedLimits,
+    signal: AbortSignal
+  ) => Promise<PictureOpenResult<Bytes>>;
   previews: { create: (preview: Bytes) => string; release: (url: string) => void };
 }
 

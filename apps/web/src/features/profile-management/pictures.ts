@@ -1,14 +1,3 @@
-export function pictureSelection<T extends { type: string; size: number }>(
-  picture: T | undefined,
-  acceptedSourceFormats: readonly string[]
-): { selected: T | null; error: string | null } {
-  if (picture && !acceptedSourceFormats.includes(picture.type))
-    return {
-      selected: null,
-      error: `Choose a ${new Intl.ListFormat('en', { type: 'disjunction' }).format(acceptedSourceFormats.map((format) => (format === 'image/webp' ? 'WebP' : format.replace('image/', '').toUpperCase())))} picture.`,
-    };
-  return { selected: picture ?? null, error: null };
-}
 export function pictureImportPollInterval(
   status: string | undefined,
   writing: boolean

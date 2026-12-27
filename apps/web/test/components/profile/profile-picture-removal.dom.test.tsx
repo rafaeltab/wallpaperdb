@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfilePictureSettings } from '@/components/profile/profile-picture-settings';
 import { profileQueryKey } from '@/components/profile-bootstrap';
 import { PictureSaveError } from '@/features/picture-editor';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { openPicture } from '@/features/picture-editor/adapters/browser';
 import { pictureStorage } from '@/features/picture-editor/adapters/storage';
 import { type Profile, UserApiError, userApi } from '@/lib/api/user';
 import { picturePolicy } from '../../fixtures/picture-policy';
@@ -127,12 +127,15 @@ describe('a removal that conflicts with a newer Profile change', componentTests,
     vi.mocked(pictureStorage.save).mockResolvedValue({ ...profile, version: 7 });
     vi.mocked(userApi.removePicture).mockRejectedValueOnce(versionConflict);
     vi.mocked(userApi.ensureProfile).mockResolvedValue({ ...profile, version: 7 });
-    vi.mocked(openPictureSource).mockResolvedValue({
-      width: 800,
-      height: 400,
-      preview: new Blob(['preview']),
-      process: async () => new Blob(['webp'], { type: 'image/webp' }),
-      dispose: () => undefined,
+    vi.mocked(openPicture).mockResolvedValue({
+      ok: true,
+      source: {
+        width: 800,
+        height: 400,
+        preview: new Blob(['preview']),
+        process: async () => new Blob(['webp'], { type: 'image/webp' }),
+        dispose: () => undefined,
+      },
     });
     const user = await openEditor();
     await waitFor(() => expect(screen.getByLabelText('Choose picture')).toBeEnabled());

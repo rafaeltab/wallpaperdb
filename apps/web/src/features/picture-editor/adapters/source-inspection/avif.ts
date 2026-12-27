@@ -1,6 +1,17 @@
-import type { RecognizedPicture } from '../../index';
-import { DamagedPicture, type PictureBytes, text } from './bytes';
-import { type HdrTransfer, hdrTransfer, profileTransfer } from './color';
+import type { HdrPictureModel, PictureSelectionPolicy } from '../../index';
+import {
+  checkHdrAdmission,
+  checkHdrExtent,
+  DamagedPicture,
+  type HdrTransfer,
+  hdrTransfer,
+  heicRefusal,
+  type PictureBytes,
+  profileTransfer,
+  type SourceInspection,
+  text,
+  unsupportedHdr,
+} from './shared';
 
 const heicBrands = ['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs', 'mif1', 'msf1'];
 
@@ -136,45 +147,49 @@ async function hasGainMap(bytes: PictureBytes, meta: readonly Box[]): Promise<bo
   return false;
 }
 
-async function recognizeAvif(bytes: PictureBytes): Promise<RecognizedPicture> {
+async function primaryPixels(bytes: PictureBytes, properties: readonly Box[]): Promise<number> {
+  const extents = named(properties, 'ispe');
+  if (!extents) throw new DamagedPicture();
+  const size = await bytes.read(extents.start + 4, 8);
+  return size.getUint32(0) * size.getUint32(4);
+}
+
+function avifModel(range: HdrTransfer, frames: number): HdrPictureModel | null {
+  if (frames === 1) return `${range}-avif`;
+  return range === 'pq' ? 'animated-pq-avif' : null;
+}
+
+async function inspectAvif(
+  bytes: PictureBytes,
+  temporaryInput: PictureSelectionPolicy['temporaryInput']
+): Promise<SourceInspection | null> {
   const file = await boxes(bytes, 0, bytes.size);
   const meta = await descend(bytes, file, 'meta');
-  if (await hasGainMap(bytes, meta)) return { kind: 'refused', reason: 'unsupported-hdr' };
-  const still = await statedRange(bytes, await primaryProperties(bytes, meta));
+  if (await hasGainMap(bytes, meta)) return unsupportedHdr;
+  const properties = await primaryProperties(bytes, meta);
+  const still = await statedRange(bytes, properties);
   const animation = await sequence(bytes, file);
   const range = animation?.range ?? still;
   // Without color boxes only the pixels tell, and those are not read here.
   if (!range || (still && still !== range)) throw new DamagedPicture();
-  if (range === 'sdr') return { kind: 'sdr' };
-  if (!animation || animation.frames === 1) return { kind: 'hdr', model: `${range}-avif` };
-  return range === 'pq'
-    ? { kind: 'hdr', model: 'animated-pq-avif' }
-    : { kind: 'refused', reason: 'unsupported-hdr' };
+  if (range === 'sdr') return null;
+  const frames = animation?.frames ?? 1;
+  const model = avifModel(range, frames);
+  if (!model) return unsupportedHdr;
+  const admission = checkHdrAdmission(model, bytes.size, temporaryInput);
+  if (admission) return admission;
+  const pixels = await primaryPixels(bytes, properties);
+  return checkHdrExtent(pixels, frames, temporaryInput) ?? { kind: 'hdr' };
 }
 
-/** The pixels of one AVIF frame and the number of frames as the headers state them, so nothing
- * has to decode them first. */
-export async function avifExtent(
-  bytes: PictureBytes
-): Promise<{ readonly pixels: number; readonly frames: number }> {
-  const file = await boxes(bytes, 0, bytes.size);
-  const properties = await primaryProperties(bytes, await descend(bytes, file, 'meta'));
-  const extents = named(properties, 'ispe');
-  if (!extents) throw new DamagedPicture();
-  const size = await bytes.read(extents.start + 4, 8);
-  return {
-    pixels: size.getUint32(0) * size.getUint32(4),
-    frames: (await sequence(bytes, file))?.frames ?? 1,
-  };
-}
-
-/** Recognizes AVIF and HEIC, which share a container. Any other content signals nothing. */
-export async function recognizeHeif(bytes: PictureBytes): Promise<RecognizedPicture> {
+/** Inspects AVIF and HEIC in one container pass. Returns null for non-HDR or other ISOBMFF files. */
+export async function inspectHeif(
+  bytes: PictureBytes,
+  temporaryInput: PictureSelectionPolicy['temporaryInput']
+): Promise<SourceInspection | null> {
   const size = (await bytes.read(0, 4)).getUint32(0);
   const names = text(await bytes.read(8, Math.min(Math.max(size - 8, 4), 512)));
   const brands: string[] = names.match(/.{4}/gs) ?? [];
-  if (brands.includes('avif') || brands.includes('avis')) return recognizeAvif(bytes);
-  return brands.some((brand) => heicBrands.includes(brand))
-    ? { kind: 'refused', reason: 'heic' }
-    : { kind: 'sdr' };
+  if (brands.includes('avif') || brands.includes('avis')) return inspectAvif(bytes, temporaryInput);
+  return brands.some((brand) => heicBrands.includes(brand)) ? heicRefusal : null;
 }

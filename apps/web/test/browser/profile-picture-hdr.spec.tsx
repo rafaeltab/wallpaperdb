@@ -3,17 +3,11 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ProfilePictureSettings } from '../../src/components/profile/profile-picture-settings';
-import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
 import { pictureStorage } from '../../src/features/picture-editor/adapters/storage';
 import type { Profile } from '../../src/lib/api/user';
 import '../../src/index.css';
 import { picturePolicy } from '../fixtures/picture-policy';
 import { uiCompositionTests } from '../helpers/tags';
-
-vi.mock(import('../../src/features/picture-editor/adapters/browser'), async (importOriginal) => {
-  const original = await importOriginal();
-  return { ...original, openPictureSource: vi.fn(original.openPictureSource) };
-});
 
 const profile: Profile = {
   id: 'picture-hdr-owner',
@@ -34,7 +28,6 @@ const fixtures = import.meta.glob<string>(
 let client: QueryClient;
 
 beforeEach(async () => {
-  vi.mocked(openPictureSource).mockClear();
   vi.spyOn(pictureStorage, 'policy').mockResolvedValue(picturePolicy);
   vi.spyOn(pictureStorage, 'save').mockRejectedValue(new Error('Nothing should be uploaded.'));
   await openEditor();
@@ -87,7 +80,6 @@ it.each([
   await drop(`../fixtures/${file}`);
   await expect.poll(alertText).toContain(message);
   await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
-  expect(openPictureSource).not.toHaveBeenCalled();
   expect(pictureStorage.save).not.toHaveBeenCalled();
 });
 
@@ -175,7 +167,6 @@ it.each([pq, '../../../web-e2e/fixtures/profile-hlg-turned.avif'])(
     expect(command.region).toEqual({ x: 1 / 6, y: 0, width: 2 / 3, height: 1 });
     const original = await (await fetch(fixtures[file])).arrayBuffer();
     expect(new Uint8Array(await command.picture.arrayBuffer())).toEqual(new Uint8Array(original));
-    expect(openPictureSource).not.toHaveBeenCalled();
     await expect.poll(alertText).toContain('Nothing should be uploaded.');
     await expect.element(selected()).toBeVisible();
   }

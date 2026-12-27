@@ -1,7 +1,8 @@
 import { Blob as NativeBlob } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import { openPicture } from '@/features/picture-editor/adapters/browser';
+import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
 let jpeg: Buffer<ArrayBuffer>;
@@ -25,9 +26,14 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 it('rejects an incomplete JPEG before decoding', drivenAdapterUnitTests, async () => {
-  await expect(
-    openPictureSource(new Blob([jpeg.subarray(0, -2)]), new AbortController().signal)
-  ).rejects.toThrow('Choose a valid JPEG picture.');
+  expect(
+    await openPicture(
+      new Blob([jpeg.subarray(0, -2)]),
+      picturePolicy,
+      undefined,
+      new AbortController().signal
+    )
+  ).toEqual({ ok: false, refusal: 'Choose a valid JPEG picture.' });
   expect(decode).not.toHaveBeenCalled();
   expect(worker).not.toHaveBeenCalled();
 });
@@ -44,7 +50,7 @@ it(
       }
     }
     await expect(
-      openPictureSource(new CancelledBlob([jpeg]), controller.signal)
+      openPicture(new CancelledBlob([jpeg]), picturePolicy, undefined, controller.signal)
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();

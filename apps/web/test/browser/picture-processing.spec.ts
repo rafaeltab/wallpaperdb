@@ -2,10 +2,18 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   initialPictureCrop,
   movePictureCrop,
+  type PictureDecodedLimits,
   zoomPictureCrop,
 } from '../../src/features/picture-editor';
-import { openPictureSource } from '../../src/features/picture-editor/adapters/browser';
+import { openPicture } from '../../src/features/picture-editor/adapters/browser';
+import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterIntegrationTests } from '../helpers/tags';
+
+async function openPictureSource(file: Blob, signal: AbortSignal, limits?: PictureDecodedLimits) {
+  const res = await openPicture(file, picturePolicy, limits, signal);
+  if (!res.ok || !('process' in res.source)) throw new Error(res.ok ? 'Not local' : res.refusal);
+  return res.source;
+}
 
 afterEach(() => {
   vi.restoreAllMocks();

@@ -2,7 +2,6 @@ import { expect, it } from 'vitest';
 import {
   classifyAliases,
   aliasChangeDialog,
-  pictureSelection,
   historicalHandleAvailability,
   pictureImportPollInterval,
   shouldClearOwnerProfile,
@@ -29,32 +28,6 @@ it('describes each selected alias action', capabilityTests, () => {
   for (const action of ['schedule', 'keep', 'reactivate'] as const)
     expect(aliasChangeDialog({ ...command, action }, 'current').description).toContain('@old');
 });
-it(
-  'rejects unsupported pictures, permits large local sources, and handles deselection',
-  capabilityTests,
-  () => {
-    expect(
-      pictureSelection({ type: 'image/gif', size: 1 }, ['image/jpeg', 'image/png', 'image/webp'])
-        .error
-    ).toContain('JPEG');
-    expect(
-      pictureSelection({ type: 'image/png', size: 6000000 }, [
-        'image/jpeg',
-        'image/png',
-        'image/webp',
-      ]).selected
-    ).not.toBeNull();
-    const file = { type: 'image/webp', size: 10 };
-    expect(pictureSelection(file, ['image/jpeg', 'image/png', 'image/webp'])).toEqual({
-      selected: file,
-      error: null,
-    });
-    expect(pictureSelection(undefined, ['image/jpeg', 'image/png', 'image/webp'])).toEqual({
-      selected: null,
-      error: null,
-    });
-  }
-);
 it('prioritizes expired history and maps unavailable reasons', capabilityTests, () => {
   expect(historicalHandleAvailability(5, 'claimed', 5)).toContain('recent history');
   expect(historicalHandleAvailability(10, 'claimed', 5)).toContain('claimed');

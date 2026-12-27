@@ -1,9 +1,25 @@
 import { Blob as NativeBlob } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { initialPictureCrop, type PictureEncodingPolicy } from '@/features/picture-editor';
-import { openPictureSource } from '@/features/picture-editor/adapters/browser';
+import {
+  initialPictureCrop,
+  type LocalPictureSource,
+  type PictureDecodedLimits,
+  type PictureEncodingPolicy,
+} from '@/features/picture-editor';
+import { openPicture } from '@/features/picture-editor/adapters/browser';
+import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterUnitTests } from '../helpers/tags';
+
+async function openLocal(
+  file: Blob,
+  signal: AbortSignal,
+  limits?: PictureDecodedLimits
+): Promise<LocalPictureSource<Blob>> {
+  const result = await openPicture(file, picturePolicy, limits, signal);
+  if (!result.ok || !('process' in result.source)) throw new Error('Expected local source');
+  return result.source;
+}
 
 const policy: PictureEncodingPolicy = {
   output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
@@ -76,8 +92,8 @@ it.each(['png', 'gif'])(
         },
       }),
     });
-    const firstSource = await openPictureSource(file, new AbortController().signal, limits);
-    const secondSource = await openPictureSource(file, new AbortController().signal, limits);
+    const firstSource = await openLocal(file, new AbortController().signal, limits);
+    const secondSource = await openLocal(file, new AbortController().signal, limits);
     const requests: Promise<Blob>[] = [];
     vi.useFakeTimers();
     try {
@@ -129,7 +145,7 @@ it(
   'returns metadata-free WebP through the yielding fallback and releases decoded bitmaps',
   drivenAdapterUnitTests,
   async () => {
-    const picture = await openPictureSource(source, new AbortController().signal);
+    const picture = await openLocal(source, new AbortController().signal);
     expect(picture).toMatchObject({ width: 32, height: 48 });
     const result = await picture.process(
       initialPictureCrop(picture),
@@ -151,7 +167,7 @@ it(
   'rejects an encoded result exceeding the effective output byte limit',
   drivenAdapterUnitTests,
   async () => {
-    const picture = await openPictureSource(source, new AbortController().signal);
+    const picture = await openLocal(source, new AbortController().signal);
     await expect(
       picture.process(
         initialPictureCrop(picture),
@@ -169,7 +185,7 @@ it(
   drivenAdapterUnitTests,
   async () => {
     encoded = new Blob(['jpeg'], { type: 'image/jpeg' });
-    const picture = await openPictureSource(source, new AbortController().signal);
+    const picture = await openLocal(source, new AbortController().signal);
     await expect(
       picture.process(initialPictureCrop(picture), policy, new AbortController().signal)
     ).rejects.toThrow('cannot encode WebP');
@@ -182,7 +198,7 @@ it(
   'cancels fallback drawing without returning partially processed bytes',
   drivenAdapterUnitTests,
   async () => {
-    const picture = await openPictureSource(source, new AbortController().signal);
+    const picture = await openLocal(source, new AbortController().signal);
     const controller = new AbortController();
     draw.mockImplementation(() => controller.abort());
     await expect(
@@ -197,7 +213,7 @@ it(
   'disposes outstanding processing and refuses further work from an abandoned source',
   drivenAdapterUnitTests,
   async () => {
-    const picture = await openPictureSource(source, new AbortController().signal);
+    const picture = await openLocal(source, new AbortController().signal);
     const crop = initialPictureCrop(picture);
     const processing = picture.process(crop, policy, new AbortController().signal);
     picture.dispose();
@@ -228,7 +244,7 @@ it(
         }
       }
     );
-    const picture = await openPictureSource(source, new AbortController().signal);
+    const picture = await openLocal(source, new AbortController().signal);
     const result = await picture.process(
       initialPictureCrop(picture),
       policy,
@@ -260,9 +276,9 @@ it(
         terminate() {}
       }
     );
-    await expect(openPictureSource(source, new AbortController().signal)).rejects.toThrow(
-      'Invalid image data.'
-    );
+    await expect(
+      openPicture(source, picturePolicy, undefined, new AbortController().signal)
+    ).rejects.toThrow('Invalid image data.');
     expect(closed).not.toHaveBeenCalled();
   }
 );

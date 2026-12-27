@@ -5,4 +5,4 @@ export {
   historicalHandleAvailability,
   aliasConflictMessage,
 } from './aliases';
-export { pictureSelection, pictureImportPollInterval, shouldClearOwnerProfile } from './pictures';
+export { pictureImportPollInterval, shouldClearOwnerProfile } from './pictures';

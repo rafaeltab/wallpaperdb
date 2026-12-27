@@ -6,7 +6,6 @@ export type {
   PicturePolicy,
   PictureSelectionPolicy,
   PictureAsset,
-  PictureSource,
   LocalPictureSource,
   FramedPictureSource,
   PictureRegion,
@@ -15,7 +14,7 @@ export type {
   PictureEditorSnapshot,
   PictureCommand,
   PictureSaveResult,
-  RecognizedPicture,
+  PictureOpenResult,
 } from './contract';
 export { createPictureEditor } from './workflow';
 export { PictureSaveError, savePicture } from './saving';

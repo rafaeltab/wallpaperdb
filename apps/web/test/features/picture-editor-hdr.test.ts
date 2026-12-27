@@ -1,50 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  FramedPictureSource,
-  HdrPictureModel,
-  RecognizedPicture,
-} from '@/features/picture-editor';
+import type { FramedPictureSource } from '@/features/picture-editor';
 import { capabilityTests } from '../helpers/tags';
 import { asset, canonical, policy, selectReady, setup, source } from './controlled-picture-editor';
 
 const file = (name: string, type = 'image/png') => new File([name], name, { type });
 
-const refusals: { name: string; picture: RecognizedPicture; message: string }[] = [
-  {
-    name: 'an Android photo',
-    picture: { kind: 'hdr', model: 'android-gain-map-jpeg' },
-    message: 'do not support this kind of HDR picture yet',
-  },
-  {
-    name: 'an animated HLG AVIF or an HDR PNG',
-    picture: { kind: 'refused', reason: 'unsupported-hdr' },
-    message: 'This kind of HDR picture is not supported',
-  },
-  { name: 'a HEIC', picture: { kind: 'refused', reason: 'heic' }, message: 'HEIC pictures' },
-  {
-    name: 'damaged HDR metadata',
-    picture: { kind: 'refused', reason: 'unclear' },
-    message: 'Unable to tell whether this picture is HDR',
-  },
-];
-
 describe('choosing a picture the editor refuses', capabilityTests, () => {
-  it.each(refusals)('explains why it refuses $name and opens nothing', async (refused) => {
+  it('shows the refusal and opens nothing', async () => {
     const context = setup();
-    const held = context.holdRecognition('hdr');
-    // The format list names no AVIF or HEIC, which would hide the reason.
     const selecting = context.editor.select(file('hdr', 'image/unlisted'), policy);
     expect(context.editor.getSnapshot().processing).toBe(true);
-    held.result.resolve(refused.picture);
+    context.opens[0].result.resolve({
+      ok: false,
+      refusal: 'This kind of HDR picture is not supported. Choose another picture.',
+    });
     await selecting;
     expect(context.editor.getSnapshot()).toMatchObject({
       open: true,
       processing: false,
       selection: null,
       error: null,
-      refusal: expect.stringContaining(refused.message),
+      refusal: expect.stringContaining('This kind of HDR picture is not supported'),
     });
-    expect(context.decodes).toEqual([]);
     expect(context.requests).toEqual([]);
   });
 
@@ -54,10 +31,12 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     const crop = { x: 300, y: 100, size: 200, zoom: 2, maxZoom: 6.25, lowResolution: false };
     context.editor.setCrop(crop);
     const { refusal: _, ...edit } = context.editor.getSnapshot();
-    const held = context.holdRecognition('hdr');
     const selecting = context.editor.select(file('hdr'), policy);
     expect(context.editor.getSnapshot()).toEqual({ ...edit, refusal: null });
-    held.result.resolve({ kind: 'hdr', model: 'android-gain-map-jpeg' });
+    context.opens[1].result.resolve({
+      ok: false,
+      refusal: 'Profile pictures do not support this kind of HDR picture yet.',
+    });
     await selecting;
     expect(context.editor.getSnapshot()).toEqual({ ...edit, refusal: expect.any(String) });
     expect(decoded.isDisposed()).toBe(false);
@@ -76,9 +55,11 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     const context = setup();
     const decoded = await selectReady(context);
     const applying = context.editor.apply(policy);
-    const held = context.holdRecognition('hdr');
     const selecting = context.editor.select(file('hdr'), policy);
-    held.result.resolve({ kind: 'refused', reason: 'heic' });
+    context.opens[1].result.resolve({
+      ok: false,
+      refusal: 'HEIC pictures are not supported. Choose another picture.',
+    });
     await selecting;
     expect(decoded.encodes[0].signal.aborted).toBe(false);
     expect(context.editor.getSnapshot().processing).toBe(true);
@@ -88,11 +69,11 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     await applying;
   });
 
-  it('forgets the refusal once an SDR picture is chosen', async () => {
+  it('forgets the refusal once an accepted picture is chosen', async () => {
     const context = setup();
-    const held = context.holdRecognition('hdr');
-    held.result.resolve({ kind: 'hdr', model: 'android-gain-map-jpeg' });
-    await context.editor.select(file('hdr'), policy);
+    const refused = context.editor.select(file('hdr'), policy);
+    context.opens[0].result.resolve({ ok: false, refusal: 'Unsupported HDR.' });
+    await refused;
     await selectReady(context);
     expect(context.editor.getSnapshot()).toMatchObject({
       refusal: null,
@@ -100,25 +81,13 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     });
   });
 
-  it('explains that a file could not be read', async () => {
-    const context = setup();
-    const held = context.holdRecognition('gone');
-    held.result.reject(new Error('NotReadableError'));
-    await context.editor.select(file('gone'), policy);
-    expect(context.editor.getSnapshot()).toMatchObject({
-      processing: false,
-      selection: null,
-      refusal: 'Unable to read this picture. Choose it again.',
-    });
-  });
-
   it('follows only the newest choice', async () => {
     const context = setup();
-    const first = context.holdRecognition('first');
     const selecting = context.editor.select(file('first'), policy);
+    const first = context.opens[0];
     await selectReady(context);
-    expect(first.signal?.aborted).toBe(true);
-    first.result.resolve({ kind: 'hdr', model: 'android-gain-map-jpeg' });
+    expect(first.signal.aborted).toBe(true);
+    first.result.resolve({ ok: false, refusal: 'Late refusal.' });
     await selecting;
     expect(context.editor.getSnapshot()).toMatchObject({
       refusal: null,
@@ -126,60 +95,62 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     });
   });
 
-  it.each(['cancel', 'close', 'owner'])('stops reading the file on %s', async (transition) => {
+  it.each(['cancel', 'close', 'owner'])('stops opening the file on %s', async (transition) => {
     const context = setup();
-    const held = context.holdRecognition('sdr');
     const selecting = context.editor.select(file('sdr'), policy);
+    const pending = context.opens[0];
     if (transition === 'cancel') context.editor.cancel();
     if (transition === 'close') context.editor.close();
     if (transition === 'owner') context.replaceOwner();
-    expect(held.signal?.aborted).toBe(true);
-    held.result.resolve({ kind: 'sdr' });
+    expect(pending.signal.aborted).toBe(true);
+    const obsolete = source();
+    pending.result.resolve({ ok: true, source: obsolete.picture });
     await selecting;
+    expect(obsolete.isDisposed()).toBe(true);
     expect(context.editor.getSnapshot()).toMatchObject({ processing: false, selection: null });
-    expect(context.decodes).toEqual([]);
   });
 
-  it('withdraws a choice when the open edit is applied before it is recognized', async () => {
+  it('withdraws a choice when the open edit is applied before it opens', async () => {
     const context = setup();
     const decoded = await selectReady(context);
-    const held = context.holdRecognition('sdr');
     const selecting = context.editor.select(file('sdr'), policy);
+    const pending = context.opens[1];
     const applying = context.editor.apply(policy);
-    expect(held.signal?.aborted).toBe(true);
-    held.result.resolve({ kind: 'sdr' });
+    expect(pending.signal.aborted).toBe(true);
+    const obsolete = source();
+    pending.result.resolve({ ok: true, source: obsolete.picture });
     await selecting;
+    expect(obsolete.isDisposed()).toBe(true);
     decoded.encodes[0].result.resolve(canonical);
     await expect.poll(() => context.requests.length).toBe(1);
     context.requests[0].result.resolve({ success: true });
     await applying;
     expect(context.notices).toEqual(['Profile picture saved']);
-    expect(context.decodes).toHaveLength(1);
   });
 
   it('says so when the Profile became busy before a choice could replace the edit', async () => {
     const context = setup();
     const decoded = await selectReady(context);
-    const held = context.holdRecognition('sdr');
     const selecting = context.editor.select(file('sdr'), policy);
     context.setBusy(true);
-    held.result.resolve({ kind: 'sdr' });
+    const replacement = source();
+    context.opens[1].result.resolve({ ok: true, source: replacement.picture });
     await selecting;
-    expect(context.decodes).toHaveLength(1);
+    expect(replacement.isDisposed()).toBe(true);
     expect(context.editor.getSnapshot()).toMatchObject({
       selection: { source: decoded.picture },
       refusal: expect.stringContaining('Your Profile is busy'),
     });
   });
 
-  it('replaces an open edit with the next SDR picture', async () => {
+  it('replaces an open edit with the next picture once it opens', async () => {
     const context = setup();
     const decoded = await selectReady(context);
     const selecting = context.editor.select(file('next.png'), policy);
-    await expect.poll(() => context.decodes.length).toBe(2);
-    expect(decoded.isDisposed()).toBe(true);
-    context.decodes[1].result.resolve(source().picture);
+    expect(decoded.isDisposed()).toBe(false);
+    context.opens[1].result.resolve({ ok: true, source: source().picture });
     await selecting;
+    expect(decoded.isDisposed()).toBe(true);
     expect(context.editor.getSnapshot().selection?.file.name).toBe('next.png');
   });
 });
@@ -194,23 +165,14 @@ describe('framing an HDR picture that Asset crops', capabilityTests, () => {
     original,
     dispose,
   });
-  function choose(
-    context: ReturnType<typeof setup>,
-    options = policy,
-    model: HdrPictureModel = 'pq-avif'
-  ) {
-    const held = context.holdRecognition('hdr');
-    held.result.resolve({ kind: 'hdr', model });
-    return context.editor.select(original, options);
-  }
-  async function frame(context: ReturnType<typeof setup>) {
-    const selecting = choose(context);
-    await expect.poll(() => context.hdrDecodes.length).toBe(1);
-    context.hdrDecodes[0].result.resolve(framed());
+  async function frame(context: ReturnType<typeof setup>, next = framed()) {
+    const selecting = context.editor.select(original, policy);
+    await expect.poll(() => context.opens.length).toBe(1);
+    context.opens[0].result.resolve({ ok: true, source: next });
     await selecting;
   }
 
-  it('saves the original with the framed region and never opens it as SDR', async () => {
+  it('saves the original with the framed region without local encoding', async () => {
     const context = setup();
     await frame(context);
     expect(context.editor.getSnapshot()).toMatchObject({
@@ -239,28 +201,11 @@ describe('framing an HDR picture that Asset crops', capabilityTests, () => {
     context.requests[0].result.resolve({ success: true });
     await applying;
     expect(context.notices).toEqual(['Profile picture saved']);
-    expect(context.decodes).toEqual([]);
-  });
-
-  it('frames an animated PQ picture for Asset too', async () => {
-    const context = setup();
-    const selecting = choose(context, policy, 'animated-pq-avif');
-    await expect.poll(() => context.hdrDecodes.length).toBe(1);
-    context.hdrDecodes[0].result.resolve(framed());
-    await selecting;
-    expect(context.editor.getSnapshot()).toMatchObject({
-      refusal: null,
-      selection: { source: { original }, crop: { x: 200, y: 0, size: 400 } },
-    });
-    expect(context.decodes).toEqual([]);
   });
 
   it('keeps a region at the edge inside the picture after rounding', async () => {
     const context = setup();
-    const selecting = choose(context);
-    await expect.poll(() => context.hdrDecodes.length).toBe(1);
-    context.hdrDecodes[0].result.resolve({ ...framed(), width: 632, height: 448 });
-    await selecting;
+    await frame(context, { ...framed(), width: 632, height: 448 });
     // These fractions add up to more than one before the correction.
     const size = 448 / 3.739999999999964;
     const edge = { x: 632 - size, y: 448 - size, size };
@@ -298,10 +243,9 @@ describe('framing an HDR picture that Asset crops', capabilityTests, () => {
     const context = setup();
     const decoded = await selectReady(context);
     const { refusal: _, ...edit } = context.editor.getSnapshot();
-    const selecting = choose(context);
-    await expect.poll(() => context.hdrDecodes.length).toBe(1);
+    const selecting = context.editor.select(original, policy);
     expect(context.editor.getSnapshot()).toEqual({ ...edit, refusal: null });
-    context.hdrDecodes[0].result.reject(cause);
+    context.opens[1].result.reject(cause);
     await selecting;
     expect(context.editor.getSnapshot()).toEqual({
       ...edit,
@@ -310,46 +254,21 @@ describe('framing an HDR picture that Asset crops', capabilityTests, () => {
     expect(decoded.isDisposed()).toBe(false);
   });
 
-  it('refuses models and sizes outside the policy without decoding them', async () => {
-    const context = setup();
-    const { temporaryInput } = policy;
-    await choose(context, { ...policy, temporaryInput: { ...temporaryInput, models: [] } });
-    expect(context.editor.getSnapshot().refusal).toContain('do not support this kind of HDR');
-    await choose(context, {
-      ...policy,
-      temporaryInput: { ...temporaryInput, maxBytes: original.size - 1 },
-    });
-    expect(context.editor.getSnapshot().refusal).toContain('larger than');
-    expect(context.hdrDecodes).toEqual([]);
-  });
-
-  it('refuses an animated HDR picture without uploading it when only still HDR is admitted', async () => {
-    const context = setup();
-    const temporaryInput = { ...policy.temporaryInput, models: ['pq-avif', 'hlg-avif'] as const };
-    await choose(context, { ...policy, temporaryInput }, 'animated-pq-avif');
-    expect(context.editor.getSnapshot()).toMatchObject({
-      selection: null,
-      refusal:
-        'Profile pictures do not support this kind of HDR picture yet. Choose another picture.',
-    });
-    expect(context.hdrDecodes).toEqual([]);
-    expect(context.requests).toEqual([]);
-  });
-
   it.each(['cancel', 'close', 'owner'])('drops a preview that arrives after %s', async (event) => {
     const context = setup();
     let disposed = false;
-    const selecting = choose(context);
-    await expect.poll(() => context.hdrDecodes.length).toBe(1);
+    const selecting = context.editor.select(original, policy);
+    await expect.poll(() => context.opens.length).toBe(1);
     if (event === 'cancel') context.editor.cancel();
     if (event === 'close') context.editor.close();
     if (event === 'owner') context.replaceOwner();
-    expect(context.hdrDecodes[0].signal.aborted).toBe(true);
-    context.hdrDecodes[0].result.resolve(
-      framed(() => {
+    expect(context.opens[0].signal.aborted).toBe(true);
+    context.opens[0].result.resolve({
+      ok: true,
+      source: framed(() => {
         disposed = true;
-      })
-    );
+      }),
+    });
     await selecting;
     expect(disposed).toBe(true);
     expect(context.editor.getSnapshot().selection).toBeNull();

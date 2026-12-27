@@ -2,7 +2,7 @@ import { expect, it } from '@effect/vitest';
 import { Clock, Effect, Fiber, Random } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe } from 'vitest';
-import { drivenAdapterUnitTests } from '../../../test/helpers/tags.js';
+import { drivenAdapterUnitTests } from '../../../test/tags.js';
 import { SearchRequestError } from './conditional-write.js';
 import { retryRejectedRead } from './rejected-reads.js';
 

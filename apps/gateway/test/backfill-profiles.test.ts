@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { backfillDsl } from './dsl/backfill.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests } from './tags.js';
 
 const { toChange } = backfillDsl.collections.profiles();
 const snapshot = {

@@ -1,18 +1,18 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
 import * as colorVocabulary from '@wallpaperdb/events/color-vocabulary';
+import { describe, expect, it } from 'vitest';
 import {
   COLOR_ANCHORS,
+  COLOR_ANCHORS_SHA256,
   COLOR_CUTOFFS,
   COLOR_FEATURE_NAMES,
   COLOR_MEASUREMENT_VERSION,
   COLOR_REFERENCE_COMMIT,
-  COLOR_ANCHORS_SHA256,
   colorUtilityFields,
   encodeColorUtilities,
 } from '../src/capabilities/catalogue/index.js';
-import reference from './helpers/color-reference.js';
-import { functionalDetailTests } from './helpers/tags.js';
+import reference from './dsl/domain/color-reference.js';
+import { functionalDetailTests } from './tags.js';
 
 describe('Selected color utility encoder', functionalDetailTests, () => {
   it('shares the frozen descriptor vocabulary with extraction through its public contract', () => {

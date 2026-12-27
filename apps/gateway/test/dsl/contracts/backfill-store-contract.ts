@@ -1,7 +1,7 @@
 import { it } from '@effect/vitest';
 import { Effect, type Scope } from 'effect';
 import { expect } from 'vitest';
-import type { BackfillStore } from '../../src/capabilities/backfill/index.js';
+import type { BackfillStore } from '../../../src/capabilities/backfill/index.js';
 
 const at = (time: string) => `2026-01-01T00:${time}.000Z`;
 const claim = (id: string, now: string, abandonedBefore = at('00:00')) => ({

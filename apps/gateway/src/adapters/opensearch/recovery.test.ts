@@ -2,7 +2,7 @@ import { expect, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe } from 'vitest';
-import { drivenAdapterUnitTests } from '../../../test/helpers/tags.js';
+import { drivenAdapterUnitTests } from '../../../test/tags.js';
 import { storageRecovery } from './recovery.js';
 
 describe('Storage recovery', drivenAdapterUnitTests, () => {

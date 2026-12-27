@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { ProjectionChange } from '../src/capabilities/projection/index.js';
 import { buildProfile, DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { natsDsl } from './dsl/nats.js';
-import { drivingAdapterIntegrationTests } from './helpers/tags.js';
+import { drivingAdapterIntegrationTests } from './tags.js';
 
 function snapshotEvent(eventType: 'profile.created' | 'profile.updated', version: number) {
   return {

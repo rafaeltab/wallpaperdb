@@ -2,10 +2,10 @@ import { metrics } from '@opentelemetry/api';
 import { Effect } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
+import { gatewayEnvironment } from './dsl/config.js';
 import { httpDsl } from './dsl/http.js';
-import { gatewayEnvironment } from './helpers/environment.js';
-import { EmptyCatalogue } from './helpers/http-fixture.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { EmptyCatalogue } from './dsl/protocols/http-fixture.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 const defaultQuery =
   '{searchWallpapers(first:10){edges{node{wallpaperId asset{url capabilities{kind format range gamut}}}}}}';

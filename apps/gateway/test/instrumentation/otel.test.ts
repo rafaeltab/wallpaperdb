@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { initializeOtel } from '../../src/otel-init.js';
 import { otelDsl } from '../dsl/otel.js';
-import { functionalDetailTests, serviceCompositionTests } from '../helpers/tags.js';
+import { functionalDetailTests, serviceCompositionTests } from '../tags.js';
 
 describe('Gateway telemetry configuration', functionalDetailTests, () => {
   it('keeps telemetry disabled when no collector is configured', async () => {

@@ -4,9 +4,9 @@ import { TestClock } from 'effect/testing';
 import { describe, expect } from 'vitest';
 import { tombstoneSweepLayer } from '../src/adapters/tombstone-sweep/index.js';
 import { TombstoneRetention, TombstonesUnavailable } from '../src/capabilities/tombstones/index.js';
+import { profileTombstoneContract } from './dsl/contracts/profile-tombstone-contract.js';
 import { projectionDsl } from './dsl/projection.js';
-import { profileTombstoneContract } from './helpers/profile-tombstone-contract.js';
-import { capabilityTests, drivingAdapterUnitTests } from './helpers/tags.js';
+import { capabilityTests, drivingAdapterUnitTests } from './tags.js';
 
 describe('Profile tombstones', capabilityTests, () => {
   profileTombstoneContract(projectionDsl.controlledProfileTombstones());

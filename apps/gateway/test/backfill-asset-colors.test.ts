@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { backfillDsl } from './dsl/backfill.js';
 import { buildAssetColorsMeasured } from './dsl/domain/events.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests } from './tags.js';
 
 const { toChange } = backfillDsl.collections.assetColors();
 const { descriptor, provenance } = buildAssetColorsMeasured('asset_1', 'source_1');

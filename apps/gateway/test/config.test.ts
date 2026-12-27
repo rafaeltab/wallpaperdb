@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { configDsl } from './dsl/config.js';
-import { functionalDetailTests } from './helpers/tags.js';
+import { functionalDetailTests } from './tags.js';
 
 describe('startup configuration', functionalDetailTests, () => {
   it('allows direct development access and parses explicit proxy addresses', () => {

@@ -8,9 +8,9 @@ import {
 import { headers, type MsgHdrs } from 'nats';
 import type { Profile } from '../../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
-import reference from '../../helpers/color-reference.js';
 import { type AssetDeliveryCapabilities, emptyDelivery, originalOnlyDelivery } from './assets.js';
 import { DEFAULT_TIMESTAMP } from './catalogue.js';
+import reference from './color-reference.js';
 
 export function buildWallpaperPublished(
   wallpaperId: string,
@@ -122,6 +122,23 @@ export function buildProfilePublished(
     occurrence: {
       source: options.source ?? 'wallpaperdb/profile',
       id: options.eventId ?? `${profile.id}-${profile.version}`,
+      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
+    },
+  };
+}
+
+export function buildProfileDeleted(
+  profileId: string,
+  version: number,
+  options: { source?: string; eventId?: string; occurredAt?: string } = {}
+): Extract<ProjectionChange, { _tag: 'ProfileDeleted' }> {
+  return {
+    _tag: 'ProfileDeleted',
+    profileId,
+    version,
+    occurrence: {
+      source: options.source ?? 'wallpaperdb/profile',
+      id: options.eventId ?? `${profileId}-${version}`,
       occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
     },
   };

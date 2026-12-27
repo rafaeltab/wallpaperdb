@@ -10,7 +10,7 @@ import {
   buildWallpaperPublished,
 } from './dsl/domain/events.js';
 import { projectionDsl } from './dsl/projection.js';
-import { capabilityTests } from './helpers/tags.js';
+import { capabilityTests } from './tags.js';
 
 const occurrence = {
   source: 'wallpaperdb/color-extractor',

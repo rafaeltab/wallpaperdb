@@ -10,7 +10,7 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationTests, () => {
   const store = openSearchDsl.live();

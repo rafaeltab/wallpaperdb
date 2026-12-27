@@ -7,7 +7,7 @@ import {
 import { originalOnlyDelivery } from './dsl/domain/assets.js';
 import { buildAssetColorsMeasured, buildCloudEvent } from './dsl/domain/events.js';
 import { natsDsl } from './dsl/nats.js';
-import { drivingAdapterIntegrationTests } from './helpers/tags.js';
+import { drivingAdapterIntegrationTests } from './tags.js';
 
 const wallpaperId = 'wallpaper-1';
 const assetId = 'asset-1';

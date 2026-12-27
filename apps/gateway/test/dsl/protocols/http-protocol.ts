@@ -9,11 +9,11 @@ import { HttpExecution, httpExecutionLayer } from '../../../src/runtime.js';
 import {
   createTestHttpApp,
   EmptyCatalogue,
+  type HttpTestServices,
   httpConfig,
   httpTestLayer,
-  type HttpTestServices,
   noBackfills,
-} from '../../helpers/http-fixture.js';
+} from './http-fixture.js';
 
 export class ObservedCatalogue extends EmptyCatalogue {
   calls: string[] = [];

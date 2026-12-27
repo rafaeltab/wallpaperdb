@@ -4,12 +4,12 @@ import {
   COLOR_UTILITY_VERSION,
   type SearchSelection,
 } from '../../src/capabilities/catalogue/index.js';
+import { deliverableAssetDocument as assetFor } from '../dsl/domain/assets.js';
+import { rankingCases as references } from '../dsl/domain/color-ranking.js';
+import utilitiesReference from '../dsl/domain/color-reference.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
 import { startRankingFaultProxy } from '../dsl/protocols/color-ranking-proxy.js';
-import { deliverableAssetDocument as assetFor } from '../helpers/capabilities.js';
-import { rankingCases as references } from '../helpers/color-ranking.js';
-import utilitiesReference from '../helpers/color-reference.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const referenceQuery = Schema.decodeUnknownSync(
   Schema.Struct({

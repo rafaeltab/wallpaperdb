@@ -17,7 +17,7 @@ import {
 } from '../src/capabilities/projection/index.js';
 import { buildAssetColorsMeasured, buildBinaryCloudEventHeaders } from './dsl/domain/events.js';
 import { natsDsl } from './dsl/nats.js';
-import { drivingAdapterIntegrationTests } from './helpers/tags.js';
+import { drivingAdapterIntegrationTests } from './tags.js';
 
 const timestamp = '2026-09-15T12:00:00.000Z';
 const publishedConsumer = 'gateway-wallpaper-published-v1';

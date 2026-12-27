@@ -7,8 +7,8 @@ import { defaultOutputLimits } from '../dsl/domain/assets.js';
 import { buildProfile, DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
 import { buildProfilePublished } from '../dsl/domain/events.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 function profile(id: string, overrides: Partial<Profile> = {}): Profile {
   return buildProfile(id, id, { displayName: id, ...overrides });

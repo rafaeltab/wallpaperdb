@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RenditionFilter } from '../src/capabilities/catalogue/index.js';
 import { catalogueDsl } from './dsl/catalogue.js';
-import { capabilityTests } from './helpers/tags.js';
+import { capabilityTests } from './tags.js';
 
 type CoverageFilter = NonNullable<RenditionFilter['coverage']>;
 

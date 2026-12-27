@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
 import { originalOnlyDelivery, qualifiedDelivery } from '../dsl/domain/assets.js';
+import prototype from '../dsl/domain/color-reference.js';
 import {
   buildAssetCapabilitiesAnnounced,
   buildAssetColorsMeasured,
@@ -8,8 +9,7 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import prototype from '../helpers/color-reference.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests, () => {
   const store = openSearchDsl.live();

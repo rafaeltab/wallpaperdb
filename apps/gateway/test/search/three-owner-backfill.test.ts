@@ -8,12 +8,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../../src/config.js';
 import { gatewayDsl } from '../dsl/gateway.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { startAssetApplication } from '../helpers/asset-application.js';
-import { startColorExtractor } from '../helpers/color-extractor-application.js';
-import { serveEmptyOwners } from '../helpers/empty-owners.js';
-import { slowNetwork } from '../helpers/slow-network.js';
-import { serviceCompositionTests } from '../helpers/tags.js';
-import { startWallpaperApplication } from '../helpers/wallpaper-application.js';
+import {
+  serveEmptyOwners,
+  startAssetApplication,
+  startColorExtractor,
+  startWallpaperApplication,
+} from '../dsl/protocols/owner-applications.js';
+import { slowNetwork } from '../dsl/protocols/slow-network.js';
+import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';
 const waiting = { timeout: 60_000, interval: 100 };

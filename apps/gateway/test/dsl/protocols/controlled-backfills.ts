@@ -4,7 +4,7 @@ import {
   type BackfillRun,
   type BackfillStore,
   BackfillStoreUnavailable,
-} from '../../src/capabilities/backfill/index.js';
+} from '../../../src/capabilities/backfill/index.js';
 
 interface Entry extends BackfillRecord {
   readonly id: string;

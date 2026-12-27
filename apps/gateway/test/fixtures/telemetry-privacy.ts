@@ -14,10 +14,10 @@ await Effect.runPromise(
     // Match bootstrap ordering: no instrumented adapter loads before the SDK starts.
     const { createHttpApp } = yield* Effect.promise(() => import('../../src/http/index.js'));
     const { httpConfig, httpTestLayer } = yield* Effect.promise(
-      () => import('../helpers/http-fixture.js')
+      () => import('../dsl/protocols/http-fixture.js')
     );
     const { json, withSearchEndpoint } = yield* Effect.promise(
-      () => import('../helpers/controlled-search.js')
+      () => import('../dsl/protocols/controlled-search.js')
     );
     const { openSearchLayer } = yield* Effect.promise(
       () => import('../../src/adapters/opensearch/index.js')

@@ -1,8 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import { text } from 'node:stream/consumers';
 import { Effect } from 'effect';
-import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
-import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
+import type { OpenSearchGateway } from '../../../src/adapters/opensearch/index.js';
+import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import { json, withControlledSearch } from './controlled-search.js';
 
 /** Stores documents like the search server, and lets a test hold or fail each kind of request. */

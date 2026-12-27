@@ -12,8 +12,8 @@ import {
 } from '../dsl/domain/events.js';
 import { gatewayDsl } from '../dsl/gateway.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { drivenAdapterIntegrationTests, serviceCompositionTests } from '../helpers/tags.js';
 import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import { drivenAdapterIntegrationTests, serviceCompositionTests } from '../tags.js';
 
 const timestamp = '2026-09-15T12:00:00.000Z';
 

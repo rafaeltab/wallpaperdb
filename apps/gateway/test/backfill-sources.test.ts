@@ -2,8 +2,9 @@ import { Effect } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { httpBackfillSource } from '../src/adapters/backfill-sources/index.js';
 import { backfillDsl } from './dsl/backfill.js';
-import { profile, published } from './helpers/profile-tombstone-contract.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { buildVersionedProfile as profile } from './dsl/domain/catalogue.js';
+import { buildProfilePublished as published } from './dsl/domain/events.js';
+import { drivenAdapterUnitTests } from './tags.js';
 
 describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
   const owner = backfillDsl.ownerServer();

@@ -7,10 +7,9 @@ import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gatewayDsl } from '../dsl/gateway.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { serveEmptyOwners } from '../helpers/empty-owners.js';
-import { slowNetwork } from '../helpers/slow-network.js';
-import { serviceCompositionTests } from '../helpers/tags.js';
-import { startUserApplication } from '../helpers/user-application.js';
+import { serveEmptyOwners, startUserApplication } from '../dsl/protocols/owner-applications.js';
+import { slowNetwork } from '../dsl/protocols/slow-network.js';
+import { serviceCompositionTests } from '../tags.js';
 
 const waiting = { timeout: 20_000 };
 const PostgresTester = createDefaultTesterBuilder()

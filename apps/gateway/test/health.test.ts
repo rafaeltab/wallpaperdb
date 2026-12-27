@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { availabilityDsl } from './dsl/availability.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 const serviceUnavailableType =
   'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/service-unavailable.md';

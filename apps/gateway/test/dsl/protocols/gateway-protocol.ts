@@ -6,15 +6,18 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { expect } from 'vitest';
 import { type CatalogueBackfill, createApp } from '../../../src/app.js';
 import type { Config } from '../../../src/config.js';
-import { profile, published } from '../../helpers/profile-tombstone-contract.js';
 import { createGatewayTester } from '../../setup.js';
 import {
   type AssetDeliveryCapabilities,
   emptyDelivery,
   originalOnlyDelivery,
 } from '../domain/assets.js';
-import { DEFAULT_TIMESTAMP } from '../domain/catalogue.js';
-import { buildAssetColorsMeasured, buildCloudEvent } from '../domain/events.js';
+import { buildVersionedProfile, DEFAULT_TIMESTAMP } from '../domain/catalogue.js';
+import {
+  buildAssetColorsMeasured,
+  buildCloudEvent,
+  buildProfilePublished,
+} from '../domain/events.js';
 
 export const defaultGatewayBackfillToken = 'gateway-backfill-token-of-more-than-32-characters';
 export const defaultGatewayOperatorToken = 'gateway-operator-token-of-more-than-32-characters';
@@ -179,7 +182,8 @@ export class GatewayStackProtocol {
       index: 'profiles',
       collection: 'profiles',
       origin,
-      toChange: ({ id, revision }) => published(profile(id, Number(revision))),
+      toChange: ({ id, revision }) =>
+        buildProfilePublished(buildVersionedProfile(id, Number(revision))),
     };
     return { owner, collection, reads: () => reads };
   }

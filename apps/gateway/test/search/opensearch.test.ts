@@ -10,15 +10,15 @@ import {
 } from '../../src/capabilities/catalogue/index.js';
 import { originalOnlyDelivery } from '../dsl/domain/assets.js';
 import { DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
+import { colorFixture } from '../dsl/domain/color-reference.js';
 import {
   buildAssetCapabilitiesAnnounced,
   buildAssetColorsMeasured,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { colorFixture } from '../helpers/colors.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import { acquireSearchFixture } from '../search-fixture.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const colors = colorFixture.descriptor;
 

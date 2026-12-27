@@ -2,7 +2,7 @@ import { Deferred, Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Admission } from '../src/capabilities/admission/index.js';
 import { httpDsl } from './dsl/http.js';
-import { functionalDetailTests } from './helpers/tags.js';
+import { functionalDetailTests } from './tags.js';
 
 describe('HTTP execution ownership', functionalDetailTests, () => {
   it('interrupts an in-flight request and runs its finalizer when its runtime closes', async () => {

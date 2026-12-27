@@ -7,7 +7,7 @@ import {
   forgeSignedCursor,
   signedCursorAdapter,
 } from './dsl/protocols/cursor-protocol.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests } from './tags.js';
 
 describe('Pagination cursor adapters', drivenAdapterUnitTests, () => {
   layer(signedCursorAdapter())('Signed pagination cursor adapter', (it) => {

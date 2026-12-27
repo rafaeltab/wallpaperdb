@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
 import { availabilityDsl } from './dsl/availability.js';
-import { capabilityTests } from './helpers/tags.js';
+import { capabilityTests } from './tags.js';
 
 describe('gateway availability', capabilityTests, () => {
   it.effect('reports unhealthy when every dependency is unavailable', () =>

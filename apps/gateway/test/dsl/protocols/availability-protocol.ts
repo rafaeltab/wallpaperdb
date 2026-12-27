@@ -9,9 +9,9 @@ import {
 import {
   createTestHttpApp,
   EmptyCatalogue,
-  httpConfig,
   type HttpTestServices,
-} from '../../helpers/http-fixture.js';
+  httpConfig,
+} from './http-fixture.js';
 
 export type CatalogueReadinessState = 'complete' | 'backfilling' | 'catching-up';
 

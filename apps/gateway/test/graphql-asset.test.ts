@@ -3,8 +3,8 @@ import type { Wallpaper } from '../src/capabilities/catalogue/index.js';
 import { buildWallpaper } from './dsl/domain/catalogue.js';
 import { graphqlGateway } from './dsl/graphql.js';
 import { sampleGraphqlWallpaper } from './dsl/protocols/graphql-protocol.js';
-import { httpConfig } from './helpers/http-fixture.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { httpConfig } from './dsl/protocols/http-fixture.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 afterEach(graphqlGateway.closeAll);
 

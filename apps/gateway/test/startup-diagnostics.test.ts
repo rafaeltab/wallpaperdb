@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { nativeFailureCode, startupDiagnostics } from '../src/startup-diagnostics.js';
-import { functionalDetailTests } from './helpers/tags.js';
+import { functionalDetailTests } from './tags.js';
 
 describe('Safe startup diagnostics', functionalDetailTests, () => {
   const diagnostic = {

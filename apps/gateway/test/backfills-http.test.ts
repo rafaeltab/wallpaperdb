@@ -5,8 +5,8 @@ import {
   BackfillStoreUnavailable,
 } from '../src/capabilities/backfill/index.js';
 import { backfillDsl } from './dsl/backfill.js';
-import { httpConfig } from './helpers/http-fixture.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { httpConfig } from './dsl/protocols/http-fixture.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
   it('shows the catalogue and the progress of each source', async () => {

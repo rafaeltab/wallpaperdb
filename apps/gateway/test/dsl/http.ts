@@ -1,6 +1,6 @@
 import type { Catalogue } from '../../src/capabilities/catalogue/index.js';
 import type { HttpConfig } from '../../src/http/index.js';
-import type { HttpTestServices } from '../helpers/http-fixture.js';
+import type { HttpTestServices } from './protocols/http-fixture.js';
 import {
   closeHttpApps,
   createControlledProfileCatalogue,

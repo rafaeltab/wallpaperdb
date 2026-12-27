@@ -4,7 +4,7 @@ import { Admission } from '../src/capabilities/admission/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
 import { httpDsl } from './dsl/http.js';
 import { otelDsl } from './dsl/otel.js';
-import { functionalDetailTests } from './helpers/tags.js';
+import { functionalDetailTests } from './tags.js';
 
 describe('Effect OpenTelemetry bridge', functionalDetailTests, () => {
   it('parents application spans to the active transport span', async () => {

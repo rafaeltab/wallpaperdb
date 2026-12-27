@@ -1,11 +1,11 @@
 import { DateTime, Effect } from 'effect';
-import type { Profile } from '../../src/capabilities/catalogue/index.js';
+import type { Profile } from '../../../src/capabilities/catalogue/index.js';
 import type {
   ProjectionChange,
   ProjectionStore,
   ProjectionWrite,
-} from '../../src/capabilities/projection/index.js';
-import type { TombstoneStore } from '../../src/capabilities/tombstones/index.js';
+} from '../../../src/capabilities/projection/index.js';
+import type { TombstoneStore } from '../../../src/capabilities/tombstones/index.js';
 
 type Tombstone = { readonly version: number; readonly storedAt: string };
 

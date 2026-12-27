@@ -12,9 +12,11 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gatewayDsl } from '../dsl/gateway.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { serveEmptyOwners } from '../helpers/empty-owners.js';
-import { serviceCompositionTests } from '../helpers/tags.js';
-import { startWallpaperApplication } from '../helpers/wallpaper-application.js';
+import {
+  serveEmptyOwners,
+  startWallpaperApplication,
+} from '../dsl/protocols/owner-applications.js';
+import { serviceCompositionTests } from '../tags.js';
 
 const waiting = { timeout: 30_000 };
 const PostgresTester = createDefaultTesterBuilder()

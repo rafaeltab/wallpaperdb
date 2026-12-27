@@ -3,15 +3,15 @@ import { Client } from '@opensearch-project/opensearch';
 import { OpenSearchContainer } from '@wallpaperdb/testcontainers';
 import { DateTime, Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { profileTombstoneContract } from '../dsl/contracts/profile-tombstone-contract.js';
+import { buildVersionedProfile as profile } from '../dsl/domain/catalogue.js';
 import {
-  deleted,
-  profile,
-  profileTombstoneContract,
-  published,
-} from '../helpers/profile-tombstone-contract.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
+  buildProfileDeleted as deleted,
+  buildProfilePublished as published,
+} from '../dsl/domain/events.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
 import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
   const empty = openSearchDsl.scoped().pipe(

@@ -78,7 +78,12 @@ function erasureCommandsLayer(config: Config) {
     natsUrl,
     asset: credential,
     wallpaper: contributorErasure.credential,
-  }).pipe(Layer.provide(attachmentPersistence(attachmentWorkflow)));
+  }).pipe(
+    Layer.provide(
+      // Fresh so this Database-only Erasures isn't memoized ahead of the full erasures layer.
+      Layer.merge(Layer.fresh(erasuresLayer), attachmentPersistence(attachmentWorkflow))
+    )
+  );
 }
 
 export function userLayer(config: Config, options: AppOptions = {}) {

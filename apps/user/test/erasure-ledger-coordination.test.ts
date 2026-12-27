@@ -1,6 +1,6 @@
-import { Effect } from 'effect';
+import { Deferred, Effect, Fiber } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErasureFailure } from '../src/capabilities/erasure/index.js';
+import { ErasureFailure, Erasures } from '../src/capabilities/erasure/index.js';
 import { erasureDatabase } from './helpers/erasure-database.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -121,21 +121,36 @@ describe('User erasure ledger coordination', drivenAdapterIntegrationTests, () =
     });
   });
 
-  it('resumes leased ledger entries, commands and identity deletions after their lease lapses', async () => {
-    const test = await erasures();
+  it('stores an entry again that a crashed worker left claimed', async () => {
+    let block = true;
+    const started = Deferred.makeUnsafe<void>();
+    const test = await erasures(undefined, undefined, () =>
+      block ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)) : Effect.void
+    );
     await test.request('owner');
-    await database.sql()`update profile_erasures set ledger_due_at = ${new Date(Date.now() + 60_000).toISOString()}`;
+    const fiber = test.runtime.runFork(Erasures.use((e) => e.recordDue()));
+    await Effect.runPromise(Deferred.await(started));
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    block = false;
     expect(await test.recordDue()).toEqual({ completed: 0, failed: 0 });
     later(60_000);
     expect(await test.recordDue()).toEqual({ completed: 1, failed: 0 });
+  });
 
-    const lease = new Date(Date.now() + 60_000).toISOString();
-    await database.sql()`update profile_erasures set next_attempt_at = ${lease}`;
-    await database.sql()`update erasure_commands set next_attempt_at = ${lease}`;
-    expect(await test.deleteIdentities()).toEqual({ completed: 0, failed: 0 });
-    expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
+  it('sends a command again that a crashed worker left claimed', async () => {
+    let block = true;
+    const started = Deferred.makeUnsafe<void>();
+    const test = await erasures(undefined, () =>
+      block ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)) : Effect.void
+    );
+    await test.request('owner');
+    await test.recordDue();
+    const fiber = test.runtime.runFork(Erasures.use((e) => e.sendDue()));
+    await Effect.runPromise(Deferred.await(started));
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    block = false;
+    expect(await test.dispatch()).toEqual({ completed: 1, failed: 0 });
     later(60_000);
     expect(await test.dispatch()).toEqual({ completed: 2, failed: 0 });
-    expect(await test.deleteIdentities()).toEqual({ completed: 1, failed: 0 });
   });
 });

@@ -169,15 +169,15 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
     expect(await test.isErased('owner')).toBe(false);
   });
 
-  it('never shortens a fence by a replay and makes waiting commands due again', async () => {
+  it('never shortens a fence by a replay', async () => {
     const test = await replays([entry('owner')]);
+    // Identity confirmed 1 day after start -> expiresAt is start + 15d, longer than replay's 14d.
     await test.runWithClock(
-      daysBefore(0.5),
+      daysBefore(-1),
       Effect.gen(function* () {
         const erasures = yield* Erasures;
         yield* erasures.identityDeleted('owner');
         yield* erasures.recordDue();
-        yield* erasures.sendDue();
         yield* erasures.deleteIdentities();
       })
     );
@@ -187,10 +187,53 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
       Erasures.use((e) => e.recordDue())
     );
     await test.runWithClock(
-      daysBefore(-13.9),
+      daysBefore(-14.5),
       Erasures.use((e) => e.removeExpired())
     );
     expect(await test.isErased('owner')).toBe(true);
+    await test.runWithClock(
+      daysBefore(-15.1),
+      Erasures.use((e) => e.removeExpired())
+    );
+    expect(await test.isErased('owner')).toBe(false);
+  });
+
+  it('makes the waiting commands of an open erasure due again by a replay', async () => {
+    const test = await replays([entry('owner')]);
+    const thirtySecondsBefore = new Date(start.getTime() - 30_000);
+    await test.runWithClock(
+      thirtySecondsBefore,
+      Effect.gen(function* () {
+        const erasures = yield* Erasures;
+        yield* erasures.identityDeleted('owner');
+        yield* erasures.recordDue();
+        // Initial commands are postponed by 60s (to start + 30s), so they are not due at start.
+        yield* erasures.sendDue();
+      })
+    );
+    const postponedIds = test.sent.splice(0).map(({ id }) => id);
+    expect(postponedIds).toHaveLength(2);
+    let dispatchedAtStart: string[] = [];
+    await test.run(
+      daysBefore(1),
+      Effect.gen(function* () {
+        if ((yield* test.openCommandCount) < 4) return;
+        const erasures = yield* Erasures;
+        if (dispatchedAtStart.length === 0) {
+          yield* erasures.sendDue();
+          dispatchedAtStart = test.sent.map(({ id }) => id);
+          for (const { id: commandId, target } of test.sent.splice(0))
+            yield* erasures.confirmed(
+              target === 'wallpapers'
+                ? { commandId, target, deletedWallpapers: 0 }
+                : { commandId, target }
+            );
+        }
+        yield* TestClock.adjust(1_000);
+      })
+    );
+    expect(dispatchedAtStart).toHaveLength(4);
+    expect(dispatchedAtStart).toEqual(expect.arrayContaining(postponedIds));
   });
 
   it('gives up after 10 minutes and says what is left, and can run again', async () => {

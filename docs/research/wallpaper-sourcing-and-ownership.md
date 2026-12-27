@@ -50,8 +50,12 @@ Under [Creative Commons 4.0, Section 2(a)(4)](https://creativecommons.org/licens
 technical modifications required to use a work across formats or media—such as
 resizing, format conversion, or transcoding—never create an "adaptation."
 Serving resized or transcoded renditions of CC BY or CC BY-SA wallpapers does
-not trigger ShareAlike on the application, as long as attribution and license
-links remain intact.
+not trigger ShareAlike on the application.
+
+Sharing those renditions still triggers [Section 3(a)(1)(B)](https://creativecommons.org/licenses/by/4.0/legalcode.en):
+you must indicate that you modified the licensed material and retain any
+indication of previous modifications, alongside attribution and the license
+link.
 
 ### High-resolution bulk sources
 
@@ -119,7 +123,8 @@ notice-and-counter-notice process under [17 U.S.C. § 512](https://www.law.corne
 
 - Separate operator-seeded open-license wallpapers from user-uploaded
   wallpapers in the data model.
-- Store `license`, `attribution`, and `sourceUrl` as first-class fields so
-  required CC attribution renders automatically.
+- Store `license`, `attribution`, `sourceUrl`, and prior modification notices
+  as first-class fields so required CC attribution and rendition-modification
+  notices render automatically.
 - Preserve C2PA manifests when present, or inspect them during ingest before
   generating renditions.

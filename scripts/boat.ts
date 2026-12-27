@@ -389,7 +389,12 @@ const commands: Record<string, () => number | Promise<number>> = {
 		sync(requireId());
 		return 0;
 	},
-	run: () => run(process.env.ARGS ?? process.argv.slice(3).join(" ")),
+	run: () =>
+		run(
+			process.env.BOAT_COMMAND ??
+				process.env.ARGS ??
+				process.argv.slice(3).join(" "),
+		),
 	forward,
 	stop,
 };

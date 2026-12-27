@@ -202,8 +202,10 @@ boat-start: ## Start or reuse this worktree's boat.dev sandbox, sync it and inst
 boat-sync: ## Mirror this checkout into the boat sandbox (optional BOAT)
 	@$(BOAT_SCRIPT) sync
 
+# $(value) keeps shell $ syntax in ARGS from being expanded by Make.
+boat-run: export BOAT_COMMAND := $(value ARGS)
 boat-run: ## Sync, then run ARGS in the boat sandbox, e.g. ARGS='make ci' (optional BOAT)
-	$(if $(strip $(ARGS)),,$(error boat-run requires ARGS='command arguments'))
+	$(if $(strip $(value ARGS)),,$(error boat-run requires ARGS='command arguments'))
 	@$(BOAT_SCRIPT) run
 
 boat-forward: ## Forward the boat sandbox ingress to the same localhost port (optional BOAT)

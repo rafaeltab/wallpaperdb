@@ -5,7 +5,7 @@ import { AvailabilityProbe, availabilityLayer } from './capabilities/availabilit
 import { BulkGeneration } from './capabilities/bulk-generation/index.js';
 import { FirstSources } from './capabilities/first-sources/index.js';
 import { Inspection } from './capabilities/inspection/index.js';
-import { Sources, TemporaryPictures } from './capabilities/sources/index.js';
+import { Sources } from './capabilities/sources/index.js';
 import { createHttpApp } from './http/index.js';
 
 const services = availabilityLayer.pipe(
@@ -27,17 +27,12 @@ const sourceServices = Layer.merge(
     create: () => Effect.die('Documentation only'),
     status: () => Effect.die('Documentation only'),
     upload: () => Effect.die('Documentation only'),
+    uploadTemporary: () => Effect.die('Documentation only'),
+    crop: () => Effect.die('Documentation only'),
     cancel: () => Effect.die('Documentation only'),
     accept: () => Effect.die('Documentation only'),
     original: () => Effect.die('Documentation only'),
     deliver: () => Effect.die('Documentation only'),
-  })
-);
-const temporaryPictureServices = Layer.merge(
-  Layer.succeed(AuthorAuthentication, { verify: () => Effect.succeed(null) }),
-  Layer.succeed(TemporaryPictures, {
-    upload: () => Effect.die('Documentation only'),
-    crop: () => Effect.die('Documentation only'),
   })
 );
 const inspectionServices = Layer.succeed(Inspection, {
@@ -68,7 +63,6 @@ const analysisInputServices = Layer.succeed(AnalysisInputs, {
 export async function openApiDocument() {
   const app = await createHttpApp({ nodeEnv: 'development', port: 3003 }, services, {
     sourceServices,
-    temporaryPictureServices,
     inspectionServices,
     bulkGenerationServices,
     analysisInputServices,

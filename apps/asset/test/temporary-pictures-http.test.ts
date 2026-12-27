@@ -11,8 +11,6 @@ import {
   type SourceOutcome,
   Sources,
   type SourcesPort,
-  TemporaryPictures,
-  type TemporaryPicturesPort,
 } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { drivingAdapterIntegrationTests, drivingAdapterUnitTests } from './helpers/tags.js';
@@ -36,10 +34,7 @@ const candidate = (status: Candidate['status']): SourceOutcome => ({
     temporary: { region },
   },
 });
-const http = (
-  port: Partial<TemporaryPicturesPort>,
-  uploadSource: SourcesPort['upload'] = unused
-) => {
+const http = (port: Partial<Pick<SourcesPort, 'upload' | 'uploadTemporary' | 'crop'>>) => {
   const authentication = Layer.succeed(AuthorAuthentication, {
     verify: (header) =>
       Effect.succeed(header === 'Bearer owner' ? { namespace: 'clerk', subject: 'owner' } : null),
@@ -48,10 +43,6 @@ const http = (
     { nodeEnv: 'test', port: 3003 },
     Layer.succeed(Availability, { health: unused, ready: unused }),
     {
-      temporaryPictureServices: Layer.merge(
-        authentication,
-        Layer.succeed(TemporaryPictures, { upload: unused, crop: unused, ...port })
-      ),
       sourceServices: Layer.merge(
         authentication,
         Layer.succeed(Sources, {
@@ -61,11 +52,14 @@ const http = (
           list: unused,
           create: unused,
           status: unused,
-          upload: uploadSource,
+          upload: unused,
+          uploadTemporary: unused,
+          crop: unused,
           cancel: unused,
           accept: unused,
           original: unused,
           deliver: unused,
+          ...port,
         })
       ),
     }
@@ -76,7 +70,7 @@ describe('temporary picture routes', drivingAdapterUnitTests, () => {
   it('passes the Owner, the bytes and the region on, and answers with the candidate', async () => {
     const calls: unknown[] = [];
     const app = await http({
-      upload: (owner, assetId, candidateId, bytes) =>
+      uploadTemporary: (owner, assetId, candidateId, bytes) =>
         Effect.promise(async () => {
           const chunks: Uint8Array[] = [];
           for await (const chunk of bytes) chunks.push(chunk);
@@ -154,61 +148,59 @@ describe('temporary picture routes', drivingAdapterUnitTests, () => {
   );
 
   it.each([
-    { operation: 'crop-picture', bound: 'capacity', reason: 'processing-busy', retryAfter: '5' },
     {
-      operation: 'crop-picture',
-      bound: 'deadline',
+      name: 'capacity-bounded failure',
+      failure: { operation: 'crop', bound: 'capacity' as const },
+      reason: 'processing-busy',
+      retryAfter: '5',
+    },
+    {
+      name: 'processing timeout',
+      failure: {
+        operation: 'crop',
+        bound: 'deadline' as const,
+        processingTimeout: true as const,
+      },
       reason: 'processing-timeout',
       retryAfter: undefined,
     },
     {
-      operation: 'crop-picture',
-      bound: 'shutdown',
+      name: 'shutdown failure',
+      failure: { operation: 'crop', bound: 'shutdown' as const },
       reason: 'service-unavailable',
       retryAfter: undefined,
     },
     {
-      operation: 'crop-picture',
-      bound: undefined,
+      name: 'unbounded failure',
+      failure: { operation: 'crop' },
       reason: 'service-unavailable',
       retryAfter: undefined,
     },
     {
-      operation: 'inspect-mandatory',
-      bound: 'deadline',
-      reason: 'processing-timeout',
-      retryAfter: undefined,
+      name: 'storage deadline failure',
+      failure: { operation: 'put-crop', bound: 'deadline' as const },
+      reason: 'processing-busy',
+      retryAfter: '5',
     },
-    { operation: 'put-crop', bound: 'deadline', reason: 'processing-busy', retryAfter: '5' },
-  ] as const)(
-    'answers a $bound failure of $operation with $reason',
-    async ({ operation, bound, reason, retryAfter }) => {
-      const app = await http({
-        crop: () =>
-          Effect.fail(
-            new SourceFailure({
-              operation,
-              cause: 'secret cause',
-              ...(bound ? { bound } : {}),
-            })
-          ),
+  ])('answers a $name with $reason', async ({ failure, reason, retryAfter }) => {
+    const app = await http({
+      crop: () => Effect.fail(new SourceFailure({ ...failure, cause: 'secret cause' })),
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: `${path}/crop`,
+        headers,
+        payload: region,
       });
-      try {
-        const response = await app.inject({
-          method: 'POST',
-          url: `${path}/crop`,
-          headers,
-          payload: region,
-        });
-        expect(response.statusCode).toBe(503);
-        expect(response.json().type).toMatch(new RegExp(`/${reason}\\.md$`));
-        expect(response.headers['retry-after']).toBe(retryAfter);
-        expect(response.body).not.toContain('secret cause');
-      } finally {
-        await app.close();
-      }
+      expect(response.statusCode).toBe(503);
+      expect(response.json().type).toMatch(new RegExp(`/${reason}\\.md$`));
+      expect(response.headers['retry-after']).toBe(retryAfter);
+      expect(response.body).not.toContain('secret cause');
+    } finally {
+      await app.close();
     }
-  );
+  });
 
   it('refuses anonymous and malformed requests before Asset sees them', async () => {
     const app = await http({});
@@ -254,7 +246,7 @@ it.each([
     const idleLimits: (number | undefined)[] = [];
     const observe = () => idleLimits.push(sockets[0]?.timeout);
     const app = await http({
-      upload: (_owner, _assetId, _candidateId, bytes) =>
+      uploadTemporary: (_owner, _assetId, _candidateId, bytes) =>
         Effect.promise(async () => {
           for await (const _chunk of bytes);
           observe();
@@ -317,15 +309,16 @@ it('still closes a connection that stalls on another route after ten seconds', {
   ...drivingAdapterIntegrationTests,
   timeout: 20000,
 }, async () => {
-  const app = await http({}, (_owner, _assetId, _candidateId, bytes) =>
-    Effect.tryPromise({
-      try: async () => {
-        for await (const _chunk of bytes);
-        return candidate('ready');
-      },
-      catch: (cause) => new SourceFailure({ operation: 'receive-bytes', cause }),
-    })
-  );
+  const app = await http({
+    upload: (_owner, _assetId, _candidateId, bytes) =>
+      Effect.tryPromise({
+        try: async () => {
+          for await (const _chunk of bytes);
+          return candidate('ready');
+        },
+        catch: (cause) => new SourceFailure({ operation: 'receive-bytes', cause }),
+      }),
+  });
   try {
     await app.listen({ port: 0, host: '127.0.0.1' });
     const { port } = app.server.address() as AddressInfo;

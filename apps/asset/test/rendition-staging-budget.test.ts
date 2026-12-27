@@ -39,6 +39,7 @@ async function harness(options: { maxFiles: number; maxStagedBytes: number }) {
   const storage = Layer.mergeAll(
     Layer.succeed(SourceBytes, {
       put: () => Effect.die('unused'),
+      readCandidate: () => Effect.die('unused'),
       prepare: () => Effect.die('unused'),
       read: (sourceId) =>
         Effect.sync(() => {

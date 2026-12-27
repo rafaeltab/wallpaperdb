@@ -32,8 +32,10 @@ import {
 import {
   controlledRenditionProcessor,
   controlledSources,
-  unusedMaterializedBytesLayer,
+  unusedMaterializedBytesLayer as noMat,
+  unusedPictureCropLayer as noCrop,
   unusedRenditionProcessorLayer,
+  unusedSourceBytes as sb,
 } from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -739,19 +741,20 @@ describe('rendition qualification owner', capabilityTests, () => {
             Layer.mergeAll(
               Layer.succeed(RenditionProcessor, controlledRenditionProcessor({ qualification })),
               Layer.succeed(SourceStore, controlledSources(state).port),
-              Layer.succeed(SourceBytes, {
-                put: () => Effect.die('unused'),
-                prepare: () => Effect.die('unused'),
-                read: () =>
+              Layer.succeed(
+                SourceBytes,
+                sb(() =>
                   Effect.succeed({
                     bytes: (async function* () {
                       yield new Uint8Array(1);
                     })(),
                     close: () => Effect.void,
                     closed: Effect.void,
-                  }),
-              }),
-              unusedMaterializedBytesLayer,
+                  })
+                )
+              ),
+              noMat,
+              noCrop,
               Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
               Layer.succeed(InspectionStore, {
                 describe: () =>

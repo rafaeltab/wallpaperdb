@@ -34,6 +34,8 @@ import {
   controlledRenditionProcessor,
   controlledSources,
   unusedMaterializedBytesLayer,
+  unusedPictureCropLayer,
+  unusedSourceBytes,
 } from './fixtures/controlled-sources.js';
 import { capabilityTests, drivenAdapterUnitTests } from './helpers/tags.js';
 
@@ -105,13 +107,10 @@ async function deliver(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(SourceStore, controlledSources(stateWith(pending, source)).port),
-          Layer.succeed(SourceBytes, {
-            put: () => Effect.die('unused'),
-            prepare: () => Effect.die('unused'),
-            read: () => Effect.die('unused'),
-          }),
+          Layer.succeed(SourceBytes, unusedSourceBytes()),
           Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
           unusedMaterializedBytesLayer,
+          unusedPictureCropLayer,
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
@@ -457,13 +456,10 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
                 inspections: { anim: { status: 'inspected', facts: sdrSup } },
               }).port
             ),
-            Layer.succeed(SourceBytes, {
-              put: () => Effect.die('unused'),
-              prepare: () => Effect.die('unused'),
-              read: () => Effect.die('unused'),
-            }),
+            Layer.succeed(SourceBytes, unusedSourceBytes()),
             Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
             unusedMaterializedBytesLayer,
+            unusedPictureCropLayer,
             Layer.succeed(
               RenditionProcessor,
               controlledRenditionProcessor({
@@ -555,13 +551,10 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(SourceStore, controlledSources(stateWith()).port),
-            Layer.succeed(SourceBytes, {
-              put: () => Effect.die('unused'),
-              prepare: () => Effect.die('unused'),
-              read: () => Effect.die('unused'),
-            }),
+            Layer.succeed(SourceBytes, unusedSourceBytes()),
             Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
             unusedMaterializedBytesLayer,
+            unusedPictureCropLayer,
             Layer.succeed(
               RenditionProcessor,
               controlledRenditionProcessor({ qualification: processorQualification(true) })

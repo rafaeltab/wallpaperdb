@@ -5,9 +5,11 @@ import {
   canonicalJson,
   defaultRenditionQualification,
   MaterializedBytes,
+  PictureCrop,
   qualifiedJobDepthBits,
   RenditionProcessor,
   SourceFailure,
+  type SourceBytesPort,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   type RenditionProcessorPort,
@@ -34,6 +36,25 @@ export const unusedMaterializedBytesLayer = Layer.succeed(MaterializedBytes, {
   put: () => Effect.die('unused'),
   reclaim: () => Effect.die('unused'),
   read: () => Effect.die('unused'),
+});
+
+export const unusedPictureCropLayer = Layer.succeed(PictureCrop, {
+  supports: () => false,
+  crop: () => Effect.die('unused'),
+});
+
+export const unusedSourcePortsLayer = Layer.merge(
+  unusedRenditionProcessorLayer,
+  unusedPictureCropLayer
+);
+
+export const unusedSourceBytes = (
+  read: SourceBytesPort['read'] = () => Effect.die('unused')
+): SourceBytesPort => ({
+  put: () => Effect.die('unused'),
+  readCandidate: () => Effect.die('unused'),
+  prepare: () => Effect.die('unused'),
+  read,
 });
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');

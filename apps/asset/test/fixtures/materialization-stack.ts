@@ -45,6 +45,7 @@ import {
 import { createHttpApp } from '../../src/http/index.js';
 import { migrateAsset, openPool } from '../helpers/postgres.js';
 import { authorityFixture } from './authority.js';
+import { unusedPictureCropLayer } from './controlled-sources.js';
 
 export const authority = parseAuthority(authorityFixture());
 const owner = { namespace: 'clerk-test', subject: 'owner' };
@@ -163,7 +164,7 @@ export async function startMaterializationStack(
     revision: authority.identity,
     types: authority.assetTypes,
     renditionLimits: authority.renditionProcessing,
-  }).pipe(Layer.provide(Layer.mergeAll(persistence, storage, processor)));
+  }).pipe(Layer.provide(Layer.mergeAll(persistence, storage, processor, unusedPictureCropLayer)));
   const inspectionLayer = makeInspectionLayer(authority.renditionProcessing).pipe(
     Layer.provide(processor),
     Layer.provide(

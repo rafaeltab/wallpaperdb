@@ -24,6 +24,7 @@ import {
   controlledMaterializedBytes,
   controlledRenditionProcessor,
   controlledSources,
+  unusedPictureCropLayer,
 } from './controlled-sources.js';
 import { storedOutput } from './materialized.js';
 
@@ -151,6 +152,7 @@ export function harness(
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
+          unusedPictureCropLayer,
           Layer.succeed(SourceStore, {
             ...store.port,
             releaseRead: (id) =>
@@ -160,6 +162,7 @@ export function harness(
           }),
           Layer.succeed(SourceBytes, {
             put: () => Effect.die('unused'),
+            readCandidate: () => Effect.die('unused'),
             prepare: () => Effect.die('unused'),
             read: (sourceId) =>
               Effect.sync(() => {

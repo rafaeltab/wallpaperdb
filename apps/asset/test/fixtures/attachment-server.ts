@@ -30,7 +30,7 @@ import { AuthorAuthentication } from '../../src/adapters/authors/index.js';
 import { Availability } from '../../src/capabilities/availability/index.js';
 import { createHttpApp } from '../../src/http/index.js';
 import { firstSourceToken } from './first-source-http.js';
-import { unusedRenditionProcessorLayer } from './controlled-sources.js';
+import { unusedPictureCropLayer, unusedRenditionProcessorLayer } from './controlled-sources.js';
 const raw = authorityFixture();
 raw.applications.user.allowedOperations.push('delete', 'erase-owner');
 const authority = parseAuthority(raw);
@@ -183,7 +183,14 @@ try {
           revision: authority.identity,
           types: authority.assetTypes,
         }).pipe(
-          Layer.provide(Layer.mergeAll(sourcePersistence(), bytes, unusedRenditionProcessorLayer))
+          Layer.provide(
+            Layer.mergeAll(
+              sourcePersistence(),
+              bytes,
+              unusedRenditionProcessorLayer,
+              unusedPictureCropLayer
+            )
+          )
         );
         app = await createHttpApp(
           { nodeEnv: 'test', port: 3003 },

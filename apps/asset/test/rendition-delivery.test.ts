@@ -33,6 +33,7 @@ import { LifecycleStore } from '../src/capabilities/lifecycle/index.js';
 import { sourcesLayer } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { authorityFixture } from './fixtures/authority.js';
+import { unusedPictureCropLayer as noCrop } from './fixtures/controlled-sources.js';
 import { animatedWebp } from './fixtures/animation.js';
 import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
@@ -68,6 +69,13 @@ const proxy = createServer((client) => {
   }
   client.pipe(server).pipe(client);
 });
+const sourceStore = () =>
+  sourcePostgresLayer({
+    databaseUrl: postgres.getConnectionUri(),
+    ...authority.delivery,
+    leaseMs: 1000,
+  });
+
 function setStorage(online: boolean) {
   storageOnline = online;
   if (!online) for (const socket of sockets) socket.destroy();
@@ -100,19 +108,7 @@ beforeAll(async () => {
     revision: authority.identity,
     types: authority.assetTypes,
     renditionLimits: authority.renditionProcessing,
-  }).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        sourcePostgresLayer({
-          databaseUrl: postgres.getConnectionUri(),
-          ...authority.delivery,
-          leaseMs: 1000,
-        }),
-        storage,
-        processor
-      )
-    )
-  );
+  }).pipe(Layer.provide(Layer.mergeAll(sourceStore(), storage, processor, noCrop)));
   const inspection = makeInspectionLayer(authority.renditionProcessing).pipe(
     Layer.provide(processor),
     Layer.provide(
@@ -529,16 +525,13 @@ it('serves proportional SDR resizes end-to-end with metadata privacy, 1-px corre
         }).pipe(
           Layer.provide(
             Layer.mergeAll(
-              sourcePostgresLayer({
-                databaseUrl: postgres.getConnectionUri(),
-                ...authority.delivery,
-                leaseMs: 1000,
-              }),
+              sourceStore(),
               cappedStorage,
               renditionProcessorLayer({
                 timeoutMs: authority.renditionProcessing.timeoutMs,
                 stagingDir: cappedStaging,
-              }).pipe(Layer.provide(Layer.merge(cappedNative, cappedStorage)))
+              }).pipe(Layer.provide(Layer.merge(cappedNative, cappedStorage))),
+              noCrop
             )
           )
         ),

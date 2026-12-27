@@ -16,13 +16,8 @@ import {
 import { AuthorAuthentication } from '../adapters/authors/index.js';
 import { Lifecycle } from '../capabilities/lifecycle/index.js';
 import { tracingLayer } from '../runtime.js';
-import { Sources, type TemporaryPictures } from '../capabilities/sources/index.js';
+import { Sources } from '../capabilities/sources/index.js';
 import { registerSourceRoutes, type SourceExecution as SourceExecutionPort } from './sources.js';
-import {
-  registerTemporaryPictureRoutes,
-  TemporaryPictureExecution,
-  temporaryPictureExecutionLayer,
-} from './temporary-pictures.js';
 import { Inspection } from '../capabilities/inspection/index.js';
 import {
   registerInspectionRoutes,
@@ -196,22 +191,18 @@ const bulkGenerationExecutionLayer = Layer.effect(
     };
   })
 );
-interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary>
+interface ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst>
   extends BackfillOptions {
   readonly firstSourceServices?: Layer.Layer<FirstSources, EFirst>;
   readonly analysisInputServices?: Layer.Layer<AnalysisInputs, EAnalysis>;
   readonly authorServices?: Layer.Layer<AuthorAuthentication | Lifecycle, EAuthor>;
   readonly sourceServices?: Layer.Layer<AuthorAuthentication | Sources, ESource>;
-  readonly temporaryPictureServices?: Layer.Layer<
-    AuthorAuthentication | TemporaryPictures,
-    ETemporary
-  >;
   readonly inspectionServices?: Layer.Layer<Inspection, EInspection>;
   readonly bulkGenerationServices?: Layer.Layer<BulkGeneration, EBulk>;
 }
 /** Route executions; one whose services are absent refuses every call. */
-function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary>(
-  options: ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary>
+function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst>(
+  options: ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst>
 ) {
   const firstSourceExecution = options.firstSourceServices
     ? firstSourceExecutionLayer.pipe(Layer.provide(options.firstSourceServices))
@@ -233,11 +224,6 @@ function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst
     : Layer.succeed(SourceExecution, {
         run: () => Promise.reject(new Error('Sources are not configured')),
       });
-  const temporaryPictureExecution = options.temporaryPictureServices
-    ? temporaryPictureExecutionLayer.pipe(Layer.provide(options.temporaryPictureServices))
-    : Layer.succeed(TemporaryPictureExecution, {
-        run: () => Promise.reject(new Error('Temporary pictures are not configured')),
-      });
   const inspectionExecution = options.inspectionServices
     ? inspectionExecutionLayer.pipe(Layer.provide(options.inspectionServices))
     : Layer.succeed(InspectionExecution, {
@@ -252,7 +238,6 @@ function routeExecutions<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst
     backfillExecutionOf(options),
     authorExecution,
     sourceExecution,
-    temporaryPictureExecution,
     inspectionExecution,
     bulkGenerationExecution,
     analysisInputExecution,
@@ -282,7 +267,6 @@ export async function createHttpApp<
   EBulk = never,
   EAnalysis = never,
   EFirst = never,
-  ETemporary = never,
 >(
   config: HttpConfig,
   services: Layer.Layer<Availability, E>,
@@ -295,7 +279,7 @@ export async function createHttpApp<
     /** User's credential; without it every first Source is refused. */
     readonly firstSourceServiceToken?: string;
     readonly authenticateService?: ServiceAuthenticator<'user'>;
-  } & ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst, ETemporary> = {}
+  } & ExecutionServices<EAuthor, ESource, EInspection, EBulk, EAnalysis, EFirst> = {}
 ): Promise<FastifyInstance> {
   const graph = Layer.mergeAll(
     executionLayer.pipe(Layer.provide(services)),
@@ -502,8 +486,6 @@ export async function createHttpApp<
       const execution = await runtime.runPromise(SourceExecution);
       registerSourceRoutes(app, execution);
       registerRenditionRoutes(app, execution);
-      if (options.temporaryPictureServices)
-        registerTemporaryPictureRoutes(app, await runtime.runPromise(TemporaryPictureExecution));
       if (options.firstSourceServices)
         registerFirstSourceRoutes(
           app,

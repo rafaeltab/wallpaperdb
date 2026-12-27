@@ -1,5 +1,5 @@
 import { Context, type Effect } from 'effect';
-import type { PictureCropRegion, SourceFacts } from './candidates.js';
+import type { SourceFacts } from './candidates.js';
 import type { SourceFailure } from './failure.js';
 
 /** The whole displayed pixels a crop keeps. */
@@ -14,10 +14,13 @@ export interface PictureCropJob {
   readonly bytes: AsyncIterable<Uint8Array>;
   /** The verified facts of those bytes. Width and height are the displayed size. */
   readonly facts: SourceFacts;
-  readonly region: PictureCropRegion;
+  /** The resolved square region in whole displayed pixels. */
+  readonly pixels: PictureCropPixels;
   /** Edge of the square output in pixels. A smaller crop is enlarged to it. */
   readonly size: number;
   readonly maxOutputBytes: number;
+  /** Upper bound on encoded frames for an animated crop. */
+  readonly maxOutputFrames?: number;
 }
 
 export type PictureCropResult =
@@ -27,15 +30,13 @@ export type PictureCropResult =
       readonly facts: SourceFacts;
       readonly bytes: Uint8Array;
     }
-  /** The region is not a square part of the picture. */
-  | { readonly kind: 'invalid-crop' }
   /** The picture is not of a model this processor crops. */
   | { readonly kind: 'unsupported-source-model' }
   | { readonly kind: 'output-limit-exceeded' }
   /** The frames need more scratch space than all crops together may use. */
   | { readonly kind: 'processing-limit-exceeded' };
 
-interface PictureCropPort {
+export interface PictureCropPort {
   /** Whether a picture with these verified facts can be cropped by the running build. */
   readonly supports: (facts: SourceFacts) => boolean;
   /** Crops a region of the upright picture into a square that keeps its range, gamut, coded

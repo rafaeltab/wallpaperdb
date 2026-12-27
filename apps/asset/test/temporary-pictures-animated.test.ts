@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { Sources, TemporaryPictures } from '../src/capabilities/sources/index.js';
+import { Sources } from '../src/capabilities/sources/index.js';
 import {
   compareAppearance,
   cropSquare,
@@ -282,7 +282,7 @@ describe('animated temporary pictures in the composed service', serviceCompositi
       const candidateId = await sendOriginal(asset, assetId, body);
       const request = new AbortController();
       const cropping = asset.runtime.runPromise(
-        TemporaryPictures.use((pictures) => pictures.crop(owner, assetId, candidateId, leftSquare)),
+        Sources.use((sources) => sources.crop(owner, assetId, candidateId, leftSquare)),
         { signal: request.signal }
       );
       const outcome = cropping.then(
@@ -390,7 +390,7 @@ describe('animated temporary pictures in the composed service', serviceCompositi
       );
       expect(
         await asset.runtime.runPromise(
-          TemporaryPictures.use((p) => p.upload(owner, assetId, candidateId, bytes))
+          Sources.use((s) => s.uploadTemporary(owner, assetId, candidateId, bytes))
         )
       ).toMatchObject({ candidate: { status: 'rejected', reason } });
     } finally {

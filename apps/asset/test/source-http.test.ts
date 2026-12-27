@@ -121,6 +121,8 @@ it(
             status: () => Effect.succeed({ kind: 'unavailable' }),
             cancel: () => Effect.succeed({ kind: 'unavailable' }),
             upload: () => Effect.succeed({ kind: 'rejected', reason: 'byte-digest-conflict' }),
+            uploadTemporary: () => Effect.die('unused'),
+            crop: () => Effect.die('unused'),
             accept: (owner, assetId, candidateId, intent) =>
               Effect.sync(() => {
                 calls.push({ owner, assetId, candidateId, intent });
@@ -383,6 +385,8 @@ it(
             status: () => Effect.die('unused'),
             cancel: () => Effect.die('unused'),
             upload: () => Effect.die('unused'),
+            uploadTemporary: () => Effect.die('unused'),
+            crop: () => Effect.die('unused'),
             deliver: () => Effect.die('unused'),
             accept: () => Effect.die('unused'),
             original: () =>

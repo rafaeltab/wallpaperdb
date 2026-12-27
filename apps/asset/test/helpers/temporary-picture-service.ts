@@ -25,8 +25,6 @@ import {
   type SourcePolicy,
   Sources,
   sourcesLayer,
-  TemporaryPictures,
-  temporaryPicturesLayer,
 } from '../../src/capabilities/sources/index.js';
 import { authorityFixture } from '../fixtures/authority.js';
 import { unusedRenditionProcessorLayer } from '../fixtures/controlled-sources.js';
@@ -90,7 +88,6 @@ export function service(policy: SourcePolicy = picture, stagingDir?: string) {
     Layer.mergeAll(
       lifecyclePostgresLayer({ ...database, revision: authority.identity }),
       sourcesLayer({ revision: authority.identity, types }),
-      temporaryPicturesLayer({ types }),
       cleanupLayer.pipe(Layer.provide(cleanupPostgresLayer(database)))
     ).pipe(
       Layer.provide(
@@ -155,7 +152,7 @@ export async function sendOriginal(
     { cancel: () => {} }
   );
   const sent = await runtime.runPromise(
-    TemporaryPictures.use((pictures) => pictures.upload(owner, assetId, candidateId, bytes))
+    Sources.use((sources) => sources.uploadTemporary(owner, assetId, candidateId, bytes))
   );
   expect(sent).toMatchObject({ kind: 'candidate', candidate: { status: 'awaiting-crop' } });
   return candidateId;
@@ -166,9 +163,7 @@ export const crop = (
   candidateId: string,
   region: PictureCropRegion
 ) =>
-  runtime.runPromise(
-    TemporaryPictures.use((pictures) => pictures.crop(owner, assetId, candidateId, region))
-  );
+  runtime.runPromise(Sources.use((sources) => sources.crop(owner, assetId, candidateId, region)));
 export const accept = (
   { runtime }: Service,
   assetId: string,

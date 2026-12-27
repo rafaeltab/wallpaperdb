@@ -41,6 +41,8 @@ async function service(
     status: unused,
     cancel: unused,
     upload: unused,
+    uploadTemporary: unused,
+    crop: unused,
     accept: unused,
     original: unused,
     deliver: (assetId, request, read) => {

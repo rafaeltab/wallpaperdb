@@ -1,17 +1,9 @@
 import { createHash } from 'node:crypto';
 import { Effect } from 'effect';
-import {
-  SourceFailure,
-  type SourceBytesPort,
-  type TemporaryPictureBytesPort,
-} from '../../src/capabilities/sources/index.js';
-export const controlledBytes = (): SourceBytesPort => controlledCandidateBytes().sources;
+import { SourceFailure, type SourceBytesPort } from '../../src/capabilities/sources/index.js';
 
-/** Stored bytes whose candidates can also hold a temporary picture and its crop. */
-export function controlledCandidateBytes(): {
-  readonly sources: SourceBytesPort;
-  readonly temporary: TemporaryPictureBytesPort;
-} {
+/** Stored bytes owning candidate inputs, cropped canonical bytes and accepted Source bytes. */
+export function controlledBytes(): SourceBytesPort {
   const stored = new Map<string, Uint8Array>();
   const write = (id: string, bytes: Uint8Array, digest: string) => {
     if (createHash('sha256').update(bytes).digest('hex') !== digest)
@@ -49,28 +41,22 @@ export function controlledCandidateBytes(): {
         closed: Effect.promise(() => ended),
       });
     });
-  const put = (key: string, bytes: Uint8Array, digest: string) =>
-    Effect.try({
-      try: () => write(key, bytes, digest),
-      catch: (cause) => new SourceFailure({ operation: 'put', cause }),
-    });
   return {
-    sources: {
-      put,
-      prepare: (candidate, source, asset, facts, part) =>
-        Effect.try({
-          try: () => {
-            const bytes = stored.get(part === 'crop' ? cropKey(candidate) : candidate);
-            if (!bytes) throw new Error('Missing candidate');
-            write(sourceKey(asset, source), bytes, facts.digest);
-          },
-          catch: (cause) => new SourceFailure({ operation: 'prepare', cause }),
-        }),
-      read: (source, asset) => open(sourceKey(asset, source)),
-    },
-    temporary: {
-      read: open,
-      putCrop: (candidate, bytes, digest) => put(cropKey(candidate), bytes, digest),
-    },
+    put: (candidate, bytes, digest, part) =>
+      Effect.try({
+        try: () => write(part === 'crop' ? cropKey(candidate) : candidate, bytes, digest),
+        catch: (cause) => new SourceFailure({ operation: 'put', cause }),
+      }),
+    readCandidate: (candidate) => open(candidate),
+    prepare: (candidate, source, asset, facts, part) =>
+      Effect.try({
+        try: () => {
+          const bytes = stored.get(part === 'crop' ? cropKey(candidate) : candidate);
+          if (!bytes) throw new Error('Missing candidate');
+          write(sourceKey(asset, source), bytes, facts.digest);
+        },
+        catch: (cause) => new SourceFailure({ operation: 'prepare', cause }),
+      }),
+    read: (source, asset) => open(sourceKey(asset, source)),
   };
 }

@@ -15,7 +15,7 @@ import {
   type SourceFacts,
   type SourceStorePort,
 } from '../../src/capabilities/sources/index.js';
-import { unusedMaterializedBytesLayer } from './controlled-sources.js';
+import { unusedMaterializedBytesLayer, unusedPictureCropLayer } from './controlled-sources.js';
 
 export const sourceOwner = { namespace: 'clerk', subject: 'owner' };
 
@@ -55,6 +55,7 @@ export function sourcesHarness(
             forAsset: () => Effect.die('unused'),
           }),
           unusedMaterializedBytesLayer,
+          unusedPictureCropLayer,
           Layer.succeed(MandatoryInspection, {
             inspect: (id, policy) => {
               const square = policy.admission.squareSize;

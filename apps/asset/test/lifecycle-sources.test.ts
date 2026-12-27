@@ -44,6 +44,8 @@ it(
               create: () => Effect.die('unused'),
               status: () => Effect.die('unused'),
               upload: () => Effect.die('unused'),
+              uploadTemporary: () => Effect.die('unused'),
+              crop: () => Effect.die('unused'),
               accept: () => Effect.die('unused'),
               cancel: () => Effect.die('unused'),
               original: () => Effect.die('unused'),

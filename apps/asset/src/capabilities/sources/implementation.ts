@@ -9,14 +9,10 @@ import {
   RenditionProcessor,
   SourceFailure,
   sourceCandidatePageSize,
-  type Candidate,
-  type CandidateIntent,
   type Rendition,
   type RenditionOutcome,
-  type SourceOutcome,
   type SourceChangeOutcome,
   type SourceState,
-  type SourceFacts,
   type SourcesPort,
   type SourceStorePort,
   type MaterializedRendition,
@@ -26,22 +22,15 @@ import {
   type RenditionLimits,
   type SourcePolicy,
 } from './contract.js';
+import { PictureCrop } from './contract/picture-crop.js';
+import { candidateIntake, owns, unavailable, validRevision } from './candidate-intake.js';
+import { resolveHdrCropAnimationLimits } from './hdr-qualification.js';
 import {
   describePolicy,
   resolveRenditionLimits,
   resolveReuseQualityGate,
   resolveSourceOperations,
 } from './policy.js';
-import {
-  candidateChanges,
-  owns,
-  policyRejection,
-  reject,
-  result,
-  sameIntent,
-  unavailable,
-} from './candidate-changes.js';
-import { candidateUpload, sourceUpload } from './candidate-upload.js';
 import { generatedOutputs, plannedJob } from './generated-validator.js';
 import { protectedReads } from './protected-read.js';
 import { animationCollapsed, processingFactsMatch } from './processing-facts.js';
@@ -51,9 +40,11 @@ import {
   type ProcessingPlan,
   type RenditionDecision,
 } from './rendition-planning.js';
+
 class SourceInvariantError extends Data.TaggedError('SourceInvariantError')<{
   readonly message: string;
 }> {}
+
 const validOwner = (owner: Owner) =>
   [owner.namespace, owner.subject].every(
     (v) =>
@@ -61,71 +52,6 @@ const validOwner = (owner: Owner) =>
       new TextEncoder().encode(v).length > 0 &&
       new TextEncoder().encode(v).length <= 256
   );
-const validRevision = (value: string) =>
-  typeof value === 'string' && /^(0|[1-9][0-9]{0,39})$/.test(value);
-// Facts already use displayed dimensions. Compare integer cross-products and the
-// configured decimal exactly so the inclusive boundary does not depend on rounding.
-function similarAspectRatios(facts: readonly SourceFacts[], tolerance: number): boolean {
-  const first = facts[0];
-  if (!first) return true;
-  let smallest = first,
-    largest = first;
-  for (const fact of facts) {
-    if (BigInt(fact.width) * BigInt(smallest.height) < BigInt(smallest.width) * BigInt(fact.height))
-      smallest = fact;
-    if (BigInt(fact.width) * BigInt(largest.height) > BigInt(largest.width) * BigInt(fact.height))
-      largest = fact;
-  }
-  const [decimal = '0', exponent = '0'] = tolerance.toString().split('e');
-  const places = (decimal.split('.')[1]?.length ?? 0) - Number(exponent);
-  const numerator = BigInt(decimal.replace('.', '')) * 10n ** BigInt(Math.max(0, -places));
-  const denominator = 10n ** BigInt(Math.max(0, places));
-  const upper = BigInt(largest.width) * BigInt(smallest.height);
-  const lower = BigInt(smallest.width) * BigInt(largest.height);
-  return (upper - lower) * denominator <= lower * numerator;
-}
-function supportsSourceOperation(
-  policy: SourcePolicy,
-  operation: Candidate['operation'],
-  assetType: string
-): boolean {
-  if (!policy.operations.includes(operation)) return false;
-  if (operation === 'replace-set') return assetType === 'picture';
-  if (operation === 'replace-one') return assetType !== 'picture';
-  return true;
-}
-
-function acceptanceRejection(
-  state: SourceState,
-  current: Candidate,
-  facts: SourceFacts,
-  policy: SourcePolicy,
-  now: number
-): string | undefined {
-  if (Date.parse(current.expiresAt) <= now) return 'candidate-expired';
-  return (
-    policyRejection(facts, policy) ??
-    (similarAspectRatios(
-      [...state.sources.map((source) => source.facts), facts],
-      policy.aspectRatioTolerance
-    )
-      ? undefined
-      : 'aspect-ratio-limit')
-  );
-}
-
-function sourcesToRetire(sources: SourceState['sources'], current: Candidate) {
-  switch (current.operation) {
-    case 'replace-set':
-      return sources;
-    case 'replace-one': {
-      const target = sources.find((source) => source.sourceId === current.targetSourceId);
-      return target ? [target] : undefined;
-    }
-    default:
-      return [];
-  }
-}
 
 function changeActiveSourceSet(
   state: SourceState,
@@ -203,34 +129,6 @@ function sourceCandidatePage(state: SourceState, cursor: string | undefined) {
   };
 }
 
-function candidateAdmissionRejection(
-  state: SourceState,
-  input: CandidateIntent,
-  policy: SourcePolicy,
-  now: number
-): string | undefined {
-  if (input.expectedSourceSetRevision !== state.sourceSetRevision) return 'source-set-conflict';
-  if (
-    input.operation === 'replace-one' &&
-    !state.sources.some((source) => source.sourceId === input.targetSourceId)
-  )
-    return 'unavailable-source';
-  if (
-    (input.operation === 'replace-set'
-      ? 1
-      : state.sources.length + (input.operation === 'add' ? 1 : 0)) > policy.maxActiveSources
-  )
-    return 'source-count-limit';
-  if (
-    state.candidates.filter(
-      (c) =>
-        !['accepted', 'rejected', 'cancelled'].includes(c.status) && Date.parse(c.expiresAt) > now
-    ).length >= policy.maxCandidates
-  )
-    return 'candidate-count-limit';
-  return undefined;
-}
-
 function protectedSourceFor(decision: RenditionDecision): string | undefined {
   if (decision.kind === 'exact' || decision.kind === 'stored') return decision.rendition.sourceId;
   return decision.kind === 'process' ? decision.plan.sourceId : undefined;
@@ -257,6 +155,7 @@ const servableFromStored =
     outcome.kind === 'output-limit-exceeded' || outcome.kind === 'unsupported'
       ? unsuitable(materializedId, outcome.kind)
       : Effect.succeed(outcome);
+
 export function sourcesLayer(configuration: {
   readonly revision: string;
   readonly types: Readonly<Record<string, SourcePolicy>>;
@@ -268,6 +167,7 @@ export function sourcesLayer(configuration: {
 }) {
   const operations = resolveSourceOperations(configuration);
   const renditionLimits = resolveRenditionLimits(configuration.renditionLimits);
+  const animationLimits = resolveHdrCropAnimationLimits(renditionLimits);
   const reuseGate = resolveReuseQualityGate(configuration.reuseQualityGate);
   return Layer.effect(
     Sources,
@@ -277,6 +177,7 @@ export function sourcesLayer(configuration: {
       const materializedBytes = yield* MaterializedBytes;
       const inspection = yield* MandatoryInspection;
       const processor = yield* RenditionProcessor;
+      const crops = yield* PictureCrop;
       const scope = yield* Effect.scope;
       const lifetimeMs = operations.readLifetimeMs;
       const generated = generatedOutputs(
@@ -289,6 +190,15 @@ export function sourcesLayer(configuration: {
         release: releaseRead,
         open: openProtected,
       } = protectedReads({ releaseRead: store.releaseRead, storage, lifetimeMs, scope });
+      const intake = candidateIntake({
+        revision: configuration.revision,
+        types: configuration.types,
+        animationLimits,
+        store,
+        storage,
+        inspection,
+        crops,
+      });
       const deliverExact = Effect.fnUntraced(function* (
         readId: string,
         assetId: string,
@@ -360,14 +270,6 @@ export function sourcesLayer(configuration: {
             } as const;
           })
         );
-      });
-      const changes = candidateChanges(store);
-      const { modify, candidate } = changes;
-      const uploadCandidate = candidateUpload({
-        changes,
-        storage,
-        inspection,
-        types: configuration.types,
       });
       const changeSource = Effect.fn('asset.sources.change')(function* (
         owner: Owner,
@@ -504,6 +406,7 @@ export function sourcesLayer(configuration: {
           : processed;
       });
       return Sources.of({
+        ...intake,
         selectDefault: (owner, assetId, sourceId, revision, context) =>
           changeSource(owner, assetId, sourceId, revision, 'select-default', context),
         withdraw: (owner, assetId, sourceId, revision, context) =>
@@ -547,199 +450,6 @@ export function sourcesLayer(configuration: {
             },
             { cursor }
           ),
-        create: Effect.fn('asset.sources.create')(function* (owner, assetId, input) {
-          if (
-            !validRevision(input.expectedSourceSetRevision) ||
-            typeof input.idempotencyKey !== 'string' ||
-            !/^[\x21-\x7e]{1,128}$/.test(input.idempotencyKey) ||
-            !['add', 'replace-one', 'replace-set'].includes(input.operation) ||
-            (input.operation === 'replace-one') !==
-              (typeof input.targetSourceId === 'string' && input.targetSourceId.length > 0)
-          )
-            return reject('malformed-candidate');
-          const now = yield* Clock.currentTimeMillis;
-          const candidateId = `candidate_${crypto.randomUUID()}`;
-          const sourceId = `source_${crypto.randomUUID()}`;
-          const context = input.context ?? {
-            occurrence: { source: 'https://wallpaperdb/asset/authors', id: crypto.randomUUID() },
-          };
-          return yield* modify(
-            owner,
-            assetId,
-            configuration.revision,
-            (state) => {
-              const old = state.candidates.find((c) => c.idempotencyKey === input.idempotencyKey);
-              if (old) return sameIntent(old, input) ? result(old) : reject('idempotency-conflict');
-              const policy = configuration.types[state.asset.assetType];
-              if (
-                !policy ||
-                !supportsSourceOperation(policy, input.operation, state.asset.assetType)
-              )
-                return reject('unsupported-operation');
-              const refusal = candidateAdmissionRejection(state, input, policy, now);
-              if (refusal) return reject(refusal);
-              const created: Candidate = {
-                ...input,
-                candidateId,
-                sourceId,
-                context,
-                status: 'awaiting-bytes',
-                expiresAt: new Date(now + policy.retention.candidateMs).toISOString(),
-                orphanExpiresAt: new Date(now + policy.retention.candidateMs).toISOString(),
-                temporaryExpiresAt: new Date(now + policy.temporaryInput.abandonedMs).toISOString(),
-                layout: 'asset-layout-1',
-              };
-              state.candidates.push(created);
-              state.nonterminalCandidateCount++;
-              return result(created);
-            },
-            undefined,
-            {
-              idempotencyKey: input.idempotencyKey,
-              pendingAfter: new Date(now).toISOString(),
-              pendingLimit: Math.max(
-                ...Object.values(configuration.types).map((p) => p.maxCandidates)
-              ),
-            }
-          );
-        }),
-        status: (owner, assetId, id) =>
-          candidate(owner, assetId, id, (_state, found) => result(found)),
-        cancel: (owner, assetId, id, context) =>
-          candidate(
-            owner,
-            assetId,
-            id,
-            (_state, found) => {
-              if (found.status === 'accepted') return reject('already-accepted');
-              found.status = 'cancelled';
-              return result(found);
-            },
-            null,
-            context
-          ),
-        upload: Effect.fn('asset.sources.upload')(function* (owner, assetId, id, bytes, context) {
-          return yield* uploadCandidate(sourceUpload, owner, assetId, id, bytes, context);
-        }),
-        accept: Effect.fn('asset.sources.accept')(function* (owner, assetId, id, intent) {
-          if (!validRevision(intent.expectedSourceSetRevision))
-            return reject('malformed-candidate');
-          const ready = yield* candidate(owner, assetId, id, (_state, found) =>
-            sameIntent(found, intent) ? result(found) : reject('candidate-intent-conflict')
-          );
-          if (ready.kind !== 'candidate' || ready.candidate.status === 'accepted') return ready;
-          const found = ready.candidate;
-          if (found.status !== 'ready' || !found.facts) return reject('candidate-not-ready');
-          yield* storage.prepare(
-            id,
-            found.sourceId,
-            assetId,
-            found.facts,
-            found.temporary ? 'crop' : 'input'
-          );
-          const now = yield* Clock.currentTimeMillis;
-          const context = intent.context ??
-            found.context ?? {
-              occurrence: { source: 'https://wallpaperdb/asset/authors', id: crypto.randomUUID() },
-            };
-
-          function acceptReadyCandidate(
-            state: SourceState,
-            current: Candidate,
-            facts: SourceFacts,
-            policy: SourcePolicy
-          ) {
-            const reason = acceptanceRejection(state, current, facts, policy, now);
-            if (reason) {
-              current.status = 'rejected';
-              state.nonterminalCandidateCount--;
-              current.reason = reason;
-              return { state, result: result(current), cleanupContext: context };
-            }
-            if (state.sourceSetRevision !== intent.expectedSourceSetRevision)
-              return { state, result: reject('source-set-conflict') };
-            const retired = sourcesToRetire(state.sources, current);
-            if (!retired) return { state, result: reject('unavailable-source') };
-            if (state.sources.length - retired.length + 1 > policy.maxActiveSources)
-              return { state, result: reject('source-count-limit') };
-            if (retired.length > 0) {
-              state.sources = state.sources.filter(
-                (source) => !retired.some((prior) => prior.sourceId === source.sourceId)
-              );
-              if (retired.some((prior) => prior.sourceId === state.defaultSourceId))
-                state.defaultSourceId = current.sourceId;
-            }
-            state.sources.push({
-              sourceId: current.sourceId,
-              facts,
-              layout: current.layout,
-            });
-            state.defaultSourceId ??= current.sourceId;
-            const analysed =
-              state.initialAnalysisSourceId === null && state.asset.assetType === 'wallpaper';
-            state.initialAnalysisSourceId ??= current.sourceId;
-            state.sourceSetRevision = (BigInt(state.sourceSetRevision) + 1n).toString();
-            state.deliveryRevision = (BigInt(state.deliveryRevision) + 1n).toString();
-            current.status = 'accepted';
-            state.nonterminalCandidateCount--;
-            current.sourceSetRevision = state.sourceSetRevision;
-            return {
-              state,
-              result: result(current),
-              cleanupContext: context,
-              ...(analysed
-                ? {
-                    analysisInput: {
-                      analysisInputId: `analysis_${crypto.randomUUID()}`,
-                      sourceId: current.sourceId,
-                      purpose: 'wallpaper-colors' as const,
-                      context,
-                    },
-                  }
-                : {}),
-              ...(retired.length > 0
-                ? {
-                    retirements: retired.map((source) => ({
-                      sourceId: source.sourceId,
-                      evidenceExpiresAt: new Date(now + policy.retention.evidenceMs).toISOString(),
-                    })),
-                  }
-                : {}),
-              confirmation: {
-                context,
-                id: `source-accepted:${current.sourceId}`,
-                applicationId: state.asset.applicationId,
-                assetId,
-                assetType: state.asset.assetType,
-                candidateId: id,
-                sourceId: current.sourceId,
-                defaultSourceId: state.defaultSourceId,
-                initialAnalysisSourceId: state.initialAnalysisSourceId,
-                sourceSetRevision: state.sourceSetRevision,
-                deliveryRevision: state.deliveryRevision,
-              },
-            };
-          }
-
-          return yield* store.transact<SourceOutcome>(
-            assetId,
-            configuration.revision,
-            (state) => {
-              if (!owns(owner, state)) return { state, result: unavailable };
-              const current = state.candidates.find((c) => c.candidateId === id);
-              if (!current) return { state, result: unavailable };
-              if (current.status === 'accepted') return { state, result: result(current) };
-              if (current.status !== 'ready' || !current.facts)
-                return { state, result: reject('candidate-not-ready') };
-              const policy = configuration.types[state.asset.assetType];
-              if (!policy) return { state, result: reject('unsupported-type') };
-              if (!supportsSourceOperation(policy, current.operation, state.asset.assetType))
-                return { state, result: reject('unsupported-operation') };
-              return acceptReadyCandidate(state, current, current.facts, policy);
-            },
-            { candidateId: id }
-          );
-        }),
         original: Effect.fn('asset.sources.original')(function* (owner, assetId, sourceId) {
           const readId = crypto.randomUUID();
           const startedAt = yield* Clock.currentTimeMillis;

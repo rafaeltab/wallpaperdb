@@ -149,6 +149,7 @@ async function openAsset(
             }),
             Layer.succeed(SourceBytes, {
               put: () => Effect.die('unused'),
+              readCandidate: () => Effect.die('unused'),
               prepare: () => Effect.die('unused'),
               read: (sourceId) => {
                 const body = sources[sourceId];

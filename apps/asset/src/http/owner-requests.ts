@@ -16,11 +16,9 @@ export interface OwnerExecution<Services> {
 
 /** Processing slots free up within seconds. */
 const busyRetryAfterSeconds = 5;
-/** Work whose duration depends on the picture. Other deadlines, such as storage's, do not. */
-const pictureWork: ReadonlySet<string> = new Set(['crop-picture', 'inspect-mandatory']);
 const failureKind = (cause: unknown) => {
   if (!(cause instanceof SourceFailure)) return 'failure' as const;
-  if (cause.bound === 'deadline' && pictureWork.has(cause.operation)) return 'timeout' as const;
+  if (cause.processingTimeout) return 'timeout' as const;
   return cause.bound === 'capacity' || cause.bound === 'deadline'
     ? ('busy' as const)
     : ('failure' as const);

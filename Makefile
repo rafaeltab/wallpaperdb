@@ -124,10 +124,14 @@ build: ## Build workspaces (optional PACKAGE)
 test: ## Run workspace test scripts (optional PACKAGE)
 	@$(TURBO) run test $(TURBO_FLAGS) $(TURBO_OUTPUT)
 
+# Test files match without their extension because backend suites run compiled .js files.
+# Suffixes are stripped only at the end of a word, so Vitest line filters such as a.test.ts:4 still work.
+FOCUSED_ARGS = $(patsubst %.test.ts,%.test,$(patsubst %.test.tsx,%.test,$(patsubst apps/$(PACKAGE)/%,%,$(patsubst packages/$(PACKAGE)/%,%,$(ARGS)))))
+
 test-focused: ## Build the workspace and run selected tests serially (requires PACKAGE; optional ARGS)
 	$(if $(PACKAGE),,$(error test-focused requires PACKAGE, e.g. make test-focused PACKAGE=web))
-	@$(TURBO) run $(if $(filter coverage-tools,$(PACKAGE)),build:tools,build) --filter="$(TURBO_PACKAGE)..." --concurrency=1 $(TURBO_OUTPUT)
-	@$(VITEST_COMPACT_ENV) pnpm $(PNPM_PACKAGE) exec vitest run --maxWorkers=1 --no-file-parallelism $(ARGS)
+	@$(TURBO) run $(if $(filter coverage-tools,$(PACKAGE)),build:tools,build)$(if $(filter asset,$(PACKAGE)), build:hdr-toolchain) --filter="$(TURBO_PACKAGE)..." --concurrency=1 $(TURBO_OUTPUT)
+	@$(VITEST_COMPACT_ENV) pnpm $(if $(filter scripts,$(PACKAGE)),--workspace-root,$(PNPM_PACKAGE)) exec vitest run --maxWorkers=1 --no-file-parallelism $(if $(findstring --coverage,$(ARGS)),,--coverage.enabled=false) $(FOCUSED_ARGS)
 
 test-unit: ## Run unit tests (no containers; optional PACKAGE)
 	@$(TURBO) run test:unit $(TURBO_FLAGS) $(TURBO_OUTPUT)

@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import {
-  defaultRenditionQualification,
   initialSourcePolicies,
   MandatoryInspection,
+  processingSupport,
   SourceBytes,
   Sources,
   sourcesLayer,
@@ -50,7 +50,7 @@ export function sourcesHarness(
           Layer.succeed(SourceBytes, recording),
           Layer.succeed(RenditionProcessor, {
             outputKey: () => 'unused',
-            qualification: support.qualification ?? defaultRenditionQualification,
+            qualification: support.qualification ?? processingSupport(false),
             process: () => Effect.die('unused'),
             forAsset: () => Effect.die('unused'),
           }),

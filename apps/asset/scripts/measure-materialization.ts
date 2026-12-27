@@ -18,8 +18,8 @@ import { initialNativeLimits, nativeWorkLayer } from '../src/adapters/native/ind
 import { renditionProcessorLayer } from '../src/adapters/sources/index.js';
 import {
   decideMaterialization,
-  defaultRenditionQualification,
   initialRenditionLimits,
+  processingSupport,
   initialReuseQualityGate,
   initialSourcePolicies,
   MaterializedBytes,
@@ -174,7 +174,7 @@ async function materializationCases(fixtureList: readonly MaterializationFixture
         asset,
         target.request,
         limits,
-        defaultRenditionQualification,
+        processingSupport(false),
         Date.now()
       );
       const key =
@@ -227,7 +227,7 @@ async function noOpCases(
           item.asset,
           item.request,
           limits,
-          defaultRenditionQualification,
+          processingSupport(false),
           Date.now()
         );
         if (decision.kind !== 'source') throw new Error('Expected exact no-op');

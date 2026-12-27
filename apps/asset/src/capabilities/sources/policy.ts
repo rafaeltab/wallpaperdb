@@ -5,7 +5,7 @@ import type {
   SourceOperations,
   SourcePolicy,
 } from './contract.js';
-import { maxHdrSourcePixels, resolveHdrCropAnimationLimits } from './hdr-qualification.js';
+import { hdrCropAnimationLimits, maxHdrSourcePixels } from './processing-support.js';
 import { initialMaterialization } from './initial-materialization.js';
 export const initialReuseQualityGate: ReuseQualityGate = {
   lossyMaxPsnrLossDb: 0.5,
@@ -61,7 +61,7 @@ export const describePolicy = (
   { revision }: { readonly revision: string },
   limits: RenditionLimits
 ): DescribedPolicy => {
-  const hdrCrop = resolveHdrCropAnimationLimits(limits);
+  const hdrCrop = hdrCropAnimationLimits(limits);
   return {
     kind: 'policy',
     policy,

@@ -1,7 +1,7 @@
 import { Data } from 'effect';
 import {
   initialRenditionLimits,
-  processorQualification,
+  processingSupport,
   type RenditionLimits,
   type RenditionQualification,
   renditionSelectors,
@@ -241,6 +241,6 @@ export function describeCapabilities(support: {
   readonly hdrTools: boolean;
 }) {
   const limits = resolveRenditionLimits(support.limits);
-  const qualification = processorQualification(support.hdrTools, limits);
+  const qualification = processingSupport(support.hdrTools, limits);
   return (asset: InspectedAsset) => capabilitySnapshot(asset, qualification, limits);
 }

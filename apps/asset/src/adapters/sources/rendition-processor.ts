@@ -3,18 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer, Semaphore } from 'effect';
 import {
-  animationWithinLimits,
   type ConfiguredAnimationLimits,
+  type HdrJobOutput,
   MaterializedBytes,
-  processorQualification,
-  qualifiedGainMapBaseJob,
-  qualifiedHdrJobDepthBits,
-  qualifiedHdrToSdrJob,
-  qualifiedJobDepthBits,
+  processingSupport,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   RenditionProcessor,
-  resolveHdrCropAnimationLimits,
   resolveSourceOperations,
   SourceBytes,
   SourceFailure,
@@ -28,7 +23,7 @@ import {
   runNativeChild,
 } from '../native/index.js';
 import { gainMapBaseArgument } from './gain-map-base.js';
-import { type HdrJobOutput, hdrAvifScratchBytes, processHdrAvif } from './hdr-avif.js';
+import { hdrAvifScratchBytes, processHdrAvif } from './hdr-avif.js';
 import { outputKeys } from './output-key.js';
 import { parseOutcome, type WorkerOutcome } from './rendition-protocol.js';
 import { renditionSession, type SessionJob } from './rendition-session.js';
@@ -176,7 +171,7 @@ export function renditionProcessorLayer(options: Options) {
       const hdrStillWorkerPath = nativeWorkerPath('hdr-sdr-still-worker', import.meta.url);
       const gainMapBaseWorkerPath = nativeWorkerPath('gain-map-base-worker', import.meta.url);
       const hdrToolchain = yield* Effect.promise(() => openHdrToolchain(options.hdrToolchainDir));
-      const hdrAnimation = resolveHdrCropAnimationLimits(options.animationLimits);
+      const support = processingSupport(hdrToolchain !== undefined, options.animationLimits);
       const hdrThreads = options.hdrThreads ?? 1;
       const outputKey = yield* outputKeys({
         ...(options.renditionCode ? { renditionCode: options.renditionCode } : {}),
@@ -184,18 +179,10 @@ export function renditionProcessorLayer(options: Options) {
         hdrThreads,
       });
       const jobPath = (job: RenditionProcessingJob): JobPath | undefined => {
-        const depthBits = qualifiedJobDepthBits(job);
-        if (depthBits) return { kind: 'sdr', depthBits };
-        if (qualifiedGainMapBaseJob(job)) return { kind: 'gain-map-base' };
-        if (!hdrToolchain) return undefined;
-        if (job.motion === 'animated' && !animationWithinLimits(job.sourceFacts, hdrAnimation))
-          return undefined;
-        const hdr = { kind: 'hdr-avif', toolchain: hdrToolchain } as const;
-        const kept = qualifiedHdrJobDepthBits(job);
-        if (kept) return { ...hdr, output: { format: 'avif', bits: kept, toSdr: false } };
-        const mapped = qualifiedHdrToSdrJob(job);
-        if (!mapped) return undefined;
-        return { ...hdr, output: mapped.format === 'avif' ? { ...mapped, toSdr: true } : mapped };
+        const target = support.classifyJob(job);
+        if (!target) return undefined;
+        if (target.kind !== 'hdr-avif') return target;
+        return hdrToolchain ? { ...target, toolchain: hdrToolchain } : undefined;
       };
       const stagedBudget =
         options.stagedBudget ??
@@ -478,7 +465,7 @@ export function renditionProcessorLayer(options: Options) {
 
       return RenditionProcessor.of({
         outputKey,
-        qualification: processorQualification(hdrToolchain !== undefined, options.animationLimits),
+        qualification: support,
         process: (job) => process(job),
         forAsset: (assetId) =>
           Effect.gen(function* () {

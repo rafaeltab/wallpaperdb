@@ -5,7 +5,7 @@ import {
   initialSourcePolicies,
   MandatoryInspection,
   normalizeRenditionRequest,
-  processorQualification,
+  processingSupport,
   type RenditionProcessingJob,
   RenditionProcessor,
   SourceBytes,
@@ -83,7 +83,7 @@ async function jobFor(query: Record<string, unknown>, hdrTools: boolean) {
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
-              qualification: processorQualification(hdrTools),
+              qualification: processingSupport(hdrTools),
               onJob: (job) => jobs.push(job),
             })
           )

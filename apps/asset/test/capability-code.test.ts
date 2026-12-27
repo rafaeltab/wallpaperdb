@@ -42,7 +42,12 @@ describe('the capability code of a build', functionalDetailTests, () => {
       'delayMs > 10',
       'delayMs > 20',
     ],
-    ['an HDR path', 'capabilities/sources/hdr-qualification.ts', "'image/avif'", "'image/heic'"],
+    [
+      'an HDR path',
+      'capabilities/sources/hdr-processing-paths.ts',
+      "facts.mimeType === 'image/avif'",
+      "facts.mimeType === 'image/heic'",
+    ],
     ['the snapshot', 'capabilities/inspection/snapshot.ts', 'limitsIndex: ', 'limitsPosition: '],
   ])('differs when %s changes', async (_name, file, from, to) => {
     expect(await changed(file, (source) => source.replace(from, to))).not.toBe(

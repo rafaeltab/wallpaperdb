@@ -11,14 +11,11 @@ import { parseAuthority } from '../src/authority.js';
 import { describeCapabilities } from '../src/capabilities/inspection/index.js';
 import {
   type AcceptedSource,
-  hdrAvifQualification,
-  hdrToSdrAvifQualification,
-  hdrToSdrWebpQualification,
   initialRenditionLimits,
   initialSourcePolicies,
   MandatoryInspection,
   normalizeRenditionRequest,
-  processorQualification,
+  processingSupport,
   type RenditionLimits,
   type RenditionProcessingJob,
   RenditionProcessor,
@@ -114,7 +111,7 @@ async function deliver(
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
-              qualification: processorQualification(hdrTools, renditionLimits),
+              qualification: processingSupport(hdrTools, renditionLimits),
               onJob: (job) => jobs.push(job),
             })
           )
@@ -262,7 +259,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
 
   it('announces static and animated HDR/SDR outputs within animation limits', () => {
     const sup = stateWith().inspections!.anim!.facts;
-    const all = processorQualification(true).outputs(
+    const all = processingSupport(true).outputs(
       animatedPqSource.facts,
       sup,
       initialRenditionLimits
@@ -332,11 +329,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
     );
 
     const tight = { maxAnimationFrames: 1, maxAnimationPixels: 50000000 };
-    const staticOnly = [
-      ...hdrAvifQualification.outputs(animatedPqSource.facts, sup, tight),
-      ...hdrToSdrAvifQualification.outputs(animatedPqSource.facts, sup, tight),
-      ...hdrToSdrWebpQualification.outputs(animatedPqSource.facts, sup, tight),
-    ];
+    const staticOnly = processingSupport(true, tight).outputs(animatedPqSource.facts, sup, tight);
     expect(staticOnly.every((output) => output.motion === 'static')).toBe(true);
   });
 
@@ -463,7 +456,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
             Layer.succeed(
               RenditionProcessor,
               controlledRenditionProcessor({
-                qualification: processorQualification(true),
+                qualification: processingSupport(true),
                 onJob: (job) => jobs.push(job),
               })
             )
@@ -557,7 +550,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
             unusedPictureCropLayer,
             Layer.succeed(
               RenditionProcessor,
-              controlledRenditionProcessor({ qualification: processorQualification(true) })
+              controlledRenditionProcessor({ qualification: processingSupport(true) })
             )
           )
         )

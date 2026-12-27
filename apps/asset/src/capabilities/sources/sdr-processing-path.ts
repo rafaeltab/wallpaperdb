@@ -1,5 +1,7 @@
 import type {
   AnimationLimits,
+  ProcessingSupport,
+  QualifiedJobTarget,
   QualifiedOutput,
   QualifiedRenditionPath,
   QualifiedRenditionTarget,
@@ -11,7 +13,6 @@ import type {
   RenditionMotion,
   RenditionPotentialInput,
   RenditionProcessingJob,
-  RenditionQualification,
   RenditionQualificationInput,
   RenditionRequest,
   ResolvedRenditionGeometry,
@@ -54,6 +55,9 @@ const outputDepths: Readonly<Record<Format, readonly OutputBits[]>> = {
 };
 const renditionFormats = ['jpg', 'png', 'webp', 'avif', 'gif'] as const satisfies readonly Format[];
 const renditionGamuts: readonly RenditionGamut[] = ['srgb', 'p3', 'rec2020'];
+const transferIndependentColors = new Set(['#000000', '#ffffff', 'transparent']);
+const srgbTransferGamuts = new Set<RenditionGamut>(['srgb', 'p3']);
+const keep: RenditionAlphaOperation = { kind: 'keep' };
 
 interface ConversionSource {
   readonly format: Format;
@@ -69,15 +73,13 @@ function conversionBits(format: Format, depth: SourceDepth | null): OutputBits |
   return format === 'png' && depth.bits === 16 ? 16 : undefined;
 }
 
-/** Whether the native path decodes the Source: a static JPEG, PNG or WebP or an animated WebP
- * with complete timing. */
 function decodableSource(facts: SourceFacts): Format | undefined {
+  if (facts.model.startsWith('gain-map-')) return undefined;
   const format = formatByMimeType[facts.mimeType];
   if (!format || !resizeFormats.has(format)) return undefined;
   return !animated(facts) || sourceAnimation(facts) ? format : undefined;
 }
 
-/** A decodable SDR Source with complete facts. Alpha facts of an animation cover all frames. */
 function conversionSource(
   facts: SourceFacts,
   supplementary: SupplementaryFacts | null
@@ -91,15 +93,12 @@ function conversionSource(
   return { format, gamut: supplementary.gamut, bits, alpha, ...(animation ? { animation } : {}) };
 }
 
-/** Animated output keeps every frame and its timing, so it needs an animated Source and an
- * encoder that writes its delays unchanged. Static output is the first fully composed frame. */
 function motionEncodable(
   animation: Animation | undefined,
   motion: RenditionMotion,
   format: Format
 ) {
-  if (motion === 'static') return true;
-  return animation !== undefined && animationEncodable(format, animation);
+  return motion === 'static' || (animation !== undefined && animationEncodable(format, animation));
 }
 
 const srgbP3Conversion = (source: RenditionGamut, target: RenditionGamut) =>
@@ -120,8 +119,6 @@ function gamutOperation(
   return srgbP3Conversion(source, target) ? 'convert' : undefined;
 }
 
-/** Omitted depth keeps 16-bit PNG precision and otherwise encodes 8 bits; explicit depth must be
- * one the output encoder writes, which may add precision without inventing detail. */
 function outputBits(
   format: Format,
   sourceBits: OutputBits,
@@ -137,8 +134,6 @@ interface AlphaHandling {
   readonly operation: RenditionAlphaOperation;
   readonly alpha: RenditionAlpha;
 }
-
-const keep: RenditionAlphaOperation = { kind: 'keep' };
 
 function coerceAlpha(format: Format, alpha: RenditionAlpha): AlphaHandling {
   if (alpha === 'opaque') return { operation: keep, alpha };
@@ -172,17 +167,10 @@ function paddedAlpha(
   return alpha === 'fractional' && format !== 'gif' ? 'fractional' : 'binary';
 }
 
-const transferIndependentColors = new Set(['#000000', '#ffffff', 'transparent']);
-const srgbTransferGamuts = new Set<RenditionGamut>(['srgb', 'p3']);
-
-/** Chromatic sRGB colors are only encoded where the output transfer is known to be the sRGB
- * curve; black, white and transparent are transfer-independent. */
 function colorEncodable(color: RenditionColor | 'transparent', gamut: RenditionGamut | null) {
   return transferIndependentColors.has(color) || (gamut !== null && srgbTransferGamuts.has(gamut));
 }
 
-/** Only padding a contain canvas actually draws is encoded; unused padding never forces a
- * re-encode. */
 function paddingEncodable(
   framing: ResolvedRenditionGeometry['framing'],
   padding: RenditionRequest['padding'],
@@ -233,7 +221,6 @@ function qualifiedPath(
   };
 }
 
-/** The output alpha after padding, when the padding and composite colors are encodable. */
 function encodableAlpha(handled: AlphaHandling, target: QualifiedRenditionTarget) {
   const alpha = paddedAlpha(handled.alpha, target.format, target);
   if (!alpha || !paddingEncodable(target.framing, target.padding, target.gamut)) return undefined;
@@ -270,18 +257,12 @@ function qualifySdrConversion({
     alpha,
     finalAlphaOperation(target.format, alpha, handled.operation)
   );
-  // Exact geometry without any conversion is the Source itself, never a pointless re-encode.
   return target.exactGeometry && path.path === 'sdr-resize' ? undefined : path;
 }
 
-function potentialTargetGamut(
-  request: RenditionRequest,
-  sourceSup: SupplementaryFacts | null,
-  refSup: SupplementaryFacts | null
-): RenditionGamut | null {
+function requestedGamut({ request, sourceSup, refSup }: RenditionPotentialInput) {
   if (request.gamut === 'inherit') return sourceSup?.gamut ?? null;
-  if (request.gamut === 'preserve') return refSup?.gamut ?? null;
-  return request.gamut;
+  return request.gamut === 'preserve' ? (refSup?.gamut ?? null) : request.gamut;
 }
 
 function mayQualifyGamut(
@@ -349,7 +330,6 @@ function mayQualifyColors(input: RenditionPotentialInput, gamut: RenditionGamut 
   if (gamut === null) return true;
   if (!paddingEncodable(target.framing, request.padding, gamut)) return false;
   if (!isOpaqueColorTransparency(request.transparency)) return true;
-  // An opaque Source needs no composite, so its background color is never encoded.
   const alpha = effectiveAlpha(source.facts, sourceSup);
   return alpha === null || alpha === 'opaque' || colorEncodable(request.transparency, gamut);
 }
@@ -373,7 +353,7 @@ function mayQualifySdrConversion(input: RenditionPotentialInput): boolean {
   if (sourceSup && !conversionSource(source.facts, sourceSup)) return false;
   const output = requestedFormat(request, format, reference.facts);
   if (!output || !mayQualifySelectors(input, output)) return false;
-  const gamut = potentialTargetGamut(request, sourceSup, refSup);
+  const gamut = requestedGamut(input);
   return (
     mayQualifyGamut(request, { source: format, output }, gamut, sourceSup) &&
     mayQualifyDepth(request, output, sourceSup, refSup) &&
@@ -417,7 +397,7 @@ function outputsForFormat(
   return outputs;
 }
 
-function qualifiedOutputs(
+function sdrOutputs(
   facts: SourceFacts,
   supplementary: SupplementaryFacts | null,
   limits: AnimationLimits
@@ -434,17 +414,6 @@ function qualifiedOutputs(
   return [...unique.values()];
 }
 
-/** Built-in qualification of the native SDR conversion path: static JPEG, PNG and WebP Sources
- * and animated WebP Sources to any of the five output formats with qualified gamut, depth and
- * transparency handling. Animations keep their frames and timing in WebP and GIF or yield their
- * first fully composed frame. */
-export const defaultRenditionQualification: RenditionQualification = {
-  qualify: qualifySdrConversion,
-  mayQualify: mayQualifySdrConversion,
-  outputs: qualifiedOutputs,
-};
-
-/** Compositing leaves the Source opaque; only transparent padding may add binary alpha. */
 const validCompositeJob = (job: RenditionProcessingJob, color: string) =>
   /^#[0-9a-f]{6}$/.test(color) &&
   (job.alpha === 'opaque' || (job.alpha === 'binary' && job.padding === 'transparent'));
@@ -476,29 +445,28 @@ function validJobFraming(job: RenditionProcessingJob) {
   );
 }
 
-/** The ICC conversion is only faithful from and to 8-bit samples; the worker rejects 16-bit
- * Sources it finds. */
-function validJobColor(job: RenditionProcessingJob) {
-  const eightBit = job.depth.kind === 'single' && job.depth.bits === 8;
-  if (job.gamutOperation === 'convert' && (!srgbTransferGamuts.has(job.gamut) || !eightBit))
+function validJobColor(job: RenditionProcessingJob, bits: OutputBits) {
+  if (job.gamutOperation === 'convert' && (!srgbTransferGamuts.has(job.gamut) || bits !== 8))
     return false;
   return job.format !== 'gif' || job.gamut === 'srgb';
 }
 
-function validJobKind(job: RenditionProcessingJob) {
-  if (job.path !== 'sdr-resize' && job.path !== 'convert') return false;
-  if (job.range !== 'sdr' || !decodableSource(job.sourceFacts)) return false;
-  return motionEncodable(sourceAnimation(job.sourceFacts), job.motion, job.format);
+function classifySdrJob(job: RenditionProcessingJob): QualifiedJobTarget | undefined {
+  if (job.path !== 'sdr-resize' && job.path !== 'convert') return undefined;
+  if (job.range !== 'sdr' || !decodableSource(job.sourceFacts)) return undefined;
+  if (!motionEncodable(sourceAnimation(job.sourceFacts), job.motion, job.format)) return undefined;
+  if (job.depth.kind !== 'single' || !formatSupportsAlpha(job.format, job.alpha)) return undefined;
+  const requestedBits = job.depth.bits;
+  const bits = outputDepths[job.format].find((supported) => supported === requestedBits);
+  if (!bits) return undefined;
+  if (!validJobFraming(job) || !validJobColor(job, bits) || !validJobAlphaOperation(job))
+    return undefined;
+  return { kind: 'sdr', depthBits: bits };
 }
 
-/** Single owner of the job-level checks for native SDR conversion; returns the coded
- * output depth the encoder writes. Source gamut is not part of the job, so the worker checks
- * Source samples it cannot convert. */
-export function qualifiedJobDepthBits(job: RenditionProcessingJob): OutputBits | undefined {
-  if (!validJobKind(job)) return undefined;
-  if (!validJobFraming(job) || !validJobColor(job) || !validJobAlphaOperation(job))
-    return undefined;
-  if (job.depth.kind !== 'single' || !formatSupportsAlpha(job.format, job.alpha)) return undefined;
-  const bits = job.depth.bits;
-  return outputDepths[job.format].find((supported) => supported === bits);
-}
+export const sdrProcessingPath: ProcessingSupport = {
+  qualify: qualifySdrConversion,
+  mayQualify: mayQualifySdrConversion,
+  outputs: sdrOutputs,
+  classifyJob: classifySdrJob,
+};

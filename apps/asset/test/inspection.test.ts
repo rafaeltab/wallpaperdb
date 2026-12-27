@@ -15,11 +15,11 @@ import {
   type SupplementaryFacts,
 } from '../src/capabilities/inspection/index.js';
 import {
-  defaultRenditionQualification,
   initialRenditionLimits,
   initialSourcePolicies,
   MandatoryInspection,
   normalizeRenditionRequest,
+  processingSupport,
   RenditionProcessor,
   SourceBytes,
   Sources,
@@ -725,7 +725,7 @@ describe('rendition qualification owner', capabilityTests, () => {
   const owner = { namespace: 'clerk', subject: 'owner' };
 
   it.each([
-    ['the built-in declaration', defaultRenditionQualification, 'rendition', true],
+    ['the built-in declaration', processingSupport(false), 'rendition', true],
     ['a declaration that qualifies nothing', declines, 'unsupported', false],
   ] as const)(
     'gives delivery and published capabilities %s from the rendition processor',

@@ -21,6 +21,7 @@ export {
   type RenditionFormat,
   type QualifiedRenditionPath,
   type RenditionQualification,
+  type HdrJobOutput,
   type QualifiedOutput,
   type RenditionProcessingJob,
   type PlannedRenditionJob,
@@ -71,27 +72,10 @@ export { materializationProfiles, storedInputPlan, storedProfileFor } from './re
 export { processingFactsMatch } from './processing-facts.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export {
-  combinedQualification,
-  processorQualification,
-  hdrAvifQualification,
+  processingSupport,
   hdrAnimationCeiling,
   maxHdrSourcePixels,
-  resolveHdrCropAnimationLimits,
-  qualifiedHdrJobDepthBits,
-  qualifiedHdrToSdrJob,
-  hdrToSdrAvifQualification,
-  hdrToSdrJpegQualification,
-  hdrToSdrPngQualification,
-  hdrToSdrWebpQualification,
-} from './hdr-qualification.js';
-export {
-  gainMapBaseQualification,
-  qualifiedGainMapBaseJob,
-} from './gain-map-qualification.js';
-export {
-  defaultRenditionQualification,
-  qualifiedJobDepthBits,
-} from './rendition-qualification.js';
+} from './processing-support.js';
 export {
   initialInspectionTimeoutMs,
   initialRenditionLimits,

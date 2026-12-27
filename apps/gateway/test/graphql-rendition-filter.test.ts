@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { graphqlGateway } from './dsl/graphql.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 afterEach(graphqlGateway.closeAll);
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { COLOR_FEATURE_NAMES, type ColorQuery } from '../src/capabilities/catalogue/index.js';
 import { catalogueDsl } from './dsl/catalogue.js';
-import { rankingCases } from './helpers/color-ranking.js';
-import { capabilityTests } from './helpers/tags.js';
+import { rankingCases } from './dsl/domain/color-ranking.js';
+import { capabilityTests } from './tags.js';
 
 describe('Catalogue color query admission', capabilityTests, () => {
   it('resolves every supported frozen input to its original-count utility ranking', async () => {

@@ -1,7 +1,7 @@
 import { publicationEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
 import { expect, it } from 'vitest';
 import { projectionDsl } from './dsl/projection.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 it.each(publicationEnvelopeConformance())(
   '$name',

@@ -4,7 +4,7 @@ import { quotaUsageTelemetryLayer } from '../src/adapters/admission-telemetry/in
 import { QuotaUsage, type QuotaUsageSnapshot } from '../src/capabilities/admission/index.js';
 import { gatewayTracingLayer } from '../src/runtime.js';
 import { admissionDsl } from './dsl/admission.js';
-import { drivenAdapterUnitTests, drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests, drivingAdapterUnitTests } from './tags.js';
 
 it(
   'exports charged points and denials through the admission telemetry mechanism without identities',

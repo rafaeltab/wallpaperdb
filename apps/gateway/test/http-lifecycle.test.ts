@@ -4,8 +4,8 @@ import { Catalogue } from '../src/capabilities/catalogue/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { buildProfile } from './dsl/domain/catalogue.js';
 import { httpDsl } from './dsl/http.js';
-import { EmptyCatalogue, httpConfig, httpTestLayer } from './helpers/http-fixture.js';
-import { drivingAdapterIntegrationTests, drivingAdapterUnitTests } from './helpers/tags.js';
+import { EmptyCatalogue, httpConfig, httpTestLayer } from './dsl/protocols/http-fixture.js';
+import { drivingAdapterIntegrationTests, drivingAdapterUnitTests } from './tags.js';
 
 const profile = buildProfile('profile-lifecycle', 'lifecycle', {
   displayName: 'Lifecycle',

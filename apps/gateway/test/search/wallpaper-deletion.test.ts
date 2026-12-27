@@ -8,8 +8,10 @@ import {
   type SearchBatch,
   type SearchSelection,
 } from '../../src/capabilities/catalogue/index.js';
-import { originalOnlyDelivery } from '../dsl/domain/assets.js';
+import { wallpaperTombstoneContract } from '../dsl/contracts/wallpaper-tombstone-contract.js';
+import { deliverableAssetDocument, originalOnlyDelivery } from '../dsl/domain/assets.js';
 import { DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
+import { colorFixture } from '../dsl/domain/color-reference.js';
 import {
   buildAssetCapabilitiesAnnounced,
   buildAssetColorsMeasured,
@@ -17,11 +19,8 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { deliverableAssetDocument } from '../helpers/capabilities.js';
-import { colorFixture } from '../helpers/colors.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
-import { wallpaperTombstoneContract } from '../helpers/wallpaper-tombstone-contract.js';
 import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const colors = colorFixture.descriptor;
 

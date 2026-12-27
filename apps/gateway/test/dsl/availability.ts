@@ -1,7 +1,6 @@
 import { Effect } from 'effect';
 import { expect } from 'vitest';
 import { AvailabilityProbe } from '../../src/capabilities/availability/index.js';
-import type { HttpTestServices } from '../helpers/http-fixture.js';
 import {
   type CatalogueReadinessState,
   type ControlledProbeOptions,
@@ -11,6 +10,7 @@ import {
   type HttpAvailabilityProtocol,
   type HttpAvailabilityResponse,
 } from './protocols/availability-protocol.js';
+import type { HttpTestServices } from './protocols/http-fixture.js';
 
 class HttpAvailabilityDsl {
   constructor(readonly driver: HttpAvailabilityProtocol) {}

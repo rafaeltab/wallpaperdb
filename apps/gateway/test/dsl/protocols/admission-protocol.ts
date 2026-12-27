@@ -19,11 +19,7 @@ import {
   QuotaUsage,
   type QuotaUsageSnapshot,
 } from '../../../src/capabilities/admission/index.js';
-import {
-  memoryQuotaLayer,
-  quietAdmissionTelemetry,
-  recordingAdmissionTelemetry,
-} from '../../helpers/quota.js';
+import { memoryQuotaLayer, quietAdmissionTelemetry, recordingAdmissionTelemetry } from './quota.js';
 
 export type AdmissionPolicy = Parameters<typeof makeAdmissionLayer>[0];
 

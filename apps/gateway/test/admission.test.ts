@@ -3,7 +3,7 @@ import { Effect, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Quota } from '../src/capabilities/admission/index.js';
 import { admissionDsl } from './dsl/admission.js';
-import { capabilityTests } from './helpers/tags.js';
+import { capabilityTests } from './tags.js';
 
 describe('request admission', capabilityTests, () => {
   it.effect('charges resolved cost and 100 points for inspection rejection without refunds', () =>

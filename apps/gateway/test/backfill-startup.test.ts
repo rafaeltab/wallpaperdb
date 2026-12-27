@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { openSearchLayer } from '../src/adapters/opensearch/index.js';
 import { BackfillStore } from '../src/capabilities/backfill/index.js';
 import { openSearchDsl } from './dsl/opensearch.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests } from './tags.js';
 
 const mapping = {
   ...openSearchDsl.wallpaperMapping(),

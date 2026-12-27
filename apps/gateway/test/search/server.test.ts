@@ -9,6 +9,7 @@ import { loadConfig } from '../../src/config.js';
 import { startGateway } from '../../src/server.js';
 import { gatewayDsl } from '../dsl/gateway.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
+import { serveEmptyOwners } from '../dsl/protocols/owner-applications.js';
 import {
   closeHttpServer,
   findAvailablePort,
@@ -17,8 +18,7 @@ import {
   startGatewayExecutable,
   waitUntilOriginReady,
 } from '../dsl/protocols/process-protocol.js';
-import { serveEmptyOwners } from '../helpers/empty-owners.js';
-import { serviceCompositionTests } from '../helpers/tags.js';
+import { serviceCompositionTests } from '../tags.js';
 
 describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, () => {
   const stack = gatewayDsl.withRealAdapters({ app: false });

@@ -15,12 +15,12 @@ import {
 import { type AssetUrls, createGraphql } from '../../../src/graphql/index.js';
 import type { HttpConfig } from '../../../src/http/index.js';
 import { HttpExecution, httpExecutionLayer } from '../../../src/runtime.js';
-import { createTestHttpApp, httpConfig, httpTestLayer } from '../../helpers/http-fixture.js';
 import { DEFAULT_TIMESTAMP } from '../domain/catalogue.js';
 import {
   createInProcessCatalogueProtocol,
   type InProcessCatalogueProtocol,
 } from './catalogue-protocol.js';
+import { createTestHttpApp, httpConfig, httpTestLayer } from './http-fixture.js';
 
 export const sampleGraphqlWallpaper: Wallpaper = {
   wallpaperId: 'wlpr_a',

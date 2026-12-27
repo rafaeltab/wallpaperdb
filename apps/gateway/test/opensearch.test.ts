@@ -7,7 +7,7 @@ import { TombstoneStore } from '../src/capabilities/tombstones/index.js';
 import { originalOnlyDelivery } from './dsl/domain/assets.js';
 import { buildWallpaperPublished } from './dsl/domain/events.js';
 import { openSearchDsl } from './dsl/opensearch.js';
-import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './tags.js';
 
 describe('OpenSearch startup configuration', drivenAdapterUnitTests, () => {
   effectIt.live('reports invalid connection configuration as a startup failure', () =>

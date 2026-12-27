@@ -1,10 +1,10 @@
 import { DateTime, Effect, Layer, Ref } from 'effect';
 import {
-  AdmissionTelemetry,
-  Quota,
   type AdmissionEvent,
   type AdmissionResult,
-} from '../../src/capabilities/admission/index.js';
+  AdmissionTelemetry,
+  Quota,
+} from '../../../src/capabilities/admission/index.js';
 
 type Windows = Map<string, { tokens: number; updated: number }>;
 

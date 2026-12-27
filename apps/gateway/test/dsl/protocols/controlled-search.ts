@@ -1,8 +1,8 @@
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { ManagedRuntime } from 'effect';
-import { OpenSearchGateway, openSearchLayer } from '../../src/adapters/opensearch/index.js';
-import { colorUtilityFields } from '../../src/capabilities/catalogue/index.js';
+import { OpenSearchGateway, openSearchLayer } from '../../../src/adapters/opensearch/index.js';
+import { colorUtilityFields } from '../../../src/capabilities/catalogue/index.js';
 
 /** A supplied wire mapping tests inspection only; native contracts prove server acceptance. */
 export function wallpaperMapping() {

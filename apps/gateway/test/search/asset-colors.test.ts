@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import prototype from '../dsl/domain/color-reference.js';
 import {
   buildAssetCapabilitiesAnnounced,
   buildAssetColorsMeasured,
@@ -7,10 +8,9 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import prototype from '../helpers/color-reference.js';
-import { holdFirstWrite } from '../helpers/held-writes.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
+import { holdFirstWrite } from '../dsl/protocols/held-writes.js';
 import { acquireSearchFixture } from '../search-fixture.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const time = '2026-01-01T00:00:00.000Z';
 const later = '2026-02-01T00:00:00.000Z';

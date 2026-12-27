@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { buildVersionedProfile as profile } from '../dsl/domain/catalogue.js';
 import { gatewayDsl } from '../dsl/gateway.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { profile } from '../helpers/profile-tombstone-contract.js';
-import { serviceCompositionTests } from '../helpers/tags.js';
+import { serviceCompositionTests } from '../tags.js';
 
 describe('Gateway versions side by side', serviceCompositionTests, () => {
   const stack = gatewayDsl.withRealAdapters({ app: false });

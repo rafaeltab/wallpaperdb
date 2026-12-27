@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { natsDsl } from './dsl/nats.js';
-import { drivingAdapterIntegrationTests } from './helpers/tags.js';
+import { drivingAdapterIntegrationTests } from './tags.js';
 
 const broker = natsDsl.broker();
 beforeAll(() => broker.setup());

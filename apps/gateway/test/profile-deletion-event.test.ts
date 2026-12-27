@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ProjectionUnavailable } from '../src/capabilities/projection/index.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { projectionDsl } from './dsl/projection.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 const deleted = {
   eventId: 'event-1',

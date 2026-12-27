@@ -10,10 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gatewayDsl } from '../dsl/gateway.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
 import type { GatewayInstanceDsl } from '../dsl/protocols/gateway-protocol.js';
-import { startColorExtractor } from '../helpers/color-extractor-application.js';
-import { serveEmptyOwners } from '../helpers/empty-owners.js';
-import { slowNetwork } from '../helpers/slow-network.js';
-import { serviceCompositionTests } from '../helpers/tags.js';
+import { serveEmptyOwners, startColorExtractor } from '../dsl/protocols/owner-applications.js';
+import { slowNetwork } from '../dsl/protocols/slow-network.js';
+import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';
 const waiting = { timeout: 30_000 };

@@ -4,13 +4,13 @@ import { admissionTelemetryLayer } from '../src/adapters/admission-telemetry/ind
 import { redisQuotaLayer } from '../src/adapters/redis/index.js';
 import {
   Admission,
-  admissionLayer,
   type AdmissionResult,
+  admissionLayer,
   type QuotaUnavailable,
 } from '../src/capabilities/admission/index.js';
+import { createTestHttpApp, EmptyCatalogue, httpConfig } from './dsl/protocols/http-fixture.js';
 import { redisDsl } from './dsl/redis.js';
-import { createTestHttpApp, EmptyCatalogue, httpConfig } from './helpers/http-fixture.js';
-import { drivenAdapterIntegrationTests, serviceCompositionTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests, serviceCompositionTests } from './tags.js';
 
 const redis = redisDsl.cluster();
 beforeAll(() => redis.start());

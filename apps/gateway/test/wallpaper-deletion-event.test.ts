@@ -4,7 +4,7 @@ import { emptyDelivery } from './dsl/domain/assets.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { buildCloudEvent } from './dsl/domain/events.js';
 import { projectionDsl } from './dsl/projection.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 const deleted = buildCloudEvent({
   source: 'https://wallpaperdb/wallpaper',

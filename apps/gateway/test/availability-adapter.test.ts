@@ -3,7 +3,7 @@ import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
 import { AvailabilityProbe } from '../src/capabilities/availability/index.js';
 import { availabilityDsl } from './dsl/availability.js';
-import { drivenAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests } from './tags.js';
 
 describe('dependency health adapter', drivenAdapterUnitTests, () => {
   it.effect('translates technical dependency failures without failing the application read', () =>

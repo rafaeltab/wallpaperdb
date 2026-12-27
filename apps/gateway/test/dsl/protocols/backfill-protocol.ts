@@ -25,10 +25,11 @@ import {
   type ProjectionWrite,
   projectionLayer,
 } from '../../../src/capabilities/projection/index.js';
-import { ControlledBackfillStore } from '../../helpers/controlled-backfills.js';
-import { ControlledProfiles } from '../../helpers/controlled-profiles.js';
-import { createTestHttpApp, httpConfig, noBackfills } from '../../helpers/http-fixture.js';
-import { profile, published } from '../../helpers/profile-tombstone-contract.js';
+import { buildVersionedProfile } from '../domain/catalogue.js';
+import { buildProfilePublished } from '../domain/events.js';
+import { ControlledBackfillStore } from './controlled-backfills.js';
+import { ControlledProfiles } from './controlled-profiles.js';
+import { createTestHttpApp, httpConfig, noBackfills } from './http-fixture.js';
 
 export const backfillOperator = { operator: 'operator' };
 export const defaultOperatorToken = 'operator-token-of-more-than-thirty-two-characters';
@@ -44,7 +45,9 @@ export function profilePagesOf(
       const page = ids.slice(0, size);
       const next = ids.length > size ? page.at(-1) : undefined;
       return {
-        changes: page.map((id) => published(profile(id, profiles.get(id) ?? 1))),
+        changes: page.map((id) =>
+          buildProfilePublished(buildVersionedProfile(id, profiles.get(id) ?? 1))
+        ),
         ...(next === undefined ? {} : { next }),
       };
     });
@@ -134,7 +137,9 @@ export class BackfillOwnerServerProtocol {
         collection: 'profiles',
         origin,
         toChange: ({ id, revision, snapshot }) =>
-          snapshot === 'broken' ? undefined : published(profile(id, Number(revision))),
+          snapshot === 'broken'
+            ? undefined
+            : buildProfilePublished(buildVersionedProfile(id, Number(revision))),
       },
       presented
     );

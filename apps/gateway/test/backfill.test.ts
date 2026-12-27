@@ -9,11 +9,15 @@ import {
 } from '../src/capabilities/backfill/index.js';
 import { ProjectionUnavailable } from '../src/capabilities/projection/index.js';
 import { backfillDsl } from './dsl/backfill.js';
-import { backfillStoreContract } from './helpers/backfill-store-contract.js';
-import { ControlledBackfillStore } from './helpers/controlled-backfills.js';
-import { ControlledProfiles } from './helpers/controlled-profiles.js';
-import { deleted, profile, published } from './helpers/profile-tombstone-contract.js';
-import { capabilityTests, drivingAdapterUnitTests } from './helpers/tags.js';
+import { backfillStoreContract } from './dsl/contracts/backfill-store-contract.js';
+import { buildVersionedProfile as profile } from './dsl/domain/catalogue.js';
+import {
+  buildProfileDeleted as deleted,
+  buildProfilePublished as published,
+} from './dsl/domain/events.js';
+import { ControlledBackfillStore } from './dsl/protocols/controlled-backfills.js';
+import { ControlledProfiles } from './dsl/protocols/controlled-profiles.js';
+import { capabilityTests, drivingAdapterUnitTests } from './tags.js';
 
 describe('Controlled backfill runs', capabilityTests, () => {
   backfillStoreContract(backfillDsl.controlledStore());

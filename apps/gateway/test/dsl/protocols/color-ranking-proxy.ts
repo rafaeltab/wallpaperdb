@@ -1,9 +1,9 @@
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import type { OpenSearchGatewayOptions } from '../../../src/adapters/opensearch/index.js';
-import { deliverableAssetDocument as assetFor } from '../../helpers/capabilities.js';
-import { rankingCases as references } from '../../helpers/color-ranking.js';
 import { acquireSearchFixture } from '../../search-fixture.js';
+import { deliverableAssetDocument as assetFor } from '../domain/assets.js';
+import { rankingCases as references } from '../domain/color-ranking.js';
 
 export async function startRankingFaultProxy(options: OpenSearchGatewayOptions) {
   let fault: string | undefined;

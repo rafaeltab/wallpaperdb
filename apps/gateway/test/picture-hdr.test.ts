@@ -3,7 +3,7 @@ import { profilePictureHdr } from '../src/adapters/opensearch/index.js';
 import { buildAssetSnapshot } from './dsl/domain/assets.js';
 import { graphqlGateway } from './dsl/graphql.js';
 import { sampleGraphqlProfile } from './dsl/protocols/graphql-protocol.js';
-import { drivenAdapterUnitTests, drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivenAdapterUnitTests, drivingAdapterUnitTests } from './tags.js';
 
 afterEach(graphqlGateway.closeAll);
 

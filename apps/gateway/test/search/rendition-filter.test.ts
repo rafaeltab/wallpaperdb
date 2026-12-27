@@ -20,8 +20,8 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import { acquireSearchFixture } from '../search-fixture.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 type Output = AssetDeliveryCapabilities['capabilities'][number];
 

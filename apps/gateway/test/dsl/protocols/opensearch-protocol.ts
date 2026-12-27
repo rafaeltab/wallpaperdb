@@ -14,17 +14,17 @@ import type {
 } from '../../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import {
-  json as writeJsonResponse,
-  wallpaperMapping,
-  withControlledSearch,
-  withSearchEndpoint,
-} from '../../helpers/controlled-search.js';
-import { applied, apply, unavailable, withSearchServer } from '../../helpers/search-server.js';
-import {
   acquireSearchFixture,
   createSearchFixture,
   searchSetupTimeout,
 } from '../../search-fixture.js';
+import {
+  wallpaperMapping,
+  withControlledSearch,
+  withSearchEndpoint,
+  json as writeJsonResponse,
+} from './controlled-search.js';
+import { applied, apply, unavailable, withSearchServer } from './search-server.js';
 
 export {
   applied,

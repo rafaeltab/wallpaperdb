@@ -4,7 +4,7 @@ import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
 import { catalogueDsl } from './dsl/catalogue.js';
 import { buildProfile, buildWallpaper } from './dsl/domain/catalogue.js';
-import { capabilityTests } from './helpers/tags.js';
+import { capabilityTests } from './tags.js';
 
 describe('Catalogue capability', capabilityTests, () => {
   it('returns an empty default page', async () => {

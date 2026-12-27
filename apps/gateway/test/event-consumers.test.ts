@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import { COLOR_ANCHORS_SHA256, COLOR_REFERENCE_COMMIT } from '@wallpaperdb/events';
+import { describe, expect, it } from 'vitest';
 import {
   type ProjectionOutcome,
   ProjectionUnavailable,
@@ -11,7 +11,7 @@ import {
   emptyColorMeasurements,
 } from './dsl/domain/events.js';
 import { projectionDsl } from './dsl/projection.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 const base = { eventId: 'event-1', timestamp: DEFAULT_TIMESTAMP };
 const snapshot = buildProfile('profile-1', 'profile', { displayName: 'Profile' });

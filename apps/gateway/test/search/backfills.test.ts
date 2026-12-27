@@ -2,9 +2,9 @@ import { it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect } from 'vitest';
 import { OpenSearchStartupError } from '../../src/adapters/opensearch/index.js';
+import { backfillStoreContract } from '../dsl/contracts/backfill-store-contract.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { backfillStoreContract } from '../helpers/backfill-store-contract.js';
-import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
+import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
   const store = openSearchDsl.live();

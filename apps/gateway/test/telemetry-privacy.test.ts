@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { otelDsl } from './dsl/otel.js';
-import { serviceCompositionTests } from './helpers/tags.js';
+import { serviceCompositionTests } from './tags.js';
 
 it(
   'keeps Handles, query text and OpenSearch reasons out of production logs and traces',

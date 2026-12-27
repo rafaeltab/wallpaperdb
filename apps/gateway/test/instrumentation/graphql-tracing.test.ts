@@ -7,7 +7,7 @@ import { initializeOtel } from '../../src/otel-init.js';
 import { DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
 import { otelDsl } from '../dsl/otel.js';
 import type { ExportedOtlpSpan, OtlpCollectorProtocol } from '../dsl/protocols/otel-protocol.js';
-import { serviceCompositionTests } from '../helpers/tags.js';
+import { serviceCompositionTests } from '../tags.js';
 
 const serverKind = 2;
 const errorStatus = 2;
@@ -31,7 +31,7 @@ beforeAll(async () => {
   await telemetry.runPromise(Effect.void);
   // Match bootstrap ordering: instrumented libraries load after the SDK starts.
   const { createTestHttpApp, EmptyCatalogue, httpConfig } = await import(
-    '../helpers/http-fixture.js'
+    '../dsl/protocols/http-fixture.js'
   );
   const empty = new EmptyCatalogue();
   const catalogue: Catalogue = {

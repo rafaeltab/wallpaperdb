@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { buildAssetColorsMeasured, buildCloudEvent } from './dsl/domain/events.js';
 import { projectionDsl } from './dsl/projection.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 const measured = buildAssetColorsMeasured('asset-1', 'source-1', { occurredAt: DEFAULT_TIMESTAMP });
 const published = buildCloudEvent({

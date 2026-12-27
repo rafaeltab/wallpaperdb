@@ -2,16 +2,16 @@ import { Effect, Layer } from 'effect';
 import {
   Admission,
   admissionLayer as makeAdmissionLayer,
-} from '../../src/capabilities/admission/index.js';
+} from '../../../src/capabilities/admission/index.js';
 import {
   Availability,
   AvailabilityProbe,
   availabilityLayer,
-} from '../../src/capabilities/availability/index.js';
+} from '../../../src/capabilities/availability/index.js';
+import { Backfills } from '../../../src/capabilities/backfill/index.js';
+import { Catalogue } from '../../../src/capabilities/catalogue/index.js';
+import { createHttpApp, type HttpConfig } from '../../../src/http/index.js';
 import { memoryQuotaLayer, quietAdmissionTelemetry } from './quota.js';
-import { Backfills } from '../../src/capabilities/backfill/index.js';
-import { Catalogue } from '../../src/capabilities/catalogue/index.js';
-import { createHttpApp, type HttpConfig } from '../../src/http/index.js';
 
 export interface HttpTestServices {
   readonly catalogue: Catalogue;
@@ -19,6 +19,7 @@ export interface HttpTestServices {
   readonly availability: Availability;
   readonly backfills: Backfills;
 }
+
 export const httpConfig: HttpConfig = {
   trustedProxies: [],
   nodeEnv: 'test',
@@ -35,12 +36,14 @@ export const httpConfig: HttpConfig = {
   quotaCapacity: 1000000,
   projectionVersion: 1,
 };
+
 export const noBackfills: Backfills = {
   catalogue: () => Effect.succeed('complete'),
   start: () => Effect.succeed({ _tag: 'UnknownSource' }),
   status: () => Effect.succeed([]),
   advance: () => Effect.void,
 };
+
 export class EmptyCatalogue implements Catalogue {
   searchProfiles() {
     return Effect.succeed({
@@ -111,6 +114,7 @@ export function httpTestLayer(
         )
   );
 }
+
 export function createTestHttpApp(
   config: HttpConfig = httpConfig,
   ports: Partial<HttpTestServices> = {}

@@ -6,7 +6,7 @@ import {
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
 import { afterEach, describe, expect, it } from 'vitest';
-import { COLOR_FEATURE_NAMES, CatalogueUnavailable } from '../src/capabilities/catalogue/index.js';
+import { CatalogueUnavailable, COLOR_FEATURE_NAMES } from '../src/capabilities/catalogue/index.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { graphqlGateway } from './dsl/graphql.js';
 import {
@@ -14,7 +14,7 @@ import {
   sampleGraphqlProfile,
   sampleGraphqlWallpaper,
 } from './dsl/protocols/graphql-protocol.js';
-import { drivingAdapterUnitTests } from './helpers/tags.js';
+import { drivingAdapterUnitTests } from './tags.js';
 
 afterEach(graphqlGateway.closeAll);
 

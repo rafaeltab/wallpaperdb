@@ -8,7 +8,7 @@ import {
   buildWallpaperPublished,
 } from './dsl/domain/events.js';
 import { openSearchDsl } from './dsl/opensearch.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { drivenAdapterIntegrationTests } from './tags.js';
 
 const { applied, unavailable } = openSearchDsl.outcomes;
 const unchanged = { _tag: 'Success', success: { _tag: 'Unchanged' } };

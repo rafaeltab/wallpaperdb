@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildProfile, DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
 import { gatewayDsl } from '../dsl/gateway.js';
 import { openSearchDsl } from '../dsl/opensearch.js';
-import { serviceCompositionTests } from '../helpers/tags.js';
+import { serviceCompositionTests } from '../tags.js';
 
 describe('Profile erasure through Gateway', serviceCompositionTests, () => {
   const gateway = gatewayDsl.withRealAdapters();

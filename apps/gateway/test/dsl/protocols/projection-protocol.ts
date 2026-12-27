@@ -3,6 +3,7 @@ import type { MsgHdrs } from 'nats';
 import { deliverProjection } from '../../../src/adapters/events/index.js';
 
 export type EventDeliveryOutcome = Effect.Success<ReturnType<typeof deliverProjection>>;
+
 import type { Wallpaper } from '../../../src/capabilities/catalogue/index.js';
 import {
   ProjectCatalogue,
@@ -18,7 +19,7 @@ import {
   TombstoneStore,
   tombstoneRetentionLayer,
 } from '../../../src/capabilities/tombstones/index.js';
-import { ControlledProfiles } from '../../helpers/controlled-profiles.js';
+import { ControlledProfiles } from './controlled-profiles.js';
 
 export type ProjectionResult =
   | { readonly _tag: 'Ok'; readonly outcome: ProjectionOutcome }

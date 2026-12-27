@@ -1,9 +1,9 @@
 import { Effect } from 'effect';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { natsDsl } from './dsl/nats.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterIntegrationTests } from './tags.js';
 
-const broker = natsDsl.broker();
+const broker = gatewayDsl.nats.broker();
 beforeAll(() => broker.setup());
 afterAll(() => broker.destroy());
 

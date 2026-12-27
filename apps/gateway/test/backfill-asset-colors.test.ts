@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { backfillDsl } from './dsl/backfill.js';
 import { buildAssetColorsMeasured } from './dsl/domain/events.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterUnitTests } from './tags.js';
 
-const { toChange } = backfillDsl.collections.assetColors();
+const { toChange } = gatewayDsl.backfills.collections.assetColors();
 const { descriptor, provenance } = buildAssetColorsMeasured('asset_1', 'source_1');
 const snapshot = {
   schemaVersion: 2,

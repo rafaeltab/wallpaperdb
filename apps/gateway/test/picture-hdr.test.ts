@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { profilePictureHdr } from '../src/adapters/opensearch/index.js';
 import { buildAssetSnapshot } from './dsl/domain/assets.js';
-import { graphqlGateway } from './dsl/graphql.js';
 import { sampleGraphqlProfile } from './dsl/protocols/graphql-protocol.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterUnitTests, drivingAdapterUnitTests } from './tags.js';
 
-afterEach(graphqlGateway.closeAll);
+afterEach(gatewayDsl.graphql.closeAll);
 
 describe('profilePictureHdr', drivenAdapterUnitTests, () => {
   it('extracts qualified still HDR format, motion, and gamut', () => {
@@ -139,7 +139,7 @@ describe('profilePictureHdr', drivenAdapterUnitTests, () => {
 
 describe('Profile picture HDR GraphQL contract', drivingAdapterUnitTests, () => {
   it('exposes compact qualified HDR facts on Profile picture projections and null for SDR', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await gatewayDsl.graphql.controlled();
     const hdrProfile = {
       ...sampleGraphqlProfile,
       pictureAssetId: 'asset_hdr',

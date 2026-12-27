@@ -2,15 +2,15 @@ import { it as effectIt } from '@effect/vitest';
 import { Effect } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
-import { catalogueDsl } from './dsl/catalogue.js';
 import { buildProfile, buildWallpaper } from './dsl/domain/catalogue.js';
+import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests } from './tags.js';
 
 describe('Catalogue capability', capabilityTests, () => {
   it('returns an empty default page', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    const page = catalogue.expectFoundWallpapers(await catalogue.browse());
+    const page = catalogue.expectFoundWallpapers(await catalogue.browseWallpapers());
 
     expect(page).toEqual({
       wallpapers: [],
@@ -25,14 +25,14 @@ describe('Catalogue capability', capabilityTests, () => {
   });
 
   it('selects an extra result and signs only displayed forward page boundaries', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.setWallpaperSearchResult(
       ['a', 'b', 'c'].map((id) => ({ wallpaper: buildWallpaper(id), cursor: [id] })),
       3
     );
 
     const page = catalogue.expectFoundWallpapers(
-      await catalogue.browse({ first: 2, profileId: 'profile_one' })
+      await catalogue.browseWallpapers({ first: 2, profileId: 'profile_one' })
     );
 
     expect(page).toEqual({
@@ -59,13 +59,13 @@ describe('Catalogue capability', capabilityTests, () => {
   });
 
   it('does not claim a following page when the lookahead result is missing', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.setWallpaperSearchResult(
       ['a', 'b'].map((id) => ({ wallpaper: buildWallpaper(id), cursor: [id] })),
       2
     );
 
-    const page = catalogue.expectFoundWallpapers(await catalogue.browse({ first: 2 }));
+    const page = catalogue.expectFoundWallpapers(await catalogue.browseWallpapers({ first: 2 }));
 
     expect(page).toMatchObject({
       wallpapers: [buildWallpaper('a'), buildWallpaper('b')],
@@ -74,10 +74,12 @@ describe('Catalogue capability', capabilityTests, () => {
   });
 
   it('resumes a forward page at the signed position', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const after = await catalogue.driver.encodeCursor(['a']);
 
-    const page = catalogue.expectFoundWallpapers(await catalogue.browse({ first: 2, after }));
+    const page = catalogue.expectFoundWallpapers(
+      await catalogue.browseWallpapers({ first: 2, after })
+    );
 
     expect(catalogue.driver.wallpaperSelections[0]).toMatchObject({
       searchAfter: ['a'],
@@ -87,14 +89,16 @@ describe('Catalogue capability', capabilityTests, () => {
   });
 
   it('reverses backward results and preserves cursors and page flags', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const before = await catalogue.driver.encodeCursor(['d']);
     catalogue.driver.setWallpaperSearchResult(
       ['c', 'b', 'a'].map((id) => ({ wallpaper: buildWallpaper(id), cursor: [id] })),
       4
     );
 
-    const page = catalogue.expectFoundWallpapers(await catalogue.browse({ last: 2, before }));
+    const page = catalogue.expectFoundWallpapers(
+      await catalogue.browseWallpapers({ last: 2, before })
+    );
 
     expect(page).toEqual({
       wallpapers: [buildWallpaper('b'), buildWallpaper('c')],
@@ -121,18 +125,20 @@ describe('Catalogue capability', capabilityTests, () => {
   });
 
   it('preserves the legacy last-without-before behavior', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    await catalogue.browse({ last: 2 });
+    await catalogue.browseWallpapers({ last: 2 });
 
     expect(catalogue.driver.wallpaperSelections[0]).toMatchObject({ size: 3, sortOrder: 'asc' });
   });
 
   it('uses the signed before position when the wallpaper after parameter is empty', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const before = await catalogue.driver.encodeCursor(['d']);
 
-    catalogue.expectFoundWallpapers(await catalogue.browse({ last: 2, after: '', before }));
+    catalogue.expectFoundWallpapers(
+      await catalogue.browseWallpapers({ last: 2, after: '', before })
+    );
 
     expect(catalogue.driver.wallpaperSelections).toEqual([
       { size: 3, sortOrder: 'desc', searchAfter: ['d'] },
@@ -140,33 +146,35 @@ describe('Catalogue capability', capabilityTests, () => {
   });
 
   it('does not claim a following page when a backward search is empty', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const before = await catalogue.driver.encodeCursor(['a']);
 
-    const page = catalogue.expectFoundWallpapers(await catalogue.browse({ last: 2, before }));
+    const page = catalogue.expectFoundWallpapers(
+      await catalogue.browseWallpapers({ last: 2, before })
+    );
 
     expect(page.pageInfo).toMatchObject({ hasNextPage: false, hasPreviousPage: false });
   });
 
   it('rejects invalid cursors before reading the catalogue', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    catalogue.expectInvalidCursor(await catalogue.browse({ after: 'tampered' }));
+    catalogue.expectInvalidCursor(await catalogue.browseWallpapers({ after: 'tampered' }));
 
     expect(catalogue.driver.wallpaperSelections).toEqual([]);
   });
 
   it('rejects a Profile discovery cursor when paging wallpapers', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.setProfileSearchResult([
       { profile: buildProfile('artist'), cursor: [6, 'artist'] },
     ]);
     const profiles = catalogue.expectFoundProfiles(
-      await catalogue.discoverProfiles({ query: 'artist' })
+      await catalogue.searchProfiles({ query: 'artist' })
     );
 
     catalogue.expectInvalidCursor(
-      await catalogue.browse({ after: profiles.pageInfo.endCursor ?? '' })
+      await catalogue.browseWallpapers({ after: profiles.pageInfo.endCursor ?? '' })
     );
     expect(catalogue.driver.wallpaperSelections).toEqual([]);
   });
@@ -180,23 +188,25 @@ describe('Catalogue capability', capabilityTests, () => {
   ])(
     'rejects cursor values incompatible with the wallpaper sort: %j',
     async ({ values, color }) => {
-      const catalogue = await catalogueDsl.inProcess();
+      const catalogue = await gatewayDsl.catalogue.inProcess();
       const cursor = await catalogue.driver.encodeCursor(values);
 
       for (const pagination of [{ after: cursor }, { last: 2, before: cursor }]) {
-        catalogue.expectInvalidCursor(await catalogue.browse({ ...pagination, color }));
+        catalogue.expectInvalidCursor(await catalogue.browseWallpapers({ ...pagination, color }));
       }
       expect(catalogue.driver.wallpaperSelections).toEqual([]);
     }
   );
 
   it('preserves score and wallpaper ID when paging by color in either direction', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const cursor = await catalogue.driver.encodeCursor([0.8, 'wallpaper']);
     const color = { targets: [{ color: '#FF0000' }] };
 
-    catalogue.expectFoundWallpapers(await catalogue.browse({ color, after: cursor }));
-    catalogue.expectFoundWallpapers(await catalogue.browse({ color, last: 2, before: cursor }));
+    catalogue.expectFoundWallpapers(await catalogue.browseWallpapers({ color, after: cursor }));
+    catalogue.expectFoundWallpapers(
+      await catalogue.browseWallpapers({ color, last: 2, before: cursor })
+    );
 
     expect(catalogue.driver.wallpaperSelections).toMatchObject([
       { searchAfter: [0.8, 'wallpaper'], sortOrder: 'desc' },
@@ -210,10 +220,10 @@ describe('Catalogue capability', capabilityTests, () => {
     { first: 50_000, after: 'tampered' },
     { last: 50_000, before: 'tampered' },
   ])('rejects oversized pagination %j before cursor and catalogue access', async (query) => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
     catalogue.expectInvalidSearch(
-      await catalogue.browse(query),
+      await catalogue.browseWallpapers(query),
       'Page size must be an integer between 1 and 100'
     );
     expect(catalogue.driver.wallpaperSelections).toEqual([]);
@@ -222,12 +232,12 @@ describe('Catalogue capability', capabilityTests, () => {
   it.each(['first', 'last'] as const)(
     'accepts a maximum %s page with one lookahead result',
     async (direction) => {
-      const catalogue = await catalogueDsl.inProcess();
+      const catalogue = await gatewayDsl.catalogue.inProcess();
       const cursor = await catalogue.driver.encodeCursor(['boundary']);
       const query =
         direction === 'first' ? { first: 100, after: cursor } : { last: 100, before: cursor };
 
-      catalogue.expectFoundWallpapers(await catalogue.browse(query));
+      catalogue.expectFoundWallpapers(await catalogue.browseWallpapers(query));
 
       expect(catalogue.driver.wallpaperSelections).toEqual([
         { size: 101, sortOrder: direction === 'first' ? 'asc' : 'desc', searchAfter: ['boundary'] },
@@ -236,83 +246,85 @@ describe('Catalogue capability', capabilityTests, () => {
   );
 
   it('preserves first precedence when both page sizes are valid', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    catalogue.expectFoundWallpapers(await catalogue.browse({ first: 2, last: 100 }));
+    catalogue.expectFoundWallpapers(await catalogue.browseWallpapers({ first: 2, last: 100 }));
 
     expect(catalogue.driver.wallpaperSelections).toEqual([{ size: 3, sortOrder: 'asc' }]);
   });
 
   it('rejects an oversized last even when first selects a smaller page', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    catalogue.expectInvalidSearch(await catalogue.browse({ first: 2, last: 101 }));
+    catalogue.expectInvalidSearch(await catalogue.browseWallpapers({ first: 2, last: 101 }));
     expect(catalogue.driver.wallpaperSelections).toEqual([]);
   });
 
   it('propagates typed catalogue unavailability', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.simulateOutage();
 
-    catalogue.expectUnavailable(await catalogue.browse());
-    catalogue.expectUnavailable(await catalogue.findWallpaper('wlpr_a'));
-    catalogue.expectUnavailable(await catalogue.findProfile('p'));
-    catalogue.expectUnavailable(await catalogue.lookupHandle('h'));
-    catalogue.expectUnavailable(await catalogue.findProfiles(['p']));
+    catalogue.expectUnavailable(await catalogue.browseWallpapers());
+    catalogue.expectUnavailable(await catalogue.getWallpaper('wlpr_a'));
+    catalogue.expectUnavailable(await catalogue.getProfile('p'));
+    catalogue.expectUnavailable(await catalogue.getProfileByHandle('h'));
+    catalogue.expectUnavailable(await catalogue.getProfiles(['p']));
   });
 
   it('reads wallpapers and missing public records', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.storeWallpaper(buildWallpaper('wlpr_a'));
 
-    expect(catalogue.expectValue(await catalogue.findWallpaper('wlpr_a'))).toEqual(
+    expect(catalogue.expectValue(await catalogue.getWallpaper('wlpr_a'))).toEqual(
       buildWallpaper('wlpr_a')
     );
-    expect(catalogue.expectValue(await catalogue.findWallpaper('wlpr_missing'))).toBeNull();
-    expect(catalogue.expectValue(await catalogue.findProfile('p'))).toBeNull();
-    expect(catalogue.expectValue(await catalogue.lookupHandle('h'))).toBeNull();
-    expect(catalogue.expectValue(await catalogue.findProfiles(['p', 'p']))).toEqual([null, null]);
+    expect(catalogue.expectValue(await catalogue.getWallpaper('wlpr_missing'))).toBeNull();
+    expect(catalogue.expectValue(await catalogue.getProfile('p'))).toBeNull();
+    expect(catalogue.expectValue(await catalogue.getProfileByHandle('h'))).toBeNull();
+    expect(catalogue.expectValue(await catalogue.getProfiles(['p', 'p']))).toEqual([null, null]);
   });
 
   it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
     'rejects invalid page size %s without reading',
     async (first) => {
-      const catalogue = await catalogueDsl.inProcess();
+      const catalogue = await gatewayDsl.catalogue.inProcess();
 
-      catalogue.expectInvalidSearch(await catalogue.browse({ first }));
+      catalogue.expectInvalidSearch(await catalogue.browseWallpapers({ first }));
       expect(catalogue.driver.wallpaperSelections).toEqual([]);
     }
   );
 
   it('normalizes Handles and forwards single and batch Profile reads', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const artist = buildProfile('p', 'artist', { biographyMarkdown: 'Bio', version: 2 });
     catalogue.driver.storeProfile(artist);
 
-    expect(catalogue.expectValue(await catalogue.findProfile('p'))).toEqual(artist);
-    expect(catalogue.expectValue(await catalogue.lookupHandle('ARTIST'))).toEqual({
+    expect(catalogue.expectValue(await catalogue.getProfile('p'))).toEqual(artist);
+    expect(catalogue.expectValue(await catalogue.getProfileByHandle('ARTIST'))).toEqual({
       profile: artist,
       requestedHandle: 'ARTIST',
       isAlias: false,
       canonicalHandle: 'artist',
     });
-    expect(catalogue.expectValue(await catalogue.findProfiles(['p', 'missing', 'p']))).toEqual([
+    expect(catalogue.expectValue(await catalogue.getProfiles(['p', 'missing', 'p']))).toEqual([
       artist,
       null,
       artist,
     ]);
-    expect(catalogue.expectValue(await catalogue.findProfiles([]))).toEqual([]);
+    expect(catalogue.expectValue(await catalogue.getProfiles([]))).toEqual([]);
   });
 
   it('returns a backward boundary page without claiming earlier results', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const before = await catalogue.driver.encodeCursor(['b']);
     catalogue.driver.setWallpaperSearchResult(
       [{ wallpaper: buildWallpaper('a'), cursor: ['a'] }],
       2
     );
 
-    const page = catalogue.expectFoundWallpapers(await catalogue.browse({ last: 2, before }));
+    const page = catalogue.expectFoundWallpapers(
+      await catalogue.browseWallpapers({ last: 2, before })
+    );
 
     expect(page.pageInfo).toMatchObject({ hasNextPage: true, hasPreviousPage: false });
   });
@@ -320,13 +332,13 @@ describe('Catalogue capability', capabilityTests, () => {
 
 describe('Profile discovery capability', capabilityTests, () => {
   it('returns the canonical Profile and original requested alias spelling', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const current = buildProfile('p', 'current', {
       aliases: [{ handle: 'former', claimGeneration: 1 }],
     });
     catalogue.driver.storeProfile(current);
 
-    expect(catalogue.expectValue(await catalogue.lookupHandle('FoRmEr'))).toEqual({
+    expect(catalogue.expectValue(await catalogue.getProfileByHandle('FoRmEr'))).toEqual({
       profile: current,
       requestedHandle: 'FoRmEr',
       isAlias: true,
@@ -335,13 +347,13 @@ describe('Profile discovery capability', capabilityTests, () => {
   });
 
   it('normalizes displayed Handles and signs only displayed page boundaries', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.setProfileSearchResult(
       ['a', 'b', 'c'].map((id) => ({ profile: buildProfile(id), cursor: [6, id] }))
     );
 
     const page = catalogue.expectFoundProfiles(
-      await catalogue.discoverProfiles({ query: ' @AURORA ', first: 2 })
+      await catalogue.searchProfiles({ query: ' @AURORA ', first: 2 })
     );
 
     expect(catalogue.driver.profileSelections).toEqual([{ query: 'aurora', size: 3 }]);
@@ -362,7 +374,7 @@ describe('Profile discovery capability', capabilityTests, () => {
 
     catalogue.driver.setProfileSearchResult([]);
     const nextPage = catalogue.expectFoundProfiles(
-      await catalogue.discoverProfiles({
+      await catalogue.searchProfiles({
         query: 'aurora',
         after: page.pageInfo.endCursor ?? '',
       })
@@ -384,13 +396,13 @@ describe('Profile discovery capability', capabilityTests, () => {
   });
 
   it('does not claim a following Profile page when the lookahead result is missing', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.setProfileSearchResult(
       ['a', 'b'].map((id) => ({ profile: buildProfile(id), cursor: [6, id] }))
     );
 
     const page = catalogue.expectFoundProfiles(
-      await catalogue.discoverProfiles({ query: 'aurora', first: 2 })
+      await catalogue.searchProfiles({ query: 'aurora', first: 2 })
     );
 
     expect(page).toMatchObject({
@@ -403,9 +415,9 @@ describe('Profile discovery capability', capabilityTests, () => {
     { query: '@ Aurora', normalized: 'aurora' },
     { query: 'art@home', normalized: 'art@home' },
   ])('removes only a leading @ and its padding from $query', async ({ query, normalized }) => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    catalogue.expectFoundProfiles(await catalogue.discoverProfiles({ query }));
+    catalogue.expectFoundProfiles(await catalogue.searchProfiles({ query }));
 
     expect(catalogue.driver.profileSelections).toMatchObject([{ query: normalized }]);
   });
@@ -413,9 +425,9 @@ describe('Profile discovery capability', capabilityTests, () => {
   it.each([undefined, 1, 50])(
     'bounds Profile pages with one lookahead result: %s',
     async (first) => {
-      const catalogue = await catalogueDsl.inProcess();
+      const catalogue = await gatewayDsl.catalogue.inProcess();
 
-      catalogue.expectFoundProfiles(await catalogue.discoverProfiles({ query: 'a', first }));
+      catalogue.expectFoundProfiles(await catalogue.searchProfiles({ query: 'a', first }));
 
       expect(catalogue.driver.profileSelections).toEqual([{ query: 'a', size: (first ?? 10) + 1 }]);
     }
@@ -424,10 +436,10 @@ describe('Profile discovery capability', capabilityTests, () => {
   it.each(['', '   ', '@', ' @ ', 'a'.repeat(101), '😀'.repeat(101)])(
     'rejects an invalid search before reading: %s',
     async (query) => {
-      const catalogue = await catalogueDsl.inProcess();
+      const catalogue = await gatewayDsl.catalogue.inProcess();
 
       catalogue.expectInvalidSearch(
-        await catalogue.discoverProfiles({ query }),
+        await catalogue.searchProfiles({ query }),
         'Profile search query must contain 1 to 100 characters'
       );
       expect(catalogue.driver.profileSelections).toEqual([]);
@@ -435,10 +447,10 @@ describe('Profile discovery capability', capabilityTests, () => {
   );
 
   it('counts Unicode code points when accepting a maximum-length query', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const query = '😀'.repeat(100);
 
-    catalogue.expectFoundProfiles(await catalogue.discoverProfiles({ query }));
+    catalogue.expectFoundProfiles(await catalogue.searchProfiles({ query }));
 
     expect(catalogue.driver.profileSelections).toEqual([{ query, size: 11 }]);
   });
@@ -446,10 +458,10 @@ describe('Profile discovery capability', capabilityTests, () => {
   it.each([0, -1, 1.5, 51, Number.NaN, Number.POSITIVE_INFINITY])(
     'rejects an unsupported Profile page size: %s',
     async (first) => {
-      const catalogue = await catalogueDsl.inProcess();
+      const catalogue = await gatewayDsl.catalogue.inProcess();
 
       catalogue.expectInvalidSearch(
-        await catalogue.discoverProfiles({ query: 'a', first, after: 'tampered' }),
+        await catalogue.searchProfiles({ query: 'a', first, after: 'tampered' }),
         'Profile search first must be between 1 and 50'
       );
       expect(catalogue.driver.profileSelections).toEqual([]);
@@ -467,26 +479,26 @@ describe('Profile discovery capability', capabilityTests, () => {
     ['profiles', 'aurora', 6, ''],
     ['profiles', 'aurora', 6, 'a', 'extra'],
   ])('rejects a signed cursor outside the Profile query scope: %j', async (...values) => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     const after = await catalogue.driver.encodeCursor(values);
 
-    catalogue.expectInvalidCursor(await catalogue.discoverProfiles({ query: 'aurora', after }));
+    catalogue.expectInvalidCursor(await catalogue.searchProfiles({ query: 'aurora', after }));
     expect(catalogue.driver.profileSelections).toEqual([]);
   });
 
   it.each(['', 'tampered', 'x'.repeat(2049)])(
     'rejects malformed or oversized cursor input: %s',
     async (after) => {
-      const catalogue = await catalogueDsl.inProcess();
+      const catalogue = await gatewayDsl.catalogue.inProcess();
 
-      catalogue.expectInvalidCursor(await catalogue.discoverProfiles({ query: 'aurora', after }));
+      catalogue.expectInvalidCursor(await catalogue.searchProfiles({ query: 'aurora', after }));
       expect(catalogue.driver.profileSelections).toEqual([]);
     }
   );
 
   effectIt.effect('rejects an expired Profile search cursor before reading', () =>
     Effect.gen(function* () {
-      const catalogue = yield* catalogueDsl.inProcessEffect();
+      const catalogue = yield* gatewayDsl.catalogue.inProcessEffect();
       const after = yield* catalogue.driver.cursors.encode(['profiles', 'aurora', 6, 'a']);
       yield* TestClock.adjust('61 seconds');
 
@@ -498,9 +510,9 @@ describe('Profile discovery capability', capabilityTests, () => {
   );
 
   it('propagates discovery unavailability as the declared technical failure', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.simulateOutage();
 
-    catalogue.expectUnavailable(await catalogue.discoverProfiles({ query: 'a' }));
+    catalogue.expectUnavailable(await catalogue.searchProfiles({ query: 'a' }));
   });
 });

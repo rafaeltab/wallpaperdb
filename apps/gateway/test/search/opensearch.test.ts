@@ -8,6 +8,7 @@ import {
   colorUtilityFields,
   type SearchSelection,
 } from '../../src/capabilities/catalogue/index.js';
+import { catalogueDomainContract } from '../dsl/contracts/catalogue-domain-contract.js';
 import { originalOnlyDelivery } from '../dsl/domain/assets.js';
 import { DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
 import { colorFixture } from '../dsl/domain/color-reference.js';
@@ -16,9 +17,17 @@ import {
   buildAssetColorsMeasured,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
+
+describe('Catalogue domain contract (OpenSearch driver)', drivenAdapterIntegrationTests, () => {
+  const dsl = gatewayDsl.catalogue.withOpenSearch();
+  beforeAll(() => dsl.driver.connect(), gatewayDsl.openSearch.setupTimeout);
+  afterAll(() => dsl.close());
+
+  catalogueDomainContract(async () => dsl, { release: async () => {} });
+});
 
 const colors = colorFixture.descriptor;
 
@@ -26,8 +35,8 @@ const measured = (id: string, occurredAt = DEFAULT_TIMESTAMP, name?: 'dark-red')
   buildAssetColorsMeasured(`asset-${id}`, `source-${id}`, { occurredAt, name });
 
 describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
-  beforeAll(() => store.connect(), openSearchDsl.setupTimeout);
+  const store = gatewayDsl.openSearch.live();
+  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
   async function publish(id: string, owner = id) {

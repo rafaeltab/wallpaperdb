@@ -1,13 +1,13 @@
 import { publicationEnvelopeConformance } from '@wallpaperdb/test-utils/event-contracts';
 import { expect, it } from 'vitest';
-import { projectionDsl } from './dsl/projection.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
 it.each(publicationEnvelopeConformance())(
   '$name',
   drivingAdapterUnitTests,
   async ({ payload, metadata, accepted, expected }) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const result = await events.deliverBytes('wallpaper.published', payload, { headers: metadata });
 

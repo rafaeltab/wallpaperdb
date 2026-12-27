@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyDelivery, qualifiedDelivery } from './dsl/domain/assets.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { buildCloudEvent } from './dsl/domain/events.js';
-import { projectionDsl } from './dsl/projection.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
 const snapshot = { assetId: 'asset-1', revision: '12', terminal: false, ...qualifiedDelivery };
@@ -19,7 +19,7 @@ describe('Asset capability events', drivingAdapterUnitTests, () => {
     ['a terminal snapshot', { ...snapshot, ...emptyDelivery, terminal: true }],
     ['a snapshot that delivers nothing yet', { ...snapshot, ...emptyDelivery }],
   ])('translates %s completely', async (_name, data) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver('asset.capabilities', { ...announcement, data });
 
@@ -42,7 +42,7 @@ describe('Asset capability events', drivingAdapterUnitTests, () => {
     ['a terminal snapshot that still delivers', { data: { ...snapshot, terminal: true } }],
     ['a snapshot that names an Owner', { data: { ...snapshot, ownerId: 'user-1' } }],
   ])('rejects %s before projection', async (_name, change) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver('asset.capabilities', { ...announcement, ...change });
 
@@ -51,7 +51,7 @@ describe('Asset capability events', drivingAdapterUnitTests, () => {
   });
 
   it('rejects a snapshot without its CloudEvents envelope', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver('asset.capabilities', {
       ...snapshot,

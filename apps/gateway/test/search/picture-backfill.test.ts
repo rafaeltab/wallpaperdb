@@ -2,16 +2,15 @@ import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { qualifiedDelivery } from '../dsl/domain/assets.js';
 import { buildVersionedProfile as profile } from '../dsl/domain/catalogue.js';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import { serveEmptyOwners } from '../dsl/protocols/owner-applications.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const assetId = 'asset_picture';
 
 describe('Gateway filling a new index with Profile pictures', serviceCompositionTests, () => {
-  const stack = gatewayDsl.withRealAdapters({ app: false });
-  beforeAll(() => stack.setup(), openSearchDsl.setupTimeout);
+  const stack = gatewayDsl.withRealStack({ app: false });
+  beforeAll(() => stack.setup(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => stack.destroy());
 
   it('serves the HDR facts of a picture whose announcement expired', async () => {

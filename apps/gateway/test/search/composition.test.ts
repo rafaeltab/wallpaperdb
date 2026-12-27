@@ -3,6 +3,7 @@ import { Effect } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
 import { createApp } from '../../src/app.js';
+import { catalogueDomainContract } from '../dsl/contracts/catalogue-domain-contract.js';
 import { buildProfile } from '../dsl/domain/catalogue.js';
 import {
   buildAssetCapabilitiesAnnounced,
@@ -10,22 +11,26 @@ import {
   buildProfilePublished,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from '../tags.js';
 
 const timestamp = '2026-09-15T12:00:00.000Z';
 
 describe('Gateway composition with real adapters', () => {
-  const stack = gatewayDsl.withRealAdapters();
+  const stack = gatewayDsl.withRealStack();
   const adapters: Array<Awaited<ReturnType<typeof acquireSearchFixture>>> = [];
 
-  beforeAll(() => stack.setup(), openSearchDsl.setupTimeout);
+  beforeAll(() => stack.setup(), gatewayDsl.openSearch.setupTimeout);
   afterEach(async () => {
     await Promise.all(adapters.splice(0).map((adapter) => adapter.dispose()));
   });
   afterAll(() => stack.destroy());
+
+  describe('Catalogue domain contract (full real-stack driver)', serviceCompositionTests, () => {
+    const catalogue = gatewayDsl.catalogue.withRealStack(stack);
+    catalogueDomainContract(async () => catalogue, { release: async () => {} });
+  });
 
   async function adapter(wallpaperIndex: string, profileIndex: string) {
     const value = await acquireSearchFixture({

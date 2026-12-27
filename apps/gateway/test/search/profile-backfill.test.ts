@@ -5,10 +5,9 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import { serveEmptyOwners, startUserApplication } from '../dsl/protocols/owner-applications.js';
 import { slowNetwork } from '../dsl/protocols/slow-network.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const waiting = { timeout: 20_000 };
@@ -18,7 +17,7 @@ const PostgresTester = createDefaultTesterBuilder()
   .build();
 
 describe('Gateway filling a new Profile index from User', serviceCompositionTests, () => {
-  const stack = gatewayDsl.withRealAdapters({ app: false });
+  const stack = gatewayDsl.withRealStack({ app: false });
   const database = new PostgresTester().withPostgres();
   let user: Awaited<ReturnType<typeof startUserApplication>>;
 
@@ -29,7 +28,7 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
       natsUrl: stack.nats.config.endpoints.fromHost,
       token: gatewayDsl.backfillToken,
     });
-  }, openSearchDsl.setupTimeout);
+  }, gatewayDsl.openSearch.setupTimeout);
 
   afterAll(async () => {
     await user?.stop();

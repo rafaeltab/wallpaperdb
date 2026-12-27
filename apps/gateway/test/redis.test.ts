@@ -8,11 +8,11 @@ import {
   admissionLayer,
   type QuotaUnavailable,
 } from '../src/capabilities/admission/index.js';
-import { createTestHttpApp, EmptyCatalogue, httpConfig } from './dsl/protocols/http-fixture.js';
-import { redisDsl } from './dsl/redis.js';
+import { gatewayDsl } from './dsl/index.js';
+import { EmptyCatalogue } from './dsl/protocols/http-fixture.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from './tags.js';
 
-const redis = redisDsl.cluster();
+const redis = gatewayDsl.redis.cluster();
 beforeAll(() => redis.start());
 afterAll(() => redis.stop());
 
@@ -501,16 +501,15 @@ it(
     if (!a || !b) throw new Error('Expected two replicas');
     const apps = await Promise.all(
       replicas.map(({ admission }) =>
-        createTestHttpApp(
-          { ...httpConfig, quotaCapacity: 1000, graphqlMaxActive: 1 },
+        gatewayDsl.http.security(
+          { quotaCapacity: 1000, graphqlMaxActive: 1 },
           { admission, catalogue: new SlowCatalogue() }
         )
       )
     );
     const [first, second] = apps;
     if (!first || !second) throw new Error('Expected two HTTP adapters');
-    const invalid = (app: typeof first) =>
-      app.inject({ method: 'POST', url: '/graphql', payload: { query: 'invalid' } });
+    const invalid = (client: typeof first) => client.query('invalid');
     try {
       bridge.disconnect();
       await expect
@@ -529,12 +528,10 @@ it(
       });
       expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
       expect((await invalid(second)).statusCode).toBe(400);
-      const pending = first.inject({
-        method: 'POST',
-        url: '/graphql',
-        remoteAddress: '192.0.2.10',
-        payload: { query: '{ searchWallpapers(first: 1) { edges { node { wallpaperId } } } }' },
-      });
+      const pending = first.query(
+        '{ searchWallpapers(first: 1) { edges { node { wallpaperId } } } }',
+        { remoteAddress: '192.0.2.10' }
+      );
       // Start injection before polling the controlled backend.
       const response = pending.then((value) => value);
       await expect.poll(() => entered).toBe(true);
@@ -551,7 +548,7 @@ it(
       expect((await invalid(first)).statusCode).toBe(400);
     } finally {
       await Effect.runPromise(Deferred.succeed(release, undefined));
-      await Promise.all(apps.map((app) => app.close()));
+      await gatewayDsl.http.closeAll();
       await Promise.all(replicas.map(({ runtime }) => runtime.dispose()));
       await bridge.close();
     }

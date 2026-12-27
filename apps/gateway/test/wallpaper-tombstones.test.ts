@@ -1,8 +1,8 @@
 import { describe } from 'vitest';
 import { wallpaperTombstoneContract } from './dsl/contracts/wallpaper-tombstone-contract.js';
-import { projectionDsl } from './dsl/projection.js';
+import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests } from './tags.js';
 
 describe('Wallpaper tombstones', capabilityTests, () => {
-  wallpaperTombstoneContract(projectionDsl.controlledWallpaperTombstones());
+  wallpaperTombstoneContract(gatewayDsl.catalogue.inProcessScoped());
 });

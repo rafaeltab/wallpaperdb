@@ -2,14 +2,13 @@ import { trace } from '@opentelemetry/api';
 import { describe, expect, it } from 'vitest';
 import { Admission } from '../src/capabilities/admission/index.js';
 import { Availability } from '../src/capabilities/availability/index.js';
-import { httpDsl } from './dsl/http.js';
-import { otelDsl } from './dsl/otel.js';
+import { gatewayDsl } from './dsl/index.js';
 import { functionalDetailTests } from './tags.js';
 
 describe('Effect OpenTelemetry bridge', functionalDetailTests, () => {
   it('parents application spans to the active transport span', async () => {
-    const tracer = otelDsl.inMemoryTracer();
-    const runtime = await httpDsl.executionRuntime();
+    const tracer = gatewayDsl.otel.inMemoryTracer();
+    const runtime = await gatewayDsl.http.executionRuntime();
     try {
       await trace.getTracer('gateway-contract').startActiveSpan('http.request', async (span) => {
         await runtime.execution.run(

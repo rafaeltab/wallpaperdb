@@ -5,8 +5,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Catalogue, CatalogueUnavailable } from '../../src/capabilities/catalogue/index.js';
 import { initializeOtel } from '../../src/otel-init.js';
 import { DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
-import { otelDsl } from '../dsl/otel.js';
-import type { ExportedOtlpSpan, OtlpCollectorProtocol } from '../dsl/protocols/otel-protocol.js';
+import {
+  type ExportedOtlpSpan,
+  type OtlpCollectorProtocol,
+  startOtlpCollector,
+} from '../dsl/protocols/otel-protocol.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const serverKind = 2;
@@ -18,7 +21,8 @@ let app: FastifyInstance;
 let address: string;
 
 beforeAll(async () => {
-  collector = await otelDsl.startCollector({ parseTraces: true });
+  // Must not load Fastify/Mercurius (via dsl/index.js) before initializeOtel registers hooks.
+  collector = await startOtlpCollector({ parseTraces: true });
   vi.stubEnv('OTEL_BSP_SCHEDULE_DELAY', '50');
   telemetry = ManagedRuntime.make(
     Layer.effectDiscard(

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { backfillDsl } from './dsl/backfill.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterUnitTests } from './tags.js';
 
-const { toChange } = backfillDsl.collections.wallpapers();
+const { toChange } = gatewayDsl.backfills.collections.wallpapers();
 const snapshot = {
   wallpaperId: 'wlp_1',
   contributorId: 'user_ada',

@@ -3,7 +3,7 @@ import { ProjectionUnavailable } from '../src/capabilities/projection/index.js';
 import { emptyDelivery } from './dsl/domain/assets.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { buildCloudEvent } from './dsl/domain/events.js';
-import { projectionDsl } from './dsl/projection.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
 const deleted = buildCloudEvent({
@@ -24,7 +24,7 @@ const live = { ...ended, data: { ...ended.data, revision: '1', terminal: false }
 
 describe('Wallpaper deletion event', drivingAdapterUnitTests, () => {
   it('translates a wallpaper deletion with the Asset it ends', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver(deleted.type, deleted);
 
@@ -49,7 +49,7 @@ describe('Wallpaper deletion event', drivingAdapterUnitTests, () => {
     ['without a version', { version: undefined }],
     ['that names the contributor', { contributorId: 'profile-1' }],
   ])('rejects a wallpaper deletion %s', async (_name, change) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver(deleted.type, {
       ...deleted,
@@ -61,7 +61,7 @@ describe('Wallpaper deletion event', drivingAdapterUnitTests, () => {
   });
 
   it('rejects a wallpaper deletion without CloudEvents metadata', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const bare = {
       ...deleted.data,
       eventId: deleted.id,
@@ -85,7 +85,7 @@ describe('Wallpaper deletion event', drivingAdapterUnitTests, () => {
   ])(
     'results in $decision for $name at delivery $attempt while the catalogue is unavailable',
     async ({ event, attempt, decision }) => {
-      const events = projectionDsl.eventDelivery({
+      const events = gatewayDsl.projection.eventDelivery({
         outcome: new ProjectionUnavailable({ cause: 'controlled outage' }),
       });
 

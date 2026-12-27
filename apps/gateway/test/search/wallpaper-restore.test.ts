@@ -10,12 +10,11 @@ import {
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import {
   serveEmptyOwners,
   startWallpaperApplication,
 } from '../dsl/protocols/owner-applications.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const waiting = { timeout: 30_000 };
@@ -25,7 +24,7 @@ const PostgresTester = createDefaultTesterBuilder()
   .build();
 
 describe('Gateway filling a new index after a restore', serviceCompositionTests, () => {
-  const stack = gatewayDsl.withRealAdapters({ app: false });
+  const stack = gatewayDsl.withRealStack({ app: false });
   const database = new PostgresTester().withPostgres();
   let others: Awaited<ReturnType<typeof serveEmptyOwners>>;
   let wallpaper: Awaited<ReturnType<typeof startWallpaperApplication>>;
@@ -41,7 +40,7 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
   beforeAll(async () => {
     [others] = await Promise.all([serveEmptyOwners(), stack.setup(), database.setup()]);
     await startWallpaper();
-  }, openSearchDsl.setupTimeout);
+  }, gatewayDsl.openSearch.setupTimeout);
 
   afterAll(async () => {
     await wallpaper?.stop();

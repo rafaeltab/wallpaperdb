@@ -1,12 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildProfile, DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 describe('Profile erasure through Gateway', serviceCompositionTests, () => {
-  const gateway = gatewayDsl.withRealAdapters();
-  beforeAll(() => gateway.setup(), openSearchDsl.setupTimeout);
+  const gateway = gatewayDsl.withRealStack();
+  beforeAll(() => gateway.setup(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => gateway.destroy());
 
   it('stops serving a Profile after its deletion is published', async () => {

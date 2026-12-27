@@ -19,8 +19,8 @@ import {
   buildAssetColorsMeasured,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import { acquireSearchFixture } from '../search-fixture.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 type Output = AssetDeliveryCapabilities['capabilities'][number];
@@ -64,7 +64,7 @@ const unknown = (facts: Partial<Output>): AssetDeliveryCapabilities => ({
 });
 
 describe('Rendition filter', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
+  const store = gatewayDsl.openSearch.live();
   let catalogue: Catalogue;
 
   beforeAll(async () => {
@@ -81,7 +81,7 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
         )
       )
     );
-  }, openSearchDsl.setupTimeout);
+  }, gatewayDsl.openSearch.setupTimeout);
 
   afterAll(() => store.disconnect());
 

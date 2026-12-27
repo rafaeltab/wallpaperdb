@@ -7,17 +7,17 @@ import {
   buildWallpaperDeleted,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import { holdFirstWrite } from '../dsl/protocols/held-writes.js';
 import { acquireSearchFixture } from '../search-fixture.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const time = '2026-01-01T00:00:00.000Z';
 const later = '2026-02-01T00:00:00.000Z';
 
 describe('Asset color projection', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
-  beforeAll(() => store.connect(), openSearchDsl.setupTimeout);
+  const store = gatewayDsl.openSearch.live();
+  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
   const reference = (id: string) => buildWallpaperPublished(id);

@@ -6,8 +6,6 @@ import {
 } from '@wallpaperdb/test-utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../../src/config.js';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import {
   serveEmptyOwners,
   startAssetApplication,
@@ -15,6 +13,7 @@ import {
   startWallpaperApplication,
 } from '../dsl/protocols/owner-applications.js';
 import { slowNetwork } from '../dsl/protocols/slow-network.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';
@@ -32,7 +31,7 @@ describe.each(orders)(
   'Gateway filling a new Wallpaper index in the order %s, %s, %s',
   serviceCompositionTests,
   (...order) => {
-    const stack = gatewayDsl.withRealAdapters({ app: false });
+    const stack = gatewayDsl.withRealStack({ app: false });
     const databases = [
       new PostgresTester().withPostgres(),
       new PostgresTester().withPostgres(),
@@ -57,7 +56,7 @@ describe.each(orders)(
       closing.push(assets.stop);
       colors = await startColorExtractor(forColors);
       closing.push(colors.stop);
-    }, openSearchDsl.setupTimeout);
+    }, gatewayDsl.openSearch.setupTimeout);
 
     afterAll(async () => {
       for (const close of closing.reverse()) await close();

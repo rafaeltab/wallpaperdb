@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Catalogue } from '../src/capabilities/catalogue/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { buildProfile } from './dsl/domain/catalogue.js';
-import { httpDsl } from './dsl/http.js';
 import { EmptyCatalogue, httpConfig, httpTestLayer } from './dsl/protocols/http-fixture.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterIntegrationTests, drivingAdapterUnitTests } from './tags.js';
 
 const profile = buildProfile('profile-lifecycle', 'lifecycle', {
@@ -16,7 +16,7 @@ const profile = buildProfile('profile-lifecycle', 'lifecycle', {
 const lifecycleQuery =
   '{ profile(id: "profile-lifecycle") { id wallpapers { edges { node { wallpaperId } } } } }';
 
-afterEach(httpDsl.closeAll);
+afterEach(gatewayDsl.http.closeAll);
 
 describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
   it('rejects excess GraphQL work before inspection or charging and recovers capacity after completion', async () => {
@@ -25,9 +25,12 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     const read = Effect.sync(() => {
       entered = true;
     }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(profile));
-    const server = await httpDsl.liveServer(httpDsl.controlledProfileCatalogue(read), {
-      config: { graphqlMaxActive: 1 },
-    });
+    const server = await gatewayDsl.http.liveServer(
+      gatewayDsl.http.controlledProfileCatalogue(read),
+      {
+        config: { graphqlMaxActive: 1 },
+      }
+    );
 
     const pending = server.postGraphql(lifecycleQuery);
     await expect.poll(() => entered).toBe(true);
@@ -69,8 +72,8 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
           )
         : Effect.succeed(profile);
     });
-    const server = await httpDsl.liveServer(
-      httpDsl.controlledProfileCatalogue(read, () => {
+    const server = await gatewayDsl.http.liveServer(
+      gatewayDsl.http.controlledProfileCatalogue(read, () => {
         searched = true;
       }),
       { config: { graphqlMaxActive: 1, graphqlDeadlineMs: 50, quotaCapacity: 2000 } }
@@ -110,12 +113,15 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
           )
         );
       });
-      const server = await httpDsl.liveServer(httpDsl.controlledProfileCatalogue(read), {
-        config: {
-          graphqlMaxActive: 1,
-          graphqlDeadlineMs: cause === 'timeout' ? 50 : 5000,
-        },
-      });
+      const server = await gatewayDsl.http.liveServer(
+        gatewayDsl.http.controlledProfileCatalogue(read),
+        {
+          config: {
+            graphqlMaxActive: 1,
+            graphqlDeadlineMs: cause === 'timeout' ? 50 : 5000,
+          },
+        }
+      );
       const abort = new AbortController();
       const pending = server
         .postGraphql(lifecycleQuery, abort.signal)
@@ -143,16 +149,16 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
   it('limits each replica independently and keeps other HTTP routes available', async () => {
     const release = Deferred.makeUnsafe<void>();
     let entered = false;
-    const first = await httpDsl.liveServer(
-      httpDsl.controlledProfileCatalogue(
+    const first = await gatewayDsl.http.liveServer(
+      gatewayDsl.http.controlledProfileCatalogue(
         Effect.sync(() => {
           entered = true;
         }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(profile))
       ),
       { config: { graphqlMaxActive: 1 } }
     );
-    const second = await httpDsl.liveServer(
-      httpDsl.controlledProfileCatalogue(Effect.succeed(profile)),
+    const second = await gatewayDsl.http.liveServer(
+      gatewayDsl.http.controlledProfileCatalogue(Effect.succeed(profile)),
       { config: { graphqlMaxActive: 1 } }
     );
     const pending = first.postGraphql(lifecycleQuery);
@@ -174,8 +180,8 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     const read = Effect.sync(() => {
       entered = true;
     }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(profile));
-    const server = await httpDsl.liveServer(
-      httpDsl.controlledProfileCatalogue(read, () => {
+    const server = await gatewayDsl.http.liveServer(
+      gatewayDsl.http.controlledProfileCatalogue(read, () => {
         searched = true;
       })
     );
@@ -205,9 +211,12 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
         })
       )
     );
-    const server = await httpDsl.liveServer(httpDsl.controlledProfileCatalogue(read), {
-      shutdownTimeoutMs: 30,
-    });
+    const server = await gatewayDsl.http.liveServer(
+      gatewayDsl.http.controlledProfileCatalogue(read),
+      {
+        shutdownTimeoutMs: 30,
+      }
+    );
 
     const response = server
       .postGraphql(lifecycleQuery)
@@ -237,9 +246,12 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
         })
       )
     );
-    const server = await httpDsl.liveServer(httpDsl.controlledProfileCatalogue(read), {
-      config: { quotaCapacity: 123 },
-    });
+    const server = await gatewayDsl.http.liveServer(
+      gatewayDsl.http.controlledProfileCatalogue(read),
+      {
+        config: { quotaCapacity: 123 },
+      }
+    );
     const abort = new AbortController();
     const response = server
       .postGraphql(lifecycleQuery, abort.signal)

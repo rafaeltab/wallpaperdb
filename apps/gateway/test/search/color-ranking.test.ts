@@ -7,8 +7,8 @@ import {
 import { deliverableAssetDocument as assetFor } from '../dsl/domain/assets.js';
 import { rankingCases as references } from '../dsl/domain/color-ranking.js';
 import utilitiesReference from '../dsl/domain/color-reference.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import { startRankingFaultProxy } from '../dsl/protocols/color-ranking-proxy.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const referenceQuery = Schema.decodeUnknownSync(
@@ -44,7 +44,7 @@ const filters = [
 ];
 
 describe('Native wallpaper search port contract', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
+  const store = gatewayDsl.openSearch.live();
   const selection = (color = references[0].ranking): SearchSelection => ({
     color,
     profileId: 'ranking',
@@ -95,7 +95,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       asset: assetFor('outside-rendition', 800, 720),
     });
     await store.client.indices.refresh({ index: store.options.wallpaperIndex });
-  }, openSearchDsl.setupTimeout);
+  }, gatewayDsl.openSearch.setupTimeout);
 
   afterAll(() => store.disconnect());
 

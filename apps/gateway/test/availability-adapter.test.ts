@@ -2,13 +2,13 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
 import { AvailabilityProbe } from '../src/capabilities/availability/index.js';
-import { availabilityDsl } from './dsl/availability.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterUnitTests } from './tags.js';
 
 describe('dependency health adapter', drivenAdapterUnitTests, () => {
   it.effect('translates technical dependency failures without failing the application read', () =>
     Effect.gen(function* () {
-      const result = yield* availabilityDsl.inspectDependencies({
+      const result = yield* gatewayDsl.availability.inspectDependencies({
         opensearch: () => Effect.succeed(true),
         nats: () => Effect.fail(new Error('broker unavailable')),
         otel: () => Effect.succeed(false),
@@ -21,7 +21,7 @@ describe('dependency health adapter', drivenAdapterUnitTests, () => {
   it.effect('bounds every dependency concurrently and interrupts overdue checks', () =>
     Effect.gen(function* () {
       const interrupted: string[] = [];
-      const layer = availabilityDsl.dependencyProbeLayer({
+      const layer = gatewayDsl.availability.dependencyProbeLayer({
         opensearch: () => Effect.succeed(true),
         nats: () =>
           Effect.never.pipe(

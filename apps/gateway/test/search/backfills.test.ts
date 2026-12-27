@@ -3,12 +3,12 @@ import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect } from 'vitest';
 import { OpenSearchStartupError } from '../../src/adapters/opensearch/index.js';
 import { backfillStoreContract } from '../dsl/contracts/backfill-store-contract.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
-  beforeAll(() => store.connect({ acquire: false }), openSearchDsl.setupTimeout);
+  const store = gatewayDsl.openSearch.live();
+  beforeAll(() => store.connect({ acquire: false }), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
   const profiles = { profiles: ['profiles'] };

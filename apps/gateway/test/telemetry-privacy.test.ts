@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest';
-import { otelDsl } from './dsl/otel.js';
+import { gatewayDsl } from './dsl/index.js';
 import { serviceCompositionTests } from './tags.js';
 
 it(
   'keeps Handles, query text and OpenSearch reasons out of production logs and traces',
   serviceCompositionTests,
   async () => {
-    const telemetry = await otelDsl.runPrivacyProbe();
+    const telemetry = await gatewayDsl.otel.runPrivacyProbe();
 
     for (const control of [
       '/graphql',

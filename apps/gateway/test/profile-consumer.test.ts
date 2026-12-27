@@ -4,7 +4,7 @@ import { AckPolicy, nanos } from 'nats';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../src/capabilities/projection/index.js';
 import { buildProfile, DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
-import { natsDsl } from './dsl/nats.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterIntegrationTests } from './tags.js';
 
 function snapshotEvent(eventType: 'profile.created' | 'profile.updated', version: number) {
@@ -31,7 +31,7 @@ const deleted = {
 const everyChange = ['ProfilePublished 1', 'ProfilePublished 2', 'ProfileDeleted 3'];
 
 describe('Profile event consumer', drivingAdapterIntegrationTests, () => {
-  const broker = natsDsl.broker({ defaultStreams: false });
+  const broker = gatewayDsl.nats.broker({ defaultStreams: false });
 
   beforeAll(() => broker.setup());
   afterAll(() => broker.destroy());

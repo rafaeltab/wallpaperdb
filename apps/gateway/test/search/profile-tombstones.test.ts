@@ -9,20 +9,20 @@ import {
   buildProfileDeleted as deleted,
   buildProfilePublished as published,
 } from '../dsl/domain/events.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
-  const empty = openSearchDsl.scoped().pipe(
+  const empty = gatewayDsl.openSearch.scoped().pipe(
     Effect.map((scoped) => ({
       ...scoped,
       read: (id: string) => scoped.adapter.read.profile(id),
     }))
   );
-  beforeAll(() => createSearchFixture().connect(), openSearchDsl.setupTimeout);
+  beforeAll(() => createSearchFixture().connect(), gatewayDsl.openSearch.setupTimeout);
 
-  profileTombstoneContract(empty);
+  profileTombstoneContract(gatewayDsl.catalogue.withOpenSearchScoped());
 
   effectIt.effect('hides a deleted Profile from every read and keeps no other Profile data', () =>
     Effect.gen(function* () {
@@ -88,7 +88,7 @@ describe('OpenSearch restart after a Profile deletion', drivenAdapterIntegration
     container = await new OpenSearchContainer('opensearchproject/opensearch:2')
       .withSecurityEnabled(false)
       .start();
-  }, openSearchDsl.setupTimeout);
+  }, gatewayDsl.openSearch.setupTimeout);
   afterAll(async () => {
     await container?.stop();
   });

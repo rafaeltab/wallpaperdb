@@ -3,7 +3,7 @@ import { logs } from '@opentelemetry/api-logs';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { initializeOtel } from '../../src/otel-init.js';
-import { otelDsl } from '../dsl/otel.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { functionalDetailTests, serviceCompositionTests } from '../tags.js';
 
 describe('Gateway telemetry configuration', functionalDetailTests, () => {
@@ -26,7 +26,7 @@ describe('Gateway telemetry configuration', functionalDetailTests, () => {
 
 describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
   it('owns log export through the configured collector instead of an implicit SDK transport', async () => {
-    const collector = await otelDsl.startCollector();
+    const collector = await gatewayDsl.otel.startCollector();
     vi.stubEnv('OTEL_LOGS_EXPORTER', 'otlp');
     vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_PROTOCOL', 'grpc');
     vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_ENDPOINT', 'not a URL');
@@ -47,7 +47,7 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
       expect(collector.rawPayloadText).toContain('service.instance.id');
     } finally {
       vi.unstubAllEnvs();
-      otelDsl.resetGlobals();
+      gatewayDsl.otel.resetGlobals();
       await collector.close();
     }
   });
@@ -55,7 +55,7 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
   it.each(['success', 'startup-failure', 'streaming-response'] as const)(
     'releases stalled collector transports before finishing scope cleanup: %s',
     async (outcome) => {
-      const collector = await otelDsl.startCollector({
+      const collector = await gatewayDsl.otel.startCollector({
         mode: outcome === 'streaming-response' ? 'streaming' : 'stall',
       });
       try {
@@ -86,7 +86,7 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
         // Allow the peer's close notification to arrive after local socket teardown.
         await vi.waitFor(() => expect(collector.sockets.size).toBe(0), { timeout: 500 });
       } finally {
-        otelDsl.resetGlobals();
+        gatewayDsl.otel.resetGlobals();
         await collector.close();
       }
     }
@@ -95,7 +95,7 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
   it.each(['success', 'import-failure', 'cleanup-failure', 'collector-unavailable'] as const)(
     'finishes telemetry cleanup when the bootstrap scope exits: %s',
     async (outcome) => {
-      const collector = await otelDsl.startCollector({
+      const collector = await gatewayDsl.otel.startCollector({
         mode: outcome === 'collector-unavailable' ? 'unavailable' : 'ok',
       });
       try {
@@ -124,7 +124,7 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
         );
         expect(collector.requests).toContain('/v1/traces');
       } finally {
-        otelDsl.resetGlobals();
+        gatewayDsl.otel.resetGlobals();
         await collector.close();
       }
     }

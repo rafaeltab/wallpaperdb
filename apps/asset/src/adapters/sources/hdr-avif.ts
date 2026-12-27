@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import {
+  type HdrJobOutput,
   maxHdrSourcePixels,
   type RenditionProcessingJob,
   type SourceFacts,
@@ -277,15 +278,6 @@ function transformHdrAvifToWebp(run: HdrWebpTransform) {
   }).pipe(Effect.ensuring(steps.removeIntermediates));
 }
 
-/** What a job writes: AVIF that keeps the Source's transfer or maps it to SDR, or one of the SDR
- * formats with the depth and MIME type the job was qualified for. */
-export type HdrJobOutput =
-  | { readonly format: 'avif'; readonly bits: 8 | 10 | 12; readonly toSdr: boolean }
-  | {
-      readonly format: 'webp' | 'jpg' | 'png';
-      readonly bits: 8 | 16;
-      readonly mimeType: 'image/webp' | 'image/jpeg' | 'image/png';
-    };
 type HdrStillOutput = Exclude<HdrJobOutput, { format: 'avif' }>;
 
 interface HdrAvifRun

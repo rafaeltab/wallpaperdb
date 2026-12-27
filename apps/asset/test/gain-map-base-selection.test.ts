@@ -2,12 +2,11 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
   type AcceptedSource,
-  gainMapBaseQualification,
+  initialRenditionLimits,
   initialSourcePolicies,
   MandatoryInspection,
   normalizeRenditionRequest,
-  processorQualification,
-  qualifiedGainMapBaseJob,
+  processingSupport,
   type RenditionProcessingJob,
   RenditionProcessor,
   SourceBytes,
@@ -91,7 +90,7 @@ async function jobFor(
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
-              qualification: processorQualification(hdrTools),
+              qualification: processingSupport(hdrTools),
               onJob: (job) => jobs.push(job),
             })
           )
@@ -116,8 +115,25 @@ async function jobFor(
 const display = { format: 'webp', range: 'sdr', gamut: 'srgb' };
 
 describe('gain-map authored SDR base selection', capabilityTests, () => {
-  it('resolves an SDR WebP request for a gain-map JPEG to its authored base at exact or smaller sizes', async () => {
-    for (const hdrTools of [false, true])
+  it('resolves an SDR WebP request for a gain-map JPEG to its authored base and agrees with outputs and dispatch', async () => {
+    for (const hdrTools of [false, true]) {
+      const support = processingSupport(hdrTools);
+      const declared = support.outputs(
+        gainMapSource().facts,
+        stateWith('p3').inspections!.photo!.facts,
+        initialRenditionLimits
+      );
+      expect(declared).toEqual([
+        {
+          format: 'webp',
+          motion: 'static',
+          range: 'sdr',
+          gamut: 'srgb',
+          depth: { kind: 'single', bits: 8 },
+          alpha: 'opaque',
+          fits: ['inside', 'cover', 'fill'],
+        },
+      ]);
       for (const query of [display, { ...display, w: '192' }]) {
         const { kind, job } = await jobFor(query, 'p3', hdrTools);
         expect(kind).toBe('rendition');
@@ -132,7 +148,9 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
           alpha: 'opaque',
           gamutOperation: 'convert',
         });
+        expect(support.classifyJob(job!)).toEqual({ kind: 'gain-map-base' });
       }
+    }
   });
 
   it('keeps the samples of a base that is already sRGB and admits bases above 16 MP', async () => {
@@ -147,6 +165,7 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
   });
 
   it('rejects enlargement, other primaries, lossy formats, and HDR resizes', async () => {
+    const support = processingSupport(false);
     expect(await jobFor({ ...display, w: '400' })).toEqual({ kind: 'unsupported', job: undefined });
     expect(await jobFor(display, 'rec2020')).toEqual({ kind: 'unsupported', job: undefined });
     expect(await jobFor({ ...display, format: 'jpg' })).toEqual({
@@ -155,12 +174,14 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
     });
     expect(await jobFor({ w: '192' }, 'p3', true)).toEqual({ kind: 'unsupported', job: undefined });
     const valid = (await jobFor(display, 'p3')).job;
-    expect(valid && qualifiedGainMapBaseJob(valid)).toBe(true);
-    expect(valid && qualifiedGainMapBaseJob({ ...valid, storedProfile: 'sdr-hq-1' })).toBe(true);
-    expect(valid && qualifiedGainMapBaseJob({ ...valid, storedProfile: 'sdr-hq-2' })).toBe(false);
-    expect(valid && qualifiedGainMapBaseJob({ ...valid, width: 385, contentWidth: 385 })).toBe(
-      false
-    );
+    expect(valid && support.classifyJob(valid)).toEqual({ kind: 'gain-map-base' });
+    expect(valid && support.classifyJob({ ...valid, storedProfile: 'sdr-hq-1' })).toEqual({
+      kind: 'gain-map-base',
+    });
+    expect(valid && support.classifyJob({ ...valid, storedProfile: 'sdr-hq-2' })).toBeUndefined();
+    expect(
+      valid && support.classifyJob({ ...valid, width: 385, contentWidth: 385 })
+    ).toBeUndefined();
   });
 
   it('delivers the gain-map JPEG itself, without processing, when nothing is changed', async () => {
@@ -189,7 +210,7 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
               unusedPictureCropLayer,
               Layer.succeed(
                 RenditionProcessor,
-                controlledRenditionProcessor({ qualification: gainMapBaseQualification })
+                controlledRenditionProcessor({ qualification: processingSupport(false) })
               )
             )
           )

@@ -3,10 +3,9 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   canonicalJson,
-  defaultRenditionQualification,
   MaterializedBytes,
   PictureCrop,
-  qualifiedJobDepthBits,
+  processingSupport,
   RenditionProcessor,
   SourceFailure,
   type SourceBytesPort,
@@ -25,9 +24,11 @@ import {
 
 type Change = ReturnType<Parameters<SourceStorePort['transact']>[2]>;
 
+const defaultSupport = processingSupport(false);
+
 export const unusedRenditionProcessorLayer = Layer.succeed(RenditionProcessor, {
   outputKey: () => 'unused',
-  qualification: defaultRenditionQualification,
+  qualification: defaultSupport,
   process: () => Effect.die('unused'),
   forAsset: () => Effect.die('unused'),
 });
@@ -121,7 +122,7 @@ export function controlledRenditionProcessor(
     readonly onAsset?: (event: 'open' | 'close', assetId: string) => void;
   } = {}
 ): RenditionProcessorPort {
-  const qualification = options.qualification ?? defaultRenditionQualification;
+  const qualification = options.qualification ?? defaultSupport;
   const port: RenditionProcessorPort = {
     outputKey: (job) =>
       options.repeats === false || (job.format === 'avif' && job.motion === 'animated')
@@ -138,7 +139,7 @@ export function controlledRenditionProcessor(
       ),
     process: (job) => {
       options.onJob?.(job);
-      if (qualification === defaultRenditionQualification && !qualifiedJobDepthBits(job))
+      if (qualification === defaultSupport && !defaultSupport.classifyJob(job))
         return Effect.fail(new SourceFailure({ operation: 'unsupported-path', cause: job.path }));
       if (options.onProcess) return options.onProcess(job);
       const payload = new TextEncoder().encode(

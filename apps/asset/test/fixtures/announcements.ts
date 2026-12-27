@@ -18,7 +18,7 @@ import {
 import { type CommandContext, LifecycleStore } from '../../src/capabilities/lifecycle/index.js';
 import {
   normalizeRenditionRequest,
-  processorQualification,
+  processingSupport,
   RenditionProcessor,
   type RenditionLimits,
   SourceStore,
@@ -62,7 +62,7 @@ export async function announcingAssets(
     leaseMs: 60000,
   };
   let outcome = inspected;
-  const qualification = processorQualification(support.hdrToolchainDir !== undefined);
+  const qualification = processingSupport(support.hdrToolchainDir !== undefined);
   const stores = Layer.mergeAll(
     sourcePostgresLayer(options),
     inspectionPostgresLayer(options),

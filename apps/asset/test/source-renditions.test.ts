@@ -7,7 +7,7 @@ import {
   SourceFailure,
   SourceStore,
   Sources,
-  defaultRenditionQualification,
+  processingSupport,
   initialSourcePolicies,
   normalizeRenditionRequest,
   sourcesLayer,
@@ -1606,7 +1606,7 @@ describe('Sources.deliver', capabilityTests, () => {
     ): RenditionQualification {
       return {
         qualify: ({ source: candidate, supplementary, target }) => {
-          const builtIn = defaultRenditionQualification.qualify({
+          const builtIn = processingSupport(false).qualify({
             source: candidate,
             supplementary,
             target,
@@ -1751,7 +1751,7 @@ describe('Sources.deliver', capabilityTests, () => {
               options.backgroundComposite
           );
         },
-        outputs: defaultRenditionQualification.outputs,
+        outputs: processingSupport(false).outputs,
       };
     }
 
@@ -2813,11 +2813,12 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('behaves identically when a qualification wraps defaultRenditionQualification without reference equality', async () => {
+    it('behaves identically when a qualification wraps processingSupport without reference equality', async () => {
+      const base = processingSupport(false);
       const wrapped: RenditionQualification = {
-        qualify: (input) => defaultRenditionQualification.qualify(input),
-        mayQualify: (input) => defaultRenditionQualification.mayQualify(input),
-        outputs: (...input) => defaultRenditionQualification.outputs(...input),
+        qualify: (input) => base.qualify(input),
+        mayQualify: (input) => base.mayQualify(input),
+        outputs: (...input) => base.outputs(...input),
       };
       const h = harness(
         asset([png('def-10', 1920, 1080), png('sec', 3840, 2160)], 'def-10', {

@@ -24,7 +24,7 @@ import {
 } from './contract.js';
 import { PictureCrop } from './contract/picture-crop.js';
 import { candidateIntake, owns, unavailable, validRevision } from './candidate-intake.js';
-import { resolveHdrCropAnimationLimits } from './hdr-qualification.js';
+import { hdrCropAnimationLimits } from './processing-support.js';
 import {
   describePolicy,
   resolveRenditionLimits,
@@ -167,7 +167,7 @@ export function sourcesLayer(configuration: {
 }) {
   const operations = resolveSourceOperations(configuration);
   const renditionLimits = resolveRenditionLimits(configuration.renditionLimits);
-  const animationLimits = resolveHdrCropAnimationLimits(renditionLimits);
+  const animationLimits = hdrCropAnimationLimits(renditionLimits);
   const reuseGate = resolveReuseQualityGate(configuration.reuseQualityGate);
   return Layer.effect(
     Sources,

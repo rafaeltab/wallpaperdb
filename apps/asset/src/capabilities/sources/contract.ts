@@ -10,9 +10,11 @@ import type {
   Candidate,
   CandidateIntent,
   CandidatePart,
+  PictureCropRegion,
   SourceFacts,
 } from './contract/candidates.js';
 import type { SourceFailure } from './contract/failure.js';
+import type { SourceConfirmation } from './contract/outbox.js';
 import type { AcceptedAnalysisInput } from './contract/analysis-input.js';
 import type {
   RenditionAlpha,
@@ -27,6 +29,7 @@ export * from './contract/materialized.js';
 export * from './contract/candidates.js';
 export * from './contract/characteristics.js';
 export * from './contract/failure.js';
+export * from './contract/outbox.js';
 export * from './contract/analysis-input.js';
 import type {
   AnimationLimits,
@@ -267,19 +270,6 @@ export interface SourceState {
   /** Read-only stored inputs of active Sources, hydrated when `includeMaterialized` is set. */
   materialized?: readonly MaterializedRendition[];
 }
-export interface SourceConfirmation {
-  readonly context: CommandContext;
-  readonly id: string;
-  readonly applicationId: string;
-  readonly assetId: string;
-  readonly assetType: string;
-  readonly candidateId: string;
-  readonly sourceId: string;
-  readonly defaultSourceId: string;
-  readonly sourceSetRevision: string;
-  readonly deliveryRevision: string;
-  readonly initialAnalysisSourceId: string;
-}
 export type SourceOutcome =
   | { readonly kind: 'candidate'; readonly candidate: Candidate }
   | { readonly kind: 'unavailable' }
@@ -346,8 +336,10 @@ export interface SourceBytesPort {
   readonly put: (
     candidateId: string,
     bytes: Uint8Array,
-    digest: string
+    digest: string,
+    part?: CandidatePart
   ) => Effect.Effect<void, SourceFailure>;
+  readonly readCandidate: (candidateId: string) => Effect.Effect<Read, SourceFailure>;
   readonly prepare: (
     candidateId: string,
     sourceId: string,
@@ -483,6 +475,23 @@ export interface SourcesPort {
     bytes: SourceUpload,
     context?: CommandContext
   ) => Effect.Effect<SourceOutcome, SourceFailure>;
+  /** Uploads a private picture for Asset to crop before it can become a Source. */
+  readonly uploadTemporary: (
+    owner: Owner,
+    assetId: string,
+    candidateId: string,
+    bytes: SourceUpload,
+    context?: CommandContext
+  ) => Effect.Effect<SourceOutcome, SourceFailure>;
+  /** A candidate takes one region. Repeating that region continues its crop; another region
+   * needs another candidate. */
+  readonly crop: (
+    owner: Owner,
+    assetId: string,
+    candidateId: string,
+    region: PictureCropRegion,
+    context?: CommandContext
+  ) => Effect.Effect<SourceOutcome, SourceFailure>;
   readonly accept: (
     owner: Owner,
     assetId: string,
@@ -507,26 +516,3 @@ export interface SourcesPort {
 export class Sources extends Context.Service<Sources, SourcesPort>()(
   'wallpaperdb.asset.sources.Sources'
 ) {}
-export interface SourcePublication {
-  readonly confirmation: SourceConfirmation;
-  readonly id: string;
-  readonly leaseId: string;
-  readonly occurredAt: string;
-  readonly attempts: number;
-}
-/** Retries share one quarantine occurrence. Deliberate recovery starts another. */
-export interface SourceConfirmationAlert extends SourceConfirmation {
-  readonly quarantineId: string;
-}
-export interface SourceAcceptanceOutboxPort {
-  readonly claim: (limit: number) => Effect.Effect<readonly SourcePublication[], SourceFailure>;
-  readonly published: (publication: SourcePublication) => Effect.Effect<void, SourceFailure>;
-  readonly failed: (publication: SourcePublication) => Effect.Effect<void, SourceFailure>;
-  readonly pendingAlerts: () => Effect.Effect<readonly SourceConfirmationAlert[], SourceFailure>;
-  readonly alerted: (alert: SourceConfirmationAlert) => Effect.Effect<void, SourceFailure>;
-  readonly recover: (id: string) => Effect.Effect<boolean, SourceFailure>;
-}
-export class SourceAcceptanceOutbox extends Context.Service<
-  SourceAcceptanceOutbox,
-  SourceAcceptanceOutboxPort
->()('wallpaperdb.asset.sources.SourceAcceptanceOutbox') {}

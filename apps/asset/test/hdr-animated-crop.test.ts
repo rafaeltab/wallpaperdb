@@ -8,7 +8,7 @@ import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { createStagedByteBudget, pictureCropLayer } from '../src/adapters/sources/index.js';
 import {
   PictureCrop,
-  type PictureCropRegion,
+  type PictureCropPixels,
   type SourceFacts,
 } from '../src/capabilities/sources/index.js';
 import {
@@ -45,11 +45,7 @@ const avif8Thresholds = {
   luminanceFloorNits: 0.1,
 };
 
-async function cropper(
-  maxAnimationFrames = 10000,
-  maxAnimationPixels = 50000000,
-  maxStagedBytes = 268435456
-) {
+async function cropper(maxStagedBytes = 268435456) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'hdr-anim-crop-'));
   scratch.push(stagingDir);
   const stagedBudget = createStagedByteBudget(maxStagedBytes);
@@ -59,7 +55,6 @@ async function cropper(
       stagedBudget,
       stagingDir,
       hdrToolchainDir,
-      animationLimits: { maxAnimationFrames, maxAnimationPixels },
     }).pipe(Layer.provide(nativeWorkLayer()))
   );
   return { runtime, stagingDir, stagedBudget };
@@ -81,8 +76,8 @@ function makeNoisyFrame(width: number, height: number, seed: number): Raster {
   return { width, height, data };
 }
 
-const fullSquare: PictureCropRegion = { x: 0, y: 0, width: 1, height: 1 };
-const quarter: PictureCropRegion = { x: 0.25, y: 0.125, width: 0.5, height: 0.75 };
+const fullSquare = (size: number): PictureCropPixels => ({ left: 0, top: 0, size });
+const quarter: PictureCropPixels = { left: 24, top: 8, size: 48 };
 
 describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () => {
   it('crops every frame to the canonical square, keeping timing, loop, alpha, and fidelity', async () => {
@@ -131,7 +126,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
               yield body;
             })(),
             facts: sourceFacts,
-            region: quarter,
+            pixels: quarter,
             size: 512,
             maxOutputBytes: 5242880,
           })
@@ -205,7 +200,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
               yield body;
             })(),
             facts: sourceFacts,
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: 5242880,
           })
@@ -221,7 +216,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
               yield body;
             })(),
             facts: sourceFacts,
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: tightLimit,
           })
@@ -252,7 +247,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
               yield body;
             })(),
             facts: sourceFacts,
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: 500,
           })
@@ -300,7 +295,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       digest: createHash('sha256').update(body).digest('hex'),
     });
 
-    const { runtime, stagingDir, stagedBudget } = await cropper(10000, 2 * 512 * 512);
+    const { runtime, stagingDir, stagedBudget } = await cropper();
     try {
       const merged = await runtime.runPromise(
         PictureCrop.use((port) =>
@@ -309,9 +304,10 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
               yield shortBody;
             })(),
             facts: factsFor(shortBody, [25, 25, 25, 25]),
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 512,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 2,
           })
         )
       );
@@ -330,9 +326,10 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
               yield slowBody;
             })(),
             facts: factsFor(slowBody, [100, 100, 100, 100]),
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 512,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 2,
           })
         )
       );
@@ -343,7 +340,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       await runtime.dispose();
     }
 
-    const tooTight = await cropper(10000, 512 * 512);
+    const tooTight = await cropper();
     try {
       const result = await tooTight.runtime.runPromise(
         PictureCrop.use((port) =>
@@ -352,9 +349,10 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
               yield shortBody;
             })(),
             facts: factsFor(shortBody, [25, 25, 25, 25]),
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 512,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 1,
           })
         )
       );
@@ -392,13 +390,13 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
         byteLength: body.length,
         digest: createHash('sha256').update(body).digest('hex'),
       },
-      region: fullSquare,
+      pixels: fullSquare(64),
       size: 512,
       maxOutputBytes: 5242880,
     });
     // One filtered 512 x 512 frame reserves about 2 MiB plus the output cap, so four never fit in 10 MiB.
-    const small = await cropper(10000, 50000000, 10 * 1048576);
-    const shared = await cropper(10000, 50000000, 24 * 1048576);
+    const small = await cropper(10 * 1048576);
+    const shared = await cropper(24 * 1048576);
     try {
       expect(await small.runtime.runPromise(PictureCrop.use((port) => port.crop(job())))).toEqual({
         kind: 'processing-limit-exceeded',
@@ -423,11 +421,11 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
     }
   });
 
-  it('rejects animated HLG and sequences exceeding animation limits', async () => {
-    const { runtime } = await cropper(2);
+  it('rejects animated HLG sequences', async () => {
+    const { runtime } = await cropper();
     try {
       const baseFacts: SourceFacts = {
-        model: 'animated-hdr-pq-avif',
+        model: 'animated-hdr-hlg-avif',
         mimeType: 'image/avif',
         width: 64,
         height: 64,
@@ -440,13 +438,6 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       expect(
         await runtime.runPromise(
           PictureCrop.use((port) => Effect.succeed(port.supports(baseFacts)))
-        )
-      ).toBe(false);
-      expect(
-        await runtime.runPromise(
-          PictureCrop.use((port) =>
-            Effect.succeed(port.supports({ ...baseFacts, model: 'animated-hdr-hlg-avif' }))
-          )
         )
       ).toBe(false);
     } finally {

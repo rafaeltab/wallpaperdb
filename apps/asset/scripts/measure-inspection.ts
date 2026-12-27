@@ -23,6 +23,7 @@ const runtime = ManagedRuntime.make(
         nativeWorkLayer(),
         Layer.succeed(SourceBytes, {
           put: () => Effect.die('unused'),
+          readCandidate: () => Effect.die('unused'),
           prepare: () => Effect.die('unused'),
           read: (sourceId) =>
             Effect.sync(() => {

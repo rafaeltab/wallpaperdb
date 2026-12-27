@@ -67,7 +67,7 @@ describe('light levels of an animated PQ AVIF', drivenAdapterIntegrationTests, (
               byteLength: source.length,
               digest: createHash('sha256').update(source).digest('hex'),
             },
-            region: { x: 0.25, y: 0.125, width: 0.5, height: 0.75 },
+            pixels: { left: 24, top: 8, size: 48 },
             size: 64,
             maxOutputBytes: 5242880,
           })

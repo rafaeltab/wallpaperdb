@@ -8,7 +8,7 @@ import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { createStagedByteBudget, pictureCropLayer } from '../src/adapters/sources/index.js';
 import {
   PictureCrop,
-  type PictureCropRegion,
+  type PictureCropPixels,
   type SourceFacts,
 } from '../src/capabilities/sources/index.js';
 import {
@@ -84,7 +84,7 @@ const crop = (
   runtime: Awaited<ReturnType<typeof cropper>>['runtime'],
   body: Buffer,
   sourceFacts: SourceFacts,
-  region: PictureCropRegion,
+  pixels: PictureCropPixels,
   maxOutputBytes = 5242880
 ) =>
   runtime.runPromise(
@@ -94,7 +94,7 @@ const crop = (
           yield body;
         })(),
         facts: sourceFacts,
-        region,
+        pixels,
         size: 512,
         maxOutputBytes,
       })
@@ -104,8 +104,8 @@ const crop = (
 const toLight = (signal: Raster, chart: Chart) =>
   mapColor(signal, (rgb) => decodeTransfer(chart.transfer, chart.gamut, rgb));
 
-/** A 96 x 64 chart: the region below is its 48-pixel square at (24, 8). */
-const quarter = { x: 0.25, y: 0.125, width: 0.5, height: 0.75 };
+/** A 96 x 64 chart: the pixels below are its 48-pixel square at (24, 8). */
+const quarter: PictureCropPixels = { left: 24, top: 8, size: 48 };
 
 /** A qualified build whose tools never finish. */
 async function stalledTools() {
@@ -178,10 +178,9 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
       const body = await chartSource(chart, 0, true, {}, large);
       const source = toLight((await decodeAvif(body)).signal, chart);
       const result = await crop(runtime, body, facts(body, chart, source), {
-        x: 192 / 1152,
-        y: 0,
-        width: 768 / 1152,
-        height: 1,
+        left: 192,
+        top: 0,
+        size: 768,
       });
       if (result.kind !== 'cropped') throw new Error(`Expected a crop, got ${result.kind}`);
       const decoded = await decodeAvif(Buffer.from(result.bytes));
@@ -215,10 +214,9 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
         });
         const left = Math.round(displayed.width / 4);
         const result = await crop(runtime, body, facts(body, pq10, displayed), {
-          x: left / displayed.width,
-          y: 8 / displayed.height,
-          width: 32 / displayed.width,
-          height: 32 / displayed.height,
+          left,
+          top: 8,
+          size: 32,
         });
         if (result.kind !== 'cropped') throw new Error(`Expected a crop, got ${result.kind}`);
         expect(result.facts).toMatchObject({ width: 512, height: 512, orientation: 1 });
@@ -237,24 +235,6 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
     }
   );
 
-  it('rejects a region that is not a square part of the picture without running a tool', async () => {
-    const { runtime, stagingDir } = await cropper();
-    try {
-      const body = await chartSource(pq10);
-      const source = facts(body, pq10, { width: 96, height: 64 });
-      for (const region of [
-        { x: 0, y: 0, width: 0.5, height: 0.5 },
-        { x: 0.75, y: 0, width: 0.5, height: 0.75 },
-        { x: 0, y: 0, width: 0, height: 0 },
-        { x: Number.NaN, y: 0, width: 0.5, height: 0.75 },
-      ])
-        expect(await crop(runtime, body, source, region)).toEqual({ kind: 'invalid-crop' });
-      expect(await readdir(stagingDir)).toEqual([]);
-    } finally {
-      await runtime.dispose();
-    }
-  });
-
   it('crops only the HDR models of the running build', async () => {
     const withTools = await cropper();
     const withoutTools = await cropper('');
@@ -268,7 +248,6 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
         );
       expect(await supports(withTools, hdr)).toBe(true);
       expect(await supports(withTools, sdr)).toBe(false);
-      expect(await supports(withTools, { ...hdr, width: 4096, height: 4097 })).toBe(false);
       expect(await supports(withoutTools, hdr)).toBe(false);
       expect(await crop(withTools.runtime, body, sdr, quarter)).toEqual({
         kind: 'unsupported-source-model',
@@ -293,7 +272,7 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
               yield hlg;
             })(),
             facts: facts(hlg, pq10, { width: 96, height: 64 }),
-            region: quarter,
+            pixels: quarter,
             size: 512,
             maxOutputBytes: 5242880,
           })

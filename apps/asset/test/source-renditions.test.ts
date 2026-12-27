@@ -29,6 +29,8 @@ import {
   controlledRenditionProcessor,
   controlledSources,
   unusedMaterializedBytesLayer,
+  unusedPictureCropLayer,
+  unusedSourceBytes,
 } from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -110,10 +112,9 @@ function harness(
                 protections.delete(id);
               }),
           }),
-          Layer.succeed(SourceBytes, {
-            put: () => Effect.die('unused'),
-            prepare: () => Effect.die('unused'),
-            read: (sourceId) =>
+          Layer.succeed(
+            SourceBytes,
+            unusedSourceBytes((sourceId) =>
               options.failRead
                 ? Effect.fail(new SourceFailure({ operation: 'read', cause: 'offline' }))
                 : Effect.sync(() => {
@@ -133,10 +134,12 @@ function harness(
                           finish();
                         }),
                     };
-                  }),
-          }),
+                  })
+            )
+          ),
           Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
           unusedMaterializedBytesLayer,
+          unusedPictureCropLayer,
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
@@ -1483,13 +1486,10 @@ describe('Sources.deliver', capabilityTests, () => {
                     await waitRelease;
                   }).pipe(Effect.andThen(baseStore.port.releaseRead(readId))),
               }),
-              Layer.succeed(SourceBytes, {
-                put: () => Effect.die('unused'),
-                prepare: () => Effect.die('unused'),
-                read: () => Effect.die('unused'),
-              }),
+              Layer.succeed(SourceBytes, unusedSourceBytes()),
               Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
               unusedMaterializedBytesLayer,
+              unusedPictureCropLayer,
               Layer.succeed(RenditionProcessor, {
                 ...controlledRenditionProcessor(),
                 process: (job) =>

@@ -37,6 +37,7 @@ import {
 } from '../src/capabilities/sources/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { authorityFixture } from './fixtures/authority.js';
+import { unusedPictureCropLayer } from './fixtures/controlled-sources.js';
 import { migrateAsset, openPool } from './helpers/postgres.js';
 import { serviceCompositionTests } from './helpers/tags.js';
 
@@ -86,7 +87,8 @@ beforeAll(async () => {
           leaseMs: 1000,
         }),
         storage,
-        processor
+        processor,
+        unusedPictureCropLayer
       )
     )
   );

@@ -54,7 +54,6 @@ import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
 import {
   resolveRenditionLimits,
   sourcesLayer,
-  temporaryPicturesLayer,
   withoutHdrModels,
 } from './capabilities/sources/index.js';
 import { firstSourcesLayer } from './capabilities/first-sources/index.js';
@@ -102,7 +101,6 @@ function authorityComposition(config: Config) {
       }),
       authors: undefined,
       sourceAuthors: undefined,
-      pictureAuthors: undefined,
       firstSources: undefined,
       inspection: undefined,
       bulkGeneration: undefined,
@@ -190,19 +188,15 @@ function authorityComposition(config: Config) {
     readLifetimeMs: authority.sourceOperations.readLifetimeMs,
     renditionLimits: authority.renditionProcessing,
     reuseQualityGate: authority.renditionReuse,
-  }).pipe(Layer.provide(Layer.mergeAll(sourcePersistence, sourceStorage, renditionProcessor)));
-  const temporaryPictures = temporaryPicturesLayer({
-    types,
-    animationLimits: authority.renditionProcessing,
   }).pipe(
     Layer.provide(
       Layer.mergeAll(
         sourcePersistence,
         sourceStorage,
+        renditionProcessor,
         pictureCropLayer({
           timeoutMs: authority.renditionProcessing.timeoutMs,
           stagedBudget,
-          animationLimits: authority.renditionProcessing,
           ...hdrTools,
         }).pipe(Layer.provide(native))
       )
@@ -368,12 +362,10 @@ function authorityComposition(config: Config) {
   );
   const authors = Layer.merge(inspectedLifecycle, authentication);
   const sourceAuthors = Layer.merge(sources, authentication);
-  const pictureAuthors = Layer.merge(temporaryPictures, authentication);
   return {
     operations,
     authors,
     sourceAuthors,
-    pictureAuthors,
     firstSources,
     inspection,
     bulkGeneration,
@@ -486,7 +478,6 @@ export async function createApp(
       authorServices: authority.authors,
       authenticateService: serviceAuthenticator({ user: config.userExportServiceToken }),
       sourceServices: authority.sourceAuthors,
-      temporaryPictureServices: authority.pictureAuthors,
       firstSourceServices: authority.firstSources,
       firstSourceServiceToken: config.firstSourceServiceToken,
       inspectionServices: authority.inspection,

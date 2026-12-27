@@ -22,7 +22,7 @@ import {
 } from '../src/capabilities/sources/index.js';
 import { renditionProcessorContract } from './contracts/rendition-processor.js';
 import { animatedWebp, pictureAnimation } from './fixtures/animation.js';
-import { controlledMaterializedBytes } from './fixtures/controlled-sources.js';
+import { controlledMaterializedBytes, unusedSourceBytes } from './fixtures/controlled-sources.js';
 import { storedOutput } from './fixtures/materialized.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -33,20 +33,17 @@ afterEach(async () => {
 });
 
 const storedInputs = new Map<string, Uint8Array>();
-const sourceBytes: SourceBytesPort = {
-  put: () => Effect.die('unused'),
-  prepare: () => Effect.die('unused'),
-  read: (sourceId) =>
-    Effect.suspend(() => {
-      const body = stored.get(sourceId);
-      if (!body) return Effect.fail(new SourceFailure({ operation: 'read-original', cause: null }));
-      return Effect.succeed({
-        bytes: Readable.from([body]),
-        close: () => Effect.void,
-        closed: Effect.void,
-      });
-    }),
-};
+const sourceBytes: SourceBytesPort = unusedSourceBytes((sourceId) =>
+  Effect.suspend(() => {
+    const body = stored.get(sourceId);
+    if (!body) return Effect.fail(new SourceFailure({ operation: 'read-original', cause: null }));
+    return Effect.succeed({
+      bytes: Readable.from([body]),
+      close: () => Effect.void,
+      closed: Effect.void,
+    });
+  })
+);
 
 async function createRuntime(
   timeoutMs = 60000,

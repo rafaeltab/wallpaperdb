@@ -77,6 +77,7 @@ const runtime = ManagedRuntime.make(
         }),
         Layer.succeed(SourceBytes, {
           put: () => Effect.die('unused'),
+          readCandidate: () => Effect.die('unused'),
           prepare: () => Effect.die('unused'),
           read: (sourceId) => opened(sources.get(sourceId)),
         })

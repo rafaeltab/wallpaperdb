@@ -58,14 +58,9 @@ export {
 export {
   PictureCrop,
   type PictureCropJob,
+  type PictureCropPixels,
   type PictureCropResult,
 } from './contract/picture-crop.js';
-export {
-  TemporaryPictureBytes,
-  type TemporaryPictureBytesPort,
-  TemporaryPictures,
-  type TemporaryPicturesPort,
-} from './contract/temporary-pictures.js';
 export { sourcesLayer } from './implementation.js';
 export { protectedReads } from './protected-read.js';
 export { animationWithinLimits } from './rendition-motion.js';
@@ -107,5 +102,3 @@ export {
   resolveSourceOperations,
   withoutHdrModels,
 } from './policy.js';
-export { resolvePictureCrop } from './picture-crop.js';
-export { temporaryPicturesLayer } from './temporary-pictures.js';

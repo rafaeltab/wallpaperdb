@@ -2,6 +2,7 @@ import {
   controlledSources,
   unusedMaterializedBytesLayer,
   unusedRenditionProcessorLayer,
+  unusedPictureCropLayer,
 } from './fixtures/controlled-sources.js';
 import { controlledBytes } from './fixtures/controlled-bytes.js';
 import { createHash } from 'node:crypto';
@@ -56,6 +57,7 @@ it(
             Layer.succeed(SourceBytes, controlledBytes()),
             unusedRenditionProcessorLayer,
             unusedMaterializedBytesLayer,
+            unusedPictureCropLayer,
             Layer.succeed(MandatoryInspection, {
               inspect: () =>
                 Effect.succeed({

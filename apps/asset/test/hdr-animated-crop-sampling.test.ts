@@ -14,7 +14,7 @@ import {
 import { createStagedByteBudget, pictureCropLayer } from '../src/adapters/sources/index.js';
 import {
   PictureCrop,
-  type PictureCropRegion,
+  type PictureCropPixels,
   type SourceFacts,
 } from '../src/capabilities/sources/index.js';
 import type { Raster } from './fixtures/hdr-color.js';
@@ -26,7 +26,7 @@ afterEach(async () => {
   await Promise.all(scratch.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-const fullSquare: PictureCropRegion = { x: 0, y: 0, width: 1, height: 1 };
+const fullSquare = (size: number): PictureCropPixels => ({ left: 0, top: 0, size });
 
 async function boundedCropper(maxStagedBytes = 268435456) {
   const stagingDir = await mkdtemp(join(tmpdir(), 'hdr-anim-crop-sampling-'));
@@ -38,7 +38,6 @@ async function boundedCropper(maxStagedBytes = 268435456) {
       stagedBudget,
       stagingDir,
       hdrToolchainDir,
-      animationLimits: { maxAnimationFrames: 10000, maxAnimationPixels: 50000000 },
     }).pipe(Layer.provide(nativeWorkLayer()))
   );
   return { runtime, stagingDir, stagedBudget };
@@ -120,7 +119,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
           port.crop({
             bytes: bytesStream(body),
             facts: sourceFacts,
-            region: fullSquare,
+            pixels: fullSquare(96),
             size: 96,
             maxOutputBytes: 5242880,
           })
@@ -163,7 +162,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
           port.crop({
             bytes: bytesStream(body),
             facts: sourceFacts,
-            region: fullSquare,
+            pixels: fullSquare(96),
             size: 96,
             maxOutputBytes: tightCap,
           })
@@ -211,7 +210,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
           port.crop({
             bytes: bytesStream(body),
             facts: sourceFacts,
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: 5242880,
           })
@@ -249,7 +248,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
           port.crop({
             bytes: bytesStream(body),
             facts: sourceFacts,
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: tightCap,
           })
@@ -288,7 +287,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
           port.crop({
             bytes: bytesStream(slowBody),
             facts: slowFacts,
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: 5242880,
           })
@@ -301,7 +300,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
           port.crop({
             bytes: bytesStream(slowBody),
             facts: slowFacts,
-            region: fullSquare,
+            pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: slowQ98Cap,
           })
@@ -345,7 +344,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
     const job = (size: number) => ({
       bytes: bytesStream(body),
       facts: sourceFacts,
-      region: fullSquare,
+      pixels: fullSquare(64),
       size,
       maxOutputBytes: 1048576,
     });

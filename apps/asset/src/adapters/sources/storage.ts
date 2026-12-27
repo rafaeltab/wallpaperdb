@@ -22,8 +22,6 @@ import {
   SourceBytes,
   type SourceBytesPort,
   SourceFailure,
-  TemporaryPictureBytes,
-  type TemporaryPictureBytesPort,
 } from '../../capabilities/sources/index.js';
 import { NativeWork, nativeWorkerPath, runNativeChild } from '../native/index.js';
 import { observeCleanup, observeSourceStorage } from '../telemetry/index.js';
@@ -179,11 +177,15 @@ export function sourceStorageLayer(options: Options) {
       }
       const openObject = objectReads({ claim: claimTransfer, get });
       const storage: SourceBytesPort = {
-        put: (id, bytes, digest) =>
-          run('put-candidate', (signal) =>
+        put: (id, bytes, digest, part = 'input') =>
+          run(part === 'crop' ? 'put-crop' : 'put-candidate', (signal) =>
             withTransferDeadline(signal, (bounded) =>
-              immutablePut(candidateKey(id), bytes, digest, bounded)
+              immutablePut(part === 'crop' ? cropKey(id) : candidateKey(id), bytes, digest, bounded)
             )
+          ),
+        readCandidate: (candidateId) =>
+          run('read-temporary', (signal) =>
+            openObject(candidateKey(candidateId), operations.readLifetimeMs, signal)
           ),
         prepare: (candidateId, sourceId, assetId, facts, part = 'input') =>
           run('prepare-original', (signal) =>
@@ -211,18 +213,6 @@ export function sourceStorageLayer(options: Options) {
         read: (sourceId, assetId, lifetimeMs = operations.readLifetimeMs) =>
           run('read-original', (signal) =>
             openObject(sourceKey(assetId, sourceId), lifetimeMs, signal)
-          ),
-      };
-      const temporary: TemporaryPictureBytesPort = {
-        read: (candidateId) =>
-          run('read-temporary', (signal) =>
-            openObject(candidateKey(candidateId), operations.readLifetimeMs, signal)
-          ),
-        putCrop: (candidateId, bytes, digest) =>
-          run('put-crop', (signal) =>
-            withTransferDeadline(signal, (bounded) =>
-              immutablePut(cropKey(candidateId), bytes, digest, bounded)
-            )
           ),
       };
       const stagedDirs = new Map<string, () => void>();
@@ -393,6 +383,7 @@ export function sourceStorageLayer(options: Options) {
                         cause: 'timeout',
                         // Until all bytes arrived, the wait was for a slot or for storage.
                         bound: arrived ? 'deadline' : 'capacity',
+                        ...(arrived ? { processingTimeout: true } : {}),
                       })
                     ),
                 }),
@@ -457,7 +448,6 @@ export function sourceStorageLayer(options: Options) {
           : fenced;
       };
       return Context.make(SourceBytes, storage).pipe(
-        Context.add(TemporaryPictureBytes, temporary),
         Context.add(MaterializedBytes, materialized),
         Context.add(MandatoryInspection, inspection),
         Context.add(CleanupBytes, {

@@ -28,6 +28,8 @@ export const firstSourceHttp = <E>(
           create: unused,
           status: unused,
           upload: unused,
+          uploadTemporary: unused,
+          crop: unused,
           cancel: unused,
           accept: unused,
           original: unused,

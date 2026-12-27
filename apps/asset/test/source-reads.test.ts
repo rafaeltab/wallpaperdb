@@ -13,6 +13,7 @@ import {
 import {
   unusedMaterializedBytesLayer,
   unusedRenditionProcessorLayer,
+  unusedPictureCropLayer,
 } from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -60,6 +61,7 @@ async function openOriginal(phase: 'authorization' | 'storage-open', movedTo: nu
         Layer.mergeAll(
           unusedRenditionProcessorLayer,
           unusedMaterializedBytesLayer,
+          unusedPictureCropLayer,
           Layer.succeed(SourceStore, {
             transact: (_id, _revision, change) =>
               Effect.gen(function* () {
@@ -76,6 +78,7 @@ async function openOriginal(phase: 'authorization' | 'storage-open', movedTo: nu
           }),
           Layer.succeed(SourceBytes, {
             put: () => Effect.die('unused'),
+            readCandidate: () => Effect.die('unused'),
             prepare: () => Effect.die('unused'),
             read: (_sourceId, _assetId, lifetimeMs) =>
               Effect.gen(function* () {

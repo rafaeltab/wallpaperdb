@@ -37,6 +37,37 @@ const sourceRevision = z
   .object({ expectedSourceSetRevision: z.string().regex(/^(0|[1-9][0-9]{0,39})$/) })
   .strict();
 const defaultInput = sourceRevision.extend({ sourceId: z.string().min(1).max(256) }).strict();
+// Asset validates the values themselves, so an impossible region is a domain outcome.
+const cropRegion = z
+  .object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    width: z.number().finite(),
+    height: z.number().finite(),
+  })
+  .strict();
+const problemSchema = (description: string) => ({
+  description,
+  content: { 'application/problem+json': { schema: { $ref: 'ProblemDetails#' } } },
+});
+const temporaryPictureSchema = {
+  tags: ['Temporary pictures'],
+  security: [{ ownerSession: [] }],
+  response: {
+    400: problemSchema('The request is malformed'),
+    401: problemSchema('The Owner is not signed in'),
+    404: problemSchema('The candidate is not available to this Owner'),
+    409: problemSchema('The candidate already holds other bytes or another crop'),
+    413: problemSchema("The picture exceeds the policy's temporary input limit"),
+    422: problemSchema('The crop is not a square part of the picture, or nothing is ready to crop'),
+    503: problemSchema(
+      'Processing is busy, took too long or is temporarily unavailable. Retry-After says when to retry'
+    ),
+  },
+};
+/** The server closes a connection that stays silent, which processing does. Its own deadline
+ * bounds it instead. The next request on the connection gets the server's limit again. */
+const allowSilence = (reply: FastifyReply) => reply.raw.setTimeout(0, () => undefined);
 function sourceChangeOptions(schema: z.AnyZodObject) {
   return {
     schema: { body: zodToJsonSchema(schema) },
@@ -249,6 +280,80 @@ export function registerSourceRoutes(app: FastifyInstance, execution: SourceExec
           finish();
           return outcome(reply, result);
         }
+      );
+    }
+  );
+  app.put<{ Params: { assetId: string; candidateId: string } }>(
+    '/assets/:assetId/source-candidates/:candidateId/temporary-picture',
+    {
+      schema: {
+        ...temporaryPictureSchema,
+        summary: 'Upload a private picture for Asset to crop',
+      },
+    },
+    (request, reply) => {
+      if (!(request.body instanceof Readable))
+        return reply
+          .code(400)
+          .type('application/problem+json')
+          .send(problem(400, 'invalid-request'));
+      request.body.once('end', () => allowSilence(reply));
+      const { bytes, finish } = receiveBytes(request.body, reply);
+      return run(
+        request,
+        reply,
+        (sources, owner) =>
+          sources.uploadTemporary(
+            owner,
+            request.params.assetId,
+            request.params.candidateId,
+            bytes,
+            requestContext(request)
+          ),
+        (result) => {
+          finish();
+          return outcome(reply, result);
+        }
+      );
+    }
+  );
+  app.post<{ Params: { assetId: string; candidateId: string } }>(
+    '/assets/:assetId/source-candidates/:candidateId/crop',
+    {
+      schema: {
+        ...temporaryPictureSchema,
+        summary: 'Crop the uploaded picture into the candidate Source',
+        description:
+          'The region is a fraction of the picture as displayed, after its orientation is applied, and square in displayed pixels. A candidate takes one region.',
+        body: zodToJsonSchema(cropRegion),
+      },
+      validatorCompiler: () => (value: unknown) => {
+        const parsed = cropRegion.safeParse(value);
+        return parsed.success
+          ? { value: parsed.data }
+          : { error: new Error('Invalid crop region') };
+      },
+    },
+    (request, reply) => {
+      const body = cropRegion.safeParse(request.body);
+      if (!body.success)
+        return reply
+          .code(400)
+          .type('application/problem+json')
+          .send(problem(400, 'invalid-request'));
+      allowSilence(reply);
+      return run(
+        request,
+        reply,
+        (sources, owner) =>
+          sources.crop(
+            owner,
+            request.params.assetId,
+            request.params.candidateId,
+            body.data,
+            requestContext(request)
+          ),
+        (result) => outcome(reply, result)
       );
     }
   );

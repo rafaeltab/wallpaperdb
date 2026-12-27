@@ -18,6 +18,7 @@ import {
   controlledRenditionProcessor,
   controlledSources,
   unusedMaterializedBytesLayer,
+  unusedPictureCropLayer,
 } from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -72,11 +73,13 @@ async function jobFor(query: Record<string, unknown>, hdrTools: boolean) {
           Layer.succeed(SourceStore, controlledSources(state).port),
           Layer.succeed(SourceBytes, {
             put: () => Effect.die('unused'),
+            readCandidate: () => Effect.die('unused'),
             prepare: () => Effect.die('unused'),
             read: () => Effect.die('unused'),
           }),
           Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
           unusedMaterializedBytesLayer,
+          unusedPictureCropLayer,
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({

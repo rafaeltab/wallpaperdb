@@ -96,7 +96,7 @@ describe('pictures whose download stalls', drivenAdapterIntegrationTests, () => 
               byteLength: body.length,
               digest: createHash('sha256').update(body).digest('hex'),
             },
-            region: { x: 0.25, y: 0.125, width: 0.5, height: 0.75 },
+            pixels: { left: 24, top: 8, size: 48 },
             size: 512,
             maxOutputBytes: 5242880,
           })

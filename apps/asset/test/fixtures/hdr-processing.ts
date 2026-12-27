@@ -52,6 +52,7 @@ export async function hdrScratchDir(prefix: string) {
 
 const sourceBytes: SourceBytesPort = {
   put: () => Effect.die('unused'),
+  readCandidate: () => Effect.die('unused'),
   prepare: () => Effect.die('unused'),
   read: (sourceId) =>
     Effect.suspend(() => {

@@ -147,6 +147,7 @@ describe(
       const { bytes } = await makeAnimatedPqFixture({ frames: [opaque0, fractional1] });
       const sourceBytes: SourceBytesPort = {
         put: () => Effect.die('unused'),
+        readCandidate: () => Effect.die('unused'),
         prepare: () => Effect.die('unused'),
         read: () =>
           Effect.succeed({
@@ -530,6 +531,7 @@ describe(
       const budget = createStagedByteBudget(bytes.length + 250_000);
       const sourceBytes: SourceBytesPort = {
         put: () => Effect.die('unused'),
+        readCandidate: () => Effect.die('unused'),
         prepare: () => Effect.die('unused'),
         read: () =>
           Effect.succeed({

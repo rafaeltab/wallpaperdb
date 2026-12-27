@@ -3,15 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cause, Effect, Layer } from 'effect';
 import {
-  animationWithinLimits,
-  type ConfiguredAnimationLimits,
-  maxHdrSourcePixels,
   PictureCrop,
   type PictureCropJob,
+  type PictureCropPixels,
   type PictureCropResult,
-  type RenditionLimits,
-  resolveHdrCropAnimationLimits,
-  resolvePictureCrop,
   type SourceFacts,
   SourceFailure,
 } from '../../capabilities/sources/index.js';
@@ -26,8 +21,6 @@ import { transformAnimatedHdrAvif } from './hdr-avif-animation.js';
 import { hdrResizeFilterGraph } from './hdr-avif-filters.js';
 import type { StagedByteBudget } from './storage-helpers.js';
 
-type AnimationLimits = Pick<RenditionLimits, 'maxAnimationFrames' | 'maxAnimationPixels'>;
-
 interface Options {
   /** Complete deadline of one crop, spanning the native slot wait, staging and every tool. */
   readonly timeoutMs: number;
@@ -36,7 +29,6 @@ interface Options {
   readonly hdrToolchainDir?: string;
   readonly hdrThreads?: number;
   readonly stagingDir?: string;
-  readonly animationLimits?: ConfiguredAnimationLimits;
 }
 
 const operation = 'crop-picture';
@@ -82,22 +74,17 @@ function arrivals(bytes: AsyncIterable<Uint8Array>) {
 
 const staticHdrModels: ReadonlySet<string> = new Set(['hdr-pq-avif', 'hdr-hlg-avif']);
 
-const croppable = (facts: SourceFacts, limits: AnimationLimits) => {
-  if (facts.width * facts.height > maxHdrSourcePixels) return false;
+const croppable = (facts: SourceFacts) => {
   if (staticHdrModels.has(facts.model)) return !facts.animation;
   return (
     facts.model === 'animated-hdr-pq-avif' &&
     facts.animation !== undefined &&
-    facts.animation.frames >= 2 &&
-    animationWithinLimits(facts, limits)
+    facts.animation.frames >= 2
   );
 };
 
 const cropGraph =
-  (
-    pixels: NonNullable<ReturnType<typeof resolvePictureCrop>>,
-    output: { readonly width: number; readonly height: number }
-  ) =>
+  (pixels: PictureCropPixels, output: { readonly width: number; readonly height: number }) =>
   (source: HdrAvifEncoding) =>
     hdrResizeFilterGraph({
       transfer: source.transfer,
@@ -114,7 +101,6 @@ const cropGraph =
  * crop owns a scratch directory counted against the staged-byte budget and removed when it
  * ends, by success, failure, cancellation, deadline or shutdown. */
 export function pictureCropLayer(options: Options) {
-  const animationLimits = resolveHdrCropAnimationLimits(options.animationLimits);
   return Layer.effect(
     PictureCrop,
     Effect.gen(function* () {
@@ -130,14 +116,9 @@ export function pictureCropLayer(options: Options) {
           await Promise.allSettled(children.map((child) => child.exited));
         })
       );
-      const supports = (facts: SourceFacts) =>
-        toolchain !== undefined && croppable(facts, animationLimits);
+      const supports = (facts: SourceFacts) => toolchain !== undefined && croppable(facts);
 
-      const run = (
-        job: PictureCropJob,
-        pixels: NonNullable<ReturnType<typeof resolvePictureCrop>>,
-        scratch: ReturnType<typeof ownReservations>
-      ) =>
+      const run = (job: PictureCropJob, scratch: ReturnType<typeof ownReservations>) =>
         Effect.scoped(
           Effect.gen(function* () {
             if (!toolchain) return { kind: 'unsupported-source-model' } as const;
@@ -163,13 +144,10 @@ export function pictureCropLayer(options: Options) {
               toolchain,
               threads: options.hdrThreads ?? 1,
               active,
-              graph: cropGraph(pixels, output),
+              graph: cropGraph(job.pixels, output),
             };
             if (job.facts.model === 'animated-hdr-pq-avif') {
-              const maxOutputFrames = Math.min(
-                animationLimits.maxAnimationFrames,
-                Math.floor(animationLimits.maxAnimationPixels / (job.size * job.size))
-              );
+              const maxOutputFrames = job.maxOutputFrames ?? job.facts.animation?.frames ?? 0;
               if (maxOutputFrames < 2) return { kind: 'output-limit-exceeded' } as const;
               const result = yield* transformAnimatedHdrAvif({
                 ...common,
@@ -237,12 +215,10 @@ export function pictureCropLayer(options: Options) {
         crop: (job) =>
           Effect.suspend((): Effect.Effect<PictureCropResult, SourceFailure> => {
             if (!supports(job.facts)) return Effect.succeed({ kind: 'unsupported-source-model' });
-            const pixels = resolvePictureCrop(job.facts, job.region);
-            if (!pixels) return Effect.succeed({ kind: 'invalid-crop' });
             if (disposed) return Effect.fail(bounded('shutdown', 'shutting-down'));
             const scratch = ownReservations(options.stagedBudget);
             const input = arrivals(job.bytes);
-            const work = run({ ...job, bytes: input.bytes }, pixels, scratch).pipe(
+            const work = run({ ...job, bytes: input.bytes }, scratch).pipe(
               Effect.catchTag('SourceFailure', (failure) =>
                 failure.bound === 'capacity' && scratch.exceeded()
                   ? Effect.succeed({ kind: 'processing-limit-exceeded' } as const)
@@ -257,7 +233,16 @@ export function pictureCropLayer(options: Options) {
                 duration: options.timeoutMs,
                 // Until all of the picture arrived, the wait was for a slot or for storage.
                 orElse: () =>
-                  Effect.fail(bounded(input.complete() ? 'deadline' : 'capacity', 'timeout')),
+                  Effect.fail(
+                    input.complete()
+                      ? new SourceFailure({
+                          operation,
+                          cause: 'timeout',
+                          bound: 'deadline',
+                          processingTimeout: true,
+                        })
+                      : bounded('capacity', 'timeout')
+                  ),
               }),
               Effect.mapError((error) =>
                 disposed && !error.bound ? bounded('shutdown', error.cause) : error

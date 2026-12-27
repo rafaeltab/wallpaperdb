@@ -22,7 +22,7 @@ import { controlledBytes } from './fixtures/controlled-bytes.js';
 import {
   controlledSources,
   unusedMaterializedBytesLayer,
-  unusedRenditionProcessorLayer,
+  unusedSourcePortsLayer,
 } from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -152,7 +152,7 @@ function fixture(
           )
         ),
     }),
-    unusedRenditionProcessorLayer,
+    unusedSourcePortsLayer,
     unusedMaterializedBytesLayer
   );
   const runtimes = [

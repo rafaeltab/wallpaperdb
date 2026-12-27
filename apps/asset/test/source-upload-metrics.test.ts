@@ -51,6 +51,8 @@ it(
             create: () => Effect.succeed({ kind: 'candidate', candidate: baseCandidate }),
             status: () => Effect.die('unused'),
             cancel: () => Effect.die('unused'),
+            uploadTemporary: () => Effect.die('unused'),
+            crop: () => Effect.die('unused'),
             upload: (_owner, _assetId, candidateId) =>
               candidateId === 'left'
                 ? Effect.interrupt

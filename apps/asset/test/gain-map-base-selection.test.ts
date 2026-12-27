@@ -20,6 +20,7 @@ import {
   controlledRenditionProcessor,
   controlledSources,
   unusedMaterializedBytesLayer,
+  unusedPictureCropLayer,
 } from './fixtures/controlled-sources.js';
 import { capabilityTests } from './helpers/tags.js';
 
@@ -80,11 +81,13 @@ async function jobFor(
           Layer.succeed(SourceStore, controlledSources(state).port),
           Layer.succeed(SourceBytes, {
             put: () => Effect.die('unused'),
+            readCandidate: () => Effect.die('unused'),
             prepare: () => Effect.die('unused'),
             read: () => Effect.die('unused'),
           }),
           Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
           unusedMaterializedBytesLayer,
+          unusedPictureCropLayer,
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
@@ -177,11 +180,13 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
               Layer.succeed(SourceStore, controlledSources(pendingState).port),
               Layer.succeed(SourceBytes, {
                 put: () => Effect.die('unused'),
+                readCandidate: () => Effect.die('unused'),
                 prepare: () => Effect.die('unused'),
                 read: () => Effect.die('unused'),
               }),
               Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
               unusedMaterializedBytesLayer,
+              unusedPictureCropLayer,
               Layer.succeed(
                 RenditionProcessor,
                 controlledRenditionProcessor({ qualification: gainMapBaseQualification })

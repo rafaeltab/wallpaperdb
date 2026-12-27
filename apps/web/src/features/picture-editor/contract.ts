@@ -100,7 +100,7 @@ export type HdrPictureModel =
 /** Outcome of inspecting and opening a chosen file for editing. */
 export type PictureOpenResult<Bytes> =
   | { readonly ok: true; readonly source: PictureSource<Bytes> }
-  | { readonly ok: false; readonly refusal: string };
+  | { readonly ok: false; readonly refusal: string; readonly retryable?: boolean };
 
 export interface PictureSelection<Input, Bytes> {
   file: Input;

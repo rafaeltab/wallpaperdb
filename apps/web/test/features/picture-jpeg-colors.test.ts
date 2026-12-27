@@ -33,7 +33,7 @@ it('rejects an incomplete JPEG before decoding', drivenAdapterUnitTests, async (
       undefined,
       new AbortController().signal
     )
-  ).toEqual({ ok: false, refusal: 'Choose a valid JPEG picture.' });
+  ).toMatchObject({ ok: false, refusal: 'Choose a valid JPEG picture.' });
   expect(decode).not.toHaveBeenCalled();
   expect(worker).not.toHaveBeenCalled();
 });

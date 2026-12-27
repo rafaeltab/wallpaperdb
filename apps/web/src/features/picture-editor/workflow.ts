@@ -254,7 +254,8 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     pending: PictureSelection<Input, Bytes>
   ) {
     if (!result.ok) {
-      update({ refusal: result.refusal });
+      if (!framed && result.retryable) update({ selection: pending, error: result.refusal });
+      else update({ refusal: result.refusal });
       return;
     }
     if (framed && dependencies.availability.isBusy()) {

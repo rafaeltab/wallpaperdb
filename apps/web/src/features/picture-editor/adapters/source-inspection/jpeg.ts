@@ -5,10 +5,10 @@ import {
   checkHdrExtent,
   checkLocalDimensions,
   DamagedPicture,
+  invalidLocal,
   type PictureBytes,
   pictureBytes,
   profileTransfer,
-  refused,
   type SourceInspection,
   text,
   UnclearRange,
@@ -236,6 +236,6 @@ export async function inspectJpeg(
   if (dimensions) return dimensions;
   if (header.stop === 'eoi') return { kind: 'local' };
   if (header.stop === 'damaged' || !(await hasEndOfImage(bytes, header.stopOffset)))
-    return refused('Choose a valid JPEG picture.');
+    return invalidLocal('Choose a valid JPEG picture.');
   return { kind: 'local' };
 }

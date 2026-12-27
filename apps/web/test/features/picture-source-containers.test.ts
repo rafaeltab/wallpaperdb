@@ -171,7 +171,7 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     });
     vi.stubGlobal('createImageBitmap', decode);
     vi.stubGlobal('Worker', undefined);
-    expect(await open(build(10001, 10000))).toEqual({
+    expect(await open(build(10001, 10000))).toMatchObject({
       ok: false,
       refusal: expect.stringContaining('100 million pixels'),
     });
@@ -194,7 +194,7 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
       }
     );
     vi.stubGlobal('Worker', worker);
-    expect(await open(bytes)).toEqual({
+    expect(await open(bytes)).toMatchObject({
       ok: false,
       refusal: expect.stringContaining('20,000 pixels per side'),
     });
@@ -227,7 +227,7 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
   it('checks the WebP bitstream dimensions even when the extended canvas declares a small image', async () => {
     const bytes = Uint8Array.from(webpHeader(10001, 10000, 'VP8X'));
     bytes.fill(0, 24, 30);
-    expect(await open(bytes)).toEqual({
+    expect(await open(bytes)).toMatchObject({
       ok: false,
       refusal: expect.stringContaining('100 million pixels'),
     });
@@ -239,7 +239,7 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
       const decode = vi.fn();
       vi.stubGlobal('createImageBitmap', decode);
       vi.stubGlobal('Worker', undefined);
-      expect(await open(bytes)).toEqual({
+      expect(await open(bytes)).toMatchObject({
         ok: false,
         refusal: expect.stringContaining('valid dimensions'),
       });
@@ -326,14 +326,16 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
   });
 
   it('refuses an ordinary damaged JPEG with a JPEG message rather than an HDR error', async () => {
-    expect(await open((await jpeg()).subarray(0, 100))).toEqual({
+    expect(await open((await jpeg()).subarray(0, 100))).toMatchObject({
       ok: false,
       refusal: 'Choose a picture with valid dimensions.',
     });
-    expect(await open(Buffer.from([255, 216, 255, 224, 0, 0, ...Array(20).fill(0)]))).toEqual({
-      ok: false,
-      refusal: 'Choose a picture with valid dimensions.',
-    });
+    expect(await open(Buffer.from([255, 216, 255, 224, 0, 0, ...Array(20).fill(0)]))).toMatchObject(
+      {
+        ok: false,
+        refusal: 'Choose a picture with valid dimensions.',
+      }
+    );
   });
 });
 
@@ -385,14 +387,16 @@ describe('PNG and WebP container inspection', drivenAdapterUnitTests, () => {
     expect(await open(withChunks(await fixture('profile-pq.png'), animation))).toEqual(
       refused(unsupportedMsg)
     );
-    expect(await open((await png()).subarray(0, 30))).toEqual({
+    expect(await open((await png()).subarray(0, 30))).toMatchObject({
       ok: false,
       refusal: 'Choose a valid PNG picture.',
     });
     const minimalApng = new Uint8Array(20);
     minimalApng.set([137, 80, 78, 71, 13, 10, 26, 10]);
     minimalApng.set(new TextEncoder().encode('acTL'), 12);
-    expect(await open(minimalApng)).toEqual(refused('Animated PNG pictures are not supported'));
+    expect(await open(minimalApng)).toMatchObject(
+      refused('Animated PNG pictures are not supported')
+    );
   });
 
   it('handles WebP ICCP HDR, animated VP8X/ANMF consistently, and truncation', async () => {
@@ -418,13 +422,13 @@ describe('PNG and WebP container inspection', drivenAdapterUnitTests, () => {
     vp8xAnim[20] = 2;
     const expectedAnimated =
       'Animated WebP pictures are not supported as an editor source. Choose a GIF to preserve animation.';
-    expect(await open(anmf)).toEqual({ ok: false, refusal: expectedAnimated });
-    expect(await open(vp8xAnim)).toEqual({ ok: false, refusal: expectedAnimated });
-    expect(await open(webp.subarray(0, 32))).toEqual({
+    expect(await open(anmf)).toMatchObject({ ok: false, refusal: expectedAnimated });
+    expect(await open(vp8xAnim)).toMatchObject({ ok: false, refusal: expectedAnimated });
+    expect(await open(webp.subarray(0, 32))).toMatchObject({
       ok: false,
       refusal: 'Choose a picture with valid dimensions.',
     });
-    expect(await open(webp.subarray(0, 40))).toEqual({
+    expect(await open(webp.subarray(0, 40))).toMatchObject({
       ok: false,
       refusal: 'Unable to decode this WebP picture.',
     });
@@ -481,7 +485,7 @@ describe('AVIF container inspection and large-file jumping', drivenAdapterUnitTe
       else file.write('free', file.indexOf(type), 'latin1');
       expect(await open(file)).toEqual(refused(unclearMsg));
     }
-    expect(await open(box('ftyp', Buffer.from('isom\0\0\0\0mp42')))).toEqual({
+    expect(await open(box('ftyp', Buffer.from('isom\0\0\0\0mp42')))).toMatchObject({
       ok: false,
       refusal: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
     });

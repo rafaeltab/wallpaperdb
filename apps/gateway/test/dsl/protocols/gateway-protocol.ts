@@ -200,6 +200,7 @@ export class GatewayStackProtocol {
           id,
           type,
           time,
+          datacontenttype: 'application/json',
           data,
         })
       )

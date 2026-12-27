@@ -159,9 +159,7 @@ export function buildCloudEvent<T extends object>(options: {
     id: options.id,
     type: options.type,
     time: options.time ?? DEFAULT_TIMESTAMP,
-    ...(options.datacontenttype !== undefined
-      ? { datacontenttype: options.datacontenttype }
-      : { datacontenttype: 'application/json' }),
+    ...(options.datacontenttype !== undefined ? { datacontenttype: options.datacontenttype } : {}),
     ...(options.correlationid !== undefined ? { correlationid: options.correlationid } : {}),
     ...(options.causationid !== undefined ? { causationid: options.causationid } : {}),
     ...(options.causationsource !== undefined ? { causationsource: options.causationsource } : {}),

@@ -1,56 +1,46 @@
 import { Effect, Layer } from 'effect';
-import { type Config, pictureImportAccess } from './config.js';
+import { ownedRecordsLayer, profileRecordStoreLayer } from './adapters/access-export/index.js';
 import { Database, databaseLayer } from './adapters/database/index.js';
-import {
-  brokerLayer,
-  eventStoreLayer,
-  eventPublisherLayer,
-  ownershipConsumerLayer,
-  wallpaperHistoryLayer,
-  EventsHealth,
-  ConsumerHealth,
-} from './adapters/events/index.js';
 import {
   clerkIdentityDeletionLayer,
   ErasureBrokerHealth,
   erasureBrokerLayer,
-  erasureStoreLayer,
-  receiptTokensLayer,
   erasureLedgerLayer,
+  erasuresLayer,
   unconfiguredErasureCommandsLayer,
   unconfiguredErasureLedgerLayer,
 } from './adapters/erasure/index.js';
-import { ownedRecordsLayer, profileRecordStoreLayer } from './adapters/access-export/index.js';
-import { profileStoreLayer, clerkIdentitiesLayer } from './adapters/profiles/index.js';
-import { pictureCodecLayer } from './adapters/pictures/index.js';
+import {
+  brokerLayer,
+  ConsumerHealth,
+  EventsHealth,
+  eventPublisherLayer,
+  eventStoreLayer,
+  ownershipConsumerLayer,
+  wallpaperHistoryLayer,
+} from './adapters/events/index.js';
+import { attachmentBrokerLayer } from './adapters/picture-attachments/index.js';
+import { attachmentPostgresLayer } from './adapters/picture-attachments/store.js';
 import {
   assetPicturesLayer,
   pictureImportStoreLayer,
   pictureSourceLayer,
 } from './adapters/picture-imports/index.js';
+import { pictureCodecLayer } from './adapters/pictures/index.js';
+import { clerkIdentitiesLayer, profileStoreLayer } from './adapters/profiles/index.js';
 import { accessExportsLayer } from './capabilities/access-export/index.js';
-import { Identities, profilesLayer } from './capabilities/profile/index.js';
-import {
-  ErasureDispatch,
-  erasureDispatchLayer,
-  ErasureLedger,
-  erasureResultsLayer,
-  Erasures,
-  erasuresLayer,
-  IdentityDeletion,
-} from './capabilities/erasure/index.js';
-import { picturesLayer } from './capabilities/pictures/index.js';
-import { PictureImports, pictureImportsLayer } from './capabilities/picture-imports/index.js';
-import { Maintenance, maintenanceLayer } from './capabilities/maintenance/index.js';
 import { AvailabilityProbe, availabilityLayer } from './capabilities/availability/index.js';
-import { createHttpApp } from './http/index.js';
-import { Workers, workerLayer } from './workers.js';
-import { tracingLayer } from './runtime.js';
-import { attachmentPostgresLayer } from './adapters/picture-attachments/store.js';
-import { attachmentBrokerLayer } from './adapters/picture-attachments/index.js';
+import { ErasureLedger, Erasures, IdentityDeletion } from './capabilities/erasure/index.js';
+import { Maintenance, maintenanceLayer } from './capabilities/maintenance/index.js';
 import { pictureAttachmentsLayer } from './capabilities/picture-attachments/index.js';
-import { registerAttachmentHttp } from './http/index.js';
+import { PictureImports, pictureImportsLayer } from './capabilities/picture-imports/index.js';
+import { picturesLayer } from './capabilities/pictures/index.js';
+import { Identities, profilesLayer } from './capabilities/profile/index.js';
+import { type Config, pictureImportAccess } from './config.js';
+import { createHttpApp, registerAttachmentHttp } from './http/index.js';
 import { monitorLayer } from './monitor.js';
+import { tracingLayer } from './runtime.js';
+import { Workers, workerLayer } from './workers.js';
 
 export interface AppOptions {
   readonly logger?: boolean;
@@ -68,18 +58,9 @@ const attachmentPersistence = (workflow: NonNullable<Config['attachmentWorkflow'
     ...workflow,
     leaseMs: 30000,
   });
-const idleErasureLayer = Layer.merge(
-  Layer.succeed(ErasureDispatch, {
-    recordDue: () => Effect.succeed({ completed: 0, failed: 0 }),
-    sendDue: () => Effect.succeed({ completed: 0, failed: 0 }),
-  }),
-  Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) })
-);
-
-const unconfiguredErasureLayer = erasureDispatchLayer.pipe(
-  Layer.provide(unconfiguredErasureCommandsLayer),
-  Layer.merge(Layer.succeed(ErasureBrokerHealth, { check: () => Effect.succeed(true) }))
-);
+const healthyErasureBroker = Layer.succeed(ErasureBrokerHealth, {
+  check: () => Effect.succeed(true),
+});
 
 function ledgerLayer({ attachmentWorkflow, natsUrl }: Config) {
   if (!attachmentWorkflow) return unconfiguredErasureLedgerLayer;
@@ -87,22 +68,17 @@ function ledgerLayer({ attachmentWorkflow, natsUrl }: Config) {
   return erasureLedgerLayer({ ...credential, natsUrl: ledgerUrl });
 }
 
-function erasureTransportLayer(config: Config) {
+function erasureCommandsLayer(config: Config) {
   const { attachmentWorkflow, natsUrl } = config;
-  if (!attachmentWorkflow) return unconfiguredErasureLayer;
+  if (!attachmentWorkflow)
+    return Layer.merge(unconfiguredErasureCommandsLayer, healthyErasureBroker);
   const { credential, contributorErasure, erasureLedger: _, ...delivery } = attachmentWorkflow;
-  return erasureDispatchLayer.pipe(
-    Layer.provideMerge(
-      erasureBrokerLayer({
-        ...delivery,
-        natsUrl,
-        asset: credential,
-        wallpaper: contributorErasure.credential,
-      }).pipe(
-        Layer.provide(Layer.merge(erasureResultsLayer, attachmentPersistence(attachmentWorkflow)))
-      )
-    )
-  );
+  return erasureBrokerLayer({
+    ...delivery,
+    natsUrl,
+    asset: credential,
+    wallpaper: contributorErasure.credential,
+  }).pipe(Layer.provide(attachmentPersistence(attachmentWorkflow)));
 }
 
 export function userLayer(config: Config, options: AppOptions = {}) {
@@ -137,32 +113,24 @@ export function userLayer(config: Config, options: AppOptions = {}) {
       )
     )
   );
-  const erasureStore = erasureStoreLayer.pipe(Layer.provide(database));
+  const erasureBroker =
+    options.workers === false
+      ? healthyErasureBroker
+      : erasureCommandsLayer(config).pipe(Layer.provide(database));
   const erasures = erasuresLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        erasureStore,
-        receiptTokensLayer,
+        database,
+        erasureBroker,
         options.identityDeletion
           ? Layer.succeed(IdentityDeletion, options.identityDeletion)
-          : clerkIdentityDeletionLayer({ clerkSecretKey: config.clerkSecretKey })
+          : clerkIdentityDeletionLayer({ clerkSecretKey: config.clerkSecretKey }),
+        options.erasureLedger
+          ? Layer.succeed(ErasureLedger, options.erasureLedger)
+          : ledgerLayer(config)
       )
     )
   );
-  const erasureTransport =
-    options.workers === false
-      ? idleErasureLayer
-      : erasureTransportLayer(config).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              erasureStore,
-              database,
-              options.erasureLedger
-                ? Layer.succeed(ErasureLedger, options.erasureLedger)
-                : ledgerLayer(config)
-            )
-          )
-        );
   const pictures = picturesLayer({
     profilePictureMaxBytes: config.profilePictureMaxBytes,
   }).pipe(
@@ -231,7 +199,6 @@ export function userLayer(config: Config, options: AppOptions = {}) {
             const jobs = yield* Maintenance;
             const pictureImports = yield* PictureImports;
             const erasure = yield* Erasures;
-            const dispatch = yield* ErasureDispatch;
             return workerLayer(
               [
                 {
@@ -272,7 +239,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                   name: 'erasure-ledger',
                   intervalMs: 1000,
                   run: (stopping) =>
-                    dispatch.recordDue(stopping).pipe(Effect.map((result) => result.failed === 0)),
+                    erasure.recordDue(stopping).pipe(Effect.map((result) => result.failed === 0)),
                 },
                 {
                   name: 'identity-deletion',
@@ -286,7 +253,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
                   name: 'erasure-commands',
                   intervalMs: 1000,
                   run: (stopping) =>
-                    dispatch.sendDue(stopping).pipe(Effect.map((result) => result.failed === 0)),
+                    erasure.sendDue(stopping).pipe(Effect.map((result) => result.failed === 0)),
                 },
                 {
                   name: 'deleted-wallpaper-retention',
@@ -302,7 +269,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
               options.shutdownTimeoutMs
             );
           })
-        ).pipe(Layer.provide(Layer.mergeAll(maintenance, imports, erasures, erasureTransport)));
+        ).pipe(Layer.provide(Layer.mergeAll(maintenance, imports, erasures)));
   const probe = Layer.effect(
     AvailabilityProbe,
     Effect.gen(function* () {
@@ -328,7 +295,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
           ),
       });
     })
-  ).pipe(Layer.provide(Layer.mergeAll(database, broker, consumer, workers, erasureTransport)));
+  ).pipe(Layer.provide(Layer.mergeAll(database, broker, consumer, workers, erasureBroker)));
   const services = Layer.mergeAll(
     profiles,
     pictures,
@@ -360,14 +327,11 @@ export function createApp(config: Config, options: AppOptions = {}) {
             if (!workflow) return;
             const database = databaseLayer({ databaseUrl: config.databaseUrl });
             const persistence = attachmentPersistence(workflow).pipe(Layer.provide(database));
-            const erasureResults = erasureResultsLayer.pipe(
-              Layer.provide(erasureStoreLayer),
-              Layer.provide(database)
-            );
+            const erasures = erasuresLayer.pipe(Layer.provide(database));
             const attachments = pictureAttachmentsLayer.pipe(Layer.provide(persistence));
             const services = attachmentBrokerLayer({ ...workflow, natsUrl: config.natsUrl }).pipe(
               Layer.provideMerge(attachments),
-              Layer.provide(Layer.merge(persistence, erasureResults)),
+              Layer.provide(Layer.merge(persistence, erasures)),
               Layer.provideMerge(tracingLayer)
             );
             await registerAttachmentHttp(app, services, true);

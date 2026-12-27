@@ -1,11 +1,11 @@
 import { Effect } from 'effect';
+import { Erasures } from '../../capabilities/erasure/index.js';
 import {
-  PictureAttachments,
   AttachmentDelivery,
+  PictureAttachments,
 } from '../../capabilities/picture-attachments/index.js';
-import { ErasureResults } from '../../capabilities/erasure/index.js';
-import { decodeConfirmation } from './translation.js';
 import { observeWorkflow } from '../observations/index.js';
+import { decodeConfirmation } from './translation.js';
 /** Only trusted operator composition exposes replay of retained valid input. */
 export const recoverConfirmation = (id: string) =>
   Effect.gen(function* () {
@@ -15,7 +15,7 @@ export const recoverConfirmation = (id: string) =>
     const decoded = decodeConfirmation(new TextEncoder().encode(payload));
     if (decoded.kind === 'invalid') return false;
     const attachments = yield* PictureAttachments;
-    const erasures = yield* ErasureResults;
+    const erasures = yield* Erasures;
     const result = yield* observeWorkflow(
       'user.workflow.recover-confirmation',
       decoded.context,

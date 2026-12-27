@@ -1,33 +1,72 @@
-import { Effect } from 'effect';
-import { describe, expect, it } from 'vitest';
-import { ErasureStore } from '../src/capabilities/erasure/index.js';
+import { Effect, Fiber, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Database } from '../src/adapters/database/index.js';
+import { erasuresLayer } from '../src/adapters/erasure/index.js';
+import {
+  type ErasureCommand,
+  ErasureCommands,
+  ErasureLedger,
+  ErasureLedgerHistory,
+  Erasures,
+  IdentityDeletion,
+} from '../src/capabilities/erasure/index.js';
 import { MaintenanceStore } from '../src/capabilities/maintenance/index.js';
 import { AttachmentDelivery } from '../src/capabilities/picture-attachments/index.js';
 import { ProfileStore } from '../src/capabilities/profile/index.js';
-import { erasureStoreContract } from './contracts/erasure-store.js';
 import { erasureDatabase } from './helpers/erasure-database.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
+const DAY = 86_400_000;
+
 describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   const { now, run, create, erase, attachments, rowsMentioning, ...database } = erasureDatabase();
-  /** Stores the ledger entry that is due, so that the erasure can go on. */
-  const recordEntry = () =>
-    run(
-      ErasureStore.use((store) =>
-        store
-          .claimLedgerEntry(now, now)
-          .pipe(
-            Effect.flatMap((due) => (due ? store.ledgerEntryStored(due, now, now) : Effect.void))
-          )
+  const runtimes: Array<ManagedRuntime.ManagedRuntime<Erasures, unknown>> = [];
+
+  afterEach(async () => {
+    while (runtimes.length) await runtimes.pop()?.dispose();
+  });
+
+  async function wiredErasures(
+    entries: ReadonlyArray<{ profileId: string; startedAt: Date }> = []
+  ) {
+    const db = await database.runtime().runPromise(Database);
+    const sent: ErasureCommand[] = [];
+    const layer = erasuresLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Database, db),
+          Layer.succeed(IdentityDeletion, { delete: () => Effect.void }),
+          Layer.succeed(ErasureLedger, { record: () => Effect.void }),
+          Layer.succeed(ErasureCommands, {
+            send: (command) =>
+              Effect.sync(() => {
+                sent.push(command);
+              }),
+          }),
+          Layer.succeed(ErasureLedgerHistory, {
+            read: () => Effect.succeed({ createdAt: new Date(0), entries }),
+          })
+        )
       )
     );
-
-  describe('shared ErasureStore contract', () => {
-    erasureStoreContract(async () => ({
-      store: await database.runtime().runPromise(ErasureStore),
-      isErased: (profileId) => run(ProfileStore.use((store) => store.isErased(profileId))),
-    }));
-  });
+    const runtime = ManagedRuntime.make(layer);
+    runtimes.push(runtime);
+    const exec = <A, E>(use: (e: Erasures) => Effect.Effect<A, E>) =>
+      runtime.runPromise(Erasures.use(use));
+    const confirmDue = async (deletedWallpapers = 1) => {
+      await exec((e) => e.sendDue());
+      for (const { id: commandId, target } of sent.splice(0))
+        await exec((e) =>
+          e.confirmed(
+            target === 'wallpapers'
+              ? { commandId, target, deletedWallpapers }
+              : { commandId, target }
+          )
+        );
+    };
+    return { exec, confirmDue, layer, sent };
+  }
 
   it('leaves the Profile ID only in the fence and the deletion announcement', async () => {
     await create('owner', 'lina', 'https://img.clerk.com/private');
@@ -75,36 +114,21 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
 
   it('forgets the Profile ID once the erasure is confirmed and its fence has expired', async () => {
     await create('owner', 'ada');
-    await run(ErasureStore.use((store) => store.begin('owner', now, 'token-hash')));
+    const wired = await wiredErasures();
+    const outcome = await wired.exec((e) => e.request({ profileId: 'owner' }));
+    if (outcome._tag !== 'Accepted') throw new Error(outcome.reason);
     expect(await run(MaintenanceStore.use((store) => store.pendingEvents()))).toEqual([]);
-    await recordEntry();
+    await wired.exec((e) => e.recordDue());
     const [announcement] = await run(MaintenanceStore.use((store) => store.pendingEvents()));
     expect(announcement).toBeDefined();
-    const confirmDue = async () => {
-      for (;;) {
-        const command = await run(
-          ErasureStore.use((store) => store.claimCommand(now, new Date(now.getTime() + 1)))
-        );
-        if (!command) return;
-        const { id: commandId, target } = command;
-        await run(
-          ErasureStore.use((store) =>
-            store.confirmCommand(
-              target === 'wallpapers'
-                ? { commandId, target, deletedWallpapers: 1 }
-                : { commandId, target },
-              now
-            )
-          )
-        );
-      }
-    };
-    await confirmDue();
-    await run(ErasureStore.use((store) => store.confirmIdentityDeletion('owner', now, now)));
-    await confirmDue();
-    await recordEntry();
+
+    await wired.confirmDue(1);
+    await wired.exec((e) => e.deleteIdentities());
+    await wired.confirmDue(1);
+    await wired.exec((e) => e.recordDue());
     // Removing the expired fence must not strand an unpublished profile.deleted announcement.
-    await run(ErasureStore.use((store) => store.removeExpired(now, new Date(now.getTime() - 1))));
+    await database.sql()`update profile_erasures set expires_at = ${new Date(Date.now() - 1).toISOString()}`;
+    await wired.exec((e) => e.removeExpired());
     expect(await rowsMentioning('owner')).toEqual({ outbox_events: 1 });
     expect(await run(MaintenanceStore.use((store) => store.pendingEvents()))).toEqual([
       announcement,
@@ -113,11 +137,11 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
       MaintenanceStore.use((store) => store.markPublished(announcement?.id ?? '', new Date()))
     );
     expect(await rowsMentioning('owner')).toEqual({});
-    expect(await run(ErasureStore.use((store) => store.receipt('token-hash')))).toEqual({
+    expect(await wired.exec((e) => e.receipt(outcome.receiptToken))).toMatchObject({
       deletedWallpapers: 2,
       assetsWithdrawn: true,
       identityDeleted: true,
-      completedAt: now,
+      completedAt: expect.any(Date),
     });
   });
 
@@ -141,47 +165,28 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   });
 
   it('goes on with the saga after a replica from before it confirmed the identity deletion', async () => {
-    const expiresAt = new Date(now.getTime() + 1);
-    await run(ErasureStore.use((store) => store.begin('owner', now, 'token-hash')));
+    const wired = await wiredErasures();
+    const outcome = await wired.exec((e) => e.request({ profileId: 'owner' }));
+    if (outcome._tag !== 'Accepted') throw new Error(outcome.reason);
+    const expiresAt = new Date(Date.now() - 1);
     await database.sql()`update profile_erasures set expires_at = ${expiresAt.toISOString()}`;
-    const confirmDue = async () => {
-      for (;;) {
-        const command = await run(ErasureStore.use((store) => store.claimCommand(now, expiresAt)));
-        if (!command) return;
-        await run(
-          ErasureStore.use((store) =>
-            store.confirmCommand(
-              { commandId: command.id, target: 'wallpapers', deletedWallpapers: 0 },
-              now
-            )
-          )
-        );
-        await run(
-          ErasureStore.use((store) =>
-            store.confirmCommand({ commandId: command.id, target: 'assets' }, now)
-          )
-        );
-      }
-    };
     const completedAt = async () =>
-      (await run(ErasureStore.use((store) => store.receipt('token-hash'))))?.completedAt;
-    await recordEntry();
-    await confirmDue();
+      (await wired.exec((e) => e.receipt(outcome.receiptToken)))?.completedAt;
+    await wired.exec((e) => e.recordDue());
+    await wired.confirmDue(0);
     expect(await completedAt()).toBeNull();
-    await run(ErasureStore.use((store) => store.removeExpired(expiresAt, now)));
-    expect(
-      await run(ErasureStore.use((store) => store.claimIdentityDeletion(now, expiresAt)))
-    ).toMatchObject({ profileId: 'owner' });
-    await run(ErasureStore.use((store) => store.confirmIdentityDeletion('owner', now, expiresAt)));
-    await confirmDue();
-    await recordEntry();
-    expect(await completedAt()).toEqual(now);
+    await wired.exec((e) => e.removeExpired());
+    expect(await wired.exec((e) => e.deleteIdentities())).toEqual({ completed: 1, failed: 0 });
+    await wired.confirmDue(0);
+    await wired.exec((e) => e.recordDue());
+    expect(await completedAt()).toEqual(expect.any(Date));
   });
 
   it('announces a repeated erasure once and forgets the announcement after publication', async () => {
     await create('owner', 'ada');
+    const wired = await wiredErasures();
     await erase();
-    await recordEntry();
+    await wired.exec((e) => e.recordDue());
     const pending = () => run(MaintenanceStore.use((store) => store.pendingEvents()));
     const [announcement] = await pending();
     expect(announcement).toBeDefined();
@@ -195,9 +200,36 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
 
   it('announces a replayed deletion with a version that nothing restored can beat', async () => {
     await create('owner', 'ada');
-    const entry = { profileId: 'owner', startedAt: now };
+    const wired = await wiredErasures([{ profileId: 'owner', startedAt: now }]);
     for (const _ of [1, 2]) {
-      await run(ErasureStore.use((store) => store.replay(entry, now, now)));
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now.getTime() + DAY);
+          const erasures = yield* Erasures;
+          let done = false;
+          const running = yield* Effect.forkChild(
+            erasures.replay(now).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  done = true;
+                })
+              )
+            )
+          );
+          while (!done) {
+            yield* erasures.sendDue();
+            for (const { id: commandId, target } of wired.sent.splice(0))
+              yield* erasures.confirmed(
+                target === 'wallpapers'
+                  ? { commandId, target, deletedWallpapers: 0 }
+                  : { commandId, target }
+              );
+            yield* TestClock.adjust(1_000);
+            yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+          }
+          return yield* Fiber.join(running);
+        }).pipe(Effect.provide(Layer.merge(wired.layer, TestClock.layer())))
+      );
       expect(
         await database.sql()`select payload->'profile'->'version' as version from outbox_events`
       ).toEqual([{ version: 2 ** 31 - 1 }]);

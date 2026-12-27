@@ -1,17 +1,18 @@
 import { createHash } from 'node:crypto';
+import { CONTRIBUTOR_ERASED_SUBJECT } from '@wallpaperdb/events/schemas';
 import { Cause, Data, Effect, Fiber, Layer, Ref } from 'effect';
 import { connect, type NatsConnection } from 'nats';
+import type { AttachmentConfig } from '../../attachment-config.js';
+import { type ErasureFailure, Erasures } from '../../capabilities/erasure/index.js';
 import {
-  PictureAttachments,
   AttachmentDelivery,
   AttachmentFailure,
   AttachmentHealth,
+  PictureAttachments,
 } from '../../capabilities/picture-attachments/index.js';
-import { type ErasureFailure, ErasureResults } from '../../capabilities/erasure/index.js';
-import { CONTRIBUTOR_ERASED_SUBJECT } from '@wallpaperdb/events/schemas';
-import type { AttachmentConfig } from '../../attachment-config.js';
-import { decodeConfirmation, type Confirmation } from './translation.js';
 import { observeWorkflow, recordDependencyHealth } from '../observations/index.js';
+import { type Confirmation, decodeConfirmation } from './translation.js';
+
 class OperatorNotificationRejectedError extends Data.TaggedError(
   'OperatorNotificationRejectedError'
 )<{
@@ -28,7 +29,7 @@ interface Options extends Omit<AttachmentConfig, 'contributorErasure' | 'erasure
 }
 function commandResultOperation(
   attachments: PictureAttachments,
-  erasures: ErasureResults,
+  erasures: Erasures,
   delivery: AttachmentDelivery,
   { result }: Extract<Confirmation, { kind: 'result' }>,
   identity: string,
@@ -65,7 +66,7 @@ function commandResultOperation(
 
 function confirmationOperation(
   attachments: PictureAttachments,
-  erasures: ErasureResults,
+  erasures: Erasures,
   delivery: AttachmentDelivery,
   decoded: Confirmation,
   identity: string,
@@ -114,7 +115,7 @@ export function attachmentBrokerLayer(options: Options, connectToBroker = connec
     Effect.gen(function* () {
       const attachments = yield* PictureAttachments;
       const delivery = yield* AttachmentDelivery;
-      const erasures = yield* ErasureResults;
+      const erasures = yield* Erasures;
       const attempt = <A>(operation: string, run: () => Promise<A>) =>
         Effect.tryPromise({
           try: run,
@@ -335,7 +336,6 @@ export function attachmentBrokerLayer(options: Options, connectToBroker = connec
   );
 }
 
-export { decodeConfirmation } from './translation.js';
 export { recoverConfirmation } from './recovery.js';
-
 export { attachmentPostgresLayer } from './store.js';
+export { decodeConfirmation } from './translation.js';

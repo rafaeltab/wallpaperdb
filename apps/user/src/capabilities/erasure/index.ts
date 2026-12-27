@@ -1,19 +1,4 @@
-export {
-  ErasureCommands,
-  ErasureDispatch,
-  ErasureFailure,
-  ErasureLedger,
-  ErasureLedgerHistory,
-  ErasureReplay,
-  ErasureResults,
-  Erasures,
-  ErasureStore,
-  IdentityDeletion,
-  receiptTokenLimit,
-  ReceiptTokens,
-} from './contract.js';
 export type {
-  DueLedgerEntry,
   ErasureCommand,
   ErasureConfirmation,
   ErasureReceipt,
@@ -21,6 +6,13 @@ export type {
   LedgerEntry,
   ReplayOutcome,
 } from './contract.js';
-export { erasuresLayer } from './implementation.js';
-export { erasureDispatchLayer, erasureResultsLayer } from './commands.js';
-export { erasureReplayLayer } from './replay.js';
+export {
+  ErasureCommands,
+  ErasureFailure,
+  ErasureLedger,
+  ErasureLedgerHistory,
+  Erasures,
+  IdentityDeletion,
+  receiptTokenLimit,
+} from './contract.js';
+export { authenticationRequired } from './messages.js';

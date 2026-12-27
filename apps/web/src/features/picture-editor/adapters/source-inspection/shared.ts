@@ -24,9 +24,15 @@ export type HdrTransfer = 'pq' | 'hlg';
 export type SourceInspection =
   | { readonly kind: 'local' }
   | { readonly kind: 'hdr' }
-  | { readonly kind: 'refused'; readonly refusal: string };
+  | { readonly kind: 'refused'; readonly refusal: string; readonly retryable?: boolean };
 
 export const refused = (refusal: string): SourceInspection => ({ kind: 'refused', refusal });
+
+export const invalidLocal = (refusal: string): SourceInspection => ({
+  kind: 'refused',
+  refusal,
+  retryable: true,
+});
 
 export const unsupportedHdr = refused(
   'This kind of HDR picture is not supported. Choose another picture.'
@@ -169,11 +175,11 @@ export function checkLocalDimensions(
   dimensions: PictureDimensions | null
 ): SourceInspection | null {
   if (!dimensions?.width || !dimensions.height)
-    return refused('Choose a picture with valid dimensions.');
+    return invalidLocal('Choose a picture with valid dimensions.');
   // Bound static browser decoding to 20,000 px per side and 100 MP before canonical reduction.
   if (dimensions.width > 20000 || dimensions.height > 20000)
-    return refused('Picture exceeds 20,000 pixels per side. Choose a smaller picture.');
+    return invalidLocal('Picture exceeds 20,000 pixels per side. Choose a smaller picture.');
   if (dimensions.width * dimensions.height > 100_000_000)
-    return refused('Picture exceeds 100 million pixels. Choose a smaller picture.');
+    return invalidLocal('Picture exceeds 100 million pixels. Choose a smaller picture.');
   return null;
 }

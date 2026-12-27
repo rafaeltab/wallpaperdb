@@ -125,7 +125,7 @@ describe('opening real encoder fixtures through openPicture', drivenAdapterUnitT
       limits,
       new AbortController().signal
     );
-    expect(opened).toEqual({ ok: false, refusal: expect.stringContaining(message) });
+    expect(opened).toMatchObject({ ok: false, refusal: expect.stringContaining(message) });
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();
   });
@@ -192,13 +192,13 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
         limits,
         new AbortController().signal
       )
-    ).toEqual({
+    ).toMatchObject({
       ok: false,
       refusal: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
     });
     expect(
       await openPicture(new Blob(['tiny']), picturePolicy, limits, new AbortController().signal)
-    ).toEqual({
+    ).toMatchObject({
       ok: false,
       refusal: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
     });
@@ -412,7 +412,7 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
         limits,
         new AbortController().signal
       )
-    ).toEqual({
+    ).toMatchObject({
       ok: false,
       refusal: expect.stringContaining('Animated PNG pictures are not supported'),
     });

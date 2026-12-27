@@ -5,6 +5,7 @@ import { inspectPng } from './png';
 import {
   checkFormatAllowed,
   DamagedPicture,
+  invalidLocal,
   pictureBytes,
   ReadFailure,
   refused,
@@ -44,7 +45,7 @@ export async function inspectPictureSource(
     }
     return (
       checkFormatAllowed(file.type, null, policy.acceptedSourceFormats) ??
-      refused(invalidSourceRefusal)
+      invalidLocal(invalidSourceRefusal)
     );
   } catch (cause) {
     if (cause instanceof ReadFailure)

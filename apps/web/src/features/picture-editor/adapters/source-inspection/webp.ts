@@ -3,9 +3,9 @@ import { yieldPictureWork } from '../yield';
 import {
   checkFormatAllowed,
   checkLocalDimensions,
+  invalidLocal,
   type PictureBytes,
   profileTransfer,
-  refused,
   type SourceInspection,
   text,
   unsupportedHdr,
@@ -104,10 +104,10 @@ export async function inspectWebp(
   }
   const format = checkFormatAllowed(declaredType, 'image/webp', policy.acceptedSourceFormats);
   if (format) return format;
-  if (animated) return refused(animatedWebpRefusal);
-  if (truncated) return refused('Unable to decode this WebP picture.');
+  if (animated) return invalidLocal(animatedWebpRefusal);
+  if (truncated) return invalidLocal('Unable to decode this WebP picture.');
   if (riffSize + 8 !== bytes.size || !hasImage || invalidBitstream)
-    return refused('Choose a picture with valid dimensions.');
+    return invalidLocal('Choose a picture with valid dimensions.');
   return (
     (canvasDims ? checkLocalDimensions(canvasDims) : null) ??
     checkLocalDimensions(bitstreamDims) ?? { kind: 'local' }

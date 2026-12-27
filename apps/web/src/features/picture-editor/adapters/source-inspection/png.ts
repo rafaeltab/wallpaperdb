@@ -3,10 +3,10 @@ import {
   checkFormatAllowed,
   checkLocalDimensions,
   hdrTransfer,
+  invalidLocal,
   type PictureBytes,
   pictureBytes,
   profileTransfer,
-  refused,
   type SourceInspection,
   text,
   unclearHdr,
@@ -106,9 +106,9 @@ export async function inspectPng(
   const format = checkFormatAllowed(declaredType, 'image/png', policy.acceptedSourceFormats);
   if (format) return format;
   if (animated)
-    return refused(
+    return invalidLocal(
       'Animated PNG pictures are not supported as an editor source. Choose a GIF to preserve animation.'
     );
-  if (!hasIend) return refused('Choose a valid PNG picture.');
+  if (!hasIend) return invalidLocal('Choose a valid PNG picture.');
   return checkLocalDimensions(dimensions) ?? { kind: 'local' };
 }

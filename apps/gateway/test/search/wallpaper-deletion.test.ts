@@ -1,93 +1,66 @@
 import { it as effectIt } from '@effect/vitest';
-import { Client } from '@opensearch-project/opensearch';
 import { Effect } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
 import {
   type ColorDescriptor,
   colorUtilityFields,
   type SearchBatch,
   type SearchSelection,
-  type Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
-import type {
-  ProjectCatalogue,
-  ProjectionChange,
-} from '../../src/capabilities/projection/index.js';
+import { originalOnlyDelivery } from '../dsl/domain/assets.js';
+import { DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
 import {
-  announced,
-  deleted,
-  deliverableAssetDocument,
-  originalOnly,
-  published,
-} from '../helpers/capabilities.js';
-import { colorFixture, measuredAsset } from '../helpers/colors.js';
+  buildAssetCapabilitiesAnnounced,
+  buildAssetColorsMeasured,
+  buildWallpaperDeleted,
+  buildWallpaperPublished,
+} from '../dsl/domain/events.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
+import { deliverableAssetDocument } from '../helpers/capabilities.js';
+import { colorFixture } from '../helpers/colors.js';
 import { drivenAdapterIntegrationTests } from '../helpers/tags.js';
 import { wallpaperTombstoneContract } from '../helpers/wallpaper-tombstone-contract.js';
-import {
-  acquireSearchFixture,
-  createSearchFixture,
-  searchSetupTimeout,
-} from '../search-fixture.js';
+import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
 
-const timestamp = '2026-01-01T00:00:00.000Z';
 const colors = colorFixture.descriptor;
 
 describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () => {
-  beforeAll(() => createSearchFixture().connect(), searchSetupTimeout);
-  const acquire = Effect.gen(function* () {
-    const indices = yield* Effect.acquireRelease(
-      Effect.promise(async () => {
-        const fixture = createSearchFixture();
-        await fixture.connect();
-        return fixture;
-      }),
-      (fixture) => Effect.promise(() => fixture.destroy())
-    );
-    const catalogue = yield* Effect.acquireRelease(
-      Effect.promise(() => acquireSearchFixture(indices.options)),
-      (fixture) => Effect.promise(() => fixture.dispose())
-    );
-    const client = yield* Effect.acquireRelease(
-      Effect.sync(() => new Client({ node: indices.options.url })),
-      (client) => Effect.promise(() => client.close())
-    );
-    const count = (index: string) =>
-      Effect.promise(async () => {
-        await client.indices.refresh({ index });
-        return (await client.count({ index })).body.count;
-      });
-    return {
-      ...catalogue,
-      read: (id: string) => catalogue.adapter.read.wallpaper(id),
-      colorRecords: () => count(indices.options.assetColorsIndex),
-      assetRecords: () => count(indices.options.assetCapabilitiesIndex),
-    };
-  });
+  beforeAll(() => createSearchFixture().connect(), openSearchDsl.setupTimeout);
+  const acquire = openSearchDsl.scoped().pipe(
+    Effect.map((scoped) => ({
+      ...scoped,
+      read: (id: string) => scoped.adapter.read.wallpaper(id),
+    }))
+  );
   wallpaperTombstoneContract(acquire);
 
   for (const [name, end] of [
-    ['its Asset ended', (id: string) => announced(`asset-${id}`, '2', 'terminal')],
-    ['it was deleted', deleted],
-  ] as const)
+    [
+      'its Asset ended',
+      (id: string) => buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', 'terminal'),
+    ],
+    ['it was deleted', (id: string) => buildWallpaperDeleted(id)],
+  ] as const) {
     effectIt.effect(`keeps a Wallpaper and its colors out after the sweep when ${name}`, () =>
       Effect.gen(function* () {
         const { project, retention, read, colorRecords, assetRecords } = yield* acquire;
         const id = 'ended';
         const live = [
-          published(id),
-          announced(`asset-${id}`, '1'),
-          measuredAsset(`asset-${id}`, `source-${id}`),
+          buildWallpaperPublished(id),
+          buildAssetCapabilitiesAnnounced(`asset-${id}`, '1'),
+          buildAssetColorsMeasured(`asset-${id}`, `source-${id}`),
         ];
         for (const change of live) yield* project.record(change);
         expect(yield* read(id)).not.toBeNull();
         expect(yield* colorRecords()).toBe(1);
+
         yield* project.record(end(id));
         yield* TestClock.adjust('14 days');
         expect(yield* retention.sweep()).toBe(1);
-        for (const change of live)
+        for (const change of live) {
           expect(yield* project.record(change)).toEqual({ _tag: 'Ignored' });
+        }
         expect(yield* read(id)).toBeNull();
         expect(yield* colorRecords()).toBe(0);
         // No event from before the end can arrive any more: 7 days in the stream, 14 in quarantine
@@ -99,6 +72,7 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
         expect(yield* assetRecords()).toBe(0);
       })
     );
+  }
 
   effectIt.effect('counts the age of an ended Asset from when a backfill stored it', () =>
     Effect.gen(function* () {
@@ -106,10 +80,10 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
       const id = 'long-ended';
       // It ended long ago, but this index only learns about it now.
       yield* TestClock.adjust('365 days');
-      yield* project.record(announced(`asset-${id}`, '2', 'terminal'));
-      yield* project.record(announced('asset-other', '1'));
+      yield* project.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', 'terminal'));
+      yield* project.record(buildAssetCapabilitiesAnnounced('asset-other', '1'));
       expect(yield* retention.sweep()).toBe(0);
-      yield* project.record(published(id));
+      yield* project.record(buildWallpaperPublished(id));
       expect(yield* read(id)).toBeNull();
       yield* TestClock.adjust('28 days');
       // Only the ended Asset: the late publication stored nothing, and live Assets stay.
@@ -124,17 +98,19 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
       Effect.gen(function* () {
         const { project, retention, read, colorRecords } = yield* acquire;
         const id = 'stale';
-        yield* project.record(announced(`asset-${id}`, '1'));
-        yield* project.record(measuredAsset(`asset-${id}`, `source-${id}`));
+        yield* project.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '1'));
+        yield* project.record(buildAssetColorsMeasured(`asset-${id}`, `source-${id}`));
         expect(yield* colorRecords()).toBe(1);
-        yield* project.record(deleted(id));
+
+        yield* project.record(buildWallpaperDeleted(id));
         yield* TestClock.adjust('5 minutes');
-        yield* project.record(published(id));
+        yield* project.record(buildWallpaperPublished(id));
         expect(yield* read(id)).toBeNull();
         expect(yield* colorRecords()).toBe(0);
+
         yield* TestClock.adjust('14 days');
         expect(yield* retention.sweep()).toBe(1);
-        yield* project.record(announced(`asset-${id}`, '2'));
+        yield* project.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '2'));
         expect(yield* read(id)).toBeNull();
         expect(yield* colorRecords()).toBe(0);
       })
@@ -144,15 +120,15 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
     Effect.gen(function* () {
       const { project, retention, read, colorRecords } = yield* acquire;
       const id = 'late-colors';
-      const colors = (revision: number) =>
-        measuredAsset(`asset-${id}`, `source-${id}`, timestamp, 'red', revision);
-      yield* project.record(deleted(id));
+      const measured = (revision: number) =>
+        buildAssetColorsMeasured(`asset-${id}`, `source-${id}`, { revision });
+      yield* project.record(buildWallpaperDeleted(id));
       yield* TestClock.adjust('5 minutes');
-      expect(yield* project.record(colors(1))).toEqual({ _tag: 'Ignored' });
+      expect(yield* project.record(measured(1))).toEqual({ _tag: 'Ignored' });
       yield* TestClock.adjust('14 days');
       expect(yield* retention.sweep()).toBe(1);
-      expect(yield* project.record(colors(2))).toEqual({ _tag: 'Ignored' });
-      expect(yield* project.record(published(id))).toEqual({ _tag: 'Ignored' });
+      expect(yield* project.record(measured(2))).toEqual({ _tag: 'Ignored' });
+      expect(yield* project.record(buildWallpaperPublished(id))).toEqual({ _tag: 'Ignored' });
       expect(yield* read(id)).toBeNull();
       expect(yield* colorRecords()).toBe(0);
     })
@@ -160,64 +136,41 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
 });
 
 describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () => {
-  const searchFixture = createSearchFixture();
-  let adapter: OpenSearchGateway;
-  let project: ProjectCatalogue;
-  let client: Client;
-  let fixture: Awaited<ReturnType<typeof acquireSearchFixture>>;
-  beforeAll(async () => {
-    await searchFixture.connect();
-    fixture = await acquireSearchFixture(searchFixture.options);
-    adapter = fixture.adapter;
-    project = fixture.project;
-    client = new Client({ node: searchFixture.options.url });
-  }, searchSetupTimeout);
-  afterAll(async () => {
-    await client?.close();
-    await fixture?.dispose();
-    await searchFixture.destroy();
-  });
+  const store = openSearchDsl.live();
+  beforeAll(() => store.connect(), openSearchDsl.setupTimeout);
+  afterAll(() => store.disconnect());
 
-  async function record(change: ProjectionChange) {
-    return Effect.runPromise(project.record(change));
+  async function publish(id: string, owner = id, time = DEFAULT_TIMESTAMP) {
+    await store.record(buildWallpaperPublished(id, { profileId: owner, occurredAt: time }));
+    return store.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '1', originalOnlyDelivery));
   }
-  async function publish(id: string, owner = id, time = timestamp) {
-    await record({ ...published(id, time), profileId: owner });
-    return record(announced(`asset-${id}`, '1', originalOnly));
+  function addColors(id: string, descriptor: ColorDescriptor = colors, time = DEFAULT_TIMESTAMP) {
+    return store.record({
+      ...buildAssetColorsMeasured(`asset-${id}`, `source-${id}`, { occurredAt: time }),
+      descriptor,
+    });
   }
-  async function addColors(id: string, descriptor: ColorDescriptor = colors, time = timestamp) {
-    return record({ ...measuredAsset(`asset-${id}`, `source-${id}`, time), descriptor });
-  }
-  async function remove(id: string) {
-    return record(deleted(id));
-  }
-  async function stored(id: string) {
-    const result = await client.get({ index: searchFixture.options.wallpaperIndex, id });
-    return result.body._source;
-  }
+  const remove = (id: string) => store.record(buildWallpaperDeleted(id));
   const tombstone = (id: string) => ({
     wallpaperId: id,
     deleted: true,
     deletedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/),
   });
-  async function get(id: string): Promise<Wallpaper | null> {
-    return Effect.runPromise(adapter.read.wallpaper(id));
-  }
-  async function search(selection: Partial<SearchSelection>): Promise<SearchBatch> {
-    return Effect.runPromise(adapter.read.search({ size: 10, sortOrder: 'asc', ...selection }));
-  }
+  const search = (selection: Partial<SearchSelection>) =>
+    store.searchWallpapers({ size: 10, sortOrder: 'asc', ...selection });
 
   it('replaces everything stored about a deleted wallpaper with a tombstone', async () => {
     await publish('deleted', 'deleted-contributor');
     await addColors('deleted');
     const before = Date.now();
     expect(await remove('deleted')).toEqual({ _tag: 'Completed' });
-    const document = await stored('deleted');
+    const document = await store.readWallpaperSource('deleted');
     expect(document).toEqual(tombstone('deleted'));
     // The retention period starts when the Catalogue deletes, not when the event occurred.
-    expect(Date.parse(document.deletedAt)).toBeGreaterThanOrEqual(before);
-    const indexed = await client.search({
-      index: searchFixture.options.wallpaperIndex,
+    expect(Date.parse(String(document?.deletedAt))).toBeGreaterThanOrEqual(before);
+
+    const indexed = await store.client.search({
+      index: store.options.wallpaperIndex,
       body: {
         query: {
           bool: {
@@ -240,13 +193,13 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
   it('keeps a wallpaper deleted when the deletion races with its other events', async () => {
     const id = 'deleted-race';
     await Promise.all([
-      record({ ...published(id), profileId: id }),
-      record(announced(`asset-${id}`, '1', originalOnly)),
+      store.record(buildWallpaperPublished(id, { profileId: id })),
+      store.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '1', originalOnlyDelivery)),
       addColors(id),
       remove(id),
     ]);
-    expect(await stored(id)).toEqual(tombstone(id));
-    expect(await get(id)).toBeNull();
+    expect(await store.readWallpaperSource(id)).toEqual(tombstone(id));
+    expect(await store.readWallpaper(id)).toBeNull();
   });
 
   it('completes a deletion only once no search finds the wallpaper, while it is still being published', async () => {
@@ -256,8 +209,10 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     expect(await Promise.all(ids.map(found))).toEqual(ids.map(() => 1));
     const publications = ids.flatMap((id) =>
       [2, 3, 4].flatMap((version) => [
-        record({ ...published(id, timestamp, version), profileId: id }),
-        record(announced(`asset-${id}`, `${version}`, originalOnly)),
+        store.record(buildWallpaperPublished(id, { profileId: id, version })),
+        store.record(
+          buildAssetCapabilitiesAnnounced(`asset-${id}`, `${version}`, originalOnlyDelivery)
+        ),
       ])
     );
     const foundOnCompletion = await Promise.all(
@@ -268,9 +223,11 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     );
     expect(foundOnCompletion).toEqual(ids.map(() => 0));
     await Promise.all(publications);
-    await client.indices.refresh({ index: searchFixture.options.wallpaperIndex });
+    await store.refreshIndex(store.options.wallpaperIndex);
     expect(await Promise.all(ids.map(found))).toEqual(ids.map(() => 0));
-    expect(await Promise.all(ids.map(stored))).toEqual(ids.map(tombstone));
+    expect(await Promise.all(ids.map((id) => store.readWallpaperSource(id)))).toEqual(
+      ids.map(tombstone)
+    );
   });
 
   it('excludes deleted wallpapers from results, totals, filters and pages', async () => {
@@ -303,76 +260,60 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
 
   it('hides a document marked as deleted even if it still names its contributor', async () => {
     const id = 'marked-deleted';
-    await client.index({
-      index: searchFixture.options.wallpaperIndex,
-      id,
-      body: {
-        wallpaperId: id,
-        userId: id,
-        asset: deliverableAssetDocument(id),
-        uploadedAt: timestamp,
-        updatedAt: timestamp,
-        deleted: true,
-        deletedAt: timestamp,
-      },
-      refresh: true,
+    await store.indexDocument(store.options.wallpaperIndex, id, {
+      wallpaperId: id,
+      userId: id,
+      asset: deliverableAssetDocument(id),
+      uploadedAt: DEFAULT_TIMESTAMP,
+      updatedAt: DEFAULT_TIMESTAMP,
+      deleted: true,
+      deletedAt: DEFAULT_TIMESTAMP,
     });
-    expect(await get(id)).toBeNull();
+    expect(await store.readWallpaper(id)).toBeNull();
     expect(await search({ profileId: id })).toEqual({ entries: [], total: 0 });
   });
 
   it('deletes a stored wallpaper that this version can no longer read', async () => {
     const id = 'unreadable';
-    await client.index({
-      index: searchFixture.options.wallpaperIndex,
-      id,
-      body: {
-        wallpaperId: id,
-        userId: id,
-        uploadedAt: timestamp,
-        updatedAt: timestamp,
-        colorReady: 'superseded-utility-version',
-      },
-      refresh: true,
+    await store.indexDocument(store.options.wallpaperIndex, id, {
+      wallpaperId: id,
+      userId: id,
+      uploadedAt: DEFAULT_TIMESTAMP,
+      updatedAt: DEFAULT_TIMESTAMP,
+      colorReady: 'superseded-utility-version',
     });
-    expect(await Effect.runPromise(Effect.flip(project.record(published(id))))).toMatchObject({
-      _tag: 'ProjectionUnavailable',
-    });
+    expect(
+      await Effect.runPromise(
+        Effect.flip(store.fixture.project.record(buildWallpaperPublished(id)))
+      )
+    ).toMatchObject({ _tag: 'ProjectionUnavailable' });
     expect(await remove(id)).toEqual({ _tag: 'Completed' });
-    expect(await stored(id)).toEqual(tombstone(id));
-    expect(await get(id)).toBeNull();
+    expect(await store.readWallpaperSource(id)).toEqual(tombstone(id));
+    expect(await store.readWallpaper(id)).toBeNull();
   });
 
   it('adds the tombstone fields to an index created before them and keeps its wallpapers', async () => {
-    const index = searchFixture.index('before-tombstones');
-    const current = await client.indices.getMapping({
-      index: searchFixture.options.wallpaperIndex,
+    const index = store.search.index('before-tombstones');
+    const current = await store.client.indices.getMapping({
+      index: store.options.wallpaperIndex,
     });
-    const mappings = structuredClone(current.body[searchFixture.options.wallpaperIndex].mappings);
+    const mappings = structuredClone(current.body[store.options.wallpaperIndex].mappings);
     delete mappings.properties.deleted;
     delete mappings.properties.deletedAt;
-    await client.indices.create({
+    await store.client.indices.create({
       index,
       body: { settings: { 'index.mapping.total_fields.limit': 10100 }, mappings },
     });
-    await client.index({
-      index,
-      id: 'existing',
-      body: {
-        wallpaperId: 'existing',
-        userId: 'owner',
-        asset: deliverableAssetDocument('existing'),
-        uploadedAt: timestamp,
-        updatedAt: timestamp,
-      },
-      refresh: true,
+    await store.indexDocument(index, 'existing', {
+      wallpaperId: 'existing',
+      userId: 'owner',
+      asset: deliverableAssetDocument('existing'),
+      uploadedAt: DEFAULT_TIMESTAMP,
+      updatedAt: DEFAULT_TIMESTAMP,
     });
-    const upgraded = await acquireSearchFixture({
-      ...searchFixture.options,
-      wallpaperIndex: index,
-    });
+    const upgraded = await acquireSearchFixture({ ...store.options, wallpaperIndex: index });
     try {
-      const mapping = await client.indices.getMapping({ index });
+      const mapping = await store.client.indices.getMapping({ index });
       expect(mapping.body[index].mappings.properties).toMatchObject({
         deleted: { type: 'boolean' },
         deletedAt: { type: 'date' },

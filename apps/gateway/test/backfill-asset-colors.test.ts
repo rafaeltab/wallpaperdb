@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { assetColorsCollection } from '../src/adapters/backfill-sources/index.js';
-import { measuredAsset } from './helpers/colors.js';
+import { backfillDsl } from './dsl/backfill.js';
+import { buildAssetColorsMeasured } from './dsl/domain/events.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
-const { toChange } = assetColorsCollection('http://color-extractor.example.test');
-const { descriptor, provenance } = measuredAsset('asset_1', 'source_1');
+const { toChange } = backfillDsl.collections.assetColors();
+const { descriptor, provenance } = buildAssetColorsMeasured('asset_1', 'source_1');
 const snapshot = {
   schemaVersion: 2,
   assetId: 'asset_1',

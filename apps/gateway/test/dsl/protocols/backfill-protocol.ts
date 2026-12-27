@@ -1,0 +1,159 @@
+import { type BackfillRead, registerBackfillRoute } from '@wallpaperdb/backfill';
+import { Effect, Layer, Redacted } from 'effect';
+import Fastify, { type FastifyInstance } from 'fastify';
+import {
+  assetCapabilitiesCollection,
+  assetColorsCollection,
+  httpBackfillSource,
+  profileCollection,
+  wallpaperCollection,
+} from '../../../src/adapters/backfill-sources/index.js';
+import { backfillSupervisorLayer } from '../../../src/adapters/backfill-supervisor/index.js';
+import {
+  type BackfillSource,
+  BackfillSources,
+  BackfillStore,
+  type BackfillStore as BackfillStoreService,
+  Backfills,
+  backfillLayer,
+  LiveProjection,
+} from '../../../src/capabilities/backfill/index.js';
+import {
+  type ProjectionChange,
+  ProjectionStore,
+  type ProjectionUnavailable,
+  type ProjectionWrite,
+  projectionLayer,
+} from '../../../src/capabilities/projection/index.js';
+import { ControlledBackfillStore } from '../../helpers/controlled-backfills.js';
+import { ControlledProfiles } from '../../helpers/controlled-profiles.js';
+import { createTestHttpApp, httpConfig, noBackfills } from '../../helpers/http-fixture.js';
+import { profile, published } from '../../helpers/profile-tombstone-contract.js';
+
+export const backfillOperator = { operator: 'operator' };
+export const defaultOperatorToken = 'operator-token-of-more-than-thirty-two-characters';
+export const defaultBackfillSourceToken = 'gateway-backfill-token-of-more-than-32-characters';
+
+export function profilePagesOf(
+  profiles: Map<string, number>,
+  size: number
+): BackfillSource['read'] {
+  return (cursor) =>
+    Effect.sync(() => {
+      const ids = [...profiles.keys()].sort().filter((id) => cursor === undefined || id > cursor);
+      const page = ids.slice(0, size);
+      const next = ids.length > size ? page.at(-1) : undefined;
+      return {
+        changes: page.map((id) => published(profile(id, profiles.get(id) ?? 1))),
+        ...(next === undefined ? {} : { next }),
+      };
+    });
+}
+
+export const createInProcessBackfill = Effect.fnUntraced(function* (options: {
+  readonly read: BackfillSource['read'];
+  readonly required?: readonly string[];
+  readonly catalogue?: ControlledProfiles;
+  readonly store?: BackfillStoreService;
+  readonly live?: LiveProjection;
+  readonly beforeWrite?: (
+    change: ProjectionChange
+  ) => Effect.Effect<ProjectionWrite | undefined, ProjectionUnavailable>;
+}) {
+  const catalogue = options.catalogue ?? new ControlledProfiles();
+  const store = options.store ?? new ControlledBackfillStore(options.required ?? ['profiles']);
+  const projectionStore: ProjectionStore = {
+    apply: (change) =>
+      (options.beforeWrite?.(change) ?? Effect.undefined).pipe(
+        Effect.flatMap((write) => (write ? Effect.succeed(write) : catalogue.apply(change)))
+      ),
+  };
+  const layer = backfillLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(BackfillSources, [{ name: 'profiles', read: options.read }]),
+        Layer.succeed(BackfillStore, store),
+        Layer.succeed(LiveProjection, options.live ?? { catchUp: () => Effect.void }),
+        projectionLayer.pipe(Layer.provide(Layer.succeed(ProjectionStore, projectionStore)))
+      )
+    )
+  );
+  const services = yield* Layer.build(layer);
+  const backfills = yield* Backfills.pipe(Effect.provide(services));
+  return {
+    backfills,
+    catalogue,
+    services,
+    status: backfills.status(backfillOperator).pipe(Effect.map(([status]) => status)),
+    startSupervisor: () =>
+      Layer.build(backfillSupervisorLayer.pipe(Layer.provide(Layer.succeedContext(services)))),
+  };
+});
+
+export async function callBackfillHttp(
+  request: { method: 'GET' | 'POST'; url: string; headers?: Record<string, string> },
+  backfills: Partial<typeof noBackfills> = {},
+  configuration: Parameters<typeof createTestHttpApp>[0] = {
+    ...httpConfig,
+    projectionVersion: 2,
+    operatorToken: Redacted.make(defaultOperatorToken),
+  }
+) {
+  const app = await createTestHttpApp(configuration, {
+    backfills: { ...noBackfills, ...backfills },
+  });
+  try {
+    return await app.inject({
+      headers: { authorization: `Bearer ${defaultOperatorToken}` },
+      ...request,
+    });
+  } finally {
+    await app.close();
+  }
+}
+
+export class BackfillOwnerServerProtocol {
+  private readonly owners: FastifyInstance[] = [];
+
+  async serve(configure: (owner: FastifyInstance) => void): Promise<string> {
+    const owner = Fastify();
+    this.owners.push(owner);
+    configure(owner);
+    return owner.listen({ port: 0, host: '127.0.0.1' });
+  }
+
+  serveProfiles(read: BackfillRead, token = defaultBackfillSourceToken): Promise<string> {
+    return this.serve((owner) =>
+      registerBackfillRoute(owner, { collection: 'profiles', token, read })
+    );
+  }
+
+  createProfileSource(origin: string, presented: string | undefined = defaultBackfillSourceToken) {
+    return httpBackfillSource(
+      {
+        collection: 'profiles',
+        origin,
+        toChange: ({ id, revision, snapshot }) =>
+          snapshot === 'broken' ? undefined : published(profile(id, Number(revision))),
+      },
+      presented
+    );
+  }
+
+  readFailure(origin: string, presented?: string) {
+    return Effect.runPromise(
+      this.createProfileSource(origin, presented).read(undefined).pipe(Effect.flip)
+    );
+  }
+
+  async closeAll(): Promise<void> {
+    await Promise.all(this.owners.splice(0).map((owner) => owner.close()));
+  }
+}
+
+export const backfillCollections = {
+  assetCapabilities: () => assetCapabilitiesCollection('http://asset.example.test'),
+  assetColors: () => assetColorsCollection('http://color-extractor.example.test'),
+  profiles: () => profileCollection('http://user.example.test'),
+  wallpapers: () => wallpaperCollection('http://wallpaper.example.test'),
+};

@@ -1,0 +1,372 @@
+import { Client } from '@opensearch-project/opensearch';
+import { type BackfillEntity, registerBackfillRoute } from '@wallpaperdb/backfill';
+import type { AssetCapabilities } from '@wallpaperdb/events';
+import { Redacted } from 'effect';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { expect } from 'vitest';
+import { type CatalogueBackfill, createApp } from '../../../src/app.js';
+import type { Config } from '../../../src/config.js';
+import { profile, published } from '../../helpers/profile-tombstone-contract.js';
+import { createGatewayTester } from '../../setup.js';
+import {
+  type AssetDeliveryCapabilities,
+  emptyDelivery,
+  originalOnlyDelivery,
+} from '../domain/assets.js';
+import { DEFAULT_TIMESTAMP } from '../domain/catalogue.js';
+import { buildAssetColorsMeasured, buildCloudEvent } from '../domain/events.js';
+
+export const defaultGatewayBackfillToken = 'gateway-backfill-token-of-more-than-32-characters';
+export const defaultGatewayOperatorToken = 'gateway-operator-token-of-more-than-32-characters';
+
+export class GatewayInstanceDsl {
+  constructor(
+    readonly app: FastifyInstance,
+    private readonly operatorToken = defaultGatewayOperatorToken
+  ) {}
+
+  async query(document: string, variables?: Record<string, unknown>) {
+    const response = await this.app.inject({
+      method: 'POST',
+      url: '/graphql',
+      payload: variables ? { query: document, variables } : { query: document },
+    });
+    return {
+      status: response.statusCode,
+      // biome-ignore lint/suspicious/noExplicitAny: GraphQL response payloads vary by query shape
+      body: response.json() as any,
+    };
+  }
+
+  ready() {
+    return this.app.inject({ url: '/ready' });
+  }
+
+  health() {
+    return this.app.inject({ url: '/health' });
+  }
+
+  async expectEventuallyReady(timeout = 15_000, interval = 25) {
+    await expect.poll(async () => (await this.ready()).statusCode, { timeout, interval }).toBe(200);
+  }
+
+  operateBackfills(method: 'GET' | 'POST', path = '') {
+    return this.app.inject({
+      method,
+      url: `/internal/backfills${path}`,
+      headers: { authorization: `Bearer ${this.operatorToken}` },
+    });
+  }
+
+  async hasProfile(id: string): Promise<boolean> {
+    const response = await this.query(`{ profile(id: "${id}") { id } }`);
+    return response.body.data.profile !== null;
+  }
+
+  async profileByHandle(handle: string, fields = 'profile { id }') {
+    const response = await this.query(`{ profileByHandle(handle: "${handle}") { ${fields} } }`);
+    return response.body;
+  }
+
+  async visibleWallpapers(filter = '', fields = 'wallpaperId') {
+    const filterClause = filter ? `filter:{${filter}},` : '';
+    const response = await this.query(
+      `{searchWallpapers(${filterClause}first:10){edges{node{${fields}}}}}`
+    );
+    return response.body.data.searchWallpapers.edges.map((edge: { node: object }) => edge.node);
+  }
+
+  close() {
+    return this.app.close();
+  }
+}
+
+export class GatewayStackProtocol {
+  readonly tester;
+  private readonly managedApps: FastifyInstance[] = [];
+  private defaultInstance: GatewayInstanceDsl | undefined;
+
+  constructor(options: { app?: boolean; configOverrides?: Partial<Config> } = {}) {
+    this.tester = createGatewayTester(options);
+  }
+
+  get app(): GatewayInstanceDsl {
+    if (!this.defaultInstance) {
+      this.defaultInstance = new GatewayInstanceDsl(this.tester.getApp());
+    }
+    return this.defaultInstance;
+  }
+
+  get search() {
+    return this.tester.search;
+  }
+
+  get nats() {
+    return this.tester.nats;
+  }
+
+  getGatewayConfig() {
+    return this.tester.getGatewayConfig();
+  }
+
+  getEnvironment() {
+    return this.tester.getEnvironment();
+  }
+
+  setup() {
+    return this.tester.setup();
+  }
+
+  async closeManagedApps() {
+    await Promise.all(this.managedApps.splice(0).map((app) => app.close()));
+  }
+
+  async destroy() {
+    await this.closeManagedApps();
+    await this.tester.destroy();
+  }
+
+  versionConfig(projectionVersion: number, name: string, overrides: Partial<Config> = {}): Config {
+    return {
+      ...this.tester.getGatewayConfig(),
+      projectionVersion,
+      opensearchIndex: this.tester.search.index(`wallpapers_${name}`),
+      opensearchProfileIndex: this.tester.search.index(`profiles_${name}`),
+      opensearchAssetColorsIndex: this.tester.search.index(`asset-colors_${name}`),
+      opensearchAssetCapabilitiesIndex: this.tester.search.index(`asset-capabilities_${name}`),
+      backfillServiceToken: Redacted.make(defaultGatewayBackfillToken),
+      operatorToken: Redacted.make(defaultGatewayOperatorToken),
+      ...overrides,
+    };
+  }
+
+  async startGateway(
+    config: Config = this.tester.getGatewayConfig(),
+    options: { backfills?: readonly CatalogueBackfill[] } = {}
+  ): Promise<GatewayInstanceDsl> {
+    const app = await createApp(config, {
+      logger: false,
+      enableOtel: false,
+      ...(options.backfills !== undefined ? { backfills: options.backfills } : {}),
+    });
+    this.managedApps.push(app);
+    return new GatewayInstanceDsl(app);
+  }
+
+  async serveProfileBackfillOwner(
+    profiles: ReadonlyMap<string, number>,
+    beforeAnswer: () => Promise<void> = async () => {}
+  ) {
+    const owner = Fastify();
+    this.managedApps.push(owner);
+    let reads = 0;
+    registerBackfillRoute(owner, {
+      collection: 'profiles',
+      token: defaultGatewayBackfillToken,
+      read: async ({ after, limit }) => {
+        reads++;
+        const entities: BackfillEntity[] = [...profiles]
+          .filter(([id]) => after === undefined || id > after)
+          .slice(0, limit)
+          .map(([id, revision]) => ({ id, revision, snapshot: {} }));
+        await beforeAnswer();
+        const next = entities.length === limit ? entities.at(-1)?.id : undefined;
+        return { entities, ...(next === undefined ? {} : { nextCursor: next }) };
+      },
+    });
+    const origin = await owner.listen({ port: 0, host: '127.0.0.1' });
+    const collection: CatalogueBackfill = {
+      index: 'profiles',
+      collection: 'profiles',
+      origin,
+      toChange: ({ id, revision }) => published(profile(id, Number(revision))),
+    };
+    return { owner, collection, reads: () => reads };
+  }
+
+  async publishCloudEvent(
+    service: string,
+    type: string,
+    id: string,
+    data: object,
+    time = '2026-09-15T12:00:00.000Z'
+  ) {
+    const js = await this.tester.nats.getJsClient();
+    await js.publish(
+      type,
+      JSON.stringify(
+        buildCloudEvent({
+          source: `https://wallpaperdb/${service}`,
+          id,
+          type,
+          time,
+          data,
+        })
+      )
+    );
+  }
+
+  async publishCapabilities(options: {
+    assetId: string;
+    revision?: string;
+    terminal?: boolean;
+    delivery?: AssetDeliveryCapabilities;
+    eventId?: string;
+    time?: string;
+  }) {
+    const revision = options.revision ?? '1';
+    const terminal = options.terminal ?? false;
+    const data: AssetCapabilities = {
+      assetId: options.assetId,
+      revision,
+      terminal,
+      ...(terminal ? emptyDelivery : (options.delivery ?? originalOnlyDelivery)),
+    };
+    await this.publishCloudEvent(
+      'asset',
+      'asset.capabilities',
+      options.eventId ?? `announced-${options.assetId}-${revision}`,
+      data,
+      options.time
+    );
+  }
+
+  async publishWallpaper(options: {
+    wallpaperId: string;
+    profileId: string;
+    assetId?: string;
+    sourceId?: string;
+    version?: number;
+    eventId?: string;
+    time?: string;
+  }) {
+    const assetId = options.assetId ?? `asset_${options.wallpaperId}`;
+    const sourceId = options.sourceId ?? `src_${options.wallpaperId}`;
+    await this.publishCloudEvent(
+      'wallpaper',
+      'wallpaper.published',
+      options.eventId ?? `evt_publish_${options.wallpaperId}`,
+      {
+        wallpaperId: options.wallpaperId,
+        contributorId: options.profileId,
+        assetId,
+        firstSourceId: sourceId,
+        initialAnalysisSourceId: sourceId,
+        ...(options.version !== undefined ? { version: options.version } : {}),
+      },
+      options.time
+    );
+  }
+
+  async publishDeliverableWallpaper(options: {
+    wallpaperId: string;
+    profileId: string;
+    assetId?: string;
+    sourceId?: string;
+    revision?: string;
+    version?: number;
+    eventId?: string;
+    time?: string;
+  }) {
+    const assetId = options.assetId ?? `asset_${options.wallpaperId}`;
+    const eventId = options.eventId ?? `evt_publish_${options.wallpaperId}`;
+    await this.publishCapabilities({
+      assetId,
+      revision: options.revision ?? '1',
+      eventId: `evt_cap_${eventId}`,
+      time: options.time,
+    });
+    await this.publishWallpaper({ ...options, assetId, eventId });
+  }
+
+  async deleteWallpaper(options: {
+    wallpaperId: string;
+    assetId?: string;
+    version?: number;
+    eventId?: string;
+    time?: string;
+  }) {
+    await this.publishCloudEvent(
+      'wallpaper',
+      'wallpaper.deleted',
+      options.eventId ?? `evt_deleted_${options.wallpaperId}`,
+      {
+        wallpaperId: options.wallpaperId,
+        assetId: options.assetId ?? `asset_${options.wallpaperId}`,
+        version: options.version ?? 2,
+      },
+      options.time
+    );
+  }
+
+  async publishAssetColors(options: {
+    assetId: string;
+    sourceId: string;
+    colorName?: string;
+    revision?: number;
+    eventId?: string;
+    time?: string;
+  }) {
+    const measured = buildAssetColorsMeasured(options.assetId, options.sourceId, {
+      name: options.colorName ?? 'red',
+      revision: options.revision ?? 1,
+    });
+    await this.publishCloudEvent(
+      'color-extractor',
+      'wallpaper.colors.extracted',
+      options.eventId ?? `measured-${options.assetId}`,
+      {
+        schemaVersion: 2,
+        assetId: options.assetId,
+        sourceId: options.sourceId,
+        revision: measured.revision,
+        provenance: measured.provenance,
+        measurements: measured.descriptor,
+      },
+      options.time
+    );
+  }
+
+  async publishLegacyProfileEvent(
+    eventType: 'profile.created' | 'profile.deleted',
+    body: object,
+    options: { eventId?: string; timestamp?: string } = {}
+  ) {
+    const js = await this.tester.nats.getJsClient();
+    const eventId =
+      options.eventId ?? `${eventType}-${JSON.stringify(body).length}-${crypto.randomUUID()}`;
+    await js.publish(
+      eventType,
+      JSON.stringify({
+        eventId,
+        eventType,
+        timestamp: options.timestamp ?? DEFAULT_TIMESTAMP,
+        profile: body,
+      })
+    );
+  }
+
+  async waitForStreamsDrained(
+    streams: readonly string[] = ['WALLPAPER', 'ASSET', 'PROFILE'],
+    timeout = 20_000
+  ) {
+    const manager = await (await this.tester.nats.getConnection()).jetstreamManager();
+    await expect
+      .poll(
+        async () => {
+          const infos = await Promise.all(
+            streams.map((stream) => manager.consumers.list(stream).next())
+          );
+          return infos
+            .flat()
+            .reduce((sum, info) => sum + info.num_pending + info.num_ack_pending, 0);
+        },
+        { timeout, interval: 50 }
+      )
+      .toBe(0);
+  }
+
+  searchClient() {
+    return new Client({ node: this.tester.search.options.url });
+  }
+}

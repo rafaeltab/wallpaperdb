@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { assetCapabilitiesCollection } from '../src/adapters/backfill-sources/index.js';
-import { nothing, originalOnly } from './helpers/capabilities.js';
+import { backfillDsl } from './dsl/backfill.js';
+import { emptyDelivery, originalOnlyDelivery } from './dsl/domain/assets.js';
 import { drivenAdapterUnitTests } from './helpers/tags.js';
 
-const { toChange } = assetCapabilitiesCollection('http://asset.example.test');
+const { toChange } = backfillDsl.collections.assetCapabilities();
 /** Beyond the safe integers of JavaScript, where a number would read as ...300. */
 const revision = '900719925474099301';
-const live = { assetId: 'asset_1', revision, terminal: false, ...originalOnly };
+const live = { assetId: 'asset_1', revision, terminal: false, ...originalOnlyDelivery };
 const announcedAt = '2040-01-20T00:00:00.000Z';
 
 describe('Asset backfill translation', drivenAdapterUnitTests, () => {
   it.each([
     ['live', live],
-    ['ended', { ...live, ...nothing, terminal: true }],
+    ['ended', { ...live, ...emptyDelivery, terminal: true }],
   ])('announces the snapshot of a %s Asset at its exact revision', (_case, capabilities) => {
     expect(toChange({ id: 'asset_1', revision, snapshot: { announcedAt, capabilities } })).toEqual({
       _tag: 'AssetCapabilitiesAnnounced',

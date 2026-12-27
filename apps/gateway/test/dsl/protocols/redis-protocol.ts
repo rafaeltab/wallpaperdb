@@ -1,0 +1,158 @@
+import { once } from 'node:events';
+import { connect, createServer, type Socket } from 'node:net';
+import { metrics } from '@opentelemetry/api';
+import {
+  AggregationTemporality,
+  InMemoryMetricExporter,
+  MeterProvider,
+  PeriodicExportingMetricReader,
+} from '@opentelemetry/sdk-metrics';
+import { Effect, ManagedRuntime } from 'effect';
+import { Redis } from 'ioredis';
+import { GenericContainer, type StartedTestContainer } from 'testcontainers';
+import { redisQuotaLayer } from '../../../src/adapters/redis/index.js';
+import { Quota, QuotaUsage } from '../../../src/capabilities/admission/index.js';
+
+export class RedisQuotaClusterProtocol {
+  private container: StartedTestContainer | undefined;
+  private mappedPort: number | undefined;
+
+  get port(): number {
+    if (this.mappedPort === undefined) throw new Error('Start Redis container before reading port');
+    return this.mappedPort;
+  }
+
+  async start(): Promise<void> {
+    this.container = await new GenericContainer('redis:7-alpine').withExposedPorts(6379).start();
+    this.mappedPort = this.container.getMappedPort(6379);
+  }
+
+  async stop(): Promise<void> {
+    await this.container?.stop();
+  }
+
+  controlClient(): Redis {
+    return new Redis({ host: '127.0.0.1', port: this.port });
+  }
+
+  async startReplica(port = this.port, enabled = true) {
+    const runtime = ManagedRuntime.make(
+      redisQuotaLayer({ redisEnabled: enabled, redisHost: '127.0.0.1', redisPort: port })
+    );
+    const quota = await runtime.runPromise(Quota);
+    const usage = await runtime.runPromise(QuotaUsage);
+    return {
+      usage,
+      quota: {
+        take: (...args: Parameters<Quota['take']>) =>
+          quota.take(...args).pipe(Effect.catchTag('QuotaUnavailable', Effect.succeed)),
+      },
+      dispose: () => runtime.dispose(),
+    };
+  }
+
+  async startProxy() {
+    let forwardsReplies = true;
+    let holdsReplies = false;
+    const heldReplies: Array<{ socket: Socket; chunk: Buffer }> = [];
+    let acceptsConnections = true;
+    let evals = 0;
+    let connections = 0;
+    const sockets = new Set<Socket>();
+    const server = createServer((socket) => {
+      if (!acceptsConnections) {
+        socket.destroy();
+        return;
+      }
+      sockets.add(socket);
+      connections += 1;
+      const upstream = connect(this.port, '127.0.0.1');
+      socket.on('data', (chunk) => {
+        evals += chunk.toString().split('\r\neval\r\n').length - 1;
+        upstream.write(chunk);
+      });
+      upstream.on('data', (chunk) => {
+        if (holdsReplies) heldReplies.push({ socket, chunk });
+        else if (forwardsReplies) socket.write(chunk);
+      });
+      upstream.on('error', () => socket.destroy());
+      socket.on('error', () => upstream.destroy());
+      socket.on('close', () => {
+        sockets.delete(socket);
+        upstream.destroy();
+      });
+      upstream.on('close', () => socket.destroy());
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
+    return {
+      port: address.port,
+      get sockets() {
+        return sockets.size;
+      },
+      get evals() {
+        return evals;
+      },
+      get connections() {
+        return connections;
+      },
+      stall() {
+        forwardsReplies = false;
+      },
+      holdReplies() {
+        holdsReplies = true;
+      },
+      releaseReplies() {
+        holdsReplies = false;
+        for (const { socket, chunk } of heldReplies.splice(0)) socket.write(chunk);
+      },
+      disconnect() {
+        acceptsConnections = false;
+        for (const socket of sockets) socket.destroy();
+      },
+      restore() {
+        forwardsReplies = true;
+        acceptsConnections = true;
+      },
+      async close() {
+        for (const socket of sockets) socket.destroy();
+        server.close();
+        await once(server, 'close');
+      },
+    };
+  }
+
+  observeQuotaMetrics() {
+    const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 60_000 });
+    const provider = new MeterProvider({ readers: [reader] });
+    metrics.setGlobalMeterProvider(provider);
+    return {
+      async read() {
+        await provider.forceFlush();
+        return exporter.getMetrics().flatMap((resource) =>
+          resource.scopeMetrics.flatMap((scope) =>
+            scope.metrics
+              .filter(
+                (metric) =>
+                  metric.descriptor.name === 'admission.quota.unavailable' ||
+                  metric.descriptor.name === 'admission.quota.saturated'
+              )
+              .flatMap((metric) =>
+                metric.dataPoints.map((point) => ({
+                  attributes: point.attributes,
+                  value: point.value,
+                }))
+              )
+          )
+        );
+      },
+      async close() {
+        metrics.disable();
+        await provider.shutdown();
+      },
+    };
+  }
+}

@@ -1,5 +1,4 @@
 import {
-  type AssetCapabilities,
   CONTRIBUTOR_ERASED_SUBJECT,
   CONTRIBUTOR_ERASURE_STREAM,
   ContributorErasedSchema,
@@ -10,17 +9,13 @@ import {
   DockerTesterBuilder,
   PostgresTesterBuilder,
 } from '@wallpaperdb/test-utils';
-import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApp } from '../../src/app.js';
-import { originalOnly } from '../helpers/capabilities.js';
+import { gatewayDsl } from '../dsl/gateway.js';
+import { openSearchDsl } from '../dsl/opensearch.js';
 import { serveEmptyOwners } from '../helpers/empty-owners.js';
 import { serviceCompositionTests } from '../helpers/tags.js';
 import { startWallpaperApplication } from '../helpers/wallpaper-application.js';
-import { searchSetupTimeout } from '../search-fixture.js';
-import { createGatewayTester } from '../setup.js';
 
-const token = 'gateway-backfill-token-of-more-than-32-characters';
 const waiting = { timeout: 30_000 };
 const PostgresTester = createDefaultTesterBuilder()
   .with(DockerTesterBuilder)
@@ -28,24 +23,27 @@ const PostgresTester = createDefaultTesterBuilder()
   .build();
 
 describe('Gateway filling a new index after a restore', serviceCompositionTests, () => {
-  const tester = createGatewayTester({ app: false });
+  const stack = gatewayDsl.withRealAdapters({ app: false });
   const database = new PostgresTester().withPostgres();
   let others: Awaited<ReturnType<typeof serveEmptyOwners>>;
   let wallpaper: Awaited<ReturnType<typeof startWallpaperApplication>>;
+
   const startWallpaper = async () => {
     wallpaper = await startWallpaperApplication({
       databaseUrl: database.postgres.config.connectionStrings.fromHost,
-      natsUrl: tester.nats.config.endpoints.fromHost,
-      token,
+      natsUrl: stack.nats.config.endpoints.fromHost,
+      token: gatewayDsl.backfillToken,
     });
   };
+
   beforeAll(async () => {
-    [others] = await Promise.all([serveEmptyOwners(), tester.setup(), database.setup()]);
+    [others] = await Promise.all([serveEmptyOwners(), stack.setup(), database.setup()]);
     await startWallpaper();
-  }, searchSetupTimeout);
+  }, openSearchDsl.setupTimeout);
+
   afterAll(async () => {
     await wallpaper?.stop();
-    await Promise.all([others?.close(), database.destroy(), tester.destroy()]);
+    await Promise.all([others?.close(), database.destroy(), stack.destroy()]);
   });
 
   async function inDatabase(program: string) {
@@ -59,25 +57,18 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
   const restore = () =>
     inDatabase('pg_restore --clean --if-exists --single-transaction /tmp/backup');
 
-  const manager = async () => (await tester.nats.getConnection()).jetstreamManager();
-  async function send(type: string, source: string, id: string, data: object) {
-    await (await tester.nats.getJsClient()).publish(
-      type,
-      JSON.stringify({
-        specversion: '1.0',
-        source: `https://wallpaperdb/${source}`,
-        id,
-        type,
-        time: new Date().toISOString(),
-        datacontenttype: 'application/json',
-        data,
-      })
-    );
-  }
+  const manager = async () => (await stack.nats.getConnection()).jetstreamManager();
+
   /** Sends the command that User sends for every erasure, with a new ID each time. */
   async function erase(contributorId: string) {
     const commandId = crypto.randomUUID();
-    await send(ERASE_CONTRIBUTOR_SUBJECT, 'user', `${commandId}:1`, { commandId, contributorId });
+    await stack.publishCloudEvent(
+      'user',
+      ERASE_CONTRIBUTOR_SUBJECT,
+      `${commandId}:1`,
+      { commandId, contributorId },
+      new Date().toISOString()
+    );
     const { streams } = await manager();
     let deletedWallpapers = 0;
     await expect
@@ -94,33 +85,19 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
     await wallpaper.sendEvents();
     return deletedWallpapers;
   }
-  async function announce(assetId: string) {
-    const data: AssetCapabilities = { assetId, revision: '1', terminal: false, ...originalOnly };
-    await send('asset.capabilities', 'asset', `announced-${assetId}`, data);
-  }
+
   /** What a Gateway version shows once its new index is ready and it has handled every event. */
   async function shownByNewIndex(projectionVersion: number, wallpaperIds: string[]) {
-    const index = (name: string) => tester.search.index(`${name}_v${projectionVersion}`);
-    const gateway = await createApp(
-      {
-        ...tester.getGatewayConfig(),
-        projectionVersion,
-        opensearchIndex: index('wallpapers'),
-        opensearchProfileIndex: index('profiles'),
-        opensearchAssetColorsIndex: index('asset_colors'),
-        opensearchAssetCapabilitiesIndex: index('asset_capabilities'),
+    const gateway = await stack.startGateway(
+      stack.versionConfig(projectionVersion, `v${projectionVersion}`, {
         userServiceUrl: others.origin,
         colorExtractorServiceUrl: others.origin,
         assetPrivateUrl: others.origin,
         wallpaperServiceUrl: wallpaper.url,
-        backfillServiceToken: Redacted.make(token),
-      },
-      { logger: false, enableOtel: false }
+      })
     );
     try {
-      await expect
-        .poll(async () => (await gateway.inject({ url: '/ready' })).statusCode, waiting)
-        .toBe(200);
+      await gateway.expectEventuallyReady(waiting.timeout);
       const { consumers } = await manager();
       await expect
         .poll(async () => {
@@ -134,17 +111,11 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
           };
         }, waiting)
         .toEqual({ capabilities: true, unhandled: 0 });
-      const response = await gateway.inject({
-        method: 'POST',
-        url: '/graphql',
-        payload: {
-          query: `{
-            searchWallpapers(first: 50) { edges { node { wallpaperId } } }
-            ${wallpaperIds.map((id, at) => `w${at}: getWallpaper(wallpaperId: "${id}") { wallpaperId }`).join('\n')}
-          }`,
-        },
-      });
-      const { searchWallpapers, ...details } = response.json().data;
+      const response = await gateway.query(`{
+        searchWallpapers(first: 50) { edges { node { wallpaperId } } }
+        ${wallpaperIds.map((id, at) => `w${at}: getWallpaper(wallpaperId: "${id}") { wallpaperId }`).join('\n')}
+      }`);
+      const { searchWallpapers, ...details } = response.body.data;
       const searched: string[] = searchWallpapers.edges.map(
         ({ node }: { node: { wallpaperId: string } }) => node.wallpaperId
       );
@@ -171,7 +142,14 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
     // The backup is older than the streams' age limit, so nothing in them tells of the erasure.
     const { streams } = await manager();
     await Promise.all(['WALLPAPER', 'ASSET'].map((stream) => streams.purge(stream)));
-    for (const { assetId } of [erased, kept]) await announce(assetId);
+    for (const { assetId } of [erased, kept]) {
+      await stack.publishCapabilities({
+        assetId,
+        revision: '1',
+        eventId: `announced-${assetId}`,
+        time: new Date().toISOString(),
+      });
+    }
     // Without the replay, the restored database brings the erased User's Wallpaper back.
     const everything = [...ids].sort();
     expect(await shownByNewIndex(2, ids)).toEqual({ searched: everything, details: everything });

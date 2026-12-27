@@ -1,25 +1,16 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Fiber, Layer } from 'effect';
+import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
-import {
-  Availability,
-  AvailabilityProbe,
-  availabilityLayer,
-} from '../src/capabilities/availability/index.js';
+import { availabilityDsl } from './dsl/availability.js';
 import { capabilityTests } from './helpers/tags.js';
 
 describe('gateway availability', capabilityTests, () => {
   it.effect('reports unhealthy when every dependency is unavailable', () =>
     Effect.gen(function* () {
-      const probe = {
-        catalogue: () => Effect.succeed('complete' as const),
-        inspect: () => Effect.succeed({ opensearch: false, nats: false, otel: false }),
-      };
-      const availability = yield* Effect.service(Availability).pipe(
-        Effect.provide(
-          availabilityLayer.pipe(Layer.provide(Layer.succeed(AvailabilityProbe, probe)))
-        )
-      );
+      const availability = yield* availabilityDsl.inProcess({
+        dependencies: { opensearch: false, nats: false, otel: false },
+      });
+
       expect(yield* availability.health(false)).toMatchObject({
         status: 'unhealthy',
         checks: { opensearch: false, nats: false, otel: false },
@@ -31,16 +22,12 @@ describe('gateway availability', capabilityTests, () => {
     'returns shutdown immediately without probing dependencies or reporting a duration',
     () =>
       Effect.gen(function* () {
-        const probe = {
-          catalogue: () => Effect.succeed('complete' as const),
+        const availability = yield* availabilityDsl.inProcess({
           inspect: () => Effect.die('Shutdown must not probe infrastructure'),
-        };
-        const availability = yield* Effect.service(Availability).pipe(
-          Effect.provide(
-            availabilityLayer.pipe(Layer.provide(Layer.succeed(AvailabilityProbe, probe)))
-          )
-        );
+        });
+
         const result = yield* availability.health(true);
+
         expect(result).toEqual({
           status: 'shutting_down',
           checks: {},
@@ -51,20 +38,13 @@ describe('gateway availability', capabilityTests, () => {
 
   it.effect('measures probe duration using the application clock', () =>
     Effect.gen(function* () {
-      const probe = {
-        catalogue: () => Effect.succeed('complete' as const),
-        inspect: () =>
-          Effect.sleep('250 millis').pipe(Effect.as({ opensearch: true, nats: true, otel: true })),
-      };
-      const availability = yield* Effect.service(Availability).pipe(
-        Effect.provide(
-          availabilityLayer.pipe(Layer.provide(Layer.succeed(AvailabilityProbe, probe)))
-        )
-      );
+      const availability = yield* availabilityDsl.inProcess({ delay: '250 millis' });
+
       yield* TestClock.adjust('1 second');
       const pending = yield* Effect.forkChild(availability.health(false));
       yield* TestClock.adjust('250 millis');
       const result = yield* Fiber.join(pending);
+
       expect(result).toEqual({
         status: 'healthy',
         checks: { opensearch: true, nats: true, otel: true },
@@ -76,18 +56,9 @@ describe('gateway availability', capabilityTests, () => {
 
   it.effect('reports dependency health and readiness independently', () =>
     Effect.gen(function* () {
-      const probe = {
-        catalogue: () => Effect.succeed('complete' as const),
-        inspect: () => Effect.succeed({ opensearch: true, nats: true, otel: true }),
-      };
-      const availability = yield* Effect.service(Availability).pipe(
-        Effect.provide(
-          availabilityLayer.pipe(Layer.provide(Layer.succeed(AvailabilityProbe, probe)))
-        )
-      );
-      expect(yield* availability.health(false)).toMatchObject({
-        status: 'healthy',
-      });
+      const availability = yield* availabilityDsl.inProcess();
+
+      expect(yield* availability.health(false)).toMatchObject({ status: 'healthy' });
       expect(yield* availability.ready(false, true)).toMatchObject({ ready: true });
       expect(yield* availability.ready(false, false)).toMatchObject({
         ready: false,
@@ -99,20 +70,17 @@ describe('gateway availability', capabilityTests, () => {
       });
     })
   );
+
   it.effect('reports unhealthy dependencies and shutdown without mutable shared probe state', () =>
     Effect.gen(function* () {
-      const probe = {
-        catalogue: () => Effect.succeed('complete' as const),
-        inspect: () => Effect.succeed({ opensearch: false, nats: true, otel: false }),
-      };
-      const availability = yield* Effect.service(Availability).pipe(
-        Effect.provide(
-          availabilityLayer.pipe(Layer.provide(Layer.succeed(AvailabilityProbe, probe)))
-        )
-      );
+      const availability = yield* availabilityDsl.inProcess({
+        dependencies: { opensearch: false, nats: true, otel: false },
+      });
+
       const results = yield* Effect.all([availability.health(true), availability.health(false)], {
         concurrency: 'unbounded',
       });
+
       expect(results[0]).toMatchObject({ status: 'shutting_down', checks: {} });
       expect(results[1]).toMatchObject({ status: 'degraded', checks: { opensearch: false } });
     })
@@ -123,15 +91,8 @@ describe('gateway availability', capabilityTests, () => {
     ['catching-up', 'The catalogue is catching up with recent events'],
   ] as const)('is not ready while the catalogue is %s', ([catalogue, reason]) =>
     Effect.gen(function* () {
-      const probe = {
-        inspect: () => Effect.succeed({ opensearch: true, nats: true, otel: true }),
-        catalogue: () => Effect.succeed(catalogue),
-      };
-      const availability = yield* Effect.service(Availability).pipe(
-        Effect.provide(
-          availabilityLayer.pipe(Layer.provide(Layer.succeed(AvailabilityProbe, probe)))
-        )
-      );
+      const availability = yield* availabilityDsl.inProcess({ catalogue });
+
       expect(yield* availability.ready(false, true)).toEqual({
         ready: false,
         reason,

@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Wallpaper } from '../src/capabilities/catalogue/index.js';
-import { wallpaper as listed, setup as setupCatalogue } from './helpers/catalogue.js';
-import { applications, closeApplications, setup, wallpaper } from './helpers/graphql.js';
-import { createTestHttpApp, httpConfig } from './helpers/http-fixture.js';
+import { buildWallpaper } from './dsl/domain/catalogue.js';
+import { graphqlGateway } from './dsl/graphql.js';
+import { sampleGraphqlWallpaper } from './dsl/protocols/graphql-protocol.js';
+import { httpConfig } from './helpers/http-fixture.js';
 import { drivingAdapterUnitTests } from './helpers/tags.js';
 
-afterEach(closeApplications);
+afterEach(graphqlGateway.closeAll);
 
 describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
   it('returns every delivery fact of an Asset, with unknown facts explicit', async () => {
-    const { query, inbound } = await setup();
+    const gateway = await graphqlGateway.controlled();
     const limits = {
       maxWidth: 4096,
       maxHeight: 2160,
@@ -19,8 +20,8 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
       maxOutputBytes: 5368709120,
       fits: ['inside', 'cover'],
     } as const;
-    inbound.wallpaperOutcome = {
-      ...wallpaper,
+    gateway.givenWallpaper({
+      ...sampleGraphqlWallpaper,
       asset: {
         id: 'asset/a',
         capabilities: [
@@ -46,10 +47,13 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
           },
         ],
       },
-    };
-    const response = await query(
-      `{getWallpaper(wallpaperId:"wlpr_a"){asset{id url capabilities{kind format motion range gamut depth{kind bits baseBits mapBits} alpha coverage{width height limits{maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits}}}}}}`
+    });
+
+    const response = await gateway.getWallpaper(
+      'wlpr_a',
+      'asset{id url capabilities{kind format motion range gamut depth{kind bits baseBits mapBits} alpha coverage{width height limits{maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits}}}}'
     );
+
     expect(response.body).toEqual({
       data: {
         getWallpaper: {
@@ -85,12 +89,16 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
       },
     });
   });
+
   it.each(['wlp_a', 'wlpr_a'])('looks a Wallpaper up by its ID %s', async (id) => {
-    const { query, inbound } = await setup();
-    const response = await query(`{getWallpaper(wallpaperId:"${id}"){wallpaperId}}`);
-    expect(response.body.errors).toBeUndefined();
-    expect(inbound.calls).toEqual([{ operation: 'wallpaper', input: id }]);
+    const gateway = await graphqlGateway.controlled();
+
+    const response = await gateway.getWallpaper(id);
+
+    gateway.expectNoErrors(response);
+    expect(gateway.inbound.calls).toEqual([{ operation: 'wallpaper', input: id }]);
   });
+
   /** As many rows and native sizes as Asset announces for the Sources of one Asset. */
   const largestAsset: Wallpaper['asset'] = {
     id: 'asset_01h455vb4pex5vsknk084sn02q',
@@ -117,61 +125,66 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
       })),
     })),
   };
+
   it('answers the details page about an Asset with every capability at the default limits', async () => {
-    const { query, inbound } = await setup();
-    inbound.wallpaperOutcome = { ...wallpaper, asset: largestAsset };
-    const response = await query(`{getWallpaper(wallpaperId:"wlp_a"){
-      wallpaperId profileId uploadedAt updatedAt
+    const gateway = await graphqlGateway.controlled();
+    gateway.givenWallpaper({ ...sampleGraphqlWallpaper, asset: largestAsset });
+
+    const response = await gateway.getWallpaper(
+      'wlp_a',
+      `wallpaperId profileId uploadedAt updatedAt
       profile{id version handle displayName picture{id} canonicalPath}
       asset{id url capabilities{
         kind format motion range gamut depth{kind bits baseBits mapBits} alpha
         coverage{width height limits{maxWidth maxHeight maxPixels fits}}
-      }}
-    }}`);
-    expect(response.body.errors).toBeUndefined();
-    expect(response.body.data.getWallpaper.asset.capabilities).toHaveLength(86);
+      }}`
+    );
+
+    const data = gateway.expectNoErrors(response);
+    expect(data.getWallpaper.asset.capabilities).toHaveLength(86);
   });
+
   // Limits are one level deeper than the default depth of 7 reaches in a list.
   const limits = `limits {
     maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits
   }`;
+
   it.each([
     { depth: 7, coverage: 'width height', most: 23 },
     { depth: 10, coverage: `width height ${limits}`, most: 7 },
   ])(
     'lists every capability of at most $most Wallpapers at depth $depth',
     async ({ depth, coverage, most }) => {
-      const { read, catalogue } = await setupCatalogue();
-      read.response = {
-        entries: Array.from({ length: most }, (_, index) => ({
-          wallpaper: { ...listed(`wlp_${index}`), asset: largestAsset },
+      const gateway = await graphqlGateway.withRealCatalogue({
+        ...httpConfig,
+        graphqlMaxDepth: depth,
+      });
+      gateway.catalogueDriver.setWallpaperSearchResult(
+        Array.from({ length: most }, (_, index) => ({
+          wallpaper: { ...buildWallpaper(`wlp_${index}`), asset: largestAsset },
           cursor: [index],
         })),
-        total: most,
-      };
-      const app = await createTestHttpApp({ ...httpConfig, graphqlMaxDepth: depth }, { catalogue });
-      applications.push(app);
+        most
+      );
+
       const sizes: number[] = [];
       for (const first of [most, most + 1, 100]) {
-        const response = await app.inject({
-          method: 'POST',
-          url: '/graphql',
-          payload: {
-            query: `query($first:Int) {searchWallpapers(first:$first) {edges {node {
-              asset {id url capabilities {
-                kind format motion range gamut depth {kind bits baseBits mapBits} alpha
-                coverage {${coverage}}
-              }}
-            }}}}`,
-            variables: { first },
-          },
-        });
-        sizes.push(response.body.length);
-        expect(response.json().errors?.[0].extensions.code).toBe(
+        const response = await gateway.query(
+          `query($first:Int) {searchWallpapers(first:$first) {edges {node {
+            asset {id url capabilities {
+              kind format motion range gamut depth {kind bits baseBits mapBits} alpha
+              coverage {${coverage}}
+            }}
+          }}}}`,
+          { variables: { first } }
+        );
+        sizes.push(response.rawBody.length);
+        expect(response.body.errors?.[0].extensions.code).toBe(
           first === most ? undefined : 'COMPLEXITY_LIMIT_EXCEEDED'
         );
       }
-      expect(read.selections).toHaveLength(1);
+
+      expect(gateway.catalogueDriver.wallpaperSelections).toHaveLength(1);
       // Even when every listed Asset is the largest possible.
       expect(sizes[0]).toBeGreaterThan(100_000);
       expect(sizes[0]).toBeLessThan(2_000_000);

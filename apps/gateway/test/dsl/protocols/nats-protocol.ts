@@ -1,0 +1,241 @@
+import { once } from 'node:events';
+import { connect, createServer, type Socket } from 'node:net';
+import {
+  createDefaultTesterBuilder,
+  DockerTesterBuilder,
+  NatsTesterBuilder,
+} from '@wallpaperdb/test-utils';
+import { Effect, Layer, Logger, ManagedRuntime } from 'effect';
+import type { MsgHdrs } from 'nats';
+import { expect } from 'vitest';
+import {
+  NatsProjectionConsumer,
+  type NatsProjectionOptions,
+  natsProjectionLayer,
+} from '../../../src/adapters/events/index.js';
+import { LiveProjection } from '../../../src/capabilities/backfill/index.js';
+import {
+  ProjectCatalogue,
+  type ProjectionChange,
+  type ProjectionOutcome,
+  ProjectionUnavailable,
+} from '../../../src/capabilities/projection/index.js';
+
+export class ControlledNatsProjection implements ProjectCatalogue {
+  readonly changes: ProjectionChange[] = [];
+  outcomes: Array<ProjectionOutcome | ProjectionUnavailable> = [];
+  nextEffect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable> | undefined;
+  everyEffect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable> | undefined;
+  defectNext = false;
+
+  record(change: ProjectionChange): Effect.Effect<ProjectionOutcome, ProjectionUnavailable> {
+    return Effect.suspend(() => {
+      this.changes.push(change);
+      if (this.defectNext) {
+        this.defectNext = false;
+        return Effect.die(new Error('controlled unexpected defect'));
+      }
+      if (this.everyEffect) return this.everyEffect;
+      if (this.nextEffect) {
+        const effect = this.nextEffect;
+        this.nextEffect = undefined;
+        return effect;
+      }
+      const outcome = this.outcomes.shift() ?? { _tag: 'Completed' };
+      return outcome instanceof ProjectionUnavailable
+        ? Effect.fail(outcome)
+        : Effect.succeed(outcome);
+    });
+  }
+}
+
+export async function startNatsBrokerProxy(url: string) {
+  const target = new URL(url);
+  const sockets = new Set<Socket>();
+  let forwardsReplies = true;
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    const upstream = connect(Number(target.port), target.hostname);
+    socket.pipe(upstream);
+    upstream.on('data', (chunk) => {
+      if (forwardsReplies) socket.write(chunk);
+    });
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
+    socket.on('close', () => {
+      sockets.delete(socket);
+      upstream.destroy();
+    });
+    upstream.on('close', () => socket.destroy());
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
+  return {
+    url: `nats://127.0.0.1:${address.port}`,
+    get connections() {
+      return sockets.size;
+    },
+    stallReplies() {
+      forwardsReplies = false;
+    },
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+      await once(server, 'close');
+    },
+  };
+}
+
+export class NatsBrokerProtocol {
+  private readonly tester;
+  private readonly runtimes: Array<
+    ManagedRuntime.ManagedRuntime<NatsProjectionConsumer | LiveProjection, unknown>
+  > = [];
+
+  constructor(options: { defaultStreams?: boolean } = {}) {
+    const Tester = createDefaultTesterBuilder()
+      .with(DockerTesterBuilder)
+      .with(NatsTesterBuilder)
+      .build();
+    let builder = new Tester().withNats((nats) => nats.withJetstream());
+    if (options.defaultStreams !== false) {
+      builder = builder.withStream('WALLPAPER').withStream('ASSET').withStream('PROFILE');
+    }
+    this.tester = builder;
+  }
+
+  get nats() {
+    return this.tester.nats;
+  }
+
+  get url() {
+    return this.tester.nats.config.endpoints.fromHost;
+  }
+
+  setup() {
+    return this.tester.setup();
+  }
+
+  destroy() {
+    return this.tester.destroy();
+  }
+
+  async manager() {
+    return (await this.tester.nats.getConnection()).jetstreamManager();
+  }
+
+  connection() {
+    return this.tester.nats.getConnection();
+  }
+
+  js() {
+    return this.tester.nats.getJsClient();
+  }
+
+  async publish(subject: string, payload: string | object | Uint8Array, headers?: MsgHdrs) {
+    const js = await this.js();
+    const data =
+      payload instanceof Uint8Array
+        ? payload
+        : typeof payload === 'string'
+          ? payload
+          : JSON.stringify(payload);
+    return js.publish(subject, data, headers ? { headers } : undefined);
+  }
+
+  async startConsumer(
+    project: ProjectCatalogue,
+    options: Partial<NatsProjectionOptions> & { captureWarnings?: unknown[] } = {}
+  ) {
+    const { captureWarnings, ...projectionOptions } = options;
+    let layer: Layer.Layer<NatsProjectionConsumer | LiveProjection, unknown> = natsProjectionLayer({
+      url: this.url,
+      projectionVersion: 1,
+      retryDelayMs: 5,
+      ...projectionOptions,
+    }).pipe(Layer.provide(Layer.succeed(ProjectCatalogue, project)));
+
+    if (captureWarnings) {
+      layer = layer.pipe(
+        Layer.provide(
+          Logger.layer([
+            Logger.make(({ logLevel, message }) => {
+              if (logLevel === 'Warn') captureWarnings.push(message);
+            }),
+          ])
+        )
+      );
+    }
+
+    const runtime = ManagedRuntime.make(layer);
+    this.runtimes.push(runtime);
+    const adapter = await runtime.runPromise(NatsProjectionConsumer);
+    return { runtime, adapter };
+  }
+
+  startLiveProjection(project: ProjectCatalogue, options: Partial<NatsProjectionOptions> = {}) {
+    const runtime = ManagedRuntime.make(
+      natsProjectionLayer({
+        url: this.url,
+        projectionVersion: 1,
+        shutdownTimeoutMs: 100,
+        ...options,
+      }).pipe(Layer.provide(Layer.succeed(ProjectCatalogue, project)))
+    );
+    this.runtimes.push(runtime);
+    return {
+      runtime,
+      ready: () => runtime.runPromise(LiveProjection),
+      catchUp: () => runtime.runFork(LiveProjection.use((live) => live.catchUp())),
+    };
+  }
+
+  async listConsumers(stream: string): Promise<string[]> {
+    const names: string[] = [];
+    for await (const { name } of (await this.manager()).consumers.list(stream)) names.push(name);
+    return names.sort();
+  }
+
+  async consumerPending(stream: string, consumerName: string) {
+    const manager = await this.manager();
+    const info = await manager.consumers.info(stream, consumerName);
+    return { waiting: info.num_pending, unacknowledged: info.num_ack_pending };
+  }
+
+  async expectAcknowledged(stream: string, consumerName: string, timeout = 10_000) {
+    await expect
+      .poll(() => this.consumerPending(stream, consumerName), { timeout, interval: 20 })
+      .toEqual({ waiting: 0, unacknowledged: 0 });
+  }
+
+  async readQuarantine(count = 1) {
+    const manager = await this.manager();
+    await expect
+      .poll(async () => (await manager.streams.info('GATEWAY_QUARANTINE')).state.messages, {
+        timeout: 10_000,
+        interval: 20,
+      })
+      .toBe(count);
+    const message = await manager.streams.getMessage('GATEWAY_QUARANTINE', {
+      last_by_subj: 'gateway.quarantine',
+    });
+    return JSON.parse(new TextDecoder().decode(message.data));
+  }
+
+  async stopAllConsumers() {
+    await Promise.all(this.runtimes.splice(0).map((runtime) => runtime.dispose()));
+  }
+
+  async resetStreams() {
+    await this.stopAllConsumers();
+    await this.tester.nats.purgeAllStreams();
+    const manager = await this.manager();
+    try {
+      await manager.streams.purge('GATEWAY_QUARANTINE');
+    } catch {
+      /* May not exist. */
+    }
+  }
+}

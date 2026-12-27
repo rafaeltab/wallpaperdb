@@ -20,40 +20,7 @@ export const originalOnly: Pick<AssetCapabilities, 'nativeCoverage' | 'limits' |
     },
   ],
 };
-export const nothing = { nativeCoverage: [], limits: [], capabilities: [] };
-export const qualified: typeof originalOnly = {
-  nativeCoverage: [
-    { width: 1600, height: 900 },
-    { width: 3200, height: 1800 },
-  ],
-  limits: [
-    {
-      maxWidth: 4096,
-      maxHeight: 4096,
-      maxPixels: 16777216,
-      maxAnimationFrames: 1,
-      maxAnimationPixels: 16777216,
-      maxOutputBytes: 5368709120,
-      fits: ['inside', 'cover'],
-    },
-  ],
-  capabilities: [
-    {
-      kind: 'qualified',
-      format: 'webp',
-      motion: 'static',
-      range: 'sdr',
-      gamut: 'srgb',
-      depth: { kind: 'single', bits: 8 },
-      alpha: 'opaque',
-      coverage: [
-        { nativeIndex: 1, limitsIndex: 0 },
-        { nativeIndex: 0, limitsIndex: 0 },
-      ],
-    },
-    ...originalOnly.capabilities,
-  ],
-};
+const nothing = { nativeCoverage: [], limits: [], capabilities: [] };
 
 export function announced(
   assetId: string,
@@ -117,20 +84,5 @@ export function deliverableAssetDocument(id: string, width = 1920, height = 1080
         aspectRatio: width / height,
       },
     ],
-  };
-}
-
-export function deleted(
-  wallpaperId: string
-): Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }> {
-  return {
-    _tag: 'WallpaperDeleted',
-    wallpaperId,
-    assetId: `asset-${wallpaperId}`,
-    occurrence: {
-      source: 'https://wallpaperdb/wallpaper',
-      id: `deleted-${wallpaperId}`,
-      occurredAt: time,
-    },
   };
 }

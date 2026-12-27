@@ -59,6 +59,55 @@ async function readLossy(
   };
 }
 
+interface WebpState {
+  animated: boolean;
+  truncated: boolean;
+  hasImage: boolean;
+  invalidBitstream: boolean;
+  canvasDims: PictureDimensions | null;
+  bitstreamDims: PictureDimensions | null;
+}
+
+async function inspectWebpChunk(
+  bytes: PictureBytes,
+  state: WebpState,
+  offset: number,
+  type: string,
+  length: number
+): Promise<SourceInspection | null> {
+  if (type === 'ICCP' && !state.hasImage && (await profileTransfer(bytes, offset + 8, length)))
+    return unsupportedHdr;
+  if (type === 'ANMF') state.animated = true;
+  else if (type === 'VP8L' || type === 'VP8 ') {
+    const dims = await (type === 'VP8L'
+      ? readLossless(bytes, offset + 8, length)
+      : readLossy(bytes, offset + 8, length));
+    if (!dims) state.invalidBitstream = true;
+    else state.bitstreamDims = dims;
+    state.hasImage = true;
+  }
+  return null;
+}
+
+function finalizeWebp(
+  state: WebpState,
+  riffSize: number,
+  fileSize: number,
+  declaredType: string,
+  policy: PictureSelectionPolicy
+): SourceInspection {
+  const format = checkFormatAllowed(declaredType, 'image/webp', policy.acceptedSourceFormats);
+  if (format) return format;
+  if (state.animated) return invalidLocal(animatedWebpRefusal);
+  if (state.truncated) return invalidLocal('Unable to decode this WebP picture.');
+  if (riffSize + 8 !== fileSize || !state.hasImage || state.invalidBitstream)
+    return invalidLocal('Choose a picture with valid dimensions.');
+  return (
+    (state.canvasDims ? checkLocalDimensions(state.canvasDims) : null) ??
+    checkLocalDimensions(state.bitstreamDims) ?? { kind: 'local' }
+  );
+}
+
 /** Inspects WebP RIFF chunks in one pass for HDR ICCP, animation, truncation, and dimensions. */
 export async function inspectWebp(
   bytes: PictureBytes,
@@ -67,13 +116,15 @@ export async function inspectWebp(
   signal: AbortSignal
 ): Promise<SourceInspection> {
   const riffSize = (await bytes.read(4, 4)).getUint32(0, true);
+  const state: WebpState = {
+    animated: false,
+    truncated: false,
+    hasImage: false,
+    invalidBitstream: false,
+    canvasDims: null,
+    bitstreamDims: null,
+  };
   let chunks = 0;
-  let animated = false;
-  let truncated = false;
-  let hasImage = false;
-  let invalidBitstream = false;
-  let canvasDims: PictureDimensions | null = null;
-  let bitstreamDims: PictureDimensions | null = null;
   for (let offset = 12; offset + 8 <= bytes.size; ) {
     if (++chunks % 256 === 0) await yieldPictureWork(signal);
     const header = await bytes.read(offset, 8);
@@ -82,34 +133,16 @@ export async function inspectWebp(
     const next = offset + 8 + length + (length % 2);
     if (offset === 12 && type === 'VP8X') {
       const extended = await readExtended(bytes, offset + 8, length);
-      if (extended.animated) animated = true;
-      canvasDims = extended.dimensions;
+      state.animated ||= extended.animated;
+      state.canvasDims = extended.dimensions;
     }
     if (next > bytes.size) {
-      truncated = true;
+      state.truncated = true;
       break;
     }
-    if (type === 'ICCP' && !hasImage && (await profileTransfer(bytes, offset + 8, length)))
-      return unsupportedHdr;
-    if (type === 'ANMF') animated = true;
-    else if (type === 'VP8L' || type === 'VP8 ') {
-      const dims = await (type === 'VP8L'
-        ? readLossless(bytes, offset + 8, length)
-        : readLossy(bytes, offset + 8, length));
-      if (!dims) invalidBitstream = true;
-      else bitstreamDims = dims;
-      hasImage = true;
-    }
+    const refusal = await inspectWebpChunk(bytes, state, offset, type, length);
+    if (refusal) return refusal;
     offset = next;
   }
-  const format = checkFormatAllowed(declaredType, 'image/webp', policy.acceptedSourceFormats);
-  if (format) return format;
-  if (animated) return invalidLocal(animatedWebpRefusal);
-  if (truncated) return invalidLocal('Unable to decode this WebP picture.');
-  if (riffSize + 8 !== bytes.size || !hasImage || invalidBitstream)
-    return invalidLocal('Choose a picture with valid dimensions.');
-  return (
-    (canvasDims ? checkLocalDimensions(canvasDims) : null) ??
-    checkLocalDimensions(bitstreamDims) ?? { kind: 'local' }
-  );
+  return finalizeWebp(state, riffSize, bytes.size, declaredType, policy);
 }

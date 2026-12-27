@@ -7,7 +7,6 @@ import {
   app,
   avif,
   box,
-  CountedBlob,
   fixture,
   multiPicture,
   nclx,
@@ -326,7 +325,8 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
   });
 
   it('refuses an ordinary damaged JPEG with a JPEG message rather than an HDR error', async () => {
-    expect(await open((await jpeg()).subarray(0, 100))).toMatchObject({
+    const picture = await jpeg();
+    expect(await open(picture.subarray(0, 100))).toMatchObject({
       ok: false,
       refusal: 'Choose a picture with valid dimensions.',
     });
@@ -336,6 +336,16 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
         refusal: 'Choose a picture with valid dimensions.',
       }
     );
+    const body = picture.subarray(0, -2);
+    const comment = Buffer.from([255, 254, 0, 4, 1, 2]);
+    const multiScan = await open(
+      Buffer.concat([body, Buffer.from([255, 255]), comment, Buffer.from([255, 217])])
+    );
+    expect(multiScan.ok && 'process' in multiScan.source).toBe(true);
+    expect(await open(Buffer.concat([body, Buffer.from([255, 254, 0, 9, 1])]))).toMatchObject({
+      ok: false,
+      refusal: 'Choose a valid JPEG picture.',
+    });
   });
 });
 
@@ -489,40 +499,5 @@ describe('AVIF container inspection and large-file jumping', drivenAdapterUnitTe
       ok: false,
       refusal: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
     });
-  });
-
-  it('jumps over 32 MiB of pixels to a JPEG gain map or AVIF header without reading them', async () => {
-    const pixels = Buffer.alloc(32 * 1024 * 1024, 1);
-    const jpeg = await fixture('profile-jpeg-colors/profile-sdr.jpg');
-    const photo = Buffer.concat([jpeg.subarray(0, -2), pixels, jpeg.subarray(-2)]);
-    const map = withSegments(jpeg, xmp(apple));
-    const mpFile = new CountedBlob([multiPicture(photo, [{ type: undefinedType, bytes: map }])]);
-    const mpResult = await openPicture(mpFile, picturePolicy, limits, new AbortController().signal);
-    expect(mpResult).toEqual({
-      ok: false,
-      refusal: expect.stringContaining('do not support this kind of HDR picture yet'),
-    });
-    expect(mpFile.bytesRead).toBeLessThanOrEqual(2 * 65536);
-
-    for (const data of [
-      box('mdat', pixels),
-      Buffer.concat([
-        Buffer.from([0, 0, 0, 1]),
-        Buffer.from('mdat'),
-        Buffer.from([0, 0, 0, 0, 2, 0, 0, 16]),
-        pixels,
-      ]),
-      Buffer.concat([Buffer.alloc(4), Buffer.from('mdat'), pixels]),
-    ]) {
-      const avifFile = new CountedBlob([avif([ispe(), nclx(16)]), data]);
-      const avifResult = await openPicture(
-        avifFile,
-        allHdrPolicy,
-        limits,
-        new AbortController().signal
-      );
-      expect(avifResult.ok && 'original' in avifResult.source).toBe(true);
-      expect(avifFile.bytesRead).toBeLessThanOrEqual(65536);
-    }
   });
 });

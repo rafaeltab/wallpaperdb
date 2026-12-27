@@ -159,6 +159,21 @@ function avifModel(range: HdrTransfer, frames: number): HdrPictureModel | null {
   return range === 'pq' ? 'animated-pq-avif' : null;
 }
 
+async function inspectHdrAvif(
+  bytes: PictureBytes,
+  properties: readonly Box[],
+  range: HdrTransfer,
+  frames: number,
+  temporaryInput: PictureSelectionPolicy['temporaryInput']
+): Promise<SourceInspection> {
+  const model = avifModel(range, frames);
+  if (!model) return unsupportedHdr;
+  const admission = checkHdrAdmission(model, bytes.size, temporaryInput);
+  if (admission) return admission;
+  const pixels = await primaryPixels(bytes, properties);
+  return checkHdrExtent(pixels, frames, temporaryInput) ?? { kind: 'hdr' };
+}
+
 async function inspectAvif(
   bytes: PictureBytes,
   temporaryInput: PictureSelectionPolicy['temporaryInput']
@@ -173,13 +188,7 @@ async function inspectAvif(
   // Without color boxes only the pixels tell, and those are not read here.
   if (!range || (still && still !== range)) throw new DamagedPicture();
   if (range === 'sdr') return null;
-  const frames = animation?.frames ?? 1;
-  const model = avifModel(range, frames);
-  if (!model) return unsupportedHdr;
-  const admission = checkHdrAdmission(model, bytes.size, temporaryInput);
-  if (admission) return admission;
-  const pixels = await primaryPixels(bytes, properties);
-  return checkHdrExtent(pixels, frames, temporaryInput) ?? { kind: 'hdr' };
+  return inspectHdrAvif(bytes, properties, range, animation?.frames ?? 1, temporaryInput);
 }
 
 /** Inspects AVIF and HEIC in one container pass. Returns null for non-HDR or other ISOBMFF files. */

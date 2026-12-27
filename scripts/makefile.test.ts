@@ -17,6 +17,9 @@ import {
 	output,
 	plannedTask,
 	plannedTasks,
+	runMake,
+	runOutput,
+	turboPlan,
 } from "./lib/make-dry-run.ts";
 import { isolatedTurboEnvironment } from "./lib/turbo-environment.ts";
 import {
@@ -352,21 +355,18 @@ test(
 			const childEnv = { ...env };
 			if (hosted === undefined) delete childEnv.GITHUB_ACTIONS;
 			else childEnv.GITHUB_ACTIONS = hosted;
-			const result = spawnSync(
-				"make",
-				[
-					"--no-print-directory",
-					"test",
-					"PACKAGE=wallpaper",
-					"TURBO_FLAGS=build test:integration test:unit --filter=@wallpaperdb/wallpaper --dry=json",
-				],
-				{ encoding: "utf8", env: childEnv },
-			);
-			expect(result.status, result.stderr).toBe(0);
 			return new Map(
-				JSON.parse(result.stdout).tasks.map(
-					(task: { taskId: string; hash: string }) => [task.taskId, task.hash],
-				),
+				turboPlan(
+					[
+						"test",
+						"PACKAGE=wallpaper",
+						"TURBO_FLAGS=build test:integration test:unit --filter=@wallpaperdb/wallpaper --dry=json",
+					],
+					childEnv,
+				).map((task: { taskId: string; hash: string }) => [
+					task.taskId,
+					task.hash,
+				]),
 			);
 		});
 		for (const task of ["test", "test:integration", "test:unit", "build"]) {
@@ -722,17 +722,10 @@ test(
 				],
 			],
 		]) {
-			const result = spawnSync(
-				"make",
-				[
-					"--no-print-directory",
-					"test-e2e",
-					`TURBO_FLAGS=${filter} --dry=json`,
-				],
-				{ encoding: "utf8", env },
-			);
-			expect(result.status, result.stderr).toBe(0);
-			const tasks = JSON.parse(result.stdout).tasks.filter(
+			const tasks = turboPlan([
+				"test-e2e",
+				`TURBO_FLAGS=${filter} --dry=json`,
+			]).filter(
 				(task: { task: string; command: string }) =>
 					task.task === "test:e2e" && task.command !== "<NONEXISTENT>",
 			);
@@ -838,18 +831,14 @@ test(
 			const childEnv = { ...env };
 			if (demoDir === undefined) delete childEnv.FACTORY_DEMO_DIRECTORY;
 			else childEnv.FACTORY_DEMO_DIRECTORY = demoDir;
-			const result = spawnSync(
-				"make",
+			const task = turboPlan(
 				[
-					"--no-print-directory",
 					"test-e2e",
 					"PACKAGE=factory",
 					"TURBO_FLAGS=--filter=@wallpaperdb/factory --dry=json",
 				],
-				{ encoding: "utf8", env: childEnv },
-			);
-			expect(result.status, result.stderr).toBe(0);
-			const task = JSON.parse(result.stdout).tasks.find(
+				childEnv,
+			).find(
 				(entry: { taskId: string }) =>
 					entry.taskId === "@wallpaperdb/factory#test:e2e",
 			);
@@ -885,13 +874,7 @@ test(
 
 test("test task graphs do not build production images", commandTests, () => {
 	for (const target of ["test", "test-e2e"]) {
-		const result = spawnSync(
-			"make",
-			["--no-print-directory", target, "TURBO_FLAGS=--dry=json"],
-			{ encoding: "utf8", env },
-		);
-		expect(result.status, result.stderr).toBe(0);
-		const tasks = JSON.parse(result.stdout).tasks;
+		const tasks = turboPlan([target, "TURBO_FLAGS=--dry=json"]);
 		expect(
 			tasks
 				.filter((task: { task: string }) => task.task === "build:docker")
@@ -934,20 +917,11 @@ test(
 	"root crap:validate caches with narrow manifest inputs",
 	commandTests,
 	() => {
-		const result = spawnSync(
-			"make",
-			[
-				"--no-print-directory",
-				"coverage-tasks",
-				"COVERAGE_TASK=crap:validate",
-				"COVERAGE_FILTERS=--filter=// --dry=json",
-			],
-			{ encoding: "utf8", env },
-		);
-		expect(result.status, result.stderr).toBe(0);
-		const task = JSON.parse(result.stdout).tasks.find(
-			(entry: { taskId: string }) => entry.taskId === "//#crap:validate",
-		);
+		const task = turboPlan([
+			"coverage-tasks",
+			"COVERAGE_TASK=crap:validate",
+			"COVERAGE_FILTERS=--filter=// --dry=json",
+		]).find((entry: { taskId: string }) => entry.taskId === "//#crap:validate");
 		expect(task).toBeDefined();
 		expect(task.resolvedTaskDefinition.cache).toBe(true);
 		expect(task.resolvedTaskDefinition.outputs).toEqual([]);
@@ -1058,7 +1032,7 @@ test(
 			).toBeTruthy();
 			expect(
 				focused.includes(
-					`pnpm --filter @wallpaperdb/${workspace} --fail-if-no-match exec vitest run --maxWorkers=1 --no-file-parallelism ${file}`,
+					`pnpm --filter @wallpaperdb/${workspace} --fail-if-no-match exec vitest run --maxWorkers=1 --no-file-parallelism --coverage.enabled=false ${file}`,
 				),
 			).toBeTruthy();
 			expect(
@@ -1074,6 +1048,49 @@ test(
 		);
 	},
 );
+
+const focusedVitest = (workspace: string, args: string) =>
+	output("test-focused", `PACKAGE=${workspace}`, `ARGS=${args}`).match(
+		/pnpm .* --no-file-parallelism .*/,
+	)?.[0];
+
+test.each([
+	["asset", "apps/asset/test/http.test.ts", "test/http.test"],
+	["web", "apps/web/test/App.dom.test.tsx", "test/App.dom.test"],
+	["config", "packages/config/test/a.test.ts b.test.ts", "test/a.test b.test"],
+	["web", "apps/web/test/a.test.ts:4", "test/a.test.ts:4"],
+])(
+	"focused %s tests select %s as %s",
+	commandTests,
+	(workspace, args, selected) => {
+		expect(
+			focusedVitest(workspace, args)?.split("--coverage.enabled=false ")[1],
+		).toBe(selected);
+	},
+);
+
+test("focused scripts tests run from the repository root", commandTests, () => {
+	expect(focusedVitest("scripts", "scripts/boat.test.ts")).toMatch(
+		/^pnpm --workspace-root exec vitest run .* scripts\/boat\.test$/,
+	);
+	expect(output("test-focused", "PACKAGE=scripts")).toContain(
+		'run build --filter="@wallpaperdb/scripts..."',
+	);
+});
+
+test("only focused asset tests prepare the HDR toolchain", commandTests, () => {
+	expect(output("test-focused", "PACKAGE=asset")).toContain(
+		'run build build:hdr-toolchain --filter="@wallpaperdb/asset..."',
+	);
+	expect(output("test-focused", "PACKAGE=web")).not.toMatch(/hdr-toolchain/);
+});
+
+test("focused tests collect coverage only when asked", commandTests, () => {
+	expect(focusedVitest("web", "a.test")).toContain("--coverage.enabled=false");
+	expect(focusedVitest("web", "a.test --coverage")).toMatch(
+		/--no-file-parallelism +a\.test --coverage$/,
+	);
+});
 
 test(
 	"dev defaults to Compose and scopes workspace dev through Turbo",
@@ -1248,19 +1265,12 @@ test(
 	commandTests,
 	() => {
 		const notifier = (...args: string[]) => {
-			const result = spawnSync(
-				"make",
-				[
-					"--no-print-directory",
-					"--eval",
-					"print-notifier: ; @printf '%s' \"$$TURBO_NO_UPDATE_NOTIFIER\"",
-					"print-notifier",
-					...args,
-				],
-				{ encoding: "utf8", env },
-			);
-			expect(result.status, result.stderr).toBe(0);
-			return result.stdout;
+			return runOutput([
+				"--eval",
+				"print-notifier: ; @printf '%s' \"$$TURBO_NO_UPDATE_NOTIFIER\"",
+				"print-notifier",
+				...args,
+			]);
 		};
 		expect(notifier()).toBe("1");
 		expect(notifier("COMPACT_OUTPUT=0")).toBe("");
@@ -1268,26 +1278,18 @@ test(
 );
 
 test("help explains how to restore full logs", commandTests, () => {
-	const help = spawnSync("make", ["--no-print-directory", "help"], {
-		encoding: "utf8",
-		env,
-	});
-	expect(help.status, help.stderr).toBe(0);
-	expect(help.stdout).toMatch(/COMPACT_OUTPUT=0/);
-	expect(help.stdout).not.toMatch(/CI_OUTPUT_LOGS/);
+	const help = runOutput(["help"]);
+	expect(help).toMatch(/COMPACT_OUTPUT=0/);
+	expect(help).not.toMatch(/CI_OUTPUT_LOGS/);
 });
 
 test(
 	"default goal is help, even with worktree configuration",
 	commandTests,
 	() => {
-		const result = spawnSync("make", ["--no-print-directory"], {
-			encoding: "utf8",
-			env,
-		});
-		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toMatch(/PACKAGE=web/);
-		expect(result.stdout).not.toMatch(/wallpaper-build/);
+		const result = runOutput([]);
+		expect(result).toMatch(/PACKAGE=web/);
+		expect(result).not.toMatch(/wallpaper-build/);
 	},
 );
 
@@ -1300,15 +1302,11 @@ test(
 		const declaration = source.replace(/\\\n/g, " ").match(/^\.PHONY: (.*)$/m);
 		assert.ok(declaration, "Expected the Makefile .PHONY declaration");
 		const phony = declaration[1].split(/\s+/);
-		const help = spawnSync("make", ["--no-print-directory", "help"], {
-			encoding: "utf8",
-			env,
-		});
-		expect(help.status, help.stderr).toBe(0);
+		const help = runOutput(["help"]);
 		for (const [line, name] of targets) {
 			expect(line, `${name} needs a help description`).toMatch(/## /);
 			expect(phony, `${name} must be phony`).toContain(name);
-			expect(help.stdout).toMatch(new RegExp(`^  ${name}\\s`, "m"));
+			expect(help).toMatch(new RegExp(`^  ${name}\\s`, "m"));
 		}
 	},
 );
@@ -1318,19 +1316,15 @@ test(
 	commandTests,
 	() => {
 		const exported = (overrides: NodeJS.ProcessEnv, ...args: string[]) => {
-			const result = spawnSync(
-				"make",
+			return runOutput(
 				[
-					"--no-print-directory",
 					"--eval",
 					"print-crap-threshold: ; @printf '%s' \"$$CRAP_THRESHOLD\"",
 					"print-crap-threshold",
 					...args,
 				],
-				{ encoding: "utf8", env: { ...env, ...overrides } },
+				{ ...env, ...overrides },
 			);
-			expect(result.status, result.stderr).toBe(0);
-			return result.stdout;
 		};
 		expect(exported({})).toBe("12");
 		expect(exported({}, "CRAP_THRESHOLD=8")).toBe("8");
@@ -1342,16 +1336,11 @@ test(
 	"normal check-crap reaches threshold validation through the coverage-tools runner",
 	commandTests,
 	() => {
-		const result = spawnSync(
-			"make",
-			[
-				"--no-print-directory",
-				"check-crap",
-				"PACKAGE=user",
-				"CRAP_THRESHOLD=invalid",
-			],
-			{ encoding: "utf8", env },
-		);
+		const result = runMake([
+			"check-crap",
+			"PACKAGE=user",
+			"CRAP_THRESHOLD=invalid",
+		]);
 		expect(result.status).not.toBe(0);
 		expect(result.stderr).toContain("Usage: make check-crap");
 	},
@@ -1444,18 +1433,11 @@ test(
 		const plan = (workspace: string) => {
 			const packageName =
 				workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
-			const result = spawnSync(
-				"make",
-				[
-					"--no-print-directory",
-					"format",
-					`PACKAGE=${workspace}`,
-					`TURBO_FLAGS=format:check --filter=${packageName} --dry=json`,
-				],
-				{ encoding: "utf8", env },
-			);
-			expect(result.status, result.stderr).toBe(0);
-			return JSON.parse(result.stdout).tasks as Array<{
+			return turboPlan([
+				"format",
+				`PACKAGE=${workspace}`,
+				`TURBO_FLAGS=format:check --filter=${packageName} --dry=json`,
+			]) as Array<{
 				taskId: string;
 				dependencies: string[];
 				inputs: Record<string, string>;

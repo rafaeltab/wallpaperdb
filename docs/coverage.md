@@ -6,7 +6,7 @@
 - `make coverage` merges every workspace report into `coverage/`. CI uploads its LCOV report to Codecov.
 - `make crap PACKAGE=gateway` scores the workspace's `src/` functions and writes `coverage/crap.tsv` in the workspace.
 - `make check-crap` fails when a function scores above 12. CI runs it for every workspace. Pass `CRAP_THRESHOLD=…` to try another limit locally.
-- `make test-focused PACKAGE=web ARGS=public-profile-page.dom.test` runs one test file. Pass the filename without its extension.
+- `make test-focused PACKAGE=web ARGS=apps/web/test/App.dom.test.tsx` runs one test file without coverage. Add `--coverage` to `ARGS` to collect it.
 
 A workspace takes part in coverage when it has a `coverage` script. Browser E2E reports no coverage.
 

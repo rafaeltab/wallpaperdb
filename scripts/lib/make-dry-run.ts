@@ -28,32 +28,43 @@ for (const selector of [
 	delete env[selector];
 }
 
-export function make(...args: string[]) {
-	return spawnSync("make", ["--no-print-directory", "-n", ...args], {
+/** Runs a target for real, unlike `make`. */
+export function runMake(args: string[], childEnv = env) {
+	return spawnSync("make", ["--no-print-directory", ...args], {
 		encoding: "utf8",
-		env,
+		env: childEnv,
+		// Turbo dry-run plans include whole-checkout inputs and exceed the 1 MiB default.
+		maxBuffer: 64 * 1024 * 1024,
 	});
 }
-export function output(...args: string[]) {
-	const result = make(...args);
+
+function successfulOutput(result: ReturnType<typeof runMake>) {
 	expect(result.status, result.stderr).toBe(0);
 	return result.stdout;
 }
+
+export function runOutput(args: string[], childEnv = env) {
+	return successfulOutput(runMake(args, childEnv));
+}
+
+export function make(...args: string[]) {
+	return runMake(["-n", ...args]);
+}
+export function output(...args: string[]) {
+	return successfulOutput(make(...args));
+}
+
+/** Returns the tasks of a target whose arguments select a Turbo JSON dry run. */
+export function turboPlan(args: string[], childEnv = env) {
+	return JSON.parse(runOutput(args, childEnv)).tasks;
+}
 export function plannedTasks(target: string, workspace: string) {
 	const packageName = workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
-	const result = spawnSync(
-		"make",
-		[
-			"--no-print-directory",
-			target,
-			`PACKAGE=${workspace}`,
-			`TURBO_FLAGS=--filter=${packageName} --dry=json`,
-		],
-		// Turbo dry-run plans include whole-checkout inputs and exceed the 1 MiB default.
-		{ encoding: "utf8", env, maxBuffer: 64 * 1024 * 1024 },
-	);
-	expect(result.status, result.stderr).toBe(0);
-	return JSON.parse(result.stdout).tasks;
+	return turboPlan([
+		target,
+		`PACKAGE=${workspace}`,
+		`TURBO_FLAGS=--filter=${packageName} --dry=json`,
+	]);
 }
 
 export function plannedTask(

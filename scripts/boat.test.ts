@@ -7,14 +7,17 @@ import {
 	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, type TestContext, test } from "vitest";
+import { env as makeEnv } from "./lib/make-dry-run.ts";
 import { commandTests } from "./test-tags.ts";
 
 const script = new URL("./boat.ts", import.meta.url).pathname;
+const makefile = new URL("../Makefile", import.meta.url).pathname;
 
 // A stand-in boat CLI: `ssh` runs in a local directory that plays the sandbox home.
 const fakeBoat = `#!/usr/bin/env node
@@ -102,6 +105,11 @@ function fixture(t: TestContext) {
 	git("add", "-A");
 	git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
 
+	const boatEnv = {
+		PATH: `${bin}:${process.env.PATH}`,
+		FAKE_BOAT_STATE: state,
+		XDG_CONFIG_HOME: join(root, "config"),
+	};
 	const boat = (
 		command: string,
 		env: Record<string, string> = {},
@@ -111,13 +119,19 @@ function fixture(t: TestContext) {
 			encoding: "utf8",
 			env: {
 				...process.env,
-				PATH: `${bin}:${process.env.PATH}`,
-				FAKE_BOAT_STATE: state,
-				XDG_CONFIG_HOME: join(root, "config"),
+				...boatEnv,
 				BOAT_NAME: "",
 				...env,
 			},
 		});
+	const makeBoatRun = (args: string) => {
+		symlinkSync(import.meta.dirname, join(checkout, "scripts"));
+		return spawnSync(
+			"make",
+			["-f", makefile, "SHELL=/bin/sh", "boat-run", `ARGS=${args}`],
+			{ cwd: checkout, encoding: "utf8", env: { ...makeEnv, ...boatEnv } },
+		);
+	};
 	const sandbox = join(state, "home");
 	return {
 		root,
@@ -131,6 +145,7 @@ function fixture(t: TestContext) {
 		sandbox,
 		git,
 		boat,
+		makeBoatRun,
 		calls: () => readFileSync(join(state, "calls"), "utf8"),
 		scripts: () => readFileSync(join(state, "scripts"), "utf8"),
 		remoteStatus: () =>
@@ -218,6 +233,34 @@ describe("boat sandbox", commandTests, () => {
 			readFileSync(join(f.sandbox, "wallpaperdb", "tracked.txt"), "utf8"),
 		).toBe("second commit\n");
 		expect(f.remoteStatus()).toBe("");
+	});
+
+	test("make boat-run passes shell variables and substitutions to the sandbox unchanged", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+		const command = `for f in a b; do echo "$f $HOME \${f} $(pwd) $$"; done`;
+
+		const result = f.makeBoatRun(command);
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toBe(`ran ${command}\n`);
+	});
+
+	test("make boat-run accepts a command that is only a shell variable", (t) => {
+		const f = fixture(t);
+		expect(f.boat("start").status).toBe(0);
+
+		const result = f.makeBoatRun("$x");
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toBe("ran $x\n");
+	});
+
+	test("make boat-run rejects a blank command", (t) => {
+		const result = fixture(t).makeBoatRun(" ");
+
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain("boat-run requires ARGS=");
 	});
 
 	test("run mirrors a new local commit past the sandbox's own commit hooks", (t) => {

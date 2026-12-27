@@ -96,13 +96,17 @@ Ordered from strongest to weakest practical signal:
 1. **Original non-public source files:** Uncropped camera RAW files (`.CR2`,
    `.NEF`, `.ARW`, `.DNG`), higher-resolution masters, or layered project files
    (`.PSD`, `.BLEND`, `.AI`) not published elsewhere.
-2. **Cryptographic provenance ([C2PA Content Credentials](https://c2pa.org/)):**
-   An intact, signed C2PA manifest binds the image to its capture device or
-   editing tool and creator identity. Adoption is growing but not universal.
-3. **External portfolio verification:** Proof of control over an established
+2. **External portfolio verification:** Proof of control over an established
    account where the work appeared earlier (ArtStation, DeviantArt, Flickr,
    Instagram, Pixiv, or a personal domain) via OAuth, a temporary bio token,
    `rel="me"`, or a DNS TXT record.
+3. **Cryptographic provenance ([C2PA](https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification)
+   Content Credentials):** A valid signature protects the assertions present in
+   the manifest and identifies the *signer* (typically a camera, editing tool,
+   or service), not the human creator or copyright owner. Treat a signed
+   manifest as supporting provenance only; verifying a human creator requires a
+   separate verified identity assertion (such as a [C2PA/CAWG identity assertion](https://spec.c2pa.org/specifications/specifications/2.4/identity/identity.html))
+   or external proof.
 4. **Weak corroboration only:** EXIF/IPTC metadata and watermarks are trivial
    to spoof or strip and should not be used alone.
 

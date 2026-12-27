@@ -20,6 +20,7 @@ import type {
   SourceFacts,
   SupplementaryFacts,
 } from './contract.js';
+import { pendingMotion, requestedGamut } from './processing-rules.js';
 import {
   alphaFormats,
   alphaPreserved,
@@ -37,8 +38,6 @@ import {
 import {
   animationEncodable,
   animationWithinLimits,
-  motionOf,
-  requestedMotion,
   sourceAnimation,
   type Animation,
 } from './rendition-motion.js';
@@ -260,11 +259,6 @@ function qualifySdrConversion({
   return target.exactGeometry && path.path === 'sdr-resize' ? undefined : path;
 }
 
-function requestedGamut({ request, sourceSup, refSup }: RenditionPotentialInput) {
-  if (request.gamut === 'inherit') return sourceSup?.gamut ?? null;
-  return request.gamut === 'preserve' ? (refSup?.gamut ?? null) : request.gamut;
-}
-
 function mayQualifyGamut(
   request: RenditionRequest,
   formats: { readonly source: Format; readonly output: Format },
@@ -338,12 +332,7 @@ function mayQualifySelectors(input: RenditionPotentialInput, output: Format) {
   const { request, refSup, source } = input;
   if (request.range === 'hdr' || (request.range === 'preserve' && refSup?.range === 'hdr'))
     return false;
-  const motion = requestedMotion(
-    request.motion,
-    motionOf(source.facts),
-    motionOf(input.reference.facts)
-  );
-  return motionEncodable(sourceAnimation(source.facts), motion, output);
+  return motionEncodable(sourceAnimation(source.facts), pendingMotion(input), output);
 }
 
 function mayQualifySdrConversion(input: RenditionPotentialInput): boolean {

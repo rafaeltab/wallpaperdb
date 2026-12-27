@@ -215,40 +215,128 @@ describe('same-transfer HDR AVIF qualification', capabilityTests, () => {
       output: { format: 'avif', bits: 10, toSdr: false },
     });
 
-    // Without HDR tools, every surface of processingSupport declines the HDR path.
     expect(withoutHdr.outputs(source().facts, pq10, limits)).toEqual([]);
     expect(
       withoutHdr.qualify({ source: source(), supplementary: pq10, target: target() })
     ).toBeUndefined();
     expect(withoutHdr.classifyJob(job)).toBeUndefined();
+  });
 
-    // Job classification rejects non-qualified mutations of a planned HDR job.
+  it('rejects non-qualified HDR resize job mutations during dispatch', () => {
+    const qualified = qualify()!;
     expect(
-      support.classifyJob(jobFrom(qualified!, source(), { path: 'sdr-resize' }))
+      support.classifyJob(jobFrom(qualified, source(), { path: 'sdr-resize' }))
     ).toBeUndefined();
     expect(
-      support.classifyJob(jobFrom(qualified!, source(), { width: 7680, contentWidth: 7680 }))
+      support.classifyJob(jobFrom(qualified, source(), { width: 7680, contentWidth: 7680 }))
     ).toBeUndefined();
     expect(
-      support.classifyJob(jobFrom(qualified!, source(), { framing: 'contain', padding: '#000000' }))
+      support.classifyJob(jobFrom(qualified, source(), { framing: 'contain', padding: '#000000' }))
     ).toBeUndefined();
     expect(
-      support.classifyJob(jobFrom(qualified!, source(), { contentWidth: 1000 }))
+      support.classifyJob(jobFrom(qualified, source(), { contentWidth: 1000 }))
     ).toBeUndefined();
     expect(
-      support.classifyJob(jobFrom(qualified!, source(), { storedProfile: 'sdr-hq-2' }))
+      support.classifyJob(jobFrom(qualified, source(), { storedProfile: 'sdr-hq-2' }))
     ).toBeUndefined();
     expect(
-      support.classifyJob(jobFrom(qualified!, source(), { gamutOperation: 'convert' }))
+      support.classifyJob(jobFrom(qualified, source(), { gamutOperation: 'convert' }))
     ).toBeUndefined();
     expect(
-      support.classifyJob(jobFrom(qualified!, source(), { alphaOperation: { kind: 'drop' } }))
+      support.classifyJob(jobFrom(qualified, source(), { alphaOperation: { kind: 'drop' } }))
     ).toBeUndefined();
     expect(
-      support.classifyJob(jobFrom(qualified!, source(), { depth: { kind: 'single', bits: 16 } }))
+      support.classifyJob(jobFrom(qualified, source(), { depth: { kind: 'single', bits: 16 } }))
     ).toBeUndefined();
-    expect(support.classifyJob(jobFrom(qualified!, source(), { range: 'sdr' }))).toBeUndefined();
-    expect(support.classifyJob(jobFrom(qualified!, source(), { gamut: 'srgb' }))).toBeUndefined();
+    expect(support.classifyJob(jobFrom(qualified, source(), { range: 'sdr' }))).toBeUndefined();
+    expect(support.classifyJob(jobFrom(qualified, source(), { gamut: 'srgb' }))).toBeUndefined();
+  });
+
+  it('enforces configured animation limits consistently across outputs, qualify, and classifyJob', () => {
+    const animated = source({
+      model: 'animated-hdr-pq-avif',
+      width: 512,
+      height: 512,
+      animation: { frames: 2, loop: 0, delaysMs: [100, 100] },
+    });
+    const tight = { maxAnimationFrames: 1, maxAnimationPixels: 50_000_000 };
+    const tightSupport = processingSupport(true, tight);
+    const wideLimits = { maxAnimationFrames: 100, maxAnimationPixels: 50_000_000 };
+
+    const animatedResize = support.qualify({
+      source: animated,
+      supplementary: pq10,
+      target: target({
+        width: 256,
+        height: 256,
+        contentWidth: 256,
+        contentHeight: 256,
+        motion: 'animated',
+      }),
+    })!;
+    const staticExtract = support.qualify({
+      source: animated,
+      supplementary: pq10,
+      target: target({
+        width: 512,
+        height: 512,
+        contentWidth: 512,
+        contentHeight: 512,
+        exactGeometry: true,
+      }),
+    })!;
+    const animatedSdrWebp = support.qualify({
+      source: animated,
+      supplementary: pq10,
+      target: target({
+        width: 256,
+        height: 256,
+        contentWidth: 256,
+        contentHeight: 256,
+        format: 'webp',
+        mimeType: 'image/webp',
+        motion: 'animated',
+        range: 'sdr',
+        gamut: 'srgb',
+      }),
+    })!;
+
+    const resizeJob = jobFrom(animatedResize, animated, {
+      width: 256,
+      height: 256,
+      contentWidth: 256,
+      contentHeight: 256,
+    });
+    const extractJob = jobFrom(staticExtract, animated, {
+      width: 512,
+      height: 512,
+      contentWidth: 512,
+      contentHeight: 512,
+    });
+    const webpJob = jobFrom(animatedSdrWebp, animated, {
+      width: 256,
+      height: 256,
+      contentWidth: 256,
+      contentHeight: 256,
+    });
+
+    expect(support.classifyJob(resizeJob)).toEqual({
+      kind: 'hdr-avif',
+      output: { format: 'avif', bits: 10, toSdr: false },
+    });
+    expect(support.classifyJob(webpJob)).toEqual({
+      kind: 'hdr-avif',
+      output: { format: 'webp', bits: 8, mimeType: 'image/webp' },
+    });
+    expect(
+      tightSupport.outputs(animated.facts, pq10, wideLimits).every((o) => o.motion === 'static')
+    ).toBe(true);
+    expect(tightSupport.classifyJob(resizeJob)).toBeUndefined();
+    expect(tightSupport.classifyJob(webpJob)).toBeUndefined();
+    expect(tightSupport.classifyJob(extractJob)).toEqual({
+      kind: 'hdr-avif',
+      output: { format: 'avif', bits: 10, toSdr: false },
+    });
   });
 
   it('agrees across outputs, qualify, mayQualify, and job classification for SDR sources', () => {

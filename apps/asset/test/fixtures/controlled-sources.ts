@@ -139,8 +139,10 @@ export function controlledRenditionProcessor(
       ),
     process: (job) => {
       options.onJob?.(job);
-      if (qualification === defaultSupport && !defaultSupport.classifyJob(job))
-        return Effect.fail(new SourceFailure({ operation: 'unsupported-path', cause: job.path }));
+      if ('classifyJob' in qualification && typeof qualification.classifyJob === 'function') {
+        if (!qualification.classifyJob(job))
+          return Effect.fail(new SourceFailure({ operation: 'unsupported-path', cause: job.path }));
+      }
       if (options.onProcess) return options.onProcess(job);
       const payload = new TextEncoder().encode(
         `resized:${job.sourceId}:${job.width}x${job.height}`

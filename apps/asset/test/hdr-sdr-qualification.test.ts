@@ -332,7 +332,9 @@ describe('HDR to SDR qualification', capabilityTests, () => {
         expect(withoutHdr.classifyJob(job)).toBeUndefined();
       }
     }
+  });
 
+  it('rejects non-qualified HDR-to-SDR job mutations during dispatch', () => {
     const baseAvif = qualify()!;
     expect(
       support.classifyJob(jobFrom(baseAvif, source(), { path: 'hdr-resize' }))

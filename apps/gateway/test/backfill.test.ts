@@ -8,16 +8,21 @@ import {
   LiveProjectionUnavailable,
 } from '../src/capabilities/backfill/index.js';
 import { ProjectionUnavailable } from '../src/capabilities/projection/index.js';
+import { backfillOperatorContract } from './dsl/contracts/backfill-operator-contract.js';
 import { backfillStoreContract } from './dsl/contracts/backfill-store-contract.js';
 import { buildVersionedProfile as profile } from './dsl/domain/catalogue.js';
 import {
   buildProfileDeleted as deleted,
   buildProfilePublished as published,
 } from './dsl/domain/events.js';
+import { gatewayDsl } from './dsl/index.js';
 import { ControlledBackfillStore } from './dsl/protocols/controlled-backfills.js';
 import { ControlledProfiles } from './dsl/protocols/controlled-profiles.js';
-import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests, drivingAdapterUnitTests } from './tags.js';
+
+describe('Backfill operator contract (in-process driver)', capabilityTests, () => {
+  backfillOperatorContract((options) => gatewayDsl.backfills.inProcessOperatorDriver(options));
+});
 
 describe('Controlled backfill runs', capabilityTests, () => {
   backfillStoreContract(gatewayDsl.backfills.controlledStore());

@@ -2,12 +2,6 @@ import { expect, it } from 'vitest';
 import type { CatalogueDomainDsl } from '../catalogue-dsl.js';
 import { buildProfile } from '../domain/catalogue.js';
 
-/**
- * Shared Gateway Catalogue & Projection domain contract.
- * Executes the exact same domain scenarios identically across swappable protocol drivers
- * (in-process Effect capability, GraphQL/HTTP driving adapter, live OpenSearch driven adapter,
- * and full real stack over NATS + OpenSearch + Fastify/GraphQL).
- */
 export function catalogueDomainContract(
   acquire: () => Promise<CatalogueDomainDsl>,
   options: { readonly release?: (dsl: CatalogueDomainDsl) => Promise<void> } = {}
@@ -25,22 +19,63 @@ export function catalogueDomainContract(
     }
   };
 
-  it('publishes a deliverable wallpaper, reads it back by ID, and browses by contributor', async () => {
+  it('publishes a deliverable wallpaper and retrieves it by ID', async () => {
     await withDsl(async (dsl) => {
-      const profileId = `prof_contract_${dsl.driver.kind}_pub`;
-      const wallpaperId = `wlpr_contract_${dsl.driver.kind}_pub`;
-      const assetId = `asset_contract_${dsl.driver.kind}_pub`;
+      const profileId = `prof_contract_${dsl.driver.kind}_get`;
+      const wallpaperId = `wlpr_contract_${dsl.driver.kind}_get`;
+      const assetId = `asset_contract_${dsl.driver.kind}_get`;
 
       await dsl.publishDeliverableWallpaper(wallpaperId, { profileId, assetId });
 
       const found = dsl.expectValue(await dsl.getWallpaper(wallpaperId));
-      expect(found).toMatchObject({
-        wallpaperId,
-        profileId,
-        asset: { id: assetId },
-      });
+      expect(found).toMatchObject({ wallpaperId, profileId, asset: { id: assetId } });
+    });
+  });
 
-      const page = dsl.expectFoundWallpapers(await dsl.browseWallpapers({ profileId, first: 10 }));
+  it('browses contributor wallpapers across multiple pages', async () => {
+    await withDsl(async (dsl) => {
+      const profileId = `prof_contract_${dsl.driver.kind}_page`;
+      const firstId = `wlpr_contract_${dsl.driver.kind}_page_a`;
+      const secondId = `wlpr_contract_${dsl.driver.kind}_page_b`;
+
+      await dsl.publishDeliverableWallpaper(firstId, { profileId, assetId: `asset_${firstId}` });
+      await dsl.publishDeliverableWallpaper(secondId, { profileId, assetId: `asset_${secondId}` });
+
+      const firstPage = dsl.expectFoundWallpapers(
+        await dsl.browseWallpapers({ profileId, first: 1 })
+      );
+      expect(firstPage.wallpapers.map((item) => item.wallpaperId)).toEqual([firstId]);
+      expect(firstPage.pageInfo.hasNextPage).toBe(true);
+
+      const secondPage = dsl.expectFoundWallpapers(
+        await dsl.browseWallpapers({
+          profileId,
+          first: 1,
+          after: firstPage.pageInfo.endCursor ?? '',
+        })
+      );
+      expect(secondPage.wallpapers.map((item) => item.wallpaperId)).toEqual([secondId]);
+      expect(secondPage.pageInfo.hasNextPage).toBe(false);
+    });
+  });
+
+  it('ranks a color-measured wallpaper through color search', async () => {
+    await withDsl(async (dsl) => {
+      const profileId = `prof_contract_${dsl.driver.kind}_color`;
+      const wallpaperId = `wlpr_contract_${dsl.driver.kind}_color`;
+      const assetId = `asset_contract_${dsl.driver.kind}_color`;
+      const sourceId = `source_contract_${dsl.driver.kind}_color`;
+
+      await dsl.publishDeliverableWallpaper(wallpaperId, { profileId, assetId, sourceId });
+      await dsl.measureColors(assetId, sourceId, { name: 'red' });
+
+      const page = dsl.expectFoundWallpapers(
+        await dsl.browseWallpapers({
+          profileId,
+          color: { targets: [{ color: '#ff0000' }] },
+          first: 10,
+        })
+      );
       expect(page.wallpapers.map((item) => item.wallpaperId)).toEqual([wallpaperId]);
     });
   });
@@ -62,15 +97,14 @@ export function catalogueDomainContract(
     });
   });
 
-  it('publishes a Profile and resolves it by ID, canonical Handle, alias, and search', async () => {
+  it('publishes a Profile and retrieves it by ID and batch lookup', async () => {
     await withDsl(async (dsl) => {
-      const suffix = `${dsl.driver.kind}-discover`;
+      const suffix = `${dsl.driver.kind}-get`;
       const profile = buildProfile(`prof-${suffix}`, `artist-${suffix}`, {
         displayName: `Aurora ${suffix}`,
         biographyMarkdown: 'Bio text',
         claimGeneration: 2,
         version: 2,
-        aliases: [{ handle: `former-${suffix}`, claimGeneration: 1 }],
       });
 
       await dsl.publishProfile(profile);
@@ -82,6 +116,22 @@ export function catalogueDomainContract(
         biographyMarkdown: profile.biographyMarkdown,
         version: 2,
       });
+      const batch = dsl.expectValue(await dsl.getProfiles([profile.id, `missing-${suffix}`]));
+      expect(batch[0]).toMatchObject({ id: profile.id });
+      expect(batch[1]).toBeNull();
+    });
+  });
+
+  it('resolves a Profile by canonical Handle and case-insensitive alias', async () => {
+    await withDsl(async (dsl) => {
+      const suffix = `${dsl.driver.kind}-handle`;
+      const profile = buildProfile(`prof-${suffix}`, `artist-${suffix}`, {
+        claimGeneration: 2,
+        version: 2,
+        aliases: [{ handle: `former-${suffix}`, claimGeneration: 1 }],
+      });
+
+      await dsl.publishProfile(profile);
 
       expect(
         dsl.expectValue(await dsl.getProfileByHandle(profile.handle.toUpperCase()))
@@ -90,7 +140,6 @@ export function catalogueDomainContract(
         isAlias: false,
         profile: { id: profile.id },
       });
-
       expect(
         dsl.expectValue(await dsl.getProfileByHandle(`FORMER-${suffix.toUpperCase()}`))
       ).toMatchObject({
@@ -98,6 +147,17 @@ export function catalogueDomainContract(
         isAlias: true,
         profile: { id: profile.id },
       });
+    });
+  });
+
+  it('discovers a published Profile through Profile search', async () => {
+    await withDsl(async (dsl) => {
+      const suffix = `${dsl.driver.kind}-search`;
+      const profile = buildProfile(`prof-${suffix}`, `discover-${suffix}`, {
+        displayName: `Aurora ${suffix}`,
+      });
+
+      await dsl.publishProfile(profile);
 
       const results = dsl.expectFoundProfiles(
         await dsl.searchProfiles({ query: profile.handle, first: 10 })

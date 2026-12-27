@@ -6,7 +6,9 @@ import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests } from './tags.js';
 
 describe('Availability domain contract (in-process driver)', capabilityTests, () => {
-  availabilityContract(() => Promise.resolve(gatewayDsl.availability.inProcessDriver()));
+  availabilityContract((options) =>
+    Promise.resolve(gatewayDsl.availability.inProcessDriver(options))
+  );
 });
 
 describe('gateway availability', capabilityTests, () => {

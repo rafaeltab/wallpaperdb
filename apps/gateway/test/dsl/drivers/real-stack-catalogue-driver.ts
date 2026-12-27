@@ -1,9 +1,11 @@
+import { Effect } from 'effect';
 import type {
   Profile,
   SearchProfiles,
   SearchWallpapers,
 } from '../../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
+import { acquireSearchFixture } from '../../search-fixture.js';
 import type { AssetDeliveryCapabilities } from '../domain/assets.js';
 import type { CatalogueOutcome } from '../protocols/catalogue-protocol.js';
 import type { GatewayStackProtocol } from '../protocols/gateway-protocol.js';
@@ -26,11 +28,6 @@ import type {
 
 const completedResult: ProjectionResult = { _tag: 'Ok', outcome: { _tag: 'Completed' } };
 
-/**
- * Swappable CatalogueDomainDriver backed by the full real Gateway stack:
- * writes publish real NATS JetStream events and wait for consumer drain + OpenSearch
- * refresh; reads execute real GraphQL HTTP queries against Fastify/Mercurius.
- */
 export class RealStackCatalogueDriver implements CatalogueDomainDriver {
   readonly kind = 'real-stack' as const;
   private readonly execute: GraphqlExecutor;
@@ -175,11 +172,12 @@ export class RealStackCatalogueDriver implements CatalogueDomainDriver {
       assetId,
       sourceId,
       colorName: options.name,
+      descriptor: options.descriptor,
       revision: options.revision,
       eventId: options.eventId ?? this.nextEventId(`col_${assetId}`),
       time: options.occurredAt,
     });
-    return this.syncAfterWrite(['ASSET']);
+    return this.syncAfterWrite(['WALLPAPER']);
   }
 
   async publishProfile(
@@ -210,9 +208,12 @@ export class RealStackCatalogueDriver implements CatalogueDomainDriver {
   }
 
   async sweepTombstones(): Promise<number> {
-    // Full stack sweeps tombstones on startup/hourly schedule; direct sweep is tested on
-    // in-process and OpenSearch scoped drivers with TestClock.
-    return 0;
+    const fixture = await acquireSearchFixture(this.stack.search.options);
+    try {
+      return await Effect.runPromise(fixture.retention.sweep());
+    } finally {
+      await fixture.dispose();
+    }
   }
 
   getWallpaper(id: string) {

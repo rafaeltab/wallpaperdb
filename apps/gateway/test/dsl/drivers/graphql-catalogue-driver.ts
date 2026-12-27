@@ -32,11 +32,6 @@ import type {
   PublishWallpaperOptions,
 } from './types.js';
 
-/**
- * Swappable CatalogueDomainDriver that executes all reads over real GraphQL HTTP
- * (Fastify + Mercurius) while writing deterministically through the in-process
- * Projection + Tombstone capabilities.
- */
 export class GraphqlCatalogueDriver implements CatalogueDomainDriver {
   readonly kind = 'graphql' as const;
   private readonly execute: GraphqlExecutor;
@@ -138,13 +133,18 @@ export async function createGraphqlCatalogueDriver(
     )
   );
   app.addHook('onClose', () => runtime.dispose());
-  const execution = await runtime.runPromise(HttpExecution);
-  const graphql = createGraphql(execution, {
-    assetServiceUrl: 'http://asset:3000/',
-    assetPublicPath: '/asset',
-    ...asset,
-  });
-  await app.register(mercurius, { ...graphql });
-  await app.ready();
+  try {
+    const execution = await runtime.runPromise(HttpExecution);
+    const graphql = createGraphql(execution, {
+      assetServiceUrl: 'http://asset:3000/',
+      assetPublicPath: '/asset',
+      ...asset,
+    });
+    await app.register(mercurius, { ...graphql });
+    await app.ready();
+  } catch (error) {
+    await runtime.dispose();
+    throw error;
+  }
   return new GraphqlCatalogueDriver(app, backing);
 }

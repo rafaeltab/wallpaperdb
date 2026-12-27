@@ -5,7 +5,7 @@ import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
 describe('Availability domain contract (HTTP driver)', drivingAdapterUnitTests, () => {
-  availabilityContract(() => gatewayDsl.availability.overHttpDriver());
+  availabilityContract((options) => gatewayDsl.availability.overHttpDriver(options));
 });
 
 const serviceUnavailableType =

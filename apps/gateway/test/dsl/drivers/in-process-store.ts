@@ -3,6 +3,7 @@ import {
   type AssetCapability,
   type CatalogueRead,
   CatalogueUnavailable,
+  type CursorValue,
   type Profile,
   type ProfileSearchBatch,
   type ProfileSearchSelection,
@@ -21,6 +22,7 @@ import type { TombstoneStore } from '../../../src/capabilities/tombstones/index.
 interface LiveWallpaperRecord {
   readonly kind: 'live';
   readonly wallpaperId: string;
+  readonly version: number;
   readonly profileId: string;
   readonly assetId: string;
   readonly uploadedAt: string;
@@ -36,6 +38,7 @@ type WallpaperRecord = LiveWallpaperRecord | TombstoneWallpaperRecord;
 
 interface LiveAssetRecord {
   readonly kind: 'live';
+  readonly revision: bigint;
   readonly capabilities: readonly AssetCapability[];
 }
 
@@ -85,20 +88,39 @@ function profileVersion(record: ProfileRecord | undefined): number {
   return record.kind === 'live' ? record.profile.version : record.version;
 }
 
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function compareWallpaperIds(left: string, right: string, sortOrder: 'asc' | 'desc'): number {
-  const order = left < right ? -1 : left > right ? 1 : 0;
+  const order = compareCodeUnits(left, right);
   return sortOrder === 'asc' ? order : -order;
 }
 
 function matchesSearchAfterId(
   id: string,
-  searchAfter: readonly (string | number)[] | undefined,
+  searchAfter: readonly CursorValue[] | undefined,
   sortOrder: 'asc' | 'desc'
 ): boolean {
   if (!searchAfter || searchAfter.length === 0) return true;
   const cursorId = searchAfter.at(-1);
   if (typeof cursorId !== 'string') return true;
   return sortOrder === 'asc' ? id > cursorId : id < cursorId;
+}
+
+function matchesColorSearchAfter(
+  score: number,
+  id: string,
+  searchAfter: readonly CursorValue[] | undefined,
+  sortOrder: 'asc' | 'desc'
+): boolean {
+  if (searchAfter?.length !== 2) return true;
+  const [afterScore, afterId] = searchAfter;
+  if (typeof afterScore !== 'number' || typeof afterId !== 'string') return true;
+  if (sortOrder === 'desc') {
+    return score < afterScore || (score === afterScore && id > afterId);
+  }
+  return score > afterScore || (score === afterScore && id < afterId);
 }
 
 function profileSearchRank(profile: Profile, query: string, nowMs: number): number | undefined {
@@ -127,10 +149,6 @@ function profileSearchRank(profile: Profile, query: string, nowMs: number): numb
   return undefined;
 }
 
-/**
- * Unified in-memory CatalogueRead + ProjectionStore + TombstoneStore for deterministic
- * in-process testing of Gateway capabilities across both Wallpapers and Profiles.
- */
 export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore, TombstoneStore {
   readonly selections: SearchSelection[] = [];
   readonly profileSelections: ProfileSearchSelection[] = [];
@@ -141,7 +159,8 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
   private readonly directWallpapers = new Map<string, Wallpaper>();
   private readonly wallpapers = new Map<string, WallpaperRecord>();
   private readonly assets = new Map<string, AssetRecord>();
-  private readonly colors = new Set<string>();
+  private readonly colors = new Map<string, number>();
+  private readonly measuredAssets = new Set<string>();
   private readonly profileRecords = new Map<string, ProfileRecord>();
 
   setWallpaperSearchResult(entries: SearchBatch['entries'], total = entries.length): void {
@@ -160,6 +179,21 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
     this.profileRecords.set(item.id, { kind: 'live', profile: item });
   }
 
+  private clearAssetColors(assetId: string): void {
+    this.measuredAssets.delete(assetId);
+    const prefix = `${assetId}:`;
+    for (const key of this.colors.keys()) {
+      if (key.startsWith(prefix)) this.colors.delete(key);
+    }
+  }
+
+  private markAssetEnded(assetId: string, now: string): void {
+    if (this.assets.get(assetId)?.kind !== 'ended') {
+      this.assets.set(assetId, { kind: 'ended', storedAt: now });
+    }
+    this.clearAssetColors(assetId);
+  }
+
   readonly apply = Effect.fn('test.catalogue.apply')(function* (
     this: ControlledCatalogueStore,
     change: ProjectionChange
@@ -170,11 +204,24 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
         const existing = this.assets.get(change.snapshot.assetId);
         if (existing?.kind === 'ended') return { _tag: 'Unchanged' };
         if (change.snapshot.terminal) {
-          this.assets.set(change.snapshot.assetId, { kind: 'ended', storedAt: now });
+          this.markAssetEnded(change.snapshot.assetId, now);
+          for (const [id, record] of this.wallpapers) {
+            if (record.kind === 'live' && record.assetId === change.snapshot.assetId) {
+              this.wallpapers.set(id, { kind: 'tombstone', storedAt: now });
+            }
+          }
+          for (const [id, item] of this.directWallpapers) {
+            if (item.asset.id === change.snapshot.assetId) this.directWallpapers.delete(id);
+          }
           return { _tag: 'Applied' };
+        }
+        const revision = BigInt(change.snapshot.revision);
+        if (existing?.kind === 'live' && existing.revision >= revision) {
+          return { _tag: 'Unchanged' };
         }
         this.assets.set(change.snapshot.assetId, {
           kind: 'live',
+          revision,
           capabilities: expandAssetCapabilities(change.snapshot),
         });
         return { _tag: 'Applied' };
@@ -182,25 +229,33 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
       case 'AssetColorsMeasured': {
         if (this.assets.get(change.assetId)?.kind === 'ended') return { _tag: 'Unchanged' };
         const key = `${change.assetId}:${change.sourceId}`;
-        if (this.colors.has(key)) return { _tag: 'Unchanged' };
-        this.colors.add(key);
+        const existingRevision = this.colors.get(key);
+        if (existingRevision !== undefined && existingRevision >= change.revision) {
+          return { _tag: 'Unchanged' };
+        }
+        this.colors.set(key, change.revision);
+        this.measuredAssets.add(change.assetId);
         return { _tag: 'Applied' };
       }
       case 'WallpaperDeleted': {
         const current = this.wallpapers.get(change.wallpaperId);
         if (current?.kind === 'tombstone') return { _tag: 'Unchanged' };
         this.directWallpapers.delete(change.wallpaperId);
-        this.assets.set(change.assetId, { kind: 'ended', storedAt: now });
+        this.markAssetEnded(change.assetId, now);
         this.wallpapers.set(change.wallpaperId, { kind: 'tombstone', storedAt: now });
         return { _tag: 'Applied' };
       }
       case 'WallpaperPublished': {
         const current = this.wallpapers.get(change.wallpaperId);
         if (current?.kind === 'tombstone') return { _tag: 'Unchanged' };
+        if (current?.kind === 'live' && current.version >= change.version) {
+          return { _tag: 'Unchanged' };
+        }
         if (this.assets.get(change.assetId)?.kind === 'ended') return { _tag: 'Unchanged' };
         this.wallpapers.set(change.wallpaperId, {
           kind: 'live',
           wallpaperId: change.wallpaperId,
+          version: change.version,
           profileId: change.profileId,
           assetId: change.assetId,
           uploadedAt: change.occurrence.occurredAt,
@@ -263,9 +318,38 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
     this.selections.push(selection);
     if (this.responseOverride !== undefined) return this.read(this.responseOverride);
 
-    const all = this.allDeliverableWallpapers().filter(
+    let all = this.allDeliverableWallpapers().filter(
       (item) => selection.profileId === undefined || item.profileId === selection.profileId
     );
+    if (selection.color !== undefined) {
+      all = all.filter((item) => this.measuredAssets.has(item.asset.id));
+      const total = all.length;
+      const scored = all.map((wallpaper) => ({ wallpaper, score: 1 }));
+      scored.sort((left, right) => {
+        const scoreDiff =
+          selection.sortOrder === 'desc' ? right.score - left.score : left.score - right.score;
+        if (scoreDiff !== 0) return scoreDiff;
+        return selection.sortOrder === 'desc'
+          ? compareCodeUnits(left.wallpaper.wallpaperId, right.wallpaper.wallpaperId)
+          : compareCodeUnits(right.wallpaper.wallpaperId, left.wallpaper.wallpaperId);
+      });
+      const entries = scored
+        .filter(({ wallpaper, score }) =>
+          matchesColorSearchAfter(
+            score,
+            wallpaper.wallpaperId,
+            selection.searchAfter,
+            selection.sortOrder
+          )
+        )
+        .slice(0, selection.size)
+        .map(({ wallpaper, score }) => {
+          const cursor: CursorValue[] = [score, wallpaper.wallpaperId];
+          return { wallpaper, cursor };
+        });
+      return this.read({ entries, total });
+    }
+
     const total = all.length;
     const sorted = [...all].sort((left, right) =>
       compareWallpaperIds(left.wallpaperId, right.wallpaperId, selection.sortOrder)
@@ -295,7 +379,8 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
         return rank === undefined ? [] : [{ profile, rank }];
       })
       .sort(
-        (left, right) => right.rank - left.rank || left.profile.id.localeCompare(right.profile.id)
+        (left, right) =>
+          right.rank - left.rank || compareCodeUnits(left.profile.id, right.profile.id)
       );
 
     const filtered = ranked.filter(({ profile, rank }) => {

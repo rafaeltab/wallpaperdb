@@ -4,9 +4,14 @@ import {
   type BackfillStatus,
   BackfillStoreUnavailable,
 } from '../src/capabilities/backfill/index.js';
-import { httpConfig } from './dsl/protocols/http-fixture.js';
+import { backfillOperatorContract } from './dsl/contracts/backfill-operator-contract.js';
 import { gatewayDsl } from './dsl/index.js';
+import { httpConfig } from './dsl/protocols/http-fixture.js';
 import { drivingAdapterUnitTests } from './tags.js';
+
+describe('Backfill operator contract (HTTP driver)', drivingAdapterUnitTests, () => {
+  backfillOperatorContract((options) => gatewayDsl.backfills.overHttpOperatorDriver(options));
+});
 
 describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
   it('shows the catalogue and the progress of each source', async () => {

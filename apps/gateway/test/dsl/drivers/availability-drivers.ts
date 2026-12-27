@@ -5,7 +5,6 @@ import {
   createInProcessAvailability,
   type HttpAvailabilityProtocol,
 } from '../protocols/availability-protocol.js';
-import type { HttpTestServices } from '../protocols/http-fixture.js';
 import type {
   AvailabilityDriver,
   AvailabilityHealthSnapshot,
@@ -116,7 +115,8 @@ export function createInProcessAvailabilityDriver(
 }
 
 export async function createHttpAvailabilityDriver(
-  ports: Partial<HttpTestServices> = {}
+  options: ControlledProbeOptions = {}
 ): Promise<AvailabilityDriver> {
-  return new HttpAvailabilityDriver(await createHttpAvailabilityProtocol(ports));
+  const availability = await Effect.runPromise(createInProcessAvailability(options));
+  return new HttpAvailabilityDriver(await createHttpAvailabilityProtocol({ availability }));
 }

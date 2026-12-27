@@ -8,7 +8,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 import { CatalogueUnavailable, COLOR_FEATURE_NAMES } from '../src/capabilities/catalogue/index.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
-import { graphqlGateway } from './dsl/graphql.js';
+import { gatewayDsl } from './dsl/index.js';
 import {
   sampleGraphqlPage,
   sampleGraphqlProfile,
@@ -16,11 +16,13 @@ import {
 } from './dsl/protocols/graphql-protocol.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
-afterEach(graphqlGateway.closeAll);
+const { graphql } = gatewayDsl;
+
+afterEach(graphql.closeAll);
 
 describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('exposes exactly the shared named vocabulary and admits every enum through Catalogue', async () => {
-    const gateway = await graphqlGateway.withRealCatalogue();
+    const gateway = await graphql.withRealCatalogue();
 
     const schema = await gateway.introspectEnum('ColorTargetName');
     expect(schema.status).toBe(200);
@@ -42,7 +44,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('translates filters, legacy identity, pagination and color targets into the inbound query', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.searchWallpapers(
       'filter:{profileId:"profile_a",userId:"ignored"},sort:{color:{mode:PROPORTIONS,quality:STRICT,targets:[{color:"#FF0000",percent:20},{name:NEAR_NEUTRAL,percent:0}]}},first:2,after:"cursor"',
@@ -78,7 +80,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it.each(['', 'mode:null,quality:null,'])(
     'leaves omitted and null color options for the capability defaults: %s',
     async (options) => {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
 
       const response = await gateway.searchWallpapers(
         `sort:{color:{${options}targets:[{color:"#FF0000",name:null},{name:BLUE,color:null,percent:null}]}}`
@@ -107,7 +109,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   ])(
     'translates mode %s and quality %s without changing targets',
     async (mode, quality, localMode, localQuality) => {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
       const percent = mode === 'PROPORTIONS' ? ',percent:100' : '';
 
       const response = await gateway.searchWallpapers(
@@ -128,7 +130,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   );
 
   it.each(COLOR_FEATURE_NAMES)('translates the named target %s', async (name) => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.searchWallpapers(
       `sort:{color:{targets:[{name:${name.toUpperCase()}}]}}`
@@ -166,7 +168,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   ] as const)(
     'preserves independent proportions, duplicates and partial compositions: %s',
     async (targets, localTargets) => {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
 
       const response = await gateway.searchWallpapers(
         `sort:{color:{mode:PROPORTIONS,targets:${targets}}}`
@@ -181,7 +183,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   );
 
   it('maps deprecated userId to the local Profile identifier and translates nullable inputs', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.searchWallpapers(
       'filter:{userId:"legacy",rendition:null},sort:null,first:null,last:3,before:"before",after:null',
@@ -197,7 +199,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('returns every public wallpaper field and builds the fallback asset URL', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.getWallpaper(
       'wlpr_a',
@@ -228,7 +230,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     [{ 'x-forwarded-proto': 'ftp', 'x-forwarded-host': 'proxy.example' }, 'http://asset:3000'],
     [{ 'x-forwarded-proto': ',', 'x-forwarded-host': ',' }, 'http://asset:3000'],
   ])('resolves asset URLs from parsed request headers %j', async (headers, base) => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.getWallpaper('wlpr_a', 'asset{url}', headers);
 
@@ -236,7 +238,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('prioritizes configured public asset URL and normalizes its trailing slash', async () => {
-    const gateway = await graphqlGateway.controlled({
+    const gateway = await graphql.controlled({
       assetPublicBaseUrl: 'https://cdn.example/assets///',
     });
 
@@ -250,7 +252,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('normalizes a relative public asset path', async () => {
-    const gateway = await graphqlGateway.controlled({ assetPublicPath: 'images/' });
+    const gateway = await graphql.controlled({ assetPublicPath: 'images/' });
 
     const response = await gateway.getWallpaper('wlpr_a', 'asset{url}', {
       origin: 'https://public.example',
@@ -262,7 +264,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('supports resolver execution without a request context and array header values', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
     const parent = { id: 'asset_a' };
 
     expect(gateway.resolvers.WallpaperAsset.url(parent, {}, {})).toBe(
@@ -287,7 +289,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('returns Profiles by ID and Handle, public picture and canonical path', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.query(
       '{profile(id:"profile_a"){id handle displayName biographyMarkdown version createdAt updatedAt canonicalPath picture{id}} profileByHandle(handle:"ARTIST"){profile{id} requestedHandle isAlias canonicalHandle}}'
@@ -315,7 +317,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('preserves null missing records and absent Profile pictures', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
     gateway.givenWallpaper(null).givenProfile(null);
 
     const missing = await gateway.query(
@@ -329,7 +331,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('translates alias resolution without exposing the private alias list', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
     gateway.givenProfile({
       ...sampleGraphqlProfile,
       aliases: [{ handle: 'former', claimGeneration: 2 }],
@@ -358,7 +360,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('translates Profile discovery into its capability request and public connection', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.searchProfiles(
       'query:" @Aurora ",first:2,after:"cursor"',
@@ -387,7 +389,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('normalizes nullable Profile pagination to the capability defaults', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.searchProfiles('query:"a",first:null,after:null');
 
@@ -402,7 +404,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     [{ _tag: 'InvalidCursor' }, 'INVALID_CURSOR'],
     [{ _tag: 'InvalidSearch', reason: 'Profile query is invalid' }, 'BAD_USER_INPUT'],
   ] as const)('translates Profile discovery outcome %j', async (outcome, code) => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
     gateway.givenProfileSearchOutcome(outcome);
 
     const response = await gateway.searchProfiles('query:"a"');
@@ -413,7 +415,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('scopes nested wallpaper reads to the resolved Profile', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.getProfile(
       'profile_a',
@@ -428,7 +430,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('batches contributor reads and preserves missing slots and duplicates', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
     gateway
       .givenSearchOutcome({
         _tag: 'Found',
@@ -469,7 +471,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   ] as const)(
     'translates search outcome %j into GraphQL extensions',
     async (outcome, code, message) => {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
       gateway.givenSearchOutcome(outcome);
 
       const response = await gateway.searchWallpapers();
@@ -488,7 +490,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     'profileByHandle(handle:"artist"){profile{id}}',
     'searchWallpapers{edges{node{profile{id}}}}',
   ])('translates read unavailability for %s', async (field) => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
     gateway.givenAllReadsUnavailable();
 
     const response = await gateway.query(`{${field}}`);
@@ -500,7 +502,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   });
 
   it('hides unexpected Effect defects', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
     gateway.givenUnexpectedDefect();
 
     const response = await gateway.getWallpaper('wlpr_a');
@@ -518,7 +520,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     'profile(id:""){id}',
     'profileByHandle(handle:""){profile{id}}',
   ])('rejects invalid external identity before invoking the capability: %s', async (field) => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.query(`{${field}}`);
 
@@ -529,7 +531,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it.each(['{getWallpaper{wallpaperId}}', '{unknownField}', '{'])(
     'retains GraphQL syntax/validation errors: %s',
     async (queryText) => {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
 
       const response = await gateway.query(queryText);
 
@@ -554,7 +556,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   ])(
     'rejects malformed color protocol inputs before invoking the capability: %s',
     async (color) => {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
 
       const response = await gateway.searchWallpapers(`sort:{color:${color}}`);
 
@@ -578,7 +580,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   ])(
     'rejects structurally invalid resolver color arguments without leaking library details: %j',
     async (color) => {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
 
       await expect(
         gateway.resolvers.Query.searchWallpapers({}, { sort: { color } })
@@ -591,7 +593,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   );
 
   it('rejects structurally invalid non-color resolver arguments without leaking library details', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     await expect(
       gateway.resolvers.Query.searchWallpapers({}, { filter: { rendition: { format: 'secret' } } })
@@ -608,7 +610,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     const provider = new MeterProvider({ readers: [reader] });
     metrics.setGlobalMeterProvider(provider);
     try {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
       await gateway.query(
         '{searchWallpapers{edges{node{wallpaperId}}} getWallpaper(wallpaperId:"wlpr_a"){wallpaperId}}'
       );
@@ -643,7 +645,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
       },
     });
     try {
-      const gateway = await graphqlGateway.controlled();
+      const gateway = await graphql.controlled();
       const response = await gateway.searchWallpapers();
       const data = gateway.expectNoErrors(response);
       expect(data.searchWallpapers.edges).toHaveLength(1);
@@ -655,7 +657,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
 
 describe('GraphQL per-target color preferences', drivingAdapterUnitTests, () => {
   it('translates target overrides while preserving query defaults', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await graphql.controlled();
 
     const response = await gateway.searchWallpapers(
       'sort:{color:{quality:STRICT,targets:[{color:"#FF0000",mode:VIBE,quality:RELAXED},{name:DARK,mode:PROPORTIONS,percent:0,quality:FAVORITE},{name:RAINBOW,mode:PROPORTIONS,percent:40}]}}'

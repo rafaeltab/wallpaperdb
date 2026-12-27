@@ -3,11 +3,11 @@ import { Context, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { openSearchLayer } from '../src/adapters/opensearch/index.js';
 import { BackfillStore } from '../src/capabilities/backfill/index.js';
-import { openSearchDsl } from './dsl/opensearch.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterIntegrationTests } from './tags.js';
 
 const mapping = {
-  ...openSearchDsl.wallpaperMapping(),
+  ...gatewayDsl.openSearch.wallpaperMapping(),
   _meta: { wallpaperdb: { id: 'build', projectionVersion: 1, requiredBackfills: [] } },
 };
 
@@ -22,11 +22,11 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
     handle: (request: IncomingMessage, response: ServerResponse) => void,
     use: (store: BackfillStore) => Effect.Effect<T, unknown>
   ) =>
-    openSearchDsl.withControlledEndpoint(
+    gatewayDsl.openSearch.withControlledEndpoint(
       (request, response) => {
         if (request.method === 'HEAD') response.writeHead(200).end();
         else if (request.method === 'PUT' && request.url === '/gateway_backfills') {
-          openSearchDsl.json(
+          gatewayDsl.openSearch.json(
             response,
             { error: { type: 'cluster_block_exception' }, status: 403 },
             403
@@ -48,13 +48,13 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
 
   /** Serves a deployment without run records, whose creation OpenSearch answers with an error. */
   const withoutRecords = (error: string, status: number) =>
-    openSearchDsl.withControlledEndpoint(
+    gatewayDsl.openSearch.withControlledEndpoint(
       (request, response) => {
         if (request.method === 'HEAD') response.writeHead(404).end();
         else if (request.method === 'PUT') {
-          openSearchDsl.json(response, { error: { type: error }, status }, status);
+          gatewayDsl.openSearch.json(response, { error: { type: error }, status }, status);
         } else {
-          openSearchDsl.json(response, caughtUp);
+          gatewayDsl.openSearch.json(response, caughtUp);
         }
       },
       (options) =>
@@ -69,7 +69,7 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
 
   it('opens while OpenSearch refuses new indices', async () => {
     const opened = await withStore(
-      (_request, response) => openSearchDsl.json(response, caughtUp),
+      (_request, response) => gatewayDsl.openSearch.json(response, caughtUp),
       (store) => Effect.succeed(store.caughtUp)
     );
     expect(opened).toBe(true);
@@ -91,7 +91,8 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
   it('waits a moment for records that cannot be read yet', async () => {
     let reads = 0;
     const opened = await withStore(
-      (_request, response) => openSearchDsl.json(response, ++reads < 3 ? unreadable : caughtUp),
+      (_request, response) =>
+        gatewayDsl.openSearch.json(response, ++reads < 3 ? unreadable : caughtUp),
       (store) => Effect.succeed(store.caughtUp)
     );
     expect(opened).toBe(true);
@@ -99,7 +100,7 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
 
   it('opens as not caught up when the records stay unreadable', async () => {
     const opened = await withStore(
-      (_request, response) => openSearchDsl.json(response, unreadable),
+      (_request, response) => gatewayDsl.openSearch.json(response, unreadable),
       (store) => Effect.succeed(store.caughtUp)
     );
     expect(opened).toBe(false);
@@ -109,12 +110,12 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
     const current = await withStore(
       (request, response) =>
         request.url?.includes('_update')
-          ? openSearchDsl.json(
+          ? gatewayDsl.openSearch.json(
               response,
               { error: { type: 'document_missing_exception' }, status: 404 },
               404
             )
-          : openSearchDsl.json(response, caughtUp),
+          : gatewayDsl.openSearch.json(response, caughtUp),
       (store) =>
         store.report('profiles', { id: 'a', now: '2026-01-01T00:00:00.000Z', pages: 1, facts: 1 })
     );

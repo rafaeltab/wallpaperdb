@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Wallpaper } from '../src/capabilities/catalogue/index.js';
 import { buildWallpaper } from './dsl/domain/catalogue.js';
-import { graphqlGateway } from './dsl/graphql.js';
 import { sampleGraphqlWallpaper } from './dsl/protocols/graphql-protocol.js';
 import { httpConfig } from './dsl/protocols/http-fixture.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
-afterEach(graphqlGateway.closeAll);
+afterEach(gatewayDsl.graphql.closeAll);
 
 describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
   it('returns every delivery fact of an Asset, with unknown facts explicit', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await gatewayDsl.graphql.controlled();
     const limits = {
       maxWidth: 4096,
       maxHeight: 2160,
@@ -91,7 +91,7 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
   });
 
   it.each(['wlp_a', 'wlpr_a'])('looks a Wallpaper up by its ID %s', async (id) => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await gatewayDsl.graphql.controlled();
 
     const response = await gateway.getWallpaper(id);
 
@@ -127,7 +127,7 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
   };
 
   it('answers the details page about an Asset with every capability at the default limits', async () => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await gatewayDsl.graphql.controlled();
     gateway.givenWallpaper({ ...sampleGraphqlWallpaper, asset: largestAsset });
 
     const response = await gateway.getWallpaper(
@@ -155,7 +155,7 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
   ])(
     'lists every capability of at most $most Wallpapers at depth $depth',
     async ({ depth, coverage, most }) => {
-      const gateway = await graphqlGateway.withRealCatalogue({
+      const gateway = await gatewayDsl.graphql.withRealCatalogue({
         ...httpConfig,
         graphqlMaxDepth: depth,
       });

@@ -16,7 +16,9 @@ import {
   projectionLayer,
 } from '../src/capabilities/projection/index.js';
 import { buildAssetColorsMeasured, buildBinaryCloudEventHeaders } from './dsl/domain/events.js';
-import { natsDsl } from './dsl/nats.js';
+import { gatewayDsl } from './dsl/index.js';
+
+const { nats } = gatewayDsl;
 import { drivingAdapterIntegrationTests } from './tags.js';
 
 const timestamp = '2026-09-15T12:00:00.000Z';
@@ -33,7 +35,7 @@ const publishedEvent = (id: string) =>
   JSON.stringify({ eventId: id, eventType: 'wallpaper.published', timestamp, ...publishedData });
 
 describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () => {
-  const broker = natsDsl.broker();
+  const broker = nats.broker();
   beforeAll(() => broker.setup());
   afterAll(() => broker.destroy());
   afterEach(() => broker.resetStreams());
@@ -108,7 +110,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   );
 
   it('continues acknowledging subsequent deliveries when metric recording fails', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     const { adapter } = await broker.startConsumer(project);
     metrics.setGlobalMeterProvider({
       getMeter() {
@@ -128,14 +130,14 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('owns connection lifecycle and recovers existing durable subscriptions on restart', async () => {
-    const { runtime, adapter } = await broker.startConsumer(natsDsl.controlledProjection());
+    const { runtime, adapter } = await broker.startConsumer(nats.controlledProjection());
     expect(await Effect.runPromise(adapter.check())).toBe(true);
     await runtime.dispose();
     expect(await Effect.runPromise(adapter.check())).toBe(false);
 
     const manager = await broker.manager();
     await manager.consumers.update('WALLPAPER', publishedConsumer, { max_ack_pending: 1 });
-    const restarted = await broker.startConsumer(natsDsl.controlledProjection());
+    const restarted = await broker.startConsumer(nats.controlledProjection());
     expect(await Effect.runPromise(restarted.adapter.check())).toBe(true);
     expect(
       (await manager.consumers.info('WALLPAPER', publishedConsumer)).config.max_ack_pending
@@ -143,9 +145,9 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('closes the broker socket within the shutdown deadline when drain cannot receive replies', async () => {
-    const proxy = await natsDsl.proxy(broker.url);
+    const proxy = await nats.proxy(broker.url);
     try {
-      const { runtime, adapter } = await broker.startConsumer(natsDsl.controlledProjection(), {
+      const { runtime, adapter } = await broker.startConsumer(nats.controlledProjection(), {
         url: proxy.url,
         shutdownTimeoutMs: 30,
       });
@@ -172,7 +174,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       }
     );
     await connection.flush();
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     try {
       const { runtime, adapter } = await broker.startConsumer(project);
       await expect
@@ -194,7 +196,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('allows an active delivery to finish before releasing the broker connection', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     const release = Effect.runSync(Deferred.make<void>());
     project.nextEffect = Deferred.await(release).pipe(
       Effect.as({ _tag: 'Completed' } satisfies ProjectionOutcome)
@@ -212,7 +214,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('bounds shutdown of blocked delivery and leaves unfinished work available for redelivery', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     let interrupted = false;
     project.nextEffect = Effect.never.pipe(
       Effect.onInterrupt(() =>
@@ -239,7 +241,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('acknowledges completed and intentionally ignored deliveries after the port finishes', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = [{ _tag: 'Completed' }, { _tag: 'Ignored' }];
     await broker.startConsumer(project);
     await publish(publishedEvent('evt_completed'));
@@ -255,7 +257,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('retries transient application outcomes without changing event identity', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = [
       new ProjectionUnavailable({ cause: new Error('store unavailable') }),
       { _tag: 'Completed' },
@@ -271,7 +273,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('quarantines exhausted retries durably before acknowledging', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = Array.from(
       { length: 4 },
       () => new ProjectionUnavailable({ cause: new Error('store unavailable') })
@@ -295,7 +297,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('quarantines structurally invalid input without calling the application', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     await broker.startConsumer(project);
     await publish('{invalid json');
     expect(await quarantine()).toMatchObject({ data: { outcome: 'Invalid' } });
@@ -304,7 +306,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('retains the complete binary envelope for quarantined event replay', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = [{ _tag: 'Rejected', reason: 'invalid-projection' }];
     await broker.startConsumer(project);
     const original = publishedEvent('evt_binary_quarantine');
@@ -338,7 +340,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('quarantines a full-size binary header envelope without JSON expansion exhausting its budget', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = [{ _tag: 'Rejected', reason: 'invalid-projection' }];
     await broker.startConsumer(project);
     const original = publishedEvent('evt_binary_budget');
@@ -364,7 +366,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('reserves quarantine capacity for the largest admitted arbitrary payload', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     await broker.startConsumer(project);
     const original = Buffer.alloc(64 * 1024, 0xff);
     await broker.publish('wallpaper.published', original);
@@ -380,7 +382,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('retains large event identities alongside the largest admitted event', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = [{ _tag: 'Rejected', reason: 'invalid-projection' }];
     await broker.startConsumer(project);
     const event = {
@@ -405,7 +407,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('quarantines malformed UTF-8 without expanding invalid event metadata', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = [{ _tag: 'Rejected', reason: 'invalid-projection' }];
     await broker.startConsumer(project);
     const marker = '_invalid_utf8_';
@@ -452,7 +454,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     });
     await connection.flush();
     try {
-      const first = await broker.startConsumer(natsDsl.controlledProjection());
+      const first = await broker.startConsumer(nats.controlledProjection());
       await acknowledged();
       await connection.flush();
       expect(historyReads).toBe(2);
@@ -462,7 +464,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
         metadata: { owner: 'test' },
       });
       await first.runtime.dispose();
-      const second = await broker.startConsumer(natsDsl.controlledProjection());
+      const second = await broker.startConsumer(nats.controlledProjection());
       expect(await Effect.runPromise(second.adapter.check())).toBe(true);
       await connection.flush();
       expect(historyReads).toBe(initialReads);
@@ -502,7 +504,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
                 }),
               },
       });
-      const project = natsDsl.controlledProjection();
+      const project = nats.controlledProjection();
       if (accepted) {
         await broker.startConsumer(project);
         expect(await quarantine()).toMatchObject({
@@ -578,7 +580,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       socket.destroy();
     }
     const snapshot = await manager.streams.update('WALLPAPER', { max_msg_size: 65536 });
-    await expect(broker.startConsumer(natsDsl.controlledProjection())).rejects.toMatchObject({
+    await expect(broker.startConsumer(nats.controlledProjection())).rejects.toMatchObject({
       _tag: 'NatsProjectionStartupError',
       cause: {
         _tag: 'MessageBudgetError',
@@ -604,7 +606,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     'preserves oversized historical messages and refuses startup (recreated stream: %s)',
     async (recreated) => {
       const manager = await broker.manager();
-      const first = await broker.startConsumer(natsDsl.controlledProjection());
+      const first = await broker.startConsumer(nats.controlledProjection());
       await first.runtime.dispose();
       const { config } = await manager.streams.info('WALLPAPER');
       if (recreated) {
@@ -616,7 +618,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       const original = Buffer.alloc(800000, 0xff);
       const published = await broker.publish('wallpaper.published', original);
       await manager.streams.update('WALLPAPER', { max_msg_size: 64 * 1024 });
-      await expect(broker.startConsumer(natsDsl.controlledProjection())).rejects.toMatchObject({
+      await expect(broker.startConsumer(nats.controlledProjection())).rejects.toMatchObject({
         _tag: 'NatsProjectionStartupError',
         cause: {
           _tag: 'MessageBudgetError',
@@ -634,11 +636,11 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
 
   it('rejects a quarantine stream whose message limit cannot retain admitted originals', async () => {
     const manager = await broker.manager();
-    const first = await broker.startConsumer(natsDsl.controlledProjection());
+    const first = await broker.startConsumer(nats.controlledProjection());
     await first.runtime.dispose();
     await manager.streams.update('GATEWAY_QUARANTINE', { max_msg_size: 64 * 1024 });
     try {
-      await expect(broker.startConsumer(natsDsl.controlledProjection())).rejects.toMatchObject({
+      await expect(broker.startConsumer(nats.controlledProjection())).rejects.toMatchObject({
         _tag: 'NatsProjectionStartupError',
         cause: {
           _tag: 'MessageBudgetError',
@@ -673,7 +675,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       .start();
     try {
       await expect(
-        broker.startConsumer(natsDsl.controlledProjection(), {
+        broker.startConsumer(nats.controlledProjection(), {
           url: `nats://127.0.0.1:${smallBroker.getMappedPort(4222)}`,
         })
       ).rejects.toMatchObject({
@@ -703,7 +705,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       const { config } = await manager.streams.info('WALLPAPER');
       await manager.streams.delete('WALLPAPER');
       await manager.streams.add(config);
-      const first = await broker.startConsumer(natsDsl.controlledProjection());
+      const first = await broker.startConsumer(nats.controlledProjection());
       await publish('{invalid json');
       const original = await quarantine();
       await acknowledged();
@@ -717,7 +719,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
         .spyOn(JsMsgImpl.prototype, 'ackAck')
         .mockRejectedValueOnce(new Error('missing ACK'));
       try {
-        await broker.startConsumer(natsDsl.controlledProjection());
+        await broker.startConsumer(nats.controlledProjection());
         await manager.consumers.update('WALLPAPER', publishedConsumer, {
           ack_wait: 2_000_000_000,
         });
@@ -735,7 +737,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   );
 
   it('reuses the quarantine occurrence when a recreated consumer replays retained input', async () => {
-    const first = await broker.startConsumer(natsDsl.controlledProjection());
+    const first = await broker.startConsumer(nats.controlledProjection());
     await publish('{invalid json');
     const original = await quarantine();
     await acknowledged();
@@ -743,13 +745,13 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
 
     const manager = await broker.manager();
     await manager.consumers.delete('WALLPAPER', publishedConsumer);
-    await broker.startConsumer(natsDsl.controlledProjection());
+    await broker.startConsumer(nats.controlledProjection());
     await acknowledged();
     expect(await quarantine()).toEqual(original);
   });
 
   it('quarantines permanent application rejections without retrying', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = [{ _tag: 'Rejected', reason: 'invalid-projection' }];
     await broker.startConsumer(project);
     await publish(publishedEvent('evt_rejected'));
@@ -759,7 +761,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('retains structured occurrence metadata and original bytes when projection rejects a precise event', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.outcomes = [{ _tag: 'Rejected', reason: 'invalid-projection' }];
     await broker.startConsumer(project);
     const original = JSON.stringify(
@@ -794,7 +796,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('keeps responsibility with the broker when an unexpected defect occurs', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     project.defectNext = true;
     await broker.startConsumer(project);
     await publish(publishedEvent('evt_defect'));
@@ -803,7 +805,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   });
 
   it('retries an unavailable quarantine and only acknowledges after its durable recovery', async () => {
-    const project = natsDsl.controlledProjection();
+    const project = nats.controlledProjection();
     await broker.startConsumer(project);
     const manager = await broker.manager();
     await manager.streams.delete('GATEWAY_QUARANTINE');
@@ -828,7 +830,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     const manager = await broker.manager();
     await manager.streams.delete('PROFILE');
     try {
-      await expect(broker.startConsumer(natsDsl.controlledProjection())).rejects.toMatchObject({
+      await expect(broker.startConsumer(nats.controlledProjection())).rejects.toMatchObject({
         _tag: 'NatsProjectionStartupError',
         cause: {
           _tag: 'MessageBudgetError',
@@ -848,7 +850,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
 
   it('fails startup with a typed error when the broker is unreachable', async () => {
     await expect(
-      broker.startConsumer(natsDsl.controlledProjection(), { url: 'nats://127.0.0.1:1' })
+      broker.startConsumer(nats.controlledProjection(), { url: 'nats://127.0.0.1:1' })
     ).rejects.toMatchObject({
       _tag: 'NatsProjectionStartupError',
       cause: {

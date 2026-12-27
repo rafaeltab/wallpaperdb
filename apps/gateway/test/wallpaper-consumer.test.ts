@@ -6,7 +6,7 @@ import {
 } from '../src/capabilities/projection/index.js';
 import { originalOnlyDelivery } from './dsl/domain/assets.js';
 import { buildAssetColorsMeasured, buildCloudEvent } from './dsl/domain/events.js';
-import { natsDsl } from './dsl/nats.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterIntegrationTests } from './tags.js';
 
 const wallpaperId = 'wallpaper-1';
@@ -43,7 +43,7 @@ function cloudEnvelope(type: string, data: object, id = `event-${type}`) {
 }
 
 describe('Wallpaper event consumers', drivingAdapterIntegrationTests, () => {
-  const broker = natsDsl.broker();
+  const broker = gatewayDsl.nats.broker();
   beforeAll(() => broker.setup());
   afterEach(() => broker.resetStreams());
   afterAll(() => broker.destroy());

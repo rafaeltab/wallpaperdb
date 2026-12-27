@@ -1,13 +1,18 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
-import { availabilityDsl } from './dsl/availability.js';
+import { availabilityContract } from './dsl/contracts/availability-contract.js';
+import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests } from './tags.js';
+
+describe('Availability domain contract (in-process driver)', capabilityTests, () => {
+  availabilityContract(() => Promise.resolve(gatewayDsl.availability.inProcessDriver()));
+});
 
 describe('gateway availability', capabilityTests, () => {
   it.effect('reports unhealthy when every dependency is unavailable', () =>
     Effect.gen(function* () {
-      const availability = yield* availabilityDsl.inProcess({
+      const availability = yield* gatewayDsl.availability.inProcess({
         dependencies: { opensearch: false, nats: false, otel: false },
       });
 
@@ -22,7 +27,7 @@ describe('gateway availability', capabilityTests, () => {
     'returns shutdown immediately without probing dependencies or reporting a duration',
     () =>
       Effect.gen(function* () {
-        const availability = yield* availabilityDsl.inProcess({
+        const availability = yield* gatewayDsl.availability.inProcess({
           inspect: () => Effect.die('Shutdown must not probe infrastructure'),
         });
 
@@ -38,7 +43,7 @@ describe('gateway availability', capabilityTests, () => {
 
   it.effect('measures probe duration using the application clock', () =>
     Effect.gen(function* () {
-      const availability = yield* availabilityDsl.inProcess({ delay: '250 millis' });
+      const availability = yield* gatewayDsl.availability.inProcess({ delay: '250 millis' });
 
       yield* TestClock.adjust('1 second');
       const pending = yield* Effect.forkChild(availability.health(false));
@@ -56,7 +61,7 @@ describe('gateway availability', capabilityTests, () => {
 
   it.effect('reports dependency health and readiness independently', () =>
     Effect.gen(function* () {
-      const availability = yield* availabilityDsl.inProcess();
+      const availability = yield* gatewayDsl.availability.inProcess();
 
       expect(yield* availability.health(false)).toMatchObject({ status: 'healthy' });
       expect(yield* availability.ready(false, true)).toMatchObject({ ready: true });
@@ -73,7 +78,7 @@ describe('gateway availability', capabilityTests, () => {
 
   it.effect('reports unhealthy dependencies and shutdown without mutable shared probe state', () =>
     Effect.gen(function* () {
-      const availability = yield* availabilityDsl.inProcess({
+      const availability = yield* gatewayDsl.availability.inProcess({
         dependencies: { opensearch: false, nats: true, otel: false },
       });
 
@@ -91,7 +96,7 @@ describe('gateway availability', capabilityTests, () => {
     ['catching-up', 'The catalogue is catching up with recent events'],
   ] as const)('is not ready while the catalogue is %s', ([catalogue, reason]) =>
     Effect.gen(function* () {
-      const availability = yield* availabilityDsl.inProcess({ catalogue });
+      const availability = yield* gatewayDsl.availability.inProcess({ catalogue });
 
       expect(yield* availability.ready(false, true)).toEqual({
         ready: false,

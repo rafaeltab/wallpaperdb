@@ -7,11 +7,10 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import type { GatewayInstanceDsl } from '../dsl/protocols/gateway-protocol.js';
 import { serveEmptyOwners, startColorExtractor } from '../dsl/protocols/owner-applications.js';
 import { slowNetwork } from '../dsl/protocols/slow-network.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';
@@ -22,7 +21,7 @@ const PostgresTester = createDefaultTesterBuilder()
   .build();
 
 describe('Gateway filling a new index with colors', serviceCompositionTests, () => {
-  const stack = gatewayDsl.withRealAdapters({ app: false });
+  const stack = gatewayDsl.withRealStack({ app: false });
   const database = new PostgresTester().withPostgres();
   let client: Client;
   let owner: Awaited<ReturnType<typeof startColorExtractor>>;
@@ -35,7 +34,7 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
       natsUrl: stack.nats.config.endpoints.fromHost,
       token: gatewayDsl.backfillToken,
     });
-  }, openSearchDsl.setupTimeout);
+  }, gatewayDsl.openSearch.setupTimeout);
 
   afterAll(async () => {
     await owner?.stop();

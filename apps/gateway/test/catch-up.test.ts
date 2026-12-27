@@ -1,11 +1,11 @@
 import { Deferred, Effect, Fiber } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
-import { natsDsl } from './dsl/nats.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterIntegrationTests } from './tags.js';
 
 describe('Live projection catch-up', drivingAdapterIntegrationTests, () => {
-  const broker = natsDsl.broker();
+  const broker = gatewayDsl.nats.broker();
   beforeAll(() => broker.setup());
   afterAll(() => broker.destroy());
   afterEach(() => broker.resetStreams());

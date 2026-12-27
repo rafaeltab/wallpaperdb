@@ -18,21 +18,21 @@ import {
   buildWallpaperDeleted,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const colors = colorFixture.descriptor;
 
 describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () => {
-  beforeAll(() => createSearchFixture().connect(), openSearchDsl.setupTimeout);
-  const acquire = openSearchDsl.scoped().pipe(
+  beforeAll(() => createSearchFixture().connect(), gatewayDsl.openSearch.setupTimeout);
+  const acquire = gatewayDsl.openSearch.scoped().pipe(
     Effect.map((scoped) => ({
       ...scoped,
       read: (id: string) => scoped.adapter.read.wallpaper(id),
     }))
   );
-  wallpaperTombstoneContract(acquire);
+  wallpaperTombstoneContract(gatewayDsl.catalogue.withOpenSearchScoped());
 
   for (const [name, end] of [
     [
@@ -135,8 +135,8 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
 });
 
 describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
-  beforeAll(() => store.connect(), openSearchDsl.setupTimeout);
+  const store = gatewayDsl.openSearch.live();
+  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
   async function publish(id: string, owner = id, time = DEFAULT_TIMESTAMP) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { buildAssetColorsMeasured, buildCloudEvent } from './dsl/domain/events.js';
-import { projectionDsl } from './dsl/projection.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
 const measured = buildAssetColorsMeasured('asset-1', 'source-1', { occurredAt: DEFAULT_TIMESTAMP });
@@ -32,7 +32,7 @@ const colors = buildCloudEvent({
 
 describe('Asset color events', drivingAdapterUnitTests, () => {
   it('translates a published Wallpaper into the Source whose colors represent it', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver(published.type, published);
 
@@ -51,7 +51,7 @@ describe('Asset color events', drivingAdapterUnitTests, () => {
   });
 
   it('translates Asset colors with their Source identity and provenance', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver(colors.type, colors);
 
@@ -65,7 +65,7 @@ describe('Asset color events', drivingAdapterUnitTests, () => {
   });
 
   it('carries the version that each owner gave its facts', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     await events.deliver(published.type, { ...published, data: { ...published.data, version: 3 } });
     await events.deliver(colors.type, { ...colors, data: { ...colors.data, revision: 4 } });
@@ -84,7 +84,7 @@ describe('Asset color events', drivingAdapterUnitTests, () => {
     ['colors without a Source', colors, { sourceId: undefined }],
     ['colors that also claim an uploaded original', colors, { wallpaperId: 'wallpaper-1' }],
   ])('rejects %s before projection', async (_name, event, data) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver(event.type, {
       ...event,

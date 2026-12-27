@@ -17,9 +17,9 @@ import type { HttpConfig } from '../../../src/http/index.js';
 import { HttpExecution, httpExecutionLayer } from '../../../src/runtime.js';
 import { DEFAULT_TIMESTAMP } from '../domain/catalogue.js';
 import {
-  createInProcessCatalogueProtocol,
-  type InProcessCatalogueProtocol,
-} from './catalogue-protocol.js';
+  createInProcessCatalogueDriver,
+  type InProcessCatalogueDriver,
+} from '../drivers/in-process-catalogue-driver.js';
 import { createTestHttpApp, httpConfig, httpTestLayer } from './http-fixture.js';
 
 export const sampleGraphqlWallpaper: Wallpaper = {
@@ -148,7 +148,7 @@ export class GraphqlProtocol {
   constructor(
     readonly app: FastifyInstance,
     readonly inbound: ControlledCatalogueInbound | undefined,
-    readonly catalogueDriver: InProcessCatalogueProtocol | undefined,
+    readonly catalogueDriver: InProcessCatalogueDriver | undefined,
     readonly graphql?: ReturnType<typeof createGraphql>
   ) {}
 
@@ -201,7 +201,7 @@ export const graphqlDsl = {
   },
 
   async withRealCatalogue(config: HttpConfig = httpConfig) {
-    const catalogueDriver = await createInProcessCatalogueProtocol();
+    const catalogueDriver = await createInProcessCatalogueDriver();
     const app = await createTestHttpApp(config, { catalogue: catalogueDriver.catalogue });
     activeApps.push(app);
     return new GraphqlProtocol(app, undefined, catalogueDriver);

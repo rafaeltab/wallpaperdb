@@ -6,8 +6,8 @@ import type { Profile } from '../../src/capabilities/catalogue/index.js';
 import { defaultOutputLimits } from '../dsl/domain/assets.js';
 import { buildProfile, DEFAULT_TIMESTAMP } from '../dsl/domain/catalogue.js';
 import { buildProfilePublished } from '../dsl/domain/events.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 function profile(id: string, overrides: Partial<Profile> = {}): Profile {
@@ -15,8 +15,8 @@ function profile(id: string, overrides: Partial<Profile> = {}): Profile {
 }
 
 describe('OpenSearch profile projection port contract', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
-  beforeAll(() => store.connect(), openSearchDsl.setupTimeout);
+  const store = gatewayDsl.openSearch.live();
+  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
   const publish = (snapshot: Profile) =>

@@ -8,12 +8,12 @@ import {
   buildWallpaperDeleted,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
-  beforeAll(() => store.connect(), openSearchDsl.setupTimeout);
+  const store = gatewayDsl.openSearch.live();
+  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
   const publication = (id: string, version: number, profileId = `owner-${version}`) =>

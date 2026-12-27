@@ -2,9 +2,10 @@ import { metrics } from '@opentelemetry/api';
 import { Effect } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { gatewayEnvironment } from './dsl/config.js';
-import { httpDsl } from './dsl/http.js';
 import { EmptyCatalogue } from './dsl/protocols/http-fixture.js';
+import { gatewayDsl, gatewayEnvironment } from './dsl/index.js';
+
+const { http } = gatewayDsl;
 import { drivingAdapterUnitTests } from './tags.js';
 
 const defaultQuery =
@@ -34,11 +35,11 @@ const nestedQueries = [
   }`,
 ];
 
-afterEach(httpDsl.closeAll);
+afterEach(http.closeAll);
 
 describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it('documents quota and overload responses with explicit cost and retry units', async () => {
-    const gateway = await httpDsl.security();
+    const gateway = await http.security();
     const response = await gateway.get('/documentation/json');
     expect(response.statusCode).toBe(200);
     const document = response.json();
@@ -102,7 +103,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
 
   it('charges the selected operation with resolved default variables on repeated requests', async () => {
     const charges: unknown[] = [];
-    const gateway = await httpDsl.security(
+    const gateway = await http.security(
       {},
       {
         admission: {
@@ -129,7 +130,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
     '{searchWallpapers(first:101){edges{node{wallpaperId}}}}',
     '{searchWallpapers(first:100){edges{node{wallpaperId asset{url capabilities{kind format}}}}}}',
   ])('charges 100 for inspection rejection: %s', async (text) => {
-    const gateway = await httpDsl.security({ quotaCapacity: 106 });
+    const gateway = await http.security({ quotaCapacity: 106 });
     const rejected = await gateway.query(text);
     expect(rejected.json().errors).toBeDefined();
     expect(rejected.headers['x-ratelimit-cost-remaining']).toBe('6');
@@ -143,7 +144,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('does not charge malformed HTTP or batches and publishes cost-point headers', async () => {
-    const gateway = await httpDsl.security({ quotaCapacity: 6 });
+    const gateway = await http.security({ quotaCapacity: 6 });
     await gateway.sendRawPost({ nope: true });
     await gateway.sendRawPost('{', { headers: { 'content-type': 'application/json' } });
     await gateway.sendRawPost([{ query: '{__typename}' }]);
@@ -158,7 +159,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('admits zero-cost operations and charges cached rejected queries on every request', async () => {
-    const gateway = await httpDsl.security({ quotaCapacity: 200 });
+    const gateway = await http.security({ quotaCapacity: 200 });
     expect(
       (await gateway.query('{__typename @skip(if:true)}')).headers['x-ratelimit-cost-remaining']
     ).toBe('200');
@@ -170,7 +171,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it('retains the cost of backend failures', async () => {
     const catalogue = new EmptyCatalogue();
     catalogue.wallpaper = () => Effect.die('backend failed');
-    const gateway = await httpDsl.security({ quotaCapacity: 6 }, { catalogue });
+    const gateway = await http.security({ quotaCapacity: 6 }, { catalogue });
     expect(
       (await gateway.query('{getWallpaper(wallpaperId:"wlpr_a"){wallpaperId}}')).json().errors
     ).toBeDefined();
@@ -186,12 +187,9 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   ])(
     'prices resolved Profile discovery page sizes before catalogue access: $args',
     async ({ args, definition, variables, size }) => {
-      const catalogue = httpDsl.observedCatalogue();
+      const catalogue = http.observedCatalogue();
       const complexity = size * 12 + 1;
-      const gateway = await httpDsl.security(
-        { graphqlMaxComplexity: complexity - 1 },
-        { catalogue }
-      );
+      const gateway = await http.security({ graphqlMaxComplexity: complexity - 1 }, { catalogue });
       const text = `query${definition}{searchProfiles(query:"sky"${args ? `,${args}` : ''}){edges{node{id}}}}`;
       expect(
         (await gateway.query(text, { variables })).json().errors?.[0].extensions
@@ -206,8 +204,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each([0, -1, 51])(
     'rejects unsupported Profile discovery page size %i before catalogue access',
     async (first) => {
-      const catalogue = httpDsl.observedCatalogue();
-      const gateway = await httpDsl.security({}, { catalogue });
+      const catalogue = http.observedCatalogue();
+      const gateway = await http.security({}, { catalogue });
       const response = await gateway.query(
         'query($first:Int){searchProfiles(query:"sky",first:$first){edges{node{id}}}}',
         { variables: { first } }
@@ -220,8 +218,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each(['', ',first:null', ',first:10'])(
     'rejects nested Profile discovery amplification: %s',
     async (args) => {
-      const catalogue = httpDsl.observedCatalogue();
-      const gateway = await httpDsl.security(
+      const catalogue = http.observedCatalogue();
+      const gateway = await http.security(
         { graphqlMaxDepth: 10, graphqlMaxComplexity: 1000 },
         { catalogue }
       );
@@ -238,8 +236,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each([10, 50])(
     'admits the shipped Profile discovery selection with %i results',
     async (first) => {
-      const catalogue = httpDsl.observedCatalogue();
-      const gateway = await httpDsl.security({}, { catalogue });
+      const catalogue = http.observedCatalogue();
+      const gateway = await http.security({}, { catalogue });
       const response = await gateway.query(
         `query SearchProfiles($query:String!,$first:Int,$after:String) {
           searchProfiles(query:$query,first:$first,after:$after) {
@@ -255,8 +253,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   );
 
   it('admits the shipped Handle resolution selection under the default depth budget', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({}, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({}, { catalogue });
     const response = await gateway.query(
       `query GetProfileByHandle($handle:String!){
         profileByHandle(handle:$handle){requestedHandle isAlias canonicalHandle profile{
@@ -270,7 +268,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('accepts depth-limit queries and returns rate headers', async () => {
-    const gateway = await httpDsl.security();
+    const gateway = await http.security();
     const result = await gateway.query(defaultQuery);
     expect(result.statusCode).toBe(200);
     expect(result.json().errors).toBeUndefined();
@@ -287,7 +285,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(0);
       try {
-        const gateway = await httpDsl.security({ quotaCapacity: 702 });
+        const gateway = await http.security({ quotaCapacity: 702 });
         const responses = [];
         for (const forwardedIp of ['198.51.100.1', '198.51.100.2', '198.51.100.3']) {
           if (responses.length === 1) vi.setSystemTime(elapsedMs);
@@ -318,7 +316,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   );
 
   it('accepts forwarded client identity only through configured proxy peers', async () => {
-    const gateway = await httpDsl.security({
+    const gateway = await http.security({
       quotaCapacity: 351,
       trustedProxies: ['10.0.0.1', '10.0.1.0/24'],
     });
@@ -336,18 +334,18 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('rejects queries over the depth limit', async () => {
-    const gateway = await httpDsl.security({ graphqlMaxDepth: 4 });
+    const gateway = await http.security({ graphqlMaxDepth: 4 });
     expect((await gateway.query(defaultQuery)).json().errors).toBeDefined();
   });
 
   it('admits the shipped 20-wallpaper browse query under the production default budget', async () => {
-    const catalogue = httpDsl.observedCatalogue();
+    const catalogue = http.observedCatalogue();
     const config = loadConfig({
       ...gatewayEnvironment,
       NODE_ENV: 'production',
       TRUSTED_PROXIES: '10.0.0.1',
     });
-    const gateway = await httpDsl.security(config, { catalogue });
+    const gateway = await http.security(config, { catalogue });
     const text = `query($filter:WallpaperFilter,$sort:WallpaperSort,$first:Int,$after:String) {
       searchWallpapers(filter:$filter,sort:$sort,first:$first,after:$after) {
         edges {node {
@@ -364,7 +362,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
     expect((await gateway.query(nestedQueries[1])).json().errors).toBeDefined();
     expect(catalogue.calls).toEqual([]);
 
-    const strict = await httpDsl.security({ ...config, graphqlMaxComplexity: 1065 }, { catalogue });
+    const strict = await http.security({ ...config, graphqlMaxComplexity: 1065 }, { catalogue });
     expect(
       (await strict.query(text, { variables: { first: 20 } })).json().errors?.[0].extensions
     ).toEqual({
@@ -378,16 +376,16 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each(nestedQueries)(
     'rejects nested page expansion before catalogue work: %s',
     async (text) => {
-      const catalogue = httpDsl.observedCatalogue();
-      const gateway = await httpDsl.security({}, { catalogue });
+      const catalogue = http.observedCatalogue();
+      const gateway = await http.security({}, { catalogue });
       expect((await gateway.query(text)).json().errors).toBeDefined();
       expect(catalogue.calls).toEqual([]);
     }
   );
 
   it.each(nestedQueries)('applies depth limits through fragment boundaries: %s', async (text) => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({ graphqlMaxComplexity: 100_000 }, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({ graphqlMaxComplexity: 100_000 }, { catalogue });
     expect((await gateway.query(text)).json().errors?.[0].extensions.code).toBe(
       'DEPTH_LIMIT_EXCEEDED'
     );
@@ -395,8 +393,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it.each(nestedQueries)('multiplies descendant costs by each parent page: %s', async (text) => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({ graphqlMaxDepth: 20 }, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({ graphqlMaxDepth: 20 }, { catalogue });
     expect((await gateway.query(text)).json().errors?.[0].extensions.code).toBe(
       'COMPLEXITY_LIMIT_EXCEEDED'
     );
@@ -404,8 +402,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('charges a reused fragment at each different parent position', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({ graphqlMaxComplexity: 75 }, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({ graphqlMaxComplexity: 75 }, { catalogue });
     const response = await gateway.query(
       `{ a:profile(id:"profile_a"){...Page} b:profile(id:"profile_b"){...Page} }
       fragment Page on Profile {wallpapers(first:3){edges{node{wallpaperId}}}}`
@@ -415,8 +413,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('counts reused aliases at each different parent position', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({ graphqlMaxAliases: 3 }, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({ graphqlMaxAliases: 3 }, { catalogue });
     const response = await gateway.query(
       `{ a:profile(id:"profile_a"){...ProfileName} b:profile(id:"profile_b"){...ProfileName} }
       fragment ProfileName on Profile {name:handle}`
@@ -431,8 +429,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each([14, 15])(
     'merges repeated response fields and unions their children at cost %i',
     async (limit) => {
-      const catalogue = httpDsl.observedCatalogue();
-      const gateway = await httpDsl.security(
+      const catalogue = http.observedCatalogue();
+      const gateway = await http.security(
         { graphqlMaxComplexity: limit, graphqlMaxAliases: 1 },
         { catalogue }
       );
@@ -470,8 +468,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
       fragment: '',
     },
   ])('honors coerced directives on a $placement', async ({ selection, fragment }) => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({ graphqlMaxComplexity: 10 }, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({ graphqlMaxComplexity: 10 }, { catalogue });
     const text = `query($include:Boolean=false){profile(id:"profile_a"){id} ${selection}} ${fragment}`;
     expect((await gateway.query(text)).json().errors).toBeUndefined();
     expect(catalogue.calls).toEqual(['profile']);
@@ -484,8 +482,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('gives skip precedence over include and does not count skipped depth or aliases', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security(
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security(
       { graphqlMaxDepth: 2, graphqlMaxAliases: 1, graphqlMaxComplexity: 2 },
       { catalogue }
     );
@@ -503,8 +501,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('limits depth only for the selected operation', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({}, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({}, { catalogue });
     const text = `query Small{profile(id:"profile_a"){id}} query Large${nestedQueries[0]}`;
     expect((await gateway.query(text, { operationName: 'Small' })).json().errors).toBeUndefined();
     expect(catalogue.calls).toEqual(['profile']);
@@ -514,8 +512,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('collects a diamond fragment graph without expanding repeated selections', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security(
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security(
       { graphqlMaxDepth: 2, graphqlMaxComplexity: 2 },
       { catalogue }
     );
@@ -529,8 +527,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('stops costing a branching fragment graph as soon as its work budget is exceeded', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security(
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security(
       { graphqlMaxDepth: 500, graphqlMaxAliases: 1000 },
       { catalogue }
     );
@@ -547,8 +545,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('does not add depth for inline fragments or multiply connection metadata by page size', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security(
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security(
       { graphqlMaxDepth: 3, graphqlMaxComplexity: 102 },
       { catalogue }
     );
@@ -564,7 +562,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it.each([1, 11])('rejects batch arrays of size %i in GraphQL format', async (size) => {
-    const gateway = await httpDsl.security();
+    const gateway = await http.security();
     const response = await gateway.sendRawPost(
       Array.from({ length: size }, () => ({ query: defaultQuery }))
     );
@@ -575,17 +573,17 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('counts unique fields and aliases independently', async () => {
-    const gateway = await httpDsl.security({ graphqlMaxAliases: 1 });
+    const gateway = await http.security({ graphqlMaxAliases: 1 });
     const aliases = await gateway.query(
       '{ a:getWallpaper(wallpaperId:"wlpr_a"){wallpaperId} b:getWallpaper(wallpaperId:"wlpr_b"){wallpaperId} }'
     );
     expect(aliases.json().errors[0].extensions.code).toBe('BREADTH_LIMIT_EXCEEDED');
-    const narrow = await httpDsl.security({ graphqlMaxUniqueFields: 1 });
+    const narrow = await http.security({ graphqlMaxUniqueFields: 1 });
     expect((await narrow.query(defaultQuery)).json().errors[0].message).toContain('unique fields');
   });
 
   it('prices Profile wallpaper reads and literal/variable first and last arguments', async () => {
-    const gateway = await httpDsl.security({ graphqlMaxComplexity: 1000 });
+    const gateway = await http.security({ graphqlMaxComplexity: 1000 });
     const expensive = await gateway.query(
       '{ profile(id:"user_a") { wallpapers(first:100) { edges { node { wallpaperId } } } } }'
     );
@@ -645,9 +643,9 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
       ])(
         'prices $label before allowing catalogue work',
         async ({ definition = '', args, variables, size }) => {
-          const catalogue = httpDsl.observedCatalogue();
+          const catalogue = http.observedCatalogue();
           const complexity = size * 12 + (field === 'searchWallpapers' ? 1 : 2);
-          const gateway = await httpDsl.security(
+          const gateway = await http.security(
             { graphqlMaxComplexity: complexity - 1 },
             { catalogue }
           );
@@ -669,8 +667,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   );
 
   it('prices only the selected named operation and its referenced fragments', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({ graphqlMaxComplexity: 500 }, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({ graphqlMaxComplexity: 500 }, { catalogue });
     const text = `
       query Small($size:Int=2){searchWallpapers(first:$size){...Page}}
       query Large($size:Int=80){profile(id:"profile_a"){...LargePage}}
@@ -687,8 +685,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('uses the selected operation and its variable defaults for GraphQL GET', async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({ graphqlMaxComplexity: 500 }, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({ graphqlMaxComplexity: 500 }, { catalogue });
     const text =
       'query Small($size:Int=2){searchWallpapers(first:$size){edges{node{wallpaperId}}}} query Large($size:Int=80){searchWallpapers(first:$size){edges{node{wallpaperId}}}}';
     expect(
@@ -706,8 +704,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each([undefined, { size: '80' }, { size: 1.5 }, { size: null }])(
     'preserves invalid variable errors without execution: %j',
     async (variables) => {
-      const catalogue = httpDsl.observedCatalogue();
-      const gateway = await httpDsl.security({}, { catalogue });
+      const catalogue = http.observedCatalogue();
+      const gateway = await http.security({}, { catalogue });
       const response = await gateway.query(
         'query($size:Int!){searchWallpapers(first:$size){edges{node{wallpaperId}}}}',
         { variables }
@@ -719,8 +717,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   );
 
   it.each([101, 50_000])('rejects an unsupported page size %i before execution', async (size) => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security({}, { catalogue });
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security({}, { catalogue });
     const response = await gateway.query(
       'query($size:Int!){searchWallpapers(first:$size){edges{node{wallpaperId}}}}',
       { variables: { size } }
@@ -735,8 +733,8 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each([undefined, 'Missing'])(
     'rejects ambiguous or unknown operation names without execution: %s',
     async (operationName) => {
-      const catalogue = httpDsl.observedCatalogue();
-      const gateway = await httpDsl.security({}, { catalogue });
+      const catalogue = http.observedCatalogue();
+      const gateway = await http.security({}, { catalogue });
       const response = await gateway.query(
         'query First{searchWallpapers{edges{node{wallpaperId}}}} query Second{profile(id:"profile_a"){id}}',
         { operationName }
@@ -750,7 +748,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each(['/graphql?operationName=test', '/%67raphql'])(
     'limits GraphQL URL %s across user agent rotation',
     async (url) => {
-      const gateway = await httpDsl.security({ quotaCapacity: 351 });
+      const gateway = await http.security({ quotaCapacity: 351 });
       expect((await gateway.query(defaultQuery)).statusCode).toBe(200);
       const limited = await gateway.query(defaultQuery, { url });
       expect(limited.statusCode).toBe(429);
@@ -774,13 +772,13 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   it.each([{ nodeEnv: 'production' as const }, { graphqlIntrospectionEnabled: false }])(
     'blocks introspection when configured %j',
     async (overrides) => {
-      const gateway = await httpDsl.security(overrides);
+      const gateway = await http.security(overrides);
       expect((await gateway.query('{__schema{queryType{name}}}')).json().errors).toBeDefined();
     }
   );
 
   it('permits test introspection and developer GraphiQL', async () => {
-    const gateway = await httpDsl.security({ nodeEnv: 'development' });
+    const gateway = await http.security({ nodeEnv: 'development' });
     expect(
       (await gateway.query('{__schema{queryType{name}}}')).json().data.__schema.queryType.name
     ).toBe('Query');
@@ -788,12 +786,12 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('preserves syntax and validation error responses and masks defects', async () => {
-    const gateway = await httpDsl.security();
+    const gateway = await http.security();
     expect((await gateway.query('{broken')).json().errors).toBeDefined();
     expect((await gateway.query('{unknown}')).json().errors).toBeDefined();
     const defective = new EmptyCatalogue();
     defective.search = () => Effect.die(new Error('secret database password'));
-    const broken = await httpDsl.security({}, { catalogue: defective });
+    const broken = await http.security({}, { catalogue: defective });
     const response = await broken.query(defaultQuery);
     expect(response.body).not.toContain('secret');
     expect(response.json().errors[0].extensions.code).toBe('INTERNAL_SERVER_ERROR');
@@ -801,7 +799,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('formats malformed GraphQL JSON without leaking parser details', async () => {
-    const gateway = await httpDsl.security();
+    const gateway = await http.security();
     const response = await gateway.sendRawPost('{', {
       headers: { 'content-type': 'application/json' },
     });
@@ -810,14 +808,14 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   });
 
   it('applies admission to GraphQL GET requests', async () => {
-    const gateway = await httpDsl.security({ quotaCapacity: 6 });
+    const gateway = await http.security({ quotaCapacity: 6 });
     const params = { query: '{getWallpaper(wallpaperId:"wlpr_a"){wallpaperId}}' };
     expect((await gateway.getGraphql(params)).statusCode).toBe(200);
     expect((await gateway.getGraphql(params)).statusCode).toBe(429);
   });
 
   it('permits local development CORS and rejects lookalike hosts and production origins', async () => {
-    const dev = await httpDsl.security({ nodeEnv: 'development' });
+    const dev = await http.security({ nodeEnv: 'development' });
     const allowed = await dev.get('/health', { origin: 'http://localhost:3000' });
     expect(allowed.headers['access-control-allow-origin']).toBe('http://localhost:3000');
     expect(allowed.headers['access-control-expose-headers']).toContain('Retry-After');
@@ -828,7 +826,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
       origin: 'https://localhost:3000.attacker.example',
     });
     expect(disallowed.headers['access-control-allow-origin']).toBeUndefined();
-    const prod = await httpDsl.security({ nodeEnv: 'production' });
+    const prod = await http.security({ nodeEnv: 'production' });
     expect(
       (await prod.get('/health', { origin: 'http://localhost:3000' })).headers[
         'access-control-allow-origin'
@@ -843,7 +841,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
       },
     });
     try {
-      const gateway = await httpDsl.security({ quotaCapacity: 106, graphqlMaxComplexity: 20 });
+      const gateway = await http.security({ quotaCapacity: 106, graphqlMaxComplexity: 20 });
       expect(
         (await gateway.query('{getWallpaper(wallpaperId:"wlpr_a"){wallpaperId}}')).json().errors
       ).toBeUndefined();
@@ -867,7 +865,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
     { fault: Object.assign(new Error('private status'), { statusCode: 600 }), status: 500 },
     { fault: Object.assign(new Error('private status'), { statusCode: '400' }), status: 500 },
   ])('maps HTTP exceptions safely to Problem Details ($status)', async ({ fault, status }) => {
-    const gateway = await httpDsl.security();
+    const gateway = await http.security();
     gateway.app.get('/fault', async () => {
       throw fault;
     });
@@ -907,7 +905,7 @@ describe('GraphQL security driving contract', drivingAdapterUnitTests, () => {
   ])(
     'maps pre-execution GraphQL transport defects to a safe GraphQL response ($status)',
     async ({ fault, status }) => {
-      const gateway = await httpDsl.security(
+      const gateway = await http.security(
         {},
         {
           admission: {
@@ -936,8 +934,8 @@ it(
   'translates saturated quota commands into safe overload without executing catalogue work',
   drivingAdapterUnitTests,
   async () => {
-    const catalogue = httpDsl.observedCatalogue();
-    const gateway = await httpDsl.security(
+    const catalogue = http.observedCatalogue();
+    const gateway = await http.security(
       {},
       { catalogue, admission: { admit: () => Effect.succeed({ _tag: 'Saturated' }) } }
     );

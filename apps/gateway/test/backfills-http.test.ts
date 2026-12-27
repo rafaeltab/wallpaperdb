@@ -4,8 +4,8 @@ import {
   type BackfillStatus,
   BackfillStoreUnavailable,
 } from '../src/capabilities/backfill/index.js';
-import { backfillDsl } from './dsl/backfill.js';
 import { httpConfig } from './dsl/protocols/http-fixture.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
 describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
@@ -19,7 +19,7 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
       { source: 'extras', required: false },
     ];
 
-    const response = await backfillDsl.http(
+    const response = await gatewayDsl.backfills.http(
       { method: 'GET', url: '/internal/backfills' },
       {
         catalogue: () => Effect.succeed('backfilling'),
@@ -53,7 +53,7 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
   ] as const)('answers a start that is %s with %i', async (_tag, status, body) => {
     const started: [string, string][] = [];
 
-    const response = await backfillDsl.http(
+    const response = await gatewayDsl.backfills.http(
       { method: 'POST', url: '/internal/backfills/profiles' },
       {
         start: ({ operator }, source) =>
@@ -83,11 +83,13 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
       { authorization: `Bearer ${'x'.repeat(40)}` },
     ];
     for (const headers of credentials) {
-      const response = await backfillDsl.http({ method, url, headers }, untouched);
+      const response = await gatewayDsl.backfills.http({ method, url, headers }, untouched);
       expect(response.statusCode).toBe(401);
       expect(response.headers['content-type']).toContain('application/problem+json');
     }
-    expect((await backfillDsl.http({ method, url }, untouched, httpConfig)).statusCode).toBe(401);
+    expect(
+      (await gatewayDsl.backfills.http({ method, url }, untouched, httpConfig)).statusCode
+    ).toBe(401);
   });
 
   it.each([
@@ -96,7 +98,7 @@ describe('Backfill operator HTTP contract', drivingAdapterUnitTests, () => {
   ] as const)('answers %s %s with 503 when the state is unavailable', async (method, url) => {
     const failure = Effect.fail(new BackfillStoreUnavailable({ cause: 'private cause' }));
 
-    const response = await backfillDsl.http(
+    const response = await gatewayDsl.backfills.http(
       { method, url },
       { start: () => failure, status: () => failure }
     );

@@ -7,8 +7,6 @@ import { openSearchLayer } from '../../src/adapters/opensearch/index.js';
 import { gatewayProgram } from '../../src/bootstrap.js';
 import { loadConfig } from '../../src/config.js';
 import { startGateway } from '../../src/server.js';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
 import { serveEmptyOwners } from '../dsl/protocols/owner-applications.js';
 import {
   closeHttpServer,
@@ -18,15 +16,16 @@ import {
   startGatewayExecutable,
   waitUntilOriginReady,
 } from '../dsl/protocols/process-protocol.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, () => {
-  const stack = gatewayDsl.withRealAdapters({ app: false });
+  const stack = gatewayDsl.withRealStack({ app: false });
   let owner: Awaited<ReturnType<typeof serveEmptyOwners>>;
 
   beforeAll(async () => {
     [owner] = await Promise.all([serveEmptyOwners(), stack.setup()]);
-  }, openSearchDsl.setupTimeout);
+  }, gatewayDsl.openSearch.setupTimeout);
 
   afterAll(async () => {
     await owner?.close();

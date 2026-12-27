@@ -1,13 +1,13 @@
 import { Effect } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { httpBackfillSource } from '../src/adapters/backfill-sources/index.js';
-import { backfillDsl } from './dsl/backfill.js';
 import { buildVersionedProfile as profile } from './dsl/domain/catalogue.js';
 import { buildProfilePublished as published } from './dsl/domain/events.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterUnitTests } from './tags.js';
 
 describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
-  const owner = backfillDsl.ownerServer();
+  const owner = gatewayDsl.backfills.ownerServer();
   afterEach(() => owner.closeAll());
 
   it('reads the pages of an owner that follows the contract', async () => {
@@ -103,7 +103,7 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
           throw defect;
         },
       },
-      backfillDsl.defaultSourceToken
+      gatewayDsl.backfills.defaultSourceToken
     );
 
     // `Effect.result` captures declared failures, so only a defect rejects.

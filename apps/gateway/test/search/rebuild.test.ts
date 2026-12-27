@@ -1,14 +1,13 @@
 import { AckPolicy } from 'nats';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const durable = 'gateway-wallpaper-published-v1';
 
 describe('Catalogue rebuild', serviceCompositionTests, () => {
-  const stack = gatewayDsl.withRealAdapters({ app: false });
-  beforeAll(() => stack.setup(), openSearchDsl.setupTimeout);
+  const stack = gatewayDsl.withRealStack({ app: false });
+  beforeAll(() => stack.setup(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => stack.destroy());
 
   const publishWallpaper = (name: string) =>

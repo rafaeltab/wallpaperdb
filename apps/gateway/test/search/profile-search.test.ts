@@ -9,12 +9,12 @@ import {
   buildProfilePublished,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationTests, () => {
-  const store = openSearchDsl.live();
-  beforeAll(() => store.connect(), openSearchDsl.setupTimeout);
+  const store = gatewayDsl.openSearch.live();
+  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
   async function publish(overrides: Partial<Profile> & Pick<Profile, 'id' | 'handle'>) {

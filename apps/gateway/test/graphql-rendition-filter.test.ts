@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { graphqlGateway } from './dsl/graphql.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
-afterEach(graphqlGateway.closeAll);
+afterEach(gatewayDsl.graphql.closeAll);
 
 describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
   it.each([
@@ -26,7 +26,7 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
     ['coverage:null', {}],
     ['', {}],
   ])('translates {%s} into the inbound query', async (filter, rendition) => {
-    const gateway = await graphqlGateway.controlled();
+    const gateway = await gatewayDsl.graphql.controlled();
 
     const response = await gateway.searchWallpapers(`filter:{rendition:{${filter}}}`);
 
@@ -47,7 +47,7 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
       ASSET_PRIVATE_URL: 'http://127.0.0.1:3003',
       CURSOR_SECRET: 'test-secret-000000000000000000000000',
     });
-    const gateway = await graphqlGateway.withRealCatalogue(config);
+    const gateway = await gatewayDsl.graphql.withRealCatalogue(config);
 
     const response = await gateway.query(
       `query($filter:WallpaperFilter,$sort:WallpaperSort,$first:Int,$after:String) {

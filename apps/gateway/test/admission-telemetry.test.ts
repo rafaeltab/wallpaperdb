@@ -3,16 +3,16 @@ import { expect, it } from 'vitest';
 import { quotaUsageTelemetryLayer } from '../src/adapters/admission-telemetry/index.js';
 import { QuotaUsage, type QuotaUsageSnapshot } from '../src/capabilities/admission/index.js';
 import { gatewayTracingLayer } from '../src/runtime.js';
-import { admissionDsl } from './dsl/admission.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterUnitTests, drivingAdapterUnitTests } from './tags.js';
 
 it(
   'exports charged points and denials through the admission telemetry mechanism without identities',
   drivenAdapterUnitTests,
   async () => {
-    const metrics = admissionDsl.observeMetrics();
+    const metrics = gatewayDsl.admission.observeMetrics();
     let unavailable = false;
-    const admission = await admissionDsl.startWithTelemetry({
+    const admission = await gatewayDsl.admission.startWithTelemetry({
       policy: {
         enabled: true,
         limit: 300,
@@ -49,7 +49,7 @@ it(
   'collects current shared usage while idle, hides unavailable values and unregisters on shutdown',
   drivingAdapterUnitTests,
   async () => {
-    const metrics = admissionDsl.observeMetrics();
+    const metrics = gatewayDsl.admission.observeMetrics();
     let reads = 0;
     let snapshot: QuotaUsageSnapshot = {
       _tag: 'Available',
@@ -58,7 +58,7 @@ it(
       points: 1000,
       activeIps: 2,
     };
-    const usage = await admissionDsl.startUsageTelemetry({
+    const usage = await gatewayDsl.admission.startUsageTelemetry({
       readSnapshot: () => {
         reads += 1;
         return snapshot;
@@ -107,7 +107,7 @@ it(
   'preserves the configured gateway tracer when collection invokes an Effect port',
   drivingAdapterUnitTests,
   async () => {
-    const metrics = admissionDsl.observeMetrics();
+    const metrics = gatewayDsl.admission.observeMetrics();
     let configuredTracer: Tracer.Tracer | undefined;
     let collectedTracer: Tracer.Tracer | undefined;
     const usage = Layer.effect(

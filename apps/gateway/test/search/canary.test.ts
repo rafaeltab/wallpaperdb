@@ -1,12 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildVersionedProfile as profile } from '../dsl/domain/catalogue.js';
-import { gatewayDsl } from '../dsl/gateway.js';
-import { openSearchDsl } from '../dsl/opensearch.js';
+import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 describe('Gateway versions side by side', serviceCompositionTests, () => {
-  const stack = gatewayDsl.withRealAdapters({ app: false });
-  beforeAll(() => stack.setup(), openSearchDsl.setupTimeout);
+  const stack = gatewayDsl.withRealStack({ app: false });
+  beforeAll(() => stack.setup(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => stack.destroy());
   afterEach(async () => {
     await stack.closeManagedApps();

@@ -2,17 +2,17 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Quota } from '../src/capabilities/admission/index.js';
-import { admissionDsl } from './dsl/admission.js';
+import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests } from './tags.js';
 
 describe('request admission', capabilityTests, () => {
   it.effect('charges resolved cost and 100 points for inspection rejection without refunds', () =>
     Effect.gen(function* () {
-      const admission = yield* admissionDsl.inProcess({
+      const admission = yield* gatewayDsl.admission.inProcess({
         enabled: true,
         limit: 300,
         windowMs: 1000,
-        fallback: admissionDsl.defaultFallback,
+        fallback: gatewayDsl.admission.defaultFallback,
       });
 
       expect(yield* admission.charge('weighted', 150)).toMatchObject({
@@ -37,11 +37,11 @@ describe('request admission', capabilityTests, () => {
 
   it.effect('refills cost continuously and bases retry on the missing points', () =>
     Effect.gen(function* () {
-      const admission = yield* admissionDsl.inProcess({
+      const admission = yield* gatewayDsl.admission.inProcess({
         enabled: true,
         limit: 300,
         windowMs: 1000,
-        fallback: admissionDsl.defaultFallback,
+        fallback: gatewayDsl.admission.defaultFallback,
       });
 
       yield* admission.charge('refill', 300);
@@ -64,7 +64,7 @@ describe('request admission', capabilityTests, () => {
 
   it.effect('passes the configured policy to the quota adapter and forwards its decisions', () =>
     Effect.gen(function* () {
-      const admission = yield* admissionDsl.inProcess();
+      const admission = yield* gatewayDsl.admission.inProcess();
 
       expect(yield* admission.charge('visitor', 1)).toEqual({
         _tag: 'Allowed',
@@ -91,8 +91,8 @@ describe('request admission', capabilityTests, () => {
 
   it.effect('passes visitor keys to independently provided quota adapters', () =>
     Effect.gen(function* () {
-      const built = admissionDsl.layer();
-      const firstReplica = yield* admissionDsl.freshReplica(built);
+      const built = gatewayDsl.admission.layer();
+      const firstReplica = yield* gatewayDsl.admission.freshReplica(built);
       yield* Effect.all([firstReplica.charge('a', 1), firstReplica.charge('a', 1)], {
         concurrency: 'unbounded',
       });
@@ -102,7 +102,7 @@ describe('request admission', capabilityTests, () => {
         remaining: 1,
       });
 
-      const secondReplica = yield* admissionDsl.freshReplica(built);
+      const secondReplica = yield* gatewayDsl.admission.freshReplica(built);
       expect(yield* secondReplica.charge('a', 1)).toMatchObject({
         _tag: 'Allowed',
         remaining: 1,
@@ -112,8 +112,8 @@ describe('request admission', capabilityTests, () => {
 
   it.effect('does not consume a quota when disabled', () =>
     Effect.gen(function* () {
-      const admission = yield* admissionDsl.inProcess(
-        { ...admissionDsl.defaultPolicy, enabled: false },
+      const admission = yield* gatewayDsl.admission.inProcess(
+        { ...gatewayDsl.admission.defaultPolicy, enabled: false },
         { quota: Layer.succeed(Quota, { take: () => Effect.die('must not consume') }) }
       );
 
@@ -129,8 +129,8 @@ describe('request admission', capabilityTests, () => {
 describe('degraded admission', capabilityTests, () => {
   it.effect('charges local weighted cost, refills, and resumes shared state without merging', () =>
     Effect.gen(function* () {
-      const quota = admissionDsl.controllableQuota('unavailable');
-      const admission = yield* admissionDsl.inProcess(
+      const quota = gatewayDsl.admission.controllableQuota('unavailable');
+      const admission = yield* gatewayDsl.admission.inProcess(
         {
           enabled: true,
           limit: 1000,
@@ -173,8 +173,8 @@ describe('degraded admission', capabilityTests, () => {
     'bounds local identities without evicting depleted budgets and expires full buckets',
     () =>
       Effect.gen(function* () {
-        const quota = admissionDsl.controllableQuota('command_failure');
-        const admission = yield* admissionDsl.inProcess(
+        const quota = gatewayDsl.admission.controllableQuota('command_failure');
+        const admission = yield* gatewayDsl.admission.inProcess(
           {
             enabled: true,
             limit: 1000,
@@ -197,16 +197,16 @@ it.effect(
   'uses independent per-replica outage state and never falls back on command saturation',
   () =>
     Effect.gen(function* () {
-      const quota = admissionDsl.controllableQuota('unavailable');
-      const built = admissionDsl.layer(
+      const quota = gatewayDsl.admission.controllableQuota('unavailable');
+      const built = gatewayDsl.admission.layer(
         {
-          ...admissionDsl.defaultPolicy,
+          ...gatewayDsl.admission.defaultPolicy,
           fallback: { capacity: 100, refillMs: 1000, maxVisitors: 2 },
         },
         { quota: quota.layer }
       );
-      const replicaA = yield* admissionDsl.freshReplica(built);
-      const replicaB = yield* admissionDsl.freshReplica(built);
+      const replicaA = yield* gatewayDsl.admission.freshReplica(built);
+      const replicaB = yield* gatewayDsl.admission.freshReplica(built);
 
       quota.mode = 'saturated';
       expect(yield* replicaA.rejectInspection('same')).toEqual({ _tag: 'Saturated' });
@@ -237,8 +237,8 @@ describe('local admission budgets', capabilityTests, () => {
     'reports budget and reset to known visitors and free requests while local state is full',
     () =>
       Effect.gen(function* () {
-        const admission = yield* admissionDsl.inProcess(localPolicy, {
-          quota: admissionDsl.unavailableQuota,
+        const admission = yield* gatewayDsl.admission.inProcess(localPolicy, {
+          quota: gatewayDsl.admission.unavailableQuota,
         });
 
         expect(yield* admission.charge('free', 0)).toEqual({
@@ -267,8 +267,8 @@ describe('local admission budgets', capabilityTests, () => {
 
   it.effect('keeps a partly refilled budget when reclaiming local state', () =>
     Effect.gen(function* () {
-      const admission = yield* admissionDsl.inProcess(localPolicy, {
-        quota: admissionDsl.unavailableQuota,
+      const admission = yield* gatewayDsl.admission.inProcess(localPolicy, {
+        quota: gatewayDsl.admission.unavailableQuota,
       });
 
       yield* admission.charge('depleted', 100);
@@ -291,12 +291,12 @@ describe('local admission budgets', capabilityTests, () => {
 describe('admission transitions', capabilityTests, () => {
   it.effect('records shared charges and denials but not free requests', () =>
     Effect.gen(function* () {
-      const admission = yield* admissionDsl.inProcess(
+      const admission = yield* gatewayDsl.admission.inProcess(
         {
           enabled: true,
           limit: 300,
           windowMs: 1000,
-          fallback: admissionDsl.defaultFallback,
+          fallback: gatewayDsl.admission.defaultFallback,
         },
         { recordTelemetry: true }
       );
@@ -319,8 +319,8 @@ describe('admission transitions', capabilityTests, () => {
 
   it.effect('records each fallback with its reason, local decisions and one recovery', () =>
     Effect.gen(function* () {
-      const quota = admissionDsl.controllableQuota('unavailable');
-      const admission = yield* admissionDsl.inProcess(
+      const quota = gatewayDsl.admission.controllableQuota('unavailable');
+      const admission = yield* gatewayDsl.admission.inProcess(
         {
           enabled: true,
           limit: 1000,

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { backfillDsl } from './dsl/backfill.js';
 import { emptyDelivery, originalOnlyDelivery } from './dsl/domain/assets.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterUnitTests } from './tags.js';
 
-const { toChange } = backfillDsl.collections.assetCapabilities();
+const { toChange } = gatewayDsl.backfills.collections.assetCapabilities();
 /** Beyond the safe integers of JavaScript, where a number would read as ...300. */
 const revision = '900719925474099301';
 const live = { assetId: 'asset_1', revision, terminal: false, ...originalOnlyDelivery };

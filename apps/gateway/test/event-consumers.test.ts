@@ -10,7 +10,7 @@ import {
   buildCloudEvent,
   emptyColorMeasurements,
 } from './dsl/domain/events.js';
-import { projectionDsl } from './dsl/projection.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
 const base = { eventId: 'event-1', timestamp: DEFAULT_TIMESTAMP };
@@ -52,7 +52,7 @@ const updated = {
 
 describe('Projection event driving adapter contract', drivingAdapterUnitTests, () => {
   it('preserves a binary CloudEvent producer identity at the driving port', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const metadata = buildBinaryCloudEventHeaders({
       id: published.eventId,
       type: published.eventType,
@@ -79,7 +79,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   ])(
     'rejects an invalid or conflicting binary %s header before applying an event',
     async (name, value) => {
-      const events = projectionDsl.eventDelivery();
+      const events = gatewayDsl.projection.eventDelivery();
       const metadata = buildBinaryCloudEventHeaders({
         id: published.eventId,
         type: published.eventType,
@@ -100,7 +100,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     ['ce-causationid', 'other-cause'],
     ['ce-causationsource', 'https://wallpaperdb/other-cause'],
   ])('rejects conflicting structured and binary %s metadata', async (name, value) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const metadata = buildBinaryCloudEventHeaders({
       id: published.eventId,
       type: published.eventType,
@@ -135,7 +135,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   });
 
   it('translates publications into local ownership and Asset reference without storage metadata', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver(published.eventType, published);
 
@@ -158,7 +158,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   });
 
   it('translates the validated complete measurement fact into local values', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     await events.deliver(colors.eventType, colors);
 
@@ -182,7 +182,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   it.each([created, updated])(
     'translates profile facts into complete local snapshots',
     async (event) => {
-      const events = projectionDsl.eventDelivery();
+      const events = gatewayDsl.projection.eventDelivery();
 
       await events.deliver(event.eventType, event);
 
@@ -306,7 +306,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
       fields: { aliases: [] },
     })),
   ])('projects a $change.type snapshot without event-only metadata', async ({ change, fields }) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const profile = { ...snapshot, ...fields, version: 2 };
     const event = { ...base, eventType: 'profile.updated', change, profile };
 
@@ -323,7 +323,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   });
 
   it('continues to accept historical profile-created events while stripping obsolete fields', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     await events.deliver('profile.created', {
       ...base,
@@ -339,7 +339,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   });
 
   it('accepts CloudEvents 1.0 and preserves the producer source plus occurrence identity', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const event = buildCloudEvent({
       id: 'cloud-1',
       source: '/contexts/profile',
@@ -370,7 +370,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     '2025-12-31T18:30:00.000-05:30',
     '2026-01-01t00:00:00z',
   ])('normalizes the CloudEvent occurrence time %s before payload validation', async (time) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const event = buildCloudEvent({
       id: 'cloud-1',
       source: '/contexts/profile',
@@ -396,7 +396,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     '2026-01-01T02:00:00.1231+02:00',
     '2025-12-31T18:30:00.123100000-05:30',
   ])('preserves fractional occurrence precision when normalizing %s', async (time) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const event = buildCloudEvent({
       id: 'precise-event',
       source: '/contexts/colors',
@@ -412,7 +412,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   });
 
   it('preserves precise legacy occurrences and equivalent trailing zeros', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     for (const time of ['2026-01-01T00:00:00.123100Z', '2026-01-01T00:00:00.1231Z']) {
       events.expectCompleted(
         await events.deliver(colors.eventType, { ...colors, timestamp: time })
@@ -435,7 +435,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     '2026-02-30T00:00:00+02:00',
     '1900-02-29T00:00:00-05:00',
   ])('rejects malformed CloudEvent occurrence time %s before calling the port', async (time) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const event = buildCloudEvent({
       id: 'cloud-1',
       source: '/contexts/profile',
@@ -451,7 +451,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   });
 
   it('accepts a CloudEvent leap day without changing the legacy UTC-only timestamp contract', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
     const leapTime = '2000-02-29T02:00:00+02:00';
     const event = buildCloudEvent({
       id: 'cloud-1',
@@ -478,21 +478,21 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     { ...published, wallpaperId: '' },
     { specversion: '0.3', ...published },
   ])('rejects malformed external data before calling the driving port', async (data) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     events.expectInvalid(await events.deliver(published.eventType, data));
     events.expectNoChanges();
   });
 
   it('rejects invalid JSON before calling the driving port', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     events.expectInvalid(await events.deliverText(published.eventType, '{'));
     events.expectNoChanges();
   });
 
   it('rejects a valid message on the wrong broker subject', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     events.expectInvalid(await events.deliver('profile.created', published));
     events.expectNoChanges();
@@ -503,13 +503,13 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
     { _tag: 'Ignored' },
     { _tag: 'Rejected', reason: 'invalid-projection' },
   ])('preserves application outcome classification for broker acknowledgement', async (outcome) => {
-    const events = projectionDsl.eventDelivery({ outcome });
+    const events = gatewayDsl.projection.eventDelivery({ outcome });
 
     events.expectDecision(await events.deliver(published.eventType, published), outcome);
   });
 
   it('translates a technical projection failure into a broker retry', async () => {
-    const events = projectionDsl.eventDelivery({
+    const events = gatewayDsl.projection.eventDelivery({
       outcome: new ProjectionUnavailable({ cause: new Error('store unavailable') }),
     });
 
@@ -518,7 +518,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   });
 
   it('exhausts transient processing on the fourth delivery', async () => {
-    const events = projectionDsl.eventDelivery({
+    const events = gatewayDsl.projection.eventDelivery({
       outcome: new ProjectionUnavailable({ cause: new Error('store unavailable') }),
     });
 
@@ -529,7 +529,7 @@ describe('Projection event driving adapter contract', drivingAdapterUnitTests, (
   });
 
   it('does not repeat application work when quarantine must be retried after exhaustion', async () => {
-    const events = projectionDsl.eventDelivery({
+    const events = gatewayDsl.projection.eventDelivery({
       outcome: new ProjectionUnavailable({ cause: new Error('store unavailable') }),
     });
 

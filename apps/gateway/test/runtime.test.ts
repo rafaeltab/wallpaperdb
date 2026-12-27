@@ -1,12 +1,12 @@
 import { Deferred, Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Admission } from '../src/capabilities/admission/index.js';
-import { httpDsl } from './dsl/http.js';
+import { gatewayDsl } from './dsl/index.js';
 import { functionalDetailTests } from './tags.js';
 
 describe('HTTP execution ownership', functionalDetailTests, () => {
   it('interrupts an in-flight request and runs its finalizer when its runtime closes', async () => {
-    const runtime = await httpDsl.executionRuntime(httpDsl.minimalServices());
+    const runtime = await gatewayDsl.http.executionRuntime(gatewayDsl.http.minimalServices());
     const started = Deferred.makeUnsafe<void>();
     let released = false;
 
@@ -30,7 +30,7 @@ describe('HTTP execution ownership', functionalDetailTests, () => {
   });
 
   it('cancels abandoned requests without disposing services used by other requests', async () => {
-    const runtime = await httpDsl.executionRuntime(httpDsl.minimalServices());
+    const runtime = await gatewayDsl.http.executionRuntime(gatewayDsl.http.minimalServices());
     try {
       const controller = new AbortController();
       let cancelled = false;

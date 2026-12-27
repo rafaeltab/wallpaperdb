@@ -9,7 +9,7 @@ import {
   buildProfilePublished,
   buildWallpaperPublished,
 } from './dsl/domain/events.js';
-import { projectionDsl } from './dsl/projection.js';
+import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests } from './tags.js';
 
 const occurrence = {
@@ -119,7 +119,7 @@ describe('Catalogue projection', capabilityTests, () => {
       { provenance: { ...valid.provenance, originalSha256: 'a'.repeat(65) } },
     ],
   ])('rejects %s without changing persistence', async (_name, invalid) => {
-    const projection = projectionDsl.inProcess();
+    const projection = gatewayDsl.projection.inProcess();
 
     const result = await projection.record({ ...valid, ...invalid });
 
@@ -128,7 +128,7 @@ describe('Catalogue projection', capabilityTests, () => {
   });
 
   it('rejects Asset colors from another algorithm revision without changing persistence', async () => {
-    const projection = projectionDsl.inProcess();
+    const projection = gatewayDsl.projection.inProcess();
     const measured = buildAssetColorsMeasured('asset', 'source');
 
     const result = await projection.record({
@@ -141,7 +141,7 @@ describe('Catalogue projection', capabilityTests, () => {
   });
 
   it('accepts a float32 quality that rounds just below its cutoff', async () => {
-    const projection = projectionDsl.inProcess();
+    const projection = gatewayDsl.projection.inProcess();
     // The extractor emits float32 qualities, and float32 0.9 is below the cutoff 0.9.
     const event = {
       ...valid,
@@ -160,7 +160,7 @@ describe('Catalogue projection', capabilityTests, () => {
   });
 
   it('publishes validated measurements with their provenance for complete atomic indexing', async () => {
-    const projection = projectionDsl.inProcess();
+    const projection = gatewayDsl.projection.inProcess();
     const event = buildAssetColorsMeasured('asset', 'source');
 
     const result = await projection.record(event);
@@ -170,7 +170,7 @@ describe('Catalogue projection', capabilityTests, () => {
   });
 
   it('publishes quantized named strength while preserving its nonzero quality', async () => {
-    const projection = projectionDsl.inProcess();
+    const projection = gatewayDsl.projection.inProcess();
     const measured = buildAssetColorsMeasured('asset', 'source');
     // Frozen corpus-features: hue counts [1366 x 4, 1365 x 8] round strength to 0 bp, quality 1.
     const event = {
@@ -191,7 +191,7 @@ describe('Catalogue projection', capabilityTests, () => {
   });
 
   it('preserves occurrence identity and creates a deterministic publication snapshot', async () => {
-    const projection = projectionDsl.inProcess();
+    const projection = gatewayDsl.projection.inProcess();
     const published = buildWallpaperPublished('wallpaper', {
       profileId: 'profile',
       assetId: 'asset',
@@ -209,7 +209,7 @@ describe('Catalogue projection', capabilityTests, () => {
 
   it('propagates typed persistence unavailability', async () => {
     const unavailable = new ProjectionUnavailable({ cause: 'controlled outage' });
-    const projection = projectionDsl.inProcess(unavailable);
+    const projection = gatewayDsl.projection.inProcess(unavailable);
 
     const result = await projection.record(buildAssetColorsMeasured('asset', 'source'));
 
@@ -223,7 +223,7 @@ describe('Catalogue projection', capabilityTests, () => {
     write: ProjectionWrite;
     outcome: object;
   }>)('translates persistence result $write._tag', async ({ write, outcome }) => {
-    const projection = projectionDsl.inProcess(write);
+    const projection = gatewayDsl.projection.inProcess(write);
     const published = buildWallpaperPublished('wallpaper', {
       profileId: 'profile',
       assetId: 'asset',
@@ -239,7 +239,7 @@ describe('Catalogue projection', capabilityTests, () => {
   });
 
   it('publishes profile snapshots through the transactional port', async () => {
-    const projection = projectionDsl.inProcess();
+    const projection = gatewayDsl.projection.inProcess();
     const profile = buildProfile('profile', 'artist');
     const change = buildProfilePublished(profile, {
       source: occurrence.source,

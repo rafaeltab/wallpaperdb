@@ -6,7 +6,7 @@ import { openSearchLayer } from '../src/adapters/opensearch/index.js';
 import { TombstoneStore } from '../src/capabilities/tombstones/index.js';
 import { originalOnlyDelivery } from './dsl/domain/assets.js';
 import { buildWallpaperPublished } from './dsl/domain/events.js';
-import { openSearchDsl } from './dsl/opensearch.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './tags.js';
 
 describe('OpenSearch startup configuration', drivenAdapterUnitTests, () => {
@@ -59,7 +59,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
   ])(
     'rejects an existing wallpaper mapping with $label at startup',
     async ({ field, replacement }) => {
-      const mapping = openSearchDsl.wallpaperMapping();
+      const mapping = gatewayDsl.openSearch.wallpaperMapping();
       const supplied = {
         ...mapping,
         ...(field === '_source'
@@ -71,8 +71,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
               },
             }),
       };
-      await openSearchDsl.withControlledEndpoint(
-        (_request, response) => openSearchDsl.json(response, { error: 'Unexpected request' }, 500),
+      await gatewayDsl.openSearch.withControlledEndpoint(
+        (_request, response) =>
+          gatewayDsl.openSearch.json(response, { error: 'Unexpected request' }, 500),
         async (options) => {
           const result = await Effect.runPromise(
             Layer.build(openSearchLayer(options)).pipe(Effect.scoped, Effect.result)
@@ -112,9 +113,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
       userId: 'malformed',
       asset: { deliverable: true },
     };
-    await openSearchDsl.withControlledAdapter(
+    await gatewayDsl.openSearch.withControlledAdapter(
       (request, response) =>
-        openSearchDsl.json(
+        gatewayDsl.openSearch.json(
           response,
           request.url?.includes('/_search')
             ? {
@@ -174,9 +175,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
 
   it('rejects impossible calendar dates in stored timestamps', async () => {
     let uploadedAt = '';
-    await openSearchDsl.withControlledAdapter(
+    await gatewayDsl.openSearch.withControlledAdapter(
       (_request, response) =>
-        openSearchDsl.json(response, {
+        gatewayDsl.openSearch.json(response, {
           _source: {
             wallpaperId: 'invalid-calendar',
             userId: 'owner',
@@ -213,7 +214,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
     let stalledRequests = 0;
     let activeRequests = 0;
     let unavailable = false;
-    await openSearchDsl.withControlledAdapter(
+    await gatewayDsl.openSearch.withControlledAdapter(
       (incoming, outgoing) => {
         if (unavailable) {
           outgoing.writeHead(503);
@@ -264,9 +265,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
   });
 
   it('preserves the response error as the cause of typed read and projection failures', async () => {
-    await openSearchDsl.withControlledAdapter(
+    await gatewayDsl.openSearch.withControlledAdapter(
       (_request, response) =>
-        openSearchDsl.json(response, { error: { type: 'unavailable' }, status: 503 }, 503),
+        gatewayDsl.openSearch.json(response, { error: { type: 'unavailable' }, status: 503 }, 503),
       async (adapter) => {
         const underlying = {
           _tag: 'SearchRequestError',
@@ -299,11 +300,11 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
 
   it.each([429, 503])('answers a read that OpenSearch first rejects with %i', async (status) => {
     let requests = 0;
-    await openSearchDsl.withControlledAdapter(
+    await gatewayDsl.openSearch.withControlledAdapter(
       (_request, response) =>
         ++requests <= 3
-          ? openSearchDsl.json(response, { error: { type: 'rejected' }, status }, status)
-          : openSearchDsl.json(response, { found: false }, 404),
+          ? gatewayDsl.openSearch.json(response, { error: { type: 'rejected' }, status }, status)
+          : gatewayDsl.openSearch.json(response, { found: false }, 404),
       async (adapter) => {
         expect(await Effect.runPromise(adapter.read.wallpaper('missing'))).toBeNull();
         expect(requests).toBe(4);
@@ -320,10 +321,10 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
   ])('fails a read after $attempts attempts that all answer $status', async (rejection) => {
     const { status, attempts } = rejection;
     let requests = 0;
-    await openSearchDsl.withControlledAdapter(
+    await gatewayDsl.openSearch.withControlledAdapter(
       (_request, response) => {
         requests++;
-        openSearchDsl.json(response, { error: { type: 'rejected' }, status }, status);
+        gatewayDsl.openSearch.json(response, { error: { type: 'rejected' }, status }, status);
       },
       async (adapter) => {
         expect(await Effect.runPromise(Effect.flip(adapter.read.profile('profile')))).toMatchObject(
@@ -342,10 +343,10 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
 
   it.each([429, 503])('sends a write once when OpenSearch rejects it with %i', async (status) => {
     let requests = 0;
-    await openSearchDsl.withControlledAdapter(
+    await gatewayDsl.openSearch.withControlledAdapter(
       (_request, response) => {
         requests++;
-        openSearchDsl.json(response, { error: { type: 'rejected' }, status }, status);
+        gatewayDsl.openSearch.json(response, { error: { type: 'rejected' }, status }, status);
       },
       async (adapter) => {
         const deletion = adapter.projectionStore.apply({
@@ -368,9 +369,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
 
   it('distinguishes a supplied unavailable-index error from an absent catalogue record', async () => {
     let missingIndex = false;
-    await openSearchDsl.withControlledAdapter(
+    await gatewayDsl.openSearch.withControlledAdapter(
       (_request, response) =>
-        openSearchDsl.json(
+        gatewayDsl.openSearch.json(
           response,
           missingIndex
             ? { error: { type: 'index_not_found_exception' }, status: 404 }
@@ -411,8 +412,8 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
       },
     },
   ])('reports a tombstone removal that $label as unavailable', async ({ result }) => {
-    await openSearchDsl.withControlledEndpoint(
-      (_request, response) => openSearchDsl.json(response, result),
+    await gatewayDsl.openSearch.withControlledEndpoint(
+      (_request, response) => gatewayDsl.openSearch.json(response, result),
       async (options) => {
         const failure = await Effect.runPromise(
           TombstoneStore.use((store) => store.removeStoredUntil('2026-01-01T00:00:00.000Z')).pipe(
@@ -428,9 +429,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
   });
   it('logs HTTP status and error type without response reasons when a tombstone sweep fails', async () => {
     const logged: string[] = [];
-    await openSearchDsl.withControlledEndpoint(
+    await gatewayDsl.openSearch.withControlledEndpoint(
       (_request, response) =>
-        openSearchDsl.json(
+        gatewayDsl.openSearch.json(
           response,
           {
             error: {
@@ -465,9 +466,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
   it.each(['mapper_parsing_exception', 'strict_dynamic_mapping_exception'])(
     'translates supplied %s responses into permanent projection rejection',
     async (type) => {
-      await openSearchDsl.withControlledAdapter(
+      await gatewayDsl.openSearch.withControlledAdapter(
         (request, response) =>
-          openSearchDsl.json(
+          gatewayDsl.openSearch.json(
             response,
             request.method === 'GET' ? { found: false } : { error: { type }, status: 400 },
             request.method === 'GET' ? 404 : 400

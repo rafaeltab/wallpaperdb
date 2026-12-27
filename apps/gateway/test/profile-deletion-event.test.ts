@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ProjectionUnavailable } from '../src/capabilities/projection/index.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
-import { projectionDsl } from './dsl/projection.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
 
 const deleted = {
@@ -13,7 +13,7 @@ const deleted = {
 
 describe('Profile deletion event', drivingAdapterUnitTests, () => {
   it('becomes a deletion with the Profile identity and version', async () => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver('profile.deleted', deleted);
 
@@ -37,7 +37,7 @@ describe('Profile deletion event', drivingAdapterUnitTests, () => {
     ],
     ['of an unknown type', 'profile.renamed', { ...deleted, eventType: 'profile.renamed' }],
   ])('is rejected %s', async (_name, subject, event) => {
-    const events = projectionDsl.eventDelivery();
+    const events = gatewayDsl.projection.eventDelivery();
 
     const decision = await events.deliver(subject, event);
 
@@ -52,7 +52,7 @@ describe('Profile deletion event', drivingAdapterUnitTests, () => {
   ])(
     'results in $decision at delivery $attempt while the catalogue is unavailable',
     async ({ attempt, decision }) => {
-      const events = projectionDsl.eventDelivery({
+      const events = gatewayDsl.projection.eventDelivery({
         outcome: new ProjectionUnavailable({ cause: 'controlled outage' }),
       });
 
@@ -63,7 +63,7 @@ describe('Profile deletion event', drivingAdapterUnitTests, () => {
   );
 
   it('keeps the Profile ID out of the logs of a failed delivery', async () => {
-    const events = projectionDsl.eventDelivery({
+    const events = gatewayDsl.projection.eventDelivery({
       outcome: new ProjectionUnavailable({ cause: 'controlled outage' }),
       captureLogs: true,
     });

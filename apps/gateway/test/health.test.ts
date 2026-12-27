@@ -1,7 +1,12 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { availabilityDsl } from './dsl/availability.js';
+import { availabilityContract } from './dsl/contracts/availability-contract.js';
+import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterUnitTests } from './tags.js';
+
+describe('Availability domain contract (HTTP driver)', drivingAdapterUnitTests, () => {
+  availabilityContract(() => gatewayDsl.availability.overHttpDriver());
+});
 
 const serviceUnavailableType =
   'https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/service-unavailable.md';
@@ -13,7 +18,7 @@ describe('health HTTP contract', drivingAdapterUnitTests, () => {
     'represents %s health as Problem Details',
     async (status) => {
       const checks = { opensearch: status === 'degraded', nats: false, otel: false };
-      const gateway = await availabilityDsl.overHttp({
+      const gateway = await gatewayDsl.availability.overHttp({
         availability: {
           health: () =>
             Effect.succeed({
@@ -42,7 +47,7 @@ describe('health HTTP contract', drivingAdapterUnitTests, () => {
   );
 
   it('documents health and readiness success schemas and Problem Details failures', async () => {
-    const gateway = await availabilityDsl.overHttp();
+    const gateway = await gatewayDsl.availability.overHttp();
     try {
       const response = await gateway.openApiDocument();
       expect(response.status).toBe(200);
@@ -118,7 +123,7 @@ describe('health HTTP contract', drivingAdapterUnitTests, () => {
   });
 
   it('returns healthy/ready success and Problem Details for unavailability and unknown routes', async () => {
-    const gateway = await availabilityDsl.overHttp();
+    const gateway = await gatewayDsl.availability.overHttp();
     try {
       expect((await gateway.health()).body).toMatchObject({
         status: 'healthy',

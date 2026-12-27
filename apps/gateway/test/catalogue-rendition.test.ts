@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RenditionFilter } from '../src/capabilities/catalogue/index.js';
-import { catalogueDsl } from './dsl/catalogue.js';
+import { gatewayDsl } from './dsl/index.js';
 import { capabilityTests } from './tags.js';
 
 type CoverageFilter = NonNullable<RenditionFilter['coverage']>;
@@ -20,9 +20,9 @@ describe('Catalogue Rendition filter', capabilityTests, () => {
     ['only a minimum width', { minWidth: 1 }, { minWidth: 1 }],
     ['nothing', {}, {}],
   ])('looks for %s with the other characteristics', async (_name, coverage, selected) => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    const outcome = await catalogue.browse({ rendition: { format: 'avif', coverage } });
+    const outcome = await catalogue.browseWallpapers({ rendition: { format: 'avif', coverage } });
 
     catalogue.expectFoundWallpapers(outcome);
     expect(catalogue.driver.wallpaperSelections).toEqual([
@@ -31,9 +31,9 @@ describe('Catalogue Rendition filter', capabilityTests, () => {
   });
 
   it('looks for characteristics without a size', async () => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    await catalogue.browse({ rendition: { format: 'avif' } });
+    await catalogue.browseWallpapers({ rendition: { format: 'avif' } });
 
     expect(catalogue.driver.wallpaperSelections).toEqual([
       { size: 11, sortOrder: 'asc', rendition: { format: 'avif' } },
@@ -50,9 +50,9 @@ describe('Catalogue Rendition filter', capabilityTests, () => {
     [{ aspectRatio: { width: 16, height: 0 } }, ratio],
     [{ aspectRatio: { width: 1.6, height: 1 } }, ratio],
   ])('rejects %j without searching', async (coverage, reason) => {
-    const catalogue = await catalogueDsl.inProcess();
+    const catalogue = await gatewayDsl.catalogue.inProcess();
 
-    const outcome = await catalogue.browse({ rendition: { format: 'avif', coverage } });
+    const outcome = await catalogue.browseWallpapers({ rendition: { format: 'avif', coverage } });
 
     catalogue.expectInvalidSearch(outcome, reason);
     expect(catalogue.driver.wallpaperSelections).toEqual([]);

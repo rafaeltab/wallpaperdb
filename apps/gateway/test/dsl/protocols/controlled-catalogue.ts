@@ -34,7 +34,6 @@ interface LiveWallpaperRecord {
   readonly assetId: string;
   readonly sourceId: string;
   readonly uploadedAt: string;
-  readonly updatedAt: string;
 }
 
 interface TombstoneWallpaperRecord {
@@ -48,6 +47,7 @@ interface LiveAssetRecord {
   readonly kind: 'live';
   readonly revision: bigint;
   readonly capabilities: readonly AssetCapability[];
+  readonly announcedAt: string;
 }
 
 interface EndedAssetRecord {
@@ -73,6 +73,11 @@ type ProfileRecord = LiveProfileRecord | TombstoneProfileRecord;
 interface AssetColorsRecord {
   readonly revision: number;
   readonly descriptor: ColorDescriptor;
+  readonly measuredAt: string;
+}
+
+function latest(...times: ReadonlyArray<string | undefined>): string {
+  return times.reduce<string>((last, time) => (time && time > last ? time : last), '');
 }
 
 function expandAssetCapabilities(snapshot: AssetSnapshot): AssetCapability[] {
@@ -173,6 +178,7 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
           kind: 'live',
           revision,
           capabilities: expandAssetCapabilities(change.snapshot),
+          announcedAt: change.occurrence.occurredAt,
         });
         return { _tag: 'Applied' };
       }
@@ -183,7 +189,11 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
         if (existing !== undefined && existing.revision >= change.revision) {
           return { _tag: 'Unchanged' };
         }
-        this.colors.set(key, { revision: change.revision, descriptor: change.descriptor });
+        this.colors.set(key, {
+          revision: change.revision,
+          descriptor: change.descriptor,
+          measuredAt: change.occurrence.occurredAt,
+        });
         return { _tag: 'Applied' };
       }
       case 'WallpaperDeleted': {
@@ -209,7 +219,6 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
           assetId: change.assetId,
           sourceId: change.sourceId,
           uploadedAt: change.occurrence.occurredAt,
-          updatedAt: change.occurrence.occurredAt,
         });
         return { _tag: 'Applied' };
       }
@@ -324,12 +333,13 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
     if (record?.kind !== 'live') return null;
     const asset = this.assets.get(record.assetId);
     if (asset?.kind !== 'live' || asset.capabilities.length === 0) return null;
+    const colors = this.colors.get(`${record.assetId}:${record.sourceId}`);
     return {
       wallpaperId: record.wallpaperId,
       profileId: record.profileId,
       asset: { id: record.assetId, capabilities: asset.capabilities },
       uploadedAt: record.uploadedAt,
-      updatedAt: record.updatedAt,
+      updatedAt: latest(record.uploadedAt, asset.announcedAt, colors?.measuredAt),
     };
   }
 

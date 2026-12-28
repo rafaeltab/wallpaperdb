@@ -1,9 +1,10 @@
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { text } from 'node:stream/consumers';
 import { Effect } from 'effect';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
+import type { SearchIndices } from '../../search-fixture.js';
 import { ChangeSignal } from './change-signal.js';
-import { json, withControlledSearch } from './controlled-search.js';
+import { json, startSearchEndpoint, withControlledSearch } from './controlled-search.js';
 import type { CallOptions, SearchAdapterClient } from './search-client.js';
 
 /** Stores documents like the search server, and lets a test hold or fail each kind of request. */
@@ -11,7 +12,10 @@ export class SearchServer {
   readonly events: string[] = [];
   readonly failing = new Set<string>();
   failedShards = 0;
-  private readonly documents = new Map<string, { seqNo: number; source: object }>();
+  private readonly documents = new Map<
+    string,
+    { readonly seqNo: number; readonly source: object; searchable: boolean }
+  >();
   private readonly received = new ChangeSignal();
   private readonly held = new Map<string, Promise<void>>();
 
@@ -44,11 +48,17 @@ export class SearchServer {
   async respond(request: IncomingMessage): Promise<[object, number]> {
     const body = await text(request);
     const { pathname, searchParams } = new URL(request.url ?? '/', 'http://search');
-    const [, index, operation, encoded = ''] = pathname.split('/');
-    if (operation === '_refresh')
-      return this.reply(`refresh ${index}`, () => ({ _shards: { failed: this.failedShards } }));
-    if (operation === '_delete_by_query')
-      return this.reply(`remove ${index}`, () => ({ timed_out: false, deleted: 0, failures: [] }));
+    const [, index = '', operation, encoded = ''] = pathname.split('/');
+    if (operation === '_refresh') return this.refresh(index);
+    if (operation === '_delete_by_query') return this.remove(index, body);
+    if (operation === '_count')
+      return this.reply(`count ${index}`, () => ({ count: this.found(index, body).length }));
+    if (operation === '_mget') {
+      const { ids } = JSON.parse(body) as { ids: string[] };
+      return this.reply(`read-many ${index}`, () => ({
+        docs: ids.map((id) => ({ _source: this.documents.get(`${index}/${id}`)?.source })),
+      }));
+    }
     const id = decodeURIComponent(encoded);
     const key = `${index}/${id}`;
     if (request.method === 'GET') {
@@ -65,17 +75,67 @@ export class SearchServer {
         stored ? 200 : 404
       );
     }
-    const refreshes = searchParams.get('refresh') === 'true';
+    return this.write(index, id, body, searchParams);
+  }
+
+  /** Only what a refresh made searchable is found by a query. */
+  private found(index: string, body: string): string[] {
+    const { query } = JSON.parse(body) as { query: { term?: Record<string, unknown> } };
+    const [[field, value], ...others] = Object.entries(query.term ?? {});
+    if (field === undefined || others.length > 0)
+      throw new Error(`The controlled search server can't answer ${body}`);
+    return [...this.documents]
+      .filter(
+        ([key, { searchable, source }]) =>
+          key.startsWith(`${index}/`) && searchable && Reflect.get(source, field) === value
+      )
+      .map(([key]) => key);
+  }
+
+  /** A refresh covers the documents that were stored when it started. */
+  private async refresh(index: string): Promise<[object, number]> {
+    const covered = this.storedIn(index);
+    const answer = await this.reply(`refresh ${index}`, () => ({
+      _shards: { failed: this.failedShards },
+    }));
+    if (answer[1] === 200 && this.failedShards === 0)
+      for (const document of covered) document.searchable = true;
+    return answer;
+  }
+
+  private storedIn(index: string) {
+    return [...this.documents]
+      .filter(([key]) => key.startsWith(`${index}/`))
+      .map(([, document]) => document);
+  }
+
+  private remove(index: string, body: string) {
+    return this.reply(`remove ${index}`, () => {
+      const found = this.found(index, body);
+      for (const key of found) this.documents.delete(key);
+      return { timed_out: false, deleted: found.length, failures: [] };
+    });
+  }
+
+  private async write(
+    index: string,
+    id: string,
+    body: string,
+    options: URLSearchParams
+  ): Promise<[object, number]> {
+    const key = `${index}/${id}`;
+    const refreshes = options.get('refresh') === 'true';
     const [response, status] = await this.reply(
       `${refreshes ? 'write-refresh' : 'write'} ${key}`,
       () => ({ _index: index, _id: id, result: 'updated', _shards: { failed: 0 } })
     );
     if (status !== 200) return [response, status];
-    const expected = searchParams.get('if_seq_no');
+    const expected = options.get('if_seq_no');
     if (String(this.documents.get(key)?.seqNo ?? null) !== String(expected))
       return [{ error: { type: 'version_conflict_engine_exception' }, status: 409 }, 409];
     const { utilities: _excluded, ...source } = JSON.parse(body) as { utilities?: object };
-    this.documents.set(key, { seqNo: Number(expected ?? -1) + 1, source });
+    this.documents.set(key, { seqNo: Number(expected ?? -1) + 1, source, searchable: false });
+    if (refreshes) for (const document of this.storedIn(index)) document.searchable = true;
     return [response, status];
   }
 
@@ -90,19 +150,46 @@ export class SearchServer {
   }
 }
 
+const answering =
+  (server: SearchServer) => (request: IncomingMessage, response: ServerResponse) => {
+    server.respond(request).then(
+      ([body, status]) => json(response, body, status),
+      () => response.destroy()
+    );
+  };
+
 export async function withSearchServer(
   use: (server: SearchServer, gateway: SearchAdapterClient) => Promise<void>
 ) {
   const server = new SearchServer();
-  await withControlledSearch(
-    (request, response) => {
-      server.respond(request).then(
-        ([body, status]) => json(response, body, status),
-        () => response.destroy()
-      );
+  await withControlledSearch(answering(server), (gateway) => use(server, gateway));
+}
+
+/**
+ * A search fixture that stores documents without Docker, for the production adapter to write to. It
+ * keeps versions and searchability, but its queries only match one exact field.
+ */
+export function createControlledSearchFixture(): SearchIndices {
+  let endpoint: Awaited<ReturnType<typeof startSearchEndpoint>> | undefined;
+  const started = () => {
+    if (!endpoint) throw new Error('Await connect() before using the search fixture.');
+    return endpoint;
+  };
+  return {
+    async connect() {
+      endpoint ??= await startSearchEndpoint(answering(new SearchServer()));
     },
-    (gateway) => use(server, gateway)
-  );
+    get options() {
+      return started().options;
+    },
+    index(name) {
+      throw new Error(`The controlled search server has no ${name} index`);
+    },
+    async destroy() {
+      await endpoint?.close();
+      endpoint = undefined;
+    },
+  };
 }
 
 export function apply(

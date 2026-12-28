@@ -142,7 +142,11 @@ import {
   withTelemetry,
 } from './protocols/otel-protocol.js';
 import { RedisQuotaClusterProtocol } from './protocols/redis-protocol.js';
-import { apply, withSearchServer } from './protocols/search-server.js';
+import {
+  apply,
+  createControlledSearchFixture,
+  withSearchServer,
+} from './protocols/search-server.js';
 
 export { gatewayEnvironment };
 
@@ -315,6 +319,8 @@ export const gatewayDsl = {
 
   openSearch: {
     live: () => new LiveOpenSearchDsl(),
+    /** The production adapter and the same DSL, on a search server that needs no Docker. */
+    controlled: () => new LiveOpenSearchDsl(createControlledSearchFixture()),
     scoped: acquireScopedOpenSearchDsl,
     flushIndex: flushOpenSearchIndex,
     setupTimeout: searchSetupTimeout,

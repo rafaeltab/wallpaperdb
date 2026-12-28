@@ -10,7 +10,12 @@ import {
   COLOR_UTILITY_VERSION,
   colorUtilityFields,
 } from '../../../src/capabilities/catalogue/index.js';
-import { acquireSearchFixture, createSearchFixture } from '../../search-fixture.js';
+import {
+  acquireSearchFixture,
+  createSearchFixture,
+  type SearchIndices,
+} from '../../search-fixture.js';
+
 export interface OpenSearchIndexMapping {
   readonly _meta?: Record<string, unknown>;
   readonly _source?: Record<string, unknown>;
@@ -66,10 +71,11 @@ export function acquireScopedOpenSearch() {
 }
 
 export class LiveOpenSearchProtocol {
-  readonly search = createSearchFixture();
   private acquired: Awaited<ReturnType<typeof acquireSearchFixture>> | undefined;
   private rawClient: Client | undefined;
   private counter = 0;
+
+  constructor(readonly search: SearchIndices = createSearchFixture()) {}
 
   get fixture() {
     if (!this.acquired) throw new Error('Connect LiveOpenSearchProtocol before accessing fixture');

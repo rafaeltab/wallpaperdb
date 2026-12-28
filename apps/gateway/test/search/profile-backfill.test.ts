@@ -1,8 +1,3 @@
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  PostgresTesterBuilder,
-} from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gatewayDsl } from '../dsl/index.js';
@@ -14,20 +9,15 @@ import {
 import { serviceCompositionTests } from '../tags.js';
 
 const waiting = { timeout: 20_000 };
-const PostgresTester = createDefaultTesterBuilder()
-  .with(DockerTesterBuilder)
-  .with(PostgresTesterBuilder)
-  .build();
 
 describe('Gateway filling a new Profile index from User', serviceCompositionTests, () => {
   const stack = gatewayDsl.withRealStack({ app: false });
-  const database = new PostgresTester().withPostgres();
   let user: Awaited<ReturnType<typeof startUserApplication>>;
 
   beforeAll(async () => {
-    await Promise.all([stack.setup(), database.setup()]);
+    const [databaseUrl] = await Promise.all([gatewayDsl.createDatabase(), stack.setup()]);
     user = await startUserApplication({
-      databaseUrl: database.postgres.config.connectionStrings.fromHost,
+      databaseUrl,
       natsUrl: stack.nats.config.endpoints.fromHost,
       token: gatewayDsl.backfillToken,
     });
@@ -35,7 +25,7 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
 
   afterAll(async () => {
     await user?.stop();
-    await Promise.all([database.destroy(), stack.destroy()]);
+    await stack.destroy();
   });
 
   it('matches User after Profiles changed, appeared and were erased behind a stale page', async () => {

@@ -1,9 +1,4 @@
 import { backfillPageSchema } from '@wallpaperdb/backfill';
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  PostgresTesterBuilder,
-} from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { GatewayInstanceDsl } from '../dsl/gateway-instance-dsl.js';
@@ -17,20 +12,15 @@ import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';
 const waiting = { timeout: 30_000 };
-const PostgresTester = createDefaultTesterBuilder()
-  .with(DockerTesterBuilder)
-  .with(PostgresTesterBuilder)
-  .build();
 
 describe('Gateway filling a new Wallpaper index from Wallpaper', serviceCompositionTests, () => {
   const stack = gatewayDsl.withRealStack({ app: false });
-  const database = new PostgresTester().withPostgres();
   let owner: Awaited<ReturnType<typeof startWallpaperApplication>>;
 
   beforeAll(async () => {
-    await Promise.all([stack.setup(), database.setup()]);
+    const [databaseUrl] = await Promise.all([gatewayDsl.createDatabase(), stack.setup()]);
     owner = await startWallpaperApplication({
-      databaseUrl: database.postgres.config.connectionStrings.fromHost,
+      databaseUrl,
       natsUrl: stack.nats.config.endpoints.fromHost,
       token: gatewayDsl.backfillToken,
     });
@@ -38,7 +28,7 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
 
   afterAll(async () => {
     await owner?.stop();
-    await Promise.all([database.destroy(), stack.destroy()]);
+    await stack.destroy();
   });
 
   /** The Assets among these that have color records. */

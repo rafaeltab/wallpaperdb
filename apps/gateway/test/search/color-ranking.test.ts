@@ -75,7 +75,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
   it.each(['relaxed', 'favorite', 'strict'] as const)(
     'matches every complete frozen %s ordered ranking and score',
     async (quality) => {
-      for (const entry of references.filter((reference) => reference.quality === quality)) {
+      const matches = async (entry: (typeof references)[number]) => {
         const reference = await scope.executeReferenceColorRanking(entry.body, {
           profileId: 'ranking',
           rendition,
@@ -98,7 +98,10 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
             );
           })
         ).toBe(false);
-      }
+      };
+      await Promise.all(
+        references.filter((reference) => reference.quality === quality).map(matches)
+      );
     }
   );
 

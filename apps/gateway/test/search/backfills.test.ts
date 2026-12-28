@@ -15,7 +15,7 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
 
   backfillStoreContract(
     Effect.suspend(() => {
-      const options = store.nextCatalogueOptions();
+      const options = store.nextProfileOptions();
       // The first build requires only `profiles`; `extras` is registered later.
       return Effect.scoped(store.openBackfillStore({ ...options, backfills: profiles })).pipe(
         Effect.andThen(
@@ -27,7 +27,7 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
 
   it.effect('does not require a new backfill for an index that already exists', () =>
     Effect.gen(function* () {
-      const options = store.nextCatalogueOptions();
+      const options = store.nextProfileOptions();
       expect((yield* store.openBackfillStore(options)).required).toEqual([]);
       expect(
         (yield* store.openBackfillStore({ ...options, backfills: profiles })).required
@@ -37,7 +37,7 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
 
   it.effect('keeps a backfill required when the deployment no longer knows it', () =>
     Effect.gen(function* () {
-      const options = store.nextCatalogueOptions();
+      const options = store.nextProfileOptions();
       yield* store.openBackfillStore({ ...options, backfills: profiles });
       const opened = yield* store.openBackfillStore(options);
       expect(opened.required).toEqual(['profiles']);
@@ -47,7 +47,7 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
 
   it.effect('requires the backfill again after the index was deleted', () =>
     Effect.gen(function* () {
-      const options = { ...store.nextCatalogueOptions(), backfills: profiles };
+      const options = { ...store.nextProfileOptions(), backfills: profiles };
       const first = yield* store.openBackfillStore(options);
       const run = { id: 'a', now: '2026-01-01T00:00:00.000Z' };
       yield* first.claim('profiles', { ...run, abandonedBefore: run.now });
@@ -80,26 +80,22 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
     Effect.gen(function* () {
       const first = store.nextCatalogueOptions();
       yield* store.openBackfillStore(first);
+      const second = { ...store.nextCatalogueOptions(), projectionVersion: 2 };
+      yield* store.openBackfillStore(second);
+      yield* store.openBackfillStore(second);
       for (const shared of [
         { wallpaperIndex: first.wallpaperIndex },
         { profileIndex: first.profileIndex },
         { assetColorsIndex: first.assetColorsIndex },
         { assetCapabilitiesIndex: first.assetCapabilitiesIndex },
       ]) {
-        const error = yield* store.refuseBackfillStore({
-          ...store.nextCatalogueOptions(),
-          ...shared,
-          projectionVersion: 2,
-        });
+        const error = yield* store.refuseBackfillStore({ ...second, ...shared });
         expect(error).toBeInstanceOf(OpenSearchStartupError);
         expect(error.diagnostic).toMatchObject({
           code: 'IndexOfAnotherProjectionVersion',
           index: Object.values(shared)[0],
         });
       }
-      const second = { ...store.nextCatalogueOptions(), projectionVersion: 2 };
-      yield* store.openBackfillStore(second);
-      yield* store.openBackfillStore(second);
       expect(
         (yield* store.refuseBackfillStore({ ...second, projectionVersion: 1 })).diagnostic.code
       ).toBe('IndexOfAnotherProjectionVersion');

@@ -1,9 +1,4 @@
 import { backfillPageSchema } from '@wallpaperdb/backfill';
-import {
-  createDefaultTesterBuilder,
-  DockerTesterBuilder,
-  PostgresTesterBuilder,
-} from '@wallpaperdb/test-utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../../src/config.js';
 import { gatewayDsl } from '../dsl/index.js';
@@ -21,10 +16,6 @@ const waiting = { timeout: 60_000, interval: 100 };
 const sources = ['wallpapers', 'asset-capabilities', 'asset-colors'] as const;
 /** Every order of the writes is covered against the store itself. */
 const orders = [sources, [...sources].reverse()];
-const PostgresTester = createDefaultTesterBuilder()
-  .with(DockerTesterBuilder)
-  .with(PostgresTesterBuilder)
-  .build();
 
 // One order at a time: several new versions writing at once exhaust the shared OpenSearch server.
 describe.each(orders)(
@@ -32,35 +23,29 @@ describe.each(orders)(
   serviceCompositionTests,
   (...order) => {
     const stack = gatewayDsl.withRealStack({ app: false });
-    const databases = [
-      new PostgresTester().withPostgres(),
-      new PostgresTester().withPostgres(),
-      new PostgresTester().withPostgres(),
-    ] as const;
     const closing: Array<() => Promise<unknown>> = [];
     let wallpapers: Awaited<ReturnType<typeof startWallpaperApplication>>;
     let assets: Awaited<ReturnType<typeof startAssetApplication>>;
     let colors: Awaited<ReturnType<typeof startColorExtractor>>;
 
     beforeAll(async () => {
-      await Promise.all([stack.setup(), ...databases.map((database) => database.setup())]);
-      const [forWallpapers, forAssets, forColors] = databases.map((database) => ({
-        databaseUrl: database.postgres.config.connectionStrings.fromHost,
+      await stack.setup();
+      const settings = async () => ({
+        databaseUrl: await gatewayDsl.createDatabase(),
         natsUrl: stack.nats.config.endpoints.fromHost,
         token: gatewayDsl.backfillToken,
-      }));
-      if (!forWallpapers || !forAssets || !forColors) throw new Error('Expected every database');
-      wallpapers = await startWallpaperApplication(forWallpapers);
+      });
+      wallpapers = await startWallpaperApplication(await settings());
       closing.push(wallpapers.stop);
-      assets = await startAssetApplication(forAssets);
+      assets = await startAssetApplication(await settings());
       closing.push(assets.stop);
-      colors = await startColorExtractor(forColors);
+      colors = await startColorExtractor(await settings());
       closing.push(colors.stop);
     }, gatewayDsl.openSearch.setupTimeout);
 
     afterAll(async () => {
       for (const close of closing.reverse()) await close();
-      await Promise.all([...databases.map((database) => database.destroy()), stack.destroy()]);
+      await stack.destroy();
     });
 
     /**

@@ -32,40 +32,21 @@ export async function flushOpenSearchIndex(url: string, index: string): Promise<
   }
 }
 
-export function acquireScopedOpenSearch() {
+/**
+ * One test's view of a whole store, for tests that count or sweep everything in it. It empties the
+ * store first, which costs far less than new indices, so such tests can't run beside others.
+ */
+export function acquireEmptiedOpenSearch(store: LiveOpenSearchProtocol) {
   return Effect.gen(function* () {
-    const indices = yield* Effect.acquireRelease(
-      Effect.promise(async () => {
-        const fixture = createSearchFixture();
-        await fixture.connect();
-        return fixture;
-      }),
-      (fixture) => Effect.promise(() => fixture.destroy())
-    );
-    const catalogue = yield* Effect.acquireRelease(
-      Effect.promise(() => acquireSearchFixture(indices.options)),
-      (fixture) => Effect.promise(() => fixture.dispose())
-    );
-    const client = yield* Effect.acquireRelease(
-      Effect.sync(() => new Client({ node: indices.options.url })),
-      (c) => Effect.promise(() => c.close())
-    );
-    const count = (index: string) =>
-      Effect.promise(async () => {
-        await client.indices.refresh({ index });
-        return (await client.count({ index })).body.count;
-      });
+    yield* Effect.promise(() => store.empty());
+    const { options, fixture } = store;
+    const count = (index: string) => Effect.promise(() => store.countDocuments(index));
     return {
-      ...catalogue,
-      indices,
-      client,
-      colorRecords: () => count(indices.options.assetColorsIndex),
-      assetRecords: () => count(indices.options.assetCapabilitiesIndex),
+      ...fixture,
+      colorRecords: () => count(options.assetColorsIndex),
+      assetRecords: () => count(options.assetCapabilitiesIndex),
       readProfileSource: (id: string) =>
-        Effect.promise(async () => {
-          const { body } = await client.get({ index: indices.options.profileIndex, id });
-          return body._source as Record<string, unknown>;
-        }),
+        Effect.promise(() => store.readSource(options.profileIndex, id)),
     };
   });
 }
@@ -105,6 +86,19 @@ export class LiveOpenSearchProtocol {
     await this.search.destroy();
   }
 
+  /** Removes every document and keeps the indices. */
+  async empty(): Promise<void> {
+    const { wallpaperIndex, profileIndex, assetColorsIndex, assetCapabilitiesIndex } = this.options;
+    const index = [wallpaperIndex, profileIndex, assetColorsIndex, assetCapabilitiesIndex];
+    await this.client.indices.refresh({ index });
+    await this.client.deleteByQuery({ index, body: { query: { match_all: {} } }, refresh: true });
+  }
+
+  async countDocuments(index: string): Promise<number> {
+    await this.refreshIndex(index);
+    return (await this.client.count({ index })).body.count;
+  }
+
   nextCatalogueOptions() {
     const number = ++this.counter;
     return {
@@ -114,6 +108,11 @@ export class LiveOpenSearchProtocol {
       assetColorsIndex: this.search.index(`asset-colors_${number}`),
       assetCapabilitiesIndex: this.search.index(`asset-capabilities_${number}`),
     };
+  }
+
+  /** A new catalogue for backfills of Profiles, whose runs belong to the Profile index alone. */
+  nextProfileOptions() {
+    return { ...this.search.options, profileIndex: this.nextCatalogueOptions().profileIndex };
   }
 
   sweepTombstones() {

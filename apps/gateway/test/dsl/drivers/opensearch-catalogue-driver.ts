@@ -1,4 +1,4 @@
-import { Effect, Layer, type Scope } from 'effect';
+import { Effect, Layer } from 'effect';
 import {
   Catalogue,
   CatalogueCursors,
@@ -13,7 +13,7 @@ import {
   type ProjectionResult,
 } from '../protocols/catalogue-protocol.js';
 import {
-  acquireScopedOpenSearch,
+  acquireEmptiedOpenSearch,
   LiveOpenSearchProtocol,
 } from '../protocols/opensearch-protocol.js';
 import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './types.js';
@@ -66,12 +66,10 @@ export class OpenSearchCatalogueDriver
   }
 }
 
-export function acquireOpenSearchScopedDriver(): Effect.Effect<
-  ScopedCatalogueDriver,
-  never,
-  Scope.Scope
-> {
-  return acquireScopedOpenSearch().pipe(
+export function acquireOpenSearchScopedDriver(
+  store: LiveOpenSearchProtocol
+): Effect.Effect<ScopedCatalogueDriver> {
+  return acquireEmptiedOpenSearch(store).pipe(
     Effect.map((scoped) => ({
       record: (change) => scoped.project.record(change),
       getWallpaper: (id) => scoped.adapter.read.wallpaper(id),

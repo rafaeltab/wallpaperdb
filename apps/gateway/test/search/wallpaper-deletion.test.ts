@@ -14,13 +14,16 @@ import {
 } from '../dsl/domain/events.js';
 import { gatewayDsl } from '../dsl/index.js';
 import type { AliasedOpenSearchDsl } from '../dsl/opensearch-dsl.js';
-import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
+const store = gatewayDsl.openSearch.live();
+beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
+afterAll(() => store.disconnect());
+
 describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () => {
-  beforeAll(() => createSearchFixture().connect(), gatewayDsl.openSearch.setupTimeout);
-  const acquire = gatewayDsl.openSearch.scoped();
-  wallpaperTombstoneContract(gatewayDsl.catalogue.withOpenSearchScoped());
+  const acquire = store.emptied();
+  wallpaperTombstoneContract(gatewayDsl.catalogue.withEmptiedOpenSearch(store));
 
   for (const [name, end] of [
     [
@@ -123,10 +126,6 @@ describe('OpenSearch wallpaper tombstones', drivenAdapterIntegrationTests, () =>
 });
 
 describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () => {
-  const store = gatewayDsl.openSearch.live();
-  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
-  afterAll(() => store.disconnect());
-
   async function publish(scope: AliasedOpenSearchDsl, id: string, profileId = id) {
     await scope.recordAll([
       buildWallpaperPublished(id, { profileId }),

@@ -10,7 +10,7 @@ import type {
 import type { Config } from '../../src/config.js';
 import type { AssetUrls } from '../../src/graphql/index.js';
 import type { HttpConfig } from '../../src/http/index.js';
-import { searchSetupTimeout } from '../search-fixture.js';
+import { createDatabase, sharedServerSetupTimeout } from '../shared-servers.js';
 import {
   configHelpers,
   gatewayEnvironment,
@@ -62,7 +62,7 @@ import {
   expectWriteUnchanged,
 } from './expectations.js';
 import { GraphqlGatewayDsl } from './graphql-dsl.js';
-import { acquireScopedOpenSearchDsl, LiveOpenSearchDsl } from './opensearch-dsl.js';
+import { LiveOpenSearchDsl } from './opensearch-dsl.js';
 import { EventDeliveryDsl, ProjectionDsl } from './projection-dsl.js';
 import {
   type AdmissionPolicy,
@@ -179,9 +179,10 @@ export const gatewayDsl = {
       return new CatalogueDomainDsl(new OpenSearchCatalogueDriver(live));
     },
 
-    withOpenSearchScoped(): Effect.Effect<ScopedCatalogueDsl, never, Scope.Scope> {
+    /** Every use starts with an empty store, so nothing else may use it at the same time. */
+    withEmptiedOpenSearch(live: LiveOpenSearchProtocol): Effect.Effect<ScopedCatalogueDsl> {
       return Effect.map(
-        acquireOpenSearchScopedDriver(),
+        acquireOpenSearchScopedDriver(live),
         (driver) => new ScopedCatalogueDsl(driver)
       );
     },
@@ -193,6 +194,8 @@ export const gatewayDsl = {
 
   backfillToken: defaultBackfillSourceToken,
   operatorToken: defaultGatewayOperatorToken,
+  /** An owning service's own database. */
+  createDatabase,
   withRealStack(options?: { app?: boolean; configOverrides?: Partial<Config> }) {
     return new GatewayStackProtocol(options);
   },
@@ -321,9 +324,8 @@ export const gatewayDsl = {
     live: () => new LiveOpenSearchDsl(),
     /** The production adapter and the same DSL, on a search server that needs no Docker. */
     controlled: () => new LiveOpenSearchDsl(createControlledSearchFixture()),
-    scoped: acquireScopedOpenSearchDsl,
     flushIndex: flushOpenSearchIndex,
-    setupTimeout: searchSetupTimeout,
+    setupTimeout: sharedServerSetupTimeout,
     wallpaperMapping,
     withControlledEndpoint: withSearchEndpoint,
     withControlledAdapter: withControlledSearch,

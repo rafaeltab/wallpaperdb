@@ -185,7 +185,7 @@ check: ## Build, lint, type-check, and format-check (optional PACKAGE)
 CHECK_PACKAGE_TASKS := build lint lint:architecture check-types format:check test:unit test:integration coverage check-crap
 CHECK_PACKAGE_CONCURRENCY ?= $(CI_CONCURRENCY)
 
-check-package: COVERAGE_TURBO_LIMIT = $(CHECK_PACKAGE_CONCURRENCY)
+check-package: COVERAGE_TURBO_LIMIT := $(CHECK_PACKAGE_CONCURRENCY)
 check-package: ## Build, lint, type-check, format-check, test, cover, and CRAP-check one workspace before make ci (requires PACKAGE)
 	$(if $(PACKAGE),,$(error check-package requires PACKAGE, e.g. make check-package PACKAGE=web))
 	@$(if $(filter --dry%,$(TURBO_FLAGS)),true,$(TURBO) run crap:validate --filter=// $(TURBO_OUTPUT) >&2)

@@ -1,3 +1,4 @@
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { asc, gt } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -14,20 +15,21 @@ export function announcedCapabilitiesPostgresLayer(options: { readonly databaseU
     AnnouncedCapabilities,
     Effect.gen(function* () {
       const pool = yield* databasePool(options.databaseUrl, 'asset.announcements', { max: 2 });
-      const db = drizzle(pool);
       return AnnouncedCapabilities.of({
         list: ({ after, limit }) =>
           Effect.tryPromise({
             try: async () => {
-              const rows = await db
-                .select({
-                  snapshot: announcedCapabilities.snapshot,
-                  announcedAt: announcedCapabilities.announcedAt,
-                })
-                .from(announcedCapabilities)
-                .where(after === undefined ? undefined : gt(announcedCapabilities.assetId, after))
-                .orderBy(asc(announcedCapabilities.assetId))
-                .limit(Math.min(Math.max(1, limit), 201));
+              const rows = await withPostgresClient(pool, (client) =>
+                drizzle(client)
+                  .select({
+                    snapshot: announcedCapabilities.snapshot,
+                    announcedAt: announcedCapabilities.announcedAt,
+                  })
+                  .from(announcedCapabilities)
+                  .where(after === undefined ? undefined : gt(announcedCapabilities.assetId, after))
+                  .orderBy(asc(announcedCapabilities.assetId))
+                  .limit(Math.min(Math.max(1, limit), 201))
+              );
               return rows.map(({ snapshot, announcedAt }) => ({
                 snapshot,
                 announcedAt: announcedAt.toISOString(),

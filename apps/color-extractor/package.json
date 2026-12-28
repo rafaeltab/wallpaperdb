@@ -42,6 +42,7 @@
     "@wallpaperdb/asset-core": "workspace:*",
     "@wallpaperdb/backfill": "workspace:*",
     "@wallpaperdb/config": "workspace:*",
+    "@wallpaperdb/connections": "workspace:*",
     "@wallpaperdb/events": "workspace:*",
     "@wallpaperdb/openapi": "workspace:*",
     "@wallpaperdb/telemetry": "workspace:*",

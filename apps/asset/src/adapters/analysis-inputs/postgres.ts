@@ -1,3 +1,4 @@
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, isNull } from 'drizzle-orm';
@@ -99,10 +100,9 @@ export function analysisInputPostgresLayer(options: { readonly databaseUrl: stri
         }),
         (pool) => Effect.promise(() => pool.end())
       );
-      const db = drizzle(pool);
-      const run = <A>(operation: string, work: () => Promise<A>) =>
+      const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
-          try: work,
+          try: () => withPostgresClient(pool, (client) => work(drizzle(client))),
           catch: (cause) => new SourceFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>
@@ -114,11 +114,11 @@ export function analysisInputPostgresLayer(options: { readonly databaseUrl: stri
           Effect.withSpan(`asset.analysis-inputs.database.${operation}`)
         );
       const store: AnalysisInputStorePort = {
-        admit: (request) => run('admit', () => db.transaction((tx) => admit(tx, request))),
+        admit: (request) => run('admit', (db) => db.transaction((tx) => admit(tx, request))),
       };
       const outbox: AnalysisInputOutboxPort = {
         pending: (limit) =>
-          run('pending', async () => {
+          run('pending', async (db) => {
             const rows = await db
               .select()
               .from(analysisInputs)
@@ -135,7 +135,7 @@ export function analysisInputPostgresLayer(options: { readonly databaseUrl: stri
             }));
           }),
         published: (analysisInputId) =>
-          run('published', async () => {
+          run('published', async (db) => {
             await db
               .update(analysisInputs)
               .set({ publishedAt: new Date() })

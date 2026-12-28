@@ -9,6 +9,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MeasurementsHealth, measurementRecordsLayer } from '../src/adapters/measurements/index.js';
 import { MeasurementRecords } from '../src/capabilities/analysis/index.js';
+import type { ExtractionUnavailable } from '../src/capabilities/extraction/index.js';
 import { measuredSource, measurementRecordsContract } from './contracts/measurement-records.js';
 import { migrateMeasurements } from './fixtures/database.js';
 import { measuredImage } from './fixtures/measurements.js';
@@ -110,6 +111,62 @@ describe('PostgreSQL measurement records', drivenAdapterIntegrationTests, () => 
       await pool.end();
     }
   });
+
+  it.each<{
+    operation: string;
+    run: (store: MeasurementRecords) => Effect.Effect<unknown, ExtractionUnavailable>;
+    result: unknown;
+  }>([
+    {
+      operation: 'record',
+      run: (store) => store.record(measuredSource('dropped'), measuredImage('red')),
+      result: { ...measuredImage('red'), revision: 1 },
+    },
+    {
+      operation: 'forget',
+      run: (store) => store.forget(['dropped-unknown'], new Date(0)),
+      result: 0,
+    },
+    {
+      operation: 'find',
+      run: (store) => store.find(measuredSource('dropped-missing')),
+      result: undefined,
+    },
+  ])(
+    'fails only the $operation whose connection drops, so the next one succeeds',
+    async ({ operation, run, result }) => {
+      const pool = new Pool({ connectionString: databaseUrl });
+      const blocker = await pool.connect();
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query('LOCK TABLE deleted_assets IN ACCESS EXCLUSIVE MODE');
+        const outcome = records((store) =>
+          Effect.gen(function* () {
+            const failure = yield* run(store).pipe(Effect.flip);
+            yield* Effect.promise(() => blocker.query('ROLLBACK'));
+            return { failure, next: yield* run(store) };
+          })
+        );
+        await expect
+          .poll(async () => {
+            const { rowCount } = await pool.query(
+              `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                WHERE wait_event_type = 'Lock' AND query LIKE '%deleted_assets%'
+                AND pid <> pg_backend_pid()`
+            );
+            return rowCount;
+          })
+          .toBe(1);
+        expect(await outcome).toMatchObject({
+          failure: { _tag: 'ExtractionUnavailable', operation },
+          next: result,
+        });
+      } finally {
+        blocker.release(true);
+        await pool.end();
+      }
+    }
+  );
 
   it('numbers measurements from before revisions in the order they were made', async () => {
     await tester.postgres.query('CREATE DATABASE before_revisions');

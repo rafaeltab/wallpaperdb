@@ -1,3 +1,4 @@
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
@@ -129,10 +130,9 @@ export function bulkGenerationPostgresLayer(options: Options) {
         }),
         (pool) => Effect.promise(() => pool.end())
       );
-      const db = drizzle(pool);
       const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
-          try: () => work(db),
+          try: () => withPostgresClient(pool, (client) => work(drizzle(client))),
           catch: (cause) => new BulkGenerationFailure({ operation, cause: databaseFailure(cause) }),
         }).pipe(
           Effect.tapError((error) =>

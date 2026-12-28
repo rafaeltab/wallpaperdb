@@ -1,3 +1,4 @@
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { randomUUID } from 'node:crypto';
 import { and, count, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
@@ -197,7 +198,7 @@ export function reconciliationPostgresLayer(options: { readonly databaseUrl: str
         Clock.currentTimeMillis.pipe(
           Effect.flatMap((now) =>
             Effect.tryPromise({
-              try: () => work(drizzle(pool), new Date(now)),
+              try: () => withPostgresClient(pool, (client) => work(drizzle(client), new Date(now))),
               catch: (cause) =>
                 new ReconciliationFailure({ operation, cause: databaseFailure(cause) }),
             })

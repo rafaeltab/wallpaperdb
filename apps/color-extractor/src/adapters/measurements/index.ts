@@ -1,4 +1,5 @@
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { ColorMeasurementsSchema } from '@wallpaperdb/events';
 import { and, asc, desc, eq, gt, lte, max, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -87,10 +88,9 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
         }),
         (pool) => Effect.promise(() => pool.end())
       );
-      const db = drizzle(pool);
-      const run = <A>(operation: string, work: () => Promise<A>) =>
+      const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
         Effect.tryPromise({
-          try: work,
+          try: () => withPostgresClient(pool, (client) => work(drizzle(client))),
           catch: (cause) => new ExtractionUnavailable({ operation, cause }),
         }).pipe(
           Effect.tapError((error) =>
@@ -102,9 +102,9 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
           Effect.withSpan(`colors.measurements.${operation}`)
         );
       const records: MeasurementRecords = {
-        find: (source) => run('find', () => stored(db, source)),
+        find: (source) => run('find', (db) => stored(db, source)),
         record: (source, { originalSha256, measurements }) =>
-          run('record', () =>
+          run('record', (db) =>
             db.transaction(async (tx) => {
               await lockAssets(tx, [source.assetId]);
               const first = await stored(tx, source);
@@ -121,7 +121,7 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
             })
           ),
         forget: (assetIds, now) =>
-          run('forget', () =>
+          run('forget', (db) =>
             db.transaction(async (tx) => {
               await lockAssets(tx, assetIds);
               await tx.execute(
@@ -136,21 +136,21 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
             })
           ),
         removeDeletionsUntil: (until) =>
-          run('remove-deletions', async () => {
+          run('remove-deletions', async (db) => {
             const { rowCount } = await db
               .delete(deletedAssets)
               .where(lte(deletedAssets.deletedAt, until));
             return rowCount ?? 0;
           }),
         assets: () =>
-          run('assets', async () => {
+          run('assets', async (db) => {
             const rows = await db
               .selectDistinct({ assetId: colorMeasurements.assetId })
               .from(colorMeasurements);
             return rows.map(({ assetId }) => assetId);
           }),
         newest: ({ after, limit }) =>
-          run('newest', async () => {
+          run('newest', async (db) => {
             const rows = await db
               .selectDistinctOn([colorMeasurements.assetId])
               .from(colorMeasurements)
@@ -177,7 +177,7 @@ export function measurementRecordsLayer(options: { readonly databaseUrl: string 
       };
       const health: MeasurementsHealth = {
         check: () =>
-          run('check', () => pool.query('SELECT 1')).pipe(
+          run('check', (db) => db.execute(sql`SELECT 1`)).pipe(
             Effect.as(true),
             Effect.catch(() => Effect.succeed(false))
           ),

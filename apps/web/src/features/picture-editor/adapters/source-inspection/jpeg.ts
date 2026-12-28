@@ -105,6 +105,13 @@ async function nextHeaderMarker(bytes: PictureBytes, from: number) {
   }
 }
 
+async function readSegmentLength(bytes: PictureBytes, marker: number, offset: number) {
+  if (marker === 0xd8 || marker === 0) throw new DamagedPicture();
+  const length = (await bytes.read(offset + 2, 2)).getUint16(0);
+  if (length < 2 || offset + 2 + length > bytes.size) throw new DamagedPicture();
+  return length;
+}
+
 /** Reads JPEG segments up to SOS or EOI in one pass, extracting metadata and SOF dimensions. */
 async function readHeader(bytes: PictureBytes, position: number, extractDimensions: boolean) {
   const header: JpegHeader = { gainMaps: new Set(), pictures: null, profile: [], dimensions: null };
@@ -119,9 +126,7 @@ async function readHeader(bytes: PictureBytes, position: number, extractDimensio
         offset += 2;
         continue;
       }
-      if (next.marker === 0xd8 || next.marker === 0) throw new DamagedPicture();
-      const length = (await bytes.read(offset + 2, 2)).getUint16(0);
-      if (length < 2 || offset + 2 + length > bytes.size) throw new DamagedPicture();
+      const length = await readSegmentLength(bytes, next.marker, offset);
       if (next.marker === 0xda)
         return { ...header, stop: 'sos' as const, stopOffset: offset + 2 + length };
       await readSegmentPayload(bytes, header, next.marker, offset, length, extractDimensions);

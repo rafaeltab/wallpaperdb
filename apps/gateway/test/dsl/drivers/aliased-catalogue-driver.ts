@@ -27,6 +27,7 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
   implements CatalogueDomainDriver
 {
   readonly kind: CatalogueDriverKind;
+  private readonly publishedHandles = new Set<string>();
 
   constructor(
     readonly inner: D,
@@ -44,20 +45,20 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
   }
 
   private aliasProfile(profile: Profile): Profile {
+    const physicalHandle = this.aliases.handle(profile.handle);
+    this.publishedHandles.add(this.aliases.unaliasHandle(physicalHandle));
+    const physicalAliases = profile.aliases?.map((alias) => {
+      const physicalAlias = this.aliases.handle(alias.handle);
+      this.publishedHandles.add(this.aliases.unaliasHandle(physicalAlias));
+      return { ...alias, handle: physicalAlias };
+    });
     return {
       ...profile,
       id: this.aliases.profile(profile.id),
-      handle: this.aliases.handle(profile.handle),
+      handle: physicalHandle,
       pictureAssetId:
         profile.pictureAssetId === null ? null : this.aliases.asset(profile.pictureAssetId),
-      ...(profile.aliases !== undefined
-        ? {
-            aliases: profile.aliases.map((alias) => ({
-              ...alias,
-              handle: this.aliases.handle(alias.handle),
-            })),
-          }
-        : {}),
+      ...(physicalAliases !== undefined ? { aliases: physicalAliases } : {}),
     };
   }
 
@@ -291,7 +292,13 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
     ) {
       return rawQuery;
     }
-    return `${leading}${this.aliases.prefix}-${core}${trailing}`;
+    const normalized = core.toLowerCase();
+    const matchesPublishedHandle = [...this.publishedHandles].some((handle) =>
+      handle.startsWith(normalized)
+    );
+    return matchesPublishedHandle
+      ? `${leading}${this.aliases.prefix}-${core}${trailing}`
+      : rawQuery;
   }
 
   async searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
@@ -304,7 +311,9 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
         _tag: 'Found',
         value: {
           ...outcome.value.value,
-          profiles: outcome.value.value.profiles.map((profile) => this.unaliasProfile(profile)),
+          profiles: outcome.value.value.profiles
+            .filter((profile) => this.aliases.ownsProfile(profile.id))
+            .map((profile) => this.unaliasProfile(profile)),
         },
       },
     };

@@ -72,7 +72,6 @@ interface PreIdatScan {
   dimensions: PictureDimensions | null;
   mastering: boolean;
   animated: boolean;
-  hasIend: boolean;
   resumeOffset: number;
   refusal: SourceInspection | null;
 }
@@ -104,7 +103,6 @@ async function scanPreIdat(bytes: PictureBytes, signal: AbortSignal): Promise<Pr
     dimensions: null,
     mastering: false,
     animated: false,
-    hasIend: false,
     resumeOffset: bytes.size,
     refusal: null,
   };

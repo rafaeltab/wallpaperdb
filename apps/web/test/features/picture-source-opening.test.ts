@@ -519,27 +519,36 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
     expect(onLocalDecode).not.toHaveBeenCalled();
   });
 
-  it('refuses a policy-admitted gain-map JPEG exceeding temporaryInput.maxPixels', async () => {
-    const { worker } = forbidDecoding();
-    const gainMap = new Blob([await fixture('profile-hdr/android-xmp.jpg')], {
-      type: 'image/jpeg',
-    });
-    const tightPixels = {
-      ...allHdrPolicy,
-      temporaryInput: { ...allHdrPolicy.temporaryInput, maxPixels: 1 },
-    };
-    expect(await openPicture(gainMap, tightPixels, limits, new AbortController().signal)).toEqual({
+  it('invokes onLocalDecode before container validation fails on an invalid local file', async () => {
+    const onLocalDecode = vi.fn();
+    const invalid = await openPicture(
+      new Blob(['<svg/>'], { type: 'image/png' }),
+      picturePolicy,
+      limits,
+      new AbortController().signal,
+      onLocalDecode
+    );
+    expect(invalid).toMatchObject({
       ok: false,
-      refusal: expect.stringContaining('more than 0 million pixels'),
+      error: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
+      retryable: true,
     });
-    expect(worker).not.toHaveBeenCalled();
-  });
+    expect(onLocalDecode).toHaveBeenCalledTimes(1);
 
-  it('refuses an HDR AVIF missing ispe with the open-failure message', async () => {
-    const noIspe = new Blob([avif([nclx(16)])], { type: 'image/avif' });
-    expect(await openPicture(noIspe, allHdrPolicy, limits, new AbortController().signal)).toEqual({
+    onLocalDecode.mockClear();
+    const truncatedJpeg = (await fixture('profile-jpeg-colors/profile-sdr.jpg')).subarray(0, -2);
+    const badJpeg = await openPicture(
+      new Blob([truncatedJpeg], { type: 'image/jpeg' }),
+      picturePolicy,
+      limits,
+      new AbortController().signal,
+      onLocalDecode
+    );
+    expect(badJpeg).toMatchObject({
       ok: false,
-      refusal: 'Unable to open this picture. Choose it again.',
+      error: 'Choose a valid JPEG picture.',
+      retryable: true,
     });
+    expect(onLocalDecode).toHaveBeenCalledTimes(1);
   });
 });

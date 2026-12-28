@@ -36,32 +36,14 @@ import type {
 } from './protocols/catalogue-protocol.js';
 
 abstract class CatalogueFacts<Recorded> {
-  constructor(readonly aliases?: AliasScope) {}
-
   abstract record(change: ProjectionChange): Recorded;
 
-  /** Inside an alias scope a wallpaper, its asset, and its source share one logical name. */
-  protected relatedName(wallpaperId: string, given: string | undefined): string | undefined {
-    return given ?? (this.aliases ? wallpaperId : undefined);
+  publishWallpaper(wallpaperId: string, options?: PublishWallpaperOptions) {
+    return this.record(buildWallpaperPublished(wallpaperId, options));
   }
 
-  publishWallpaper(wallpaperId: string, options: PublishWallpaperOptions = {}) {
-    return this.record(
-      buildWallpaperPublished(wallpaperId, {
-        ...options,
-        assetId: this.relatedName(wallpaperId, options.assetId),
-        sourceId: this.relatedName(wallpaperId, options.sourceId),
-      })
-    );
-  }
-
-  deleteWallpaper(wallpaperId: string, options: DeleteWallpaperOptions = {}) {
-    return this.record(
-      buildWallpaperDeleted(wallpaperId, {
-        ...options,
-        assetId: this.relatedName(wallpaperId, options.assetId),
-      })
-    );
+  deleteWallpaper(wallpaperId: string, options?: DeleteWallpaperOptions) {
+    return this.record(buildWallpaperDeleted(wallpaperId, options));
   }
 
   announceCapabilities(
@@ -104,9 +86,9 @@ export class CatalogueDomainDsl<
 > extends CatalogueFacts<Promise<ProjectionResult>> {
   constructor(
     readonly driver: D,
-    aliases?: AliasScope
+    readonly aliases?: AliasScope
   ) {
-    super(aliases);
+    super();
   }
 
   scoped(aliases = createAliasScope()): AliasedCatalogueDomainDsl<D> {
@@ -127,12 +109,12 @@ export class CatalogueDomainDsl<
       readonly delivery?: AssetDeliveryCapabilities;
     } = {}
   ): Promise<ProjectionResult> {
-    const assetId = this.relatedName(wallpaperId, options.assetId) ?? `asset-${wallpaperId}`;
-    await this.announceCapabilities(assetId, options.revision, options.delivery, {
+    const published = buildWallpaperPublished(wallpaperId, options);
+    await this.announceCapabilities(published.assetId, options.revision, options.delivery, {
       occurredAt: options.occurredAt,
       eventId: options.eventId && `capabilities-${options.eventId}`,
     });
-    return this.publishWallpaper(wallpaperId, { ...options, assetId });
+    return this.record(published);
   }
 
   sweepTombstones() {

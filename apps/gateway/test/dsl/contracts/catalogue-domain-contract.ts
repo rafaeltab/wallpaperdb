@@ -56,8 +56,8 @@ export function catalogueDomainContract(
       // The better match sorts last by ID, so ID order can't pass for a ranking.
       await dsl.publishDeliverableWallpaper('a-dark-red', { profileId: 'owner' });
       await dsl.publishDeliverableWallpaper('b-red', { profileId: 'owner' });
-      await dsl.measureColors('a-dark-red', 'a-dark-red', { name: 'dark-red' });
-      await dsl.measureColors('b-red', 'b-red', { name: 'red' });
+      await dsl.measureColors('asset-a-dark-red', 'source-a-dark-red', { name: 'dark-red' });
+      await dsl.measureColors('asset-b-red', 'source-b-red', { name: 'red' });
 
       await dsl.expectVisibleWallpapers(['b-red', 'a-dark-red'], {
         profileId: 'owner',
@@ -88,8 +88,8 @@ export function catalogueDomainContract(
     await withDsl(async (dsl) => {
       await dsl.publishDeliverableWallpaper('a', { profileId: 'owner' });
       await dsl.publishDeliverableWallpaper('b', { profileId: 'owner' });
-      await dsl.measureColors('a', 'a', { name: 'red' });
-      await dsl.measureColors('b', 'b', { name: 'red' });
+      await dsl.measureColors('asset-a', 'source-a', { name: 'red' });
+      await dsl.measureColors('asset-b', 'source-b', { name: 'red' });
 
       const color = { targets: [{ color: '#ff0000' }] };
       const firstPage = await dsl.expectVisibleWallpapers(['a'], {

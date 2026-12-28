@@ -188,6 +188,21 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     await dsl.expectVisibleWallpapers(['kept'], { profileId: wallpaper.profileId, first: 10 });
   });
 
+  it('names an omitted asset and source alike with and without a scope', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+
+    for (const dsl of [raw, raw.scoped()]) {
+      await dsl.publishDeliverableWallpaper('kept', { profileId: 'owner' });
+      await dsl.measureColors('asset-kept', 'source-kept');
+
+      await dsl.expectWallpaperVisible('kept', { asset: { id: 'asset-kept' } });
+      await dsl.expectVisibleWallpapers(['kept'], {
+        profileId: 'owner',
+        color: { targets: [{ color: '#ff0000' }] },
+      });
+    }
+  });
+
   it('does not resolve invalid handle syntax into a canonical handle on getProfileByHandle', async () => {
     const raw = await gatewayDsl.catalogue.inProcess();
     const dsl = raw.scoped();

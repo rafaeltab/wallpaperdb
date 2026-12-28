@@ -42,11 +42,10 @@ export interface ExpectedHandleResolution {
   readonly profile?: Profile | Record<string, unknown>;
 }
 
-export type AliasedCatalogueDomainDsl<
-  D extends CatalogueDomainDriver = CatalogueDomainDriver,
-> = CatalogueDomainDsl<AliasedCatalogueDriver<D>> & {
-  readonly aliases: AliasScope;
-};
+export type AliasedCatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomainDriver> =
+  CatalogueDomainDsl<AliasedCatalogueDriver<D>> & {
+    readonly aliases: AliasScope;
+  };
 
 export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomainDriver> {
   constructor(

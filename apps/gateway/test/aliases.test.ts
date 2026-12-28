@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  AliasScope,
-  createAliasScope,
-  MAX_HANDLE_LENGTH,
-} from './dsl/domain/aliases.js';
+import { AliasScope, createAliasScope, MAX_HANDLE_LENGTH } from './dsl/domain/aliases.js';
 import { buildWallpaperPublished } from './dsl/domain/events.js';
 import { capabilityTests } from './tags.js';
 

@@ -119,12 +119,12 @@ export class AliasScope {
     if (direct.length <= MAX_HANDLE_LENGTH) {
       return direct;
     }
-    const maxStemLength =
-      MAX_HANDLE_LENGTH - this.prefix.length - 1 - HASH_SUFFIX_LENGTH - 1;
+    const maxStemLength = MAX_HANDLE_LENGTH - this.prefix.length - 1 - HASH_SUFFIX_LENGTH - 1;
     const stem = slug.slice(0, maxStemLength).replace(/-+$/g, '');
-    const compacted = stem.length > 0
-      ? `${this.prefix}-${stem}-${shortHash(slug)}`
-      : `${this.prefix}-${shortHash(slug)}`;
+    const compacted =
+      stem.length > 0
+        ? `${this.prefix}-${stem}-${shortHash(slug)}`
+        : `${this.prefix}-${shortHash(slug)}`;
     if (!VALID_HANDLE.test(compacted) || compacted.length > MAX_HANDLE_LENGTH) {
       throw new Error(`Generated invalid handle: ${compacted}`);
     }

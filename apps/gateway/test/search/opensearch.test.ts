@@ -436,7 +436,9 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     });
     await store.deleteIndex([absentWallpapers, absentProfiles]);
     try {
-      await store.expectCatalogueUnavailable(missing.adapter.read.wallpaper(ids.wallpaper('missing')));
+      await store.expectCatalogueUnavailable(
+        missing.adapter.read.wallpaper(ids.wallpaper('missing'))
+      );
       await store.expectCatalogueUnavailable(missing.adapter.read.profile(ids.profile('missing')));
     } finally {
       await missing.dispose();

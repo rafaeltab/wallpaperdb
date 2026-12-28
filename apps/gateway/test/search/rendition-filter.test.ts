@@ -187,7 +187,11 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     const ids = store.aliases();
     const owner = ids.profile('owner');
     for (const [width, height] of sizes) {
-      await list(ids.wallpaper(`${width}x${height}`), owner, madeFrom({ sizes: [[width, height]] }));
+      await list(
+        ids.wallpaper(`${width}x${height}`),
+        owner,
+        madeFrom({ sizes: [[width, height]] })
+      );
     }
     return (await matching(owner, filter)).map((id) => ids.unaliasWallpaper(id)).sort();
   }

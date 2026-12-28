@@ -17,6 +17,7 @@ const probeLines = [
 	"  input: unknown,",
 	"  Effect: { runPromise: (x: unknown) => unknown; logError: (...a: unknown[]) => unknown },",
 	"  eff: unknown,",
+	"  pool: { connect: () => unknown },",
 	") {",
 	"  const size = value!.length;",
 	"  const key = process.env.API_KEY;",
@@ -25,8 +26,9 @@ const probeLines = [
 	'  const logged = Effect.logError("Provider unavailable");',
 	"  const pause = new Promise((resolve) => setTimeout(resolve, 50));",
 	'  const type = "about:blank";',
+	"  const checkout = pool.connect();",
 	'  if (size) throw new Error("boom");',
-	"  return { key, parsed, run, logged, pause, type };",
+	"  return { key, parsed, run, logged, pause, type, checkout };",
 	"}",
 	"",
 ];
@@ -41,6 +43,7 @@ const rules = {
 	noTestSetTimeout: { native: false, marker: "setTimeout(" },
 	noAboutBlankProblemType: { native: false, marker: '"about:blank"' },
 	noPlainError: { native: false, marker: "new Error" },
+	noRawPostgresPool: { native: false, marker: "pool.connect()" },
 } as const;
 type Rule = keyof typeof rules;
 
@@ -284,6 +287,9 @@ const enforced: Record<Rule, Scope> = {
 					`${testDirectory}/example.test.ts`,
 				] as const,
 		),
+	],
+	noRawPostgresPool: [
+		["Asset adapter", "apps/asset", "src/adapters/example/store.ts"],
 	],
 };
 
@@ -560,6 +566,11 @@ const exempt: Record<Rule, Scope> = {
 		],
 		["frontend component", "apps/web", "src/components/example.tsx"],
 		["repository script", "scripts", "example.ts"],
+	],
+	noRawPostgresPool: [
+		["Asset pool owner", "apps/asset", "src/adapters/database/index.ts"],
+		["Asset test", "apps/asset", "test/example.test.ts"],
+		["another service's adapter", "apps/gateway", "src/adapters/example.ts"],
 	],
 };
 

@@ -25,14 +25,14 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     expect(context.requests).toEqual([]);
   });
 
-  it('preserves retryable local refusals across apply retries and clears non-retryable ones', async () => {
+  it('preserves retryable local errors across apply retries and clears non-retryable ones', async () => {
     const context = setup();
     const invalid = file('invalid.png');
     const selecting = context.editor.select(invalid, policy);
     await expect.poll(() => context.opens.length).toBe(1);
     context.opens[0].result.resolve({
       ok: false,
-      refusal: 'Choose a valid PNG picture.',
+      error: 'Choose a valid PNG picture.',
       retryable: true,
     });
     await selecting;
@@ -46,7 +46,7 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     await expect.poll(() => context.opens.length).toBe(2);
     context.opens[1].result.resolve({
       ok: false,
-      refusal: 'Still invalid PNG.',
+      error: 'Still invalid PNG.',
       retryable: true,
     });
     await firstRetry;
@@ -67,6 +67,82 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
       error: null,
       refusal: 'HEIC pictures are not supported.',
       selection: null,
+    });
+  });
+
+  it('retains the pending selection for retry when cancelling an initial local decode', async () => {
+    const context = setup();
+    const pending = file('portrait.png');
+    const selecting = context.editor.select(pending, policy);
+    await expect.poll(() => context.opens.length).toBe(1);
+    context.opens[0].onLocalDecode?.();
+    expect(context.editor.getSnapshot()).toMatchObject({
+      processing: true,
+      selection: { file: pending, source: null },
+    });
+    context.editor.cancel();
+    expect(context.opens[0].signal.aborted).toBe(true);
+    const obsolete = source();
+    context.opens[0].result.resolve({ ok: true, source: obsolete.picture });
+    await selecting;
+    expect(obsolete.isDisposed()).toBe(true);
+    expect(context.editor.getSnapshot()).toMatchObject({
+      processing: false,
+      error: null,
+      refusal: null,
+      selection: { file: pending, source: null },
+    });
+
+    const retrying = context.editor.apply(policy);
+    await expect.poll(() => context.opens.length).toBe(2);
+    const decoded = source();
+    context.opens[1].result.resolve({ ok: true, source: decoded.picture });
+    await expect.poll(() => decoded.encodes.length).toBe(1);
+    decoded.encodes[0].result.resolve(canonical);
+    await expect.poll(() => context.requests.length).toBe(1);
+    context.requests[0].result.resolve({ success: true });
+    await retrying;
+  });
+
+  it('clears the open edit and shows processing as soon as an SDR replacement begins decoding', async () => {
+    const context = setup();
+    const first = await selectReady(context);
+    const next = file('next.png');
+    const selecting = context.editor.select(next, policy);
+    await expect.poll(() => context.opens.length).toBe(2);
+    expect(first.isDisposed()).toBe(false);
+    expect(context.editor.getSnapshot().processing).toBe(false);
+
+    context.opens[1].onLocalDecode?.();
+    expect(first.isDisposed()).toBe(true);
+    expect(context.editor.getSnapshot()).toMatchObject({
+      processing: true,
+      selection: { file: next, source: null },
+      error: null,
+      refusal: null,
+    });
+
+    const decoded = source();
+    context.opens[1].result.resolve({ ok: true, source: decoded.picture });
+    await selecting;
+    expect(context.editor.getSnapshot()).toMatchObject({
+      processing: false,
+      selection: { file: next, source: decoded.picture },
+    });
+  });
+
+  it('routes unsupported file types to error and clears any open edit', async () => {
+    const context = setup();
+    const first = await selectReady(context);
+    const selecting = context.editor.select(file('vector.svg', 'image/svg+xml'), policy);
+    await expect.poll(() => context.opens.length).toBe(2);
+    context.opens[1].result.resolve({ ok: false, error: 'Choose a PNG or GIF picture.' });
+    await selecting;
+    expect(first.isDisposed()).toBe(true);
+    expect(context.editor.getSnapshot()).toMatchObject({
+      selection: null,
+      error: 'Choose a PNG or GIF picture.',
+      refusal: null,
     });
   });
 

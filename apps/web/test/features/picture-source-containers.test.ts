@@ -37,6 +37,11 @@ const allHdrPolicy: PictureSelectionPolicy = {
 const unclearMsg = 'Unable to tell whether this picture is HDR';
 const unsupportedMsg = 'This kind of HDR picture is not supported';
 const refused = (message: string) => ({ ok: false, refusal: expect.stringContaining(message) });
+const localError = (message: string) => ({
+  ok: false,
+  error: expect.stringContaining(message),
+  retryable: true,
+});
 
 const adobe = 'xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0">';
 const apple = "xmlns:a='urn:com:apple:photo:2020:aux:hdrgainmap'>";
@@ -63,8 +68,18 @@ function stubWorker(width = 64, height = 64) {
   );
 }
 
-const open = (bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>, policy = allHdrPolicy) =>
-  openPicture(new Blob([bytes]), policy, limits, new AbortController().signal);
+const open = (
+  bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>,
+  type: string,
+  policy = allHdrPolicy
+) => openPicture(new Blob([bytes], { type }), policy, limits, new AbortController().signal);
+const openJpeg = (bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>) =>
+  open(bytes, 'image/jpeg');
+const openPng = (bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>) => open(bytes, 'image/png');
+const openWebp = (bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>) =>
+  open(bytes, 'image/webp');
+const openAvif = (bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>) =>
+  open(bytes, 'image/avif');
 
 function ispe(width = 64, height = 64) {
   const data = Buffer.alloc(12);
@@ -95,7 +110,7 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
         ],
         { littleEndian }
       );
-      const opened = await open(file);
+      const opened = await openJpeg(file);
       expect(opened.ok && 'original' in opened.source).toBe(true);
     }
   );
@@ -106,7 +121,7 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
     { name: 'depth map', type: undefinedType },
   ])('opens a camera photo with an attached $name as SDR', async ({ type }) => {
     const picture = await jpeg();
-    const opened = await open(multiPicture(picture, [{ type, bytes: picture }]));
+    const opened = await openJpeg(multiPicture(picture, [{ type, bytes: picture }]));
     expect(opened.ok && 'process' in opened.source).toBe(true);
   });
 
@@ -119,7 +134,7 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
     },
     { name: 'ISO', segment: app(226, 'urn:iso:std:iso:ts:21496:-1\0') },
   ])('refuses $name that declares a missing gain map', async ({ segment }) => {
-    expect(await open(withSegments(await jpeg(), segment))).toEqual(refused(unclearMsg));
+    expect(await openJpeg(withSegments(await jpeg(), segment))).toEqual(refused(unclearMsg));
   });
 
   it.each([
@@ -178,12 +193,12 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
       build: (picture: Buffer) => withSegments(picture, Buffer.from([255, 255]), xmp(adobe)),
     },
   ])('refuses $name as unclear HDR metadata', async ({ build }) => {
-    expect(await open(build(await jpeg()))).toEqual(refused(unclearMsg));
+    expect(await openJpeg(build(await jpeg()))).toEqual(refused(unclearMsg));
   });
 
   it('ignores a caption that only mentions a gain-map address', async () => {
     const caption = xmp('><dc:description>http://ns.adobe.com/hdr-gain-map/1.0/</dc:description>');
-    const opened = await open(withSegments(await jpeg(), caption));
+    const opened = await openJpeg(withSegments(await jpeg(), caption));
     expect(opened.ok && 'process' in opened.source).toBe(true);
   });
 
@@ -192,29 +207,25 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
     const part = (number: number, bytes: Buffer) =>
       app(226, Buffer.concat([Buffer.from('ICC_PROFILE\0'), Buffer.from([number, 2]), bytes]));
     expect(
-      await open(
+      await openJpeg(
         withSegments(await jpeg(), part(1, icc.subarray(0, 140)), part(2, icc.subarray(140)))
       )
     ).toEqual(refused(unsupportedMsg));
   });
 
   it('refuses an ordinary damaged JPEG without reporting an HDR error', async () => {
-    expect(await open((await jpeg()).subarray(0, 100))).toMatchObject({
-      ok: false,
-      refusal: 'Choose a picture with valid dimensions.',
-    });
-    expect(await open(Buffer.from([255, 216, 255, 224, 0, 0, ...Array(20).fill(0)]))).toMatchObject(
-      {
-        ok: false,
-        refusal: 'Choose a picture with valid dimensions.',
-      }
+    expect(await openJpeg((await jpeg()).subarray(0, 100))).toMatchObject(
+      localError('Choose a picture with valid dimensions.')
     );
+    expect(
+      await openJpeg(Buffer.from([255, 216, 255, 224, 0, 0, ...Array(20).fill(0)]))
+    ).toMatchObject(localError('Choose a picture with valid dimensions.'));
   });
 
   it('accepts a multi-scan JPEG with segments between entropy data and EOI', async () => {
     const body = (await jpeg()).subarray(0, -2);
     const comment = Buffer.from([255, 254, 0, 4, 1, 2]);
-    const opened = await open(
+    const opened = await openJpeg(
       Buffer.concat([body, Buffer.from([255, 255]), comment, Buffer.from([255, 217])])
     );
     expect(opened.ok && 'process' in opened.source).toBe(true);
@@ -222,10 +233,9 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
 
   it('refuses a JPEG with a truncated segment after entropy data', async () => {
     const body = (await jpeg()).subarray(0, -2);
-    expect(await open(Buffer.concat([body, Buffer.from([255, 254, 0, 9, 1])]))).toMatchObject({
-      ok: false,
-      refusal: 'Choose a valid JPEG picture.',
-    });
+    expect(await openJpeg(Buffer.concat([body, Buffer.from([255, 254, 0, 9, 1])]))).toMatchObject(
+      localError('Choose a valid JPEG picture.')
+    );
   });
 
   it('terminates cleanly when a JPEG shrinks mid-read during EOI scanning', async () => {
@@ -238,12 +248,12 @@ describe('JPEG container inspection', drivenAdapterUnitTests, () => {
     }
     expect(
       await openPicture(
-        new ShrinkingBlob([body]),
+        new ShrinkingBlob([body], { type: 'image/jpeg' }),
         allHdrPolicy,
         limits,
         new AbortController().signal
       )
-    ).toMatchObject({ ok: false, refusal: 'Choose a valid JPEG picture.' });
+    ).toMatchObject(localError('Choose a valid JPEG picture.'));
   });
 });
 
@@ -274,7 +284,7 @@ describe('PNG and WebP container inspection', drivenAdapterUnitTests, () => {
       message: unclearMsg,
     },
   ])('refuses a PNG with $name', async ({ chunk, message }) => {
-    expect(await open(withChunks(await png(), chunk))).toEqual(refused(message));
+    expect(await openPng(withChunks(await png(), chunk))).toEqual(refused(message));
   });
 
   it.each([
@@ -283,36 +293,35 @@ describe('PNG and WebP container inspection', drivenAdapterUnitTests, () => {
     { name: 'an empty profile', chunk: pngChunk('iCCP', Buffer.from('Display')) },
     { name: 'a wide-gamut SDR code', chunk: pngChunk('cICP', Buffer.from([12, 13, 0, 1])) },
   ])('opens a PNG with $name as SDR', async ({ chunk }) => {
-    const opened = await open(withChunks(await png(), chunk));
+    const opened = await openPng(withChunks(await png(), chunk));
     expect(opened.ok && 'process' in opened.source).toBe(true);
   });
 
   it('refuses a PNG with a damaged HDR tag before later chunks', async () => {
     const damaged = iccp('Display', deflateSync(profile(16).subarray(0, 146)));
     const later = pngChunk('cICP', Buffer.from([9, 16, 0, 1]));
-    expect(await open(withChunks(await png(), damaged, later))).toEqual(refused(unclearMsg));
+    expect(await openPng(withChunks(await png(), damaged, later))).toEqual(refused(unclearMsg));
   });
 
   it('refuses an animated HDR PNG as unsupported HDR', async () => {
     const animation = pngChunk('acTL', Buffer.from([0, 0, 0, 2, 0, 0, 0, 0]));
-    expect(await open(withChunks(await fixture('profile-pq.png'), animation))).toEqual(
+    expect(await openPng(withChunks(await fixture('profile-pq.png'), animation))).toEqual(
       refused(unsupportedMsg)
     );
   });
 
   it('refuses a truncated PNG before decoding', async () => {
-    expect(await open((await png()).subarray(0, 30))).toMatchObject({
-      ok: false,
-      refusal: 'Choose a valid PNG picture.',
-    });
+    expect(await openPng((await png()).subarray(0, 30))).toMatchObject(
+      localError('Choose a valid PNG picture.')
+    );
   });
 
   it('refuses a minimal animated PNG header before decoding', async () => {
     const minimalApng = new Uint8Array(20);
     minimalApng.set([137, 80, 78, 71, 13, 10, 26, 10]);
     minimalApng.set(new TextEncoder().encode('acTL'), 12);
-    expect(await open(minimalApng)).toMatchObject(
-      refused('Animated PNG pictures are not supported')
+    expect(await openPng(minimalApng)).toMatchObject(
+      localError('Animated PNG pictures are not supported')
     );
   });
 
@@ -327,17 +336,17 @@ describe('PNG and WebP container inspection', drivenAdapterUnitTests, () => {
   };
 
   it('refuses a WebP with an HDR ICC profile', async () => {
-    expect(await open(await withWebpIccp(profile(16)))).toEqual(refused(unsupportedMsg));
+    expect(await openWebp(await withWebpIccp(profile(16)))).toEqual(refused(unsupportedMsg));
   });
 
   it('refuses a WebP with a damaged HDR ICC profile', async () => {
-    expect(await open(await withWebpIccp(profile(16).subarray(0, 146)))).toEqual(
+    expect(await openWebp(await withWebpIccp(profile(16).subarray(0, 146)))).toEqual(
       refused(unclearMsg)
     );
   });
 
   it('opens a WebP with an SDR ICC profile as SDR', async () => {
-    const opened = await open(await withWebpIccp(profile(13)));
+    const opened = await openWebp(await withWebpIccp(profile(13)));
     expect(opened.ok && 'process' in opened.source).toBe(true);
   });
 
@@ -351,20 +360,18 @@ describe('PNG and WebP container inspection', drivenAdapterUnitTests, () => {
     vp8xAnim[20] = 2;
     const expected =
       'Animated WebP pictures are not supported as an editor source. Choose a GIF to preserve animation.';
-    expect(await open(anmf)).toMatchObject({ ok: false, refusal: expected });
-    expect(await open(vp8xAnim)).toMatchObject({ ok: false, refusal: expected });
+    expect(await openWebp(anmf)).toMatchObject(localError(expected));
+    expect(await openWebp(vp8xAnim)).toMatchObject(localError(expected));
   });
 
   it('refuses a truncated WebP container or chunk', async () => {
     const webp = await fixture('profile-canonical.webp');
-    expect(await open(webp.subarray(0, 32))).toMatchObject({
-      ok: false,
-      refusal: 'Choose a picture with valid dimensions.',
-    });
-    expect(await open(webp.subarray(0, 40))).toMatchObject({
-      ok: false,
-      refusal: 'Unable to decode this WebP picture.',
-    });
+    expect(await openWebp(webp.subarray(0, 32))).toMatchObject(
+      localError('Choose a picture with valid dimensions.')
+    );
+    expect(await openWebp(webp.subarray(0, 40))).toMatchObject(
+      localError('Unable to decode this WebP picture.')
+    );
   });
 });
 
@@ -372,7 +379,7 @@ describe('AVIF container inspection', drivenAdapterUnitTests, () => {
   const icc = (transfer?: number) => box('colr', Buffer.from('prof'), profile(transfer));
 
   it.each([false, true])('opens primary HDR AVIF (wide items: %s)', async (wide) => {
-    const opened = await open(avif([ispe(), nclx(16)], { wide }));
+    const opened = await openAvif(avif([ispe(), nclx(16)], { wide }));
     expect(opened.ok && 'original' in opened.source).toBe(true);
   });
 
@@ -382,23 +389,23 @@ describe('AVIF container inspection', drivenAdapterUnitTests, () => {
     { name: 'HDR brightness on SDR', properties: [ispe(), nclx(13), box('clli', Buffer.alloc(4))] },
     { name: 'no color information', properties: [ispe()] },
   ])('refuses AVIF with $name', async ({ properties }) => {
-    expect(await open(avif(properties))).toEqual(refused(unclearMsg));
+    expect(await openAvif(avif(properties))).toEqual(refused(unclearMsg));
   });
 
   it('opens an AVIF with an agreeing HDR ICC profile', async () => {
-    const opened = await open(avif([ispe(), nclx(18), icc(18)]));
+    const opened = await openAvif(avif([ispe(), nclx(18), icc(18)]));
     expect(opened.ok && 'original' in opened.source).toBe(true);
   });
 
   it('treats a single-frame AVIF sequence as a still HDR picture', async () => {
     const singleFrame = await fixture('profile-hdr/animated-hlg.avif');
     singleFrame.writeUInt32BE(1, singleFrame.indexOf('stsz') + 12);
-    const opened = await open(singleFrame);
+    const opened = await openAvif(singleFrame);
     expect(opened.ok && 'original' in opened.source).toBe(true);
   });
 
   it.each([false, true])('refuses a gain-map AVIF (wide items: %s)', async (wide) => {
-    expect(await open(avif([ispe(), nclx(13)], { wide, itemType: 'tmap' }))).toEqual(
+    expect(await openAvif(avif([ispe(), nclx(13)], { wide, itemType: 'tmap' }))).toEqual(
       refused(unsupportedMsg)
     );
   });
@@ -406,11 +413,11 @@ describe('AVIF container inspection', drivenAdapterUnitTests, () => {
   it('refuses an animated AVIF whose still picture declares a different transfer', async () => {
     const mismatched = await fixture('profile-hdr/animated-pq.avif');
     mismatched[mismatched.indexOf('nclx') + 7] = 18;
-    expect(await open(mismatched)).toEqual(refused(unclearMsg));
+    expect(await openAvif(mismatched)).toEqual(refused(unclearMsg));
   });
 
   it.each([24, 100, 240, 300])('refuses an AVIF cut off after %i bytes', async (length) => {
-    expect(await open((await fixture('profile-hdr/pq.avif')).subarray(0, length))).toEqual(
+    expect(await openAvif((await fixture('profile-hdr/pq.avif')).subarray(0, length))).toEqual(
       refused(unclearMsg)
     );
   });
@@ -418,20 +425,19 @@ describe('AVIF container inspection', drivenAdapterUnitTests, () => {
   it.each(['pitm', 'iprp', 'ipco', 'ipma', 'meta'])('refuses an AVIF missing %s', async (type) => {
     const file = avif([ispe(), nclx(16)]);
     file.write('free', file.indexOf(type), 'latin1');
-    expect(await open(file)).toEqual(refused(unclearMsg));
+    expect(await openAvif(file)).toEqual(refused(unclearMsg));
   });
 
   it.each(['stsd', 'stsz', 'stbl', 'av01'])('refuses an animated AVIF missing %s', async (type) => {
     const file = await fixture('profile-hdr/animated-pq.avif');
     if (type === 'av01') file.writeUInt32BE(4, file.indexOf('av01', file.indexOf('stsd')) - 4);
     else file.write('free', file.indexOf(type), 'latin1');
-    expect(await open(file)).toEqual(refused(unclearMsg));
+    expect(await openAvif(file)).toEqual(refused(unclearMsg));
   });
 
-  it('rejects non-AVIF ISOBMFF containers as invalid SDR sources', async () => {
-    expect(await open(box('ftyp', Buffer.from('isom\0\0\0\0mp42')))).toMatchObject({
-      ok: false,
-      refusal: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
-    });
+  it('rejects non-AVIF ISOBMFF containers with an allowed MIME type as invalid local sources', async () => {
+    expect(await openPng(box('ftyp', Buffer.from('isom\0\0\0\0mp42')))).toMatchObject(
+      localError('Choose a valid JPEG, PNG, WebP, or GIF picture.')
+    );
   });
 });

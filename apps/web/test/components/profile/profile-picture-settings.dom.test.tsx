@@ -396,7 +396,7 @@ describe('Profile picture settings', componentTests, () => {
               f === 'image/webp' ? 'WebP' : f.replace('image/', '').toUpperCase()
             )
           );
-          return { ok: false, refusal: `Choose a ${list} picture.` };
+          return { ok: false, error: `Choose a ${list} picture.` };
         }
         return opened();
       });
@@ -445,7 +445,8 @@ describe('Profile picture settings', componentTests, () => {
         picture,
         picturePolicy,
         profile.pictureUploadLimits,
-        expect.any(AbortSignal)
+        expect.any(AbortSignal),
+        expect.any(Function)
       )
     );
     expect(screen.getByRole('slider', { name: 'Zoom' })).toHaveValue('1');
@@ -854,7 +855,8 @@ describe('Profile picture settings', componentTests, () => {
       source,
       picturePolicy,
       profile.pictureUploadLimits,
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      expect.any(Function)
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -1053,7 +1055,8 @@ describe('Profile picture settings', componentTests, () => {
       file,
       picturePolicy,
       profile.pictureUploadLimits,
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      expect.any(Function)
     );
     const accepted = { ...profile, version: 2, pictureAssetId: 'fitted_picture' };
     vi.mocked(pictureStorage.save).mockResolvedValue(accepted);

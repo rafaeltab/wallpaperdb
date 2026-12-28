@@ -38,9 +38,10 @@ beforeEach(async () => {
   vi.stubGlobal('HTMLImageElement', class {});
   closed.mockReset();
   draw.mockReset();
-  source = new Blob([
-    await readFile(new URL('../../../web-e2e/fixtures/profile-small.png', import.meta.url)),
-  ]);
+  source = new Blob(
+    [await readFile(new URL('../../../web-e2e/fixtures/profile-small.png', import.meta.url))],
+    { type: 'image/png' }
+  );
   // Real canonical pixels from the browser journey, with an encoder-added XMP chunk.
   const bytes = await readFile(new URL('../fixtures/profile-canonical.webp', import.meta.url));
   bytes[20] |= 4;
@@ -71,12 +72,15 @@ it.each(['png', 'gif'])(
   async (format) => {
     const file =
       format === 'gif'
-        ? new Blob([
-            Buffer.from(
-              '47494638396101000100800000000000ffffff2c00000000010001000002024401003b',
-              'hex'
-            ),
-          ])
+        ? new Blob(
+            [
+              Buffer.from(
+                '47494638396101000100800000000000ffffff2c00000000010001000002024401003b',
+                'hex'
+              ),
+            ],
+            { type: 'image/gif' }
+          )
         : source;
     const limits = { maxPixels: 20_000_000, maxDecodedBytes: 80_000_000 };
     const callbacks: Array<(blob: Blob) => void> = [];

@@ -7,17 +7,20 @@ import { drivenAdapterUnitTests } from '../helpers/tags';
 
 /** A looping GIF of single-pixel frames, with one delay per frame in milliseconds. */
 function animation(delays: number[]) {
-  return new Blob([
-    Buffer.concat([
-      Buffer.from('47494638396101000100800000000000ffffff', 'hex'),
-      Buffer.from('21ff0b4e45545343415045322e300301000000', 'hex'),
-      ...delays.map((delay) => {
-        const centiseconds = (delay / 10).toString(16).padStart(2, '0');
-        return Buffer.from(`21f90404${centiseconds}0000002c0000000001000100000202440100`, 'hex');
-      }),
-      Buffer.from('3b', 'hex'),
-    ]),
-  ]);
+  return new Blob(
+    [
+      Buffer.concat([
+        Buffer.from('47494638396101000100800000000000ffffff', 'hex'),
+        Buffer.from('21ff0b4e45545343415045322e300301000000', 'hex'),
+        ...delays.map((delay) => {
+          const centiseconds = (delay / 10).toString(16).padStart(2, '0');
+          return Buffer.from(`21f90404${centiseconds}0000002c0000000001000100000202440100`, 'hex');
+        }),
+        Buffer.from('3b', 'hex'),
+      ]),
+    ],
+    { type: 'image/gif' }
+  );
 }
 
 async function frameDurations(picture: Blob) {

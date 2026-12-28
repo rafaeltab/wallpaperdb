@@ -255,7 +255,7 @@ export async function inspectJpeg(
   if (gainMap)
     return inspectGainMapJpeg(gainMap, bytes.size, header.dimensions, policy.temporaryInput);
   if (await profileTransfer(pictureBytes(new Blob(header.profile), signal))) return unsupportedHdr;
-  const format = checkFormatAllowed(declaredType, 'image/jpeg', policy.acceptedSourceFormats);
+  const format = checkFormatAllowed(declaredType, policy.acceptedSourceFormats);
   if (format) return format;
   const dimensions = checkLocalDimensions(header.dimensions);
   if (dimensions) return dimensions;

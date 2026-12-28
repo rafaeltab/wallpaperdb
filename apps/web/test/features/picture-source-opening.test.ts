@@ -10,6 +10,7 @@ import {
   fixture,
   multiPicture,
   nclx,
+  pngChunk,
   withSegments,
   xmp,
 } from '../fixtures/picture-containers';
@@ -96,15 +97,15 @@ describe('opening real encoder fixtures through openPicture', drivenAdapterUnitT
   });
 
   it.each([
-    'profile-jpeg-colors/profile-sdr.jpg',
-    '../../../web-e2e/fixtures/profile-small.png',
-    '../../../web-e2e/fixtures/profile-transparent-p3.png',
-    'profile-canonical.webp',
-    'profile-looping.gif',
-  ])('opens %s as a local SDR source', async (file) => {
+    { file: 'profile-jpeg-colors/profile-sdr.jpg', type: 'image/jpeg' },
+    { file: '../../../web-e2e/fixtures/profile-small.png', type: 'image/png' },
+    { file: '../../../web-e2e/fixtures/profile-transparent-p3.png', type: 'image/png' },
+    { file: 'profile-canonical.webp', type: 'image/webp' },
+    { file: 'profile-looping.gif', type: 'image/gif' },
+  ])('opens $file as a local SDR source', async ({ file, type }) => {
     const { preview } = stubPreviewWorker();
     const opened = await openPicture(
-      new Blob([await fixture(file)]),
+      new Blob([await fixture(file)], { type }),
       picturePolicy,
       limits,
       new AbortController().signal
@@ -124,8 +125,6 @@ describe('opening real encoder fixtures through openPicture', drivenAdapterUnitT
     { file: 'profile-pq.png', message: 'This kind of HDR picture is not supported' },
     { file: 'profile-hlg.png', message: 'This kind of HDR picture is not supported' },
     { file: 'profile-hdr/still.heic', message: 'HEIC pictures are not supported' },
-    { file: 'profile-animated.png', message: 'Animated PNG pictures are not supported' },
-    { file: 'profile-hdr/sdr.avif', message: 'Choose a valid JPEG, PNG, WebP, or GIF picture.' },
   ])('refuses $file before decoding', async ({ file, message }) => {
     const { decode, worker } = forbidDecoding();
     const opened = await openPicture(
@@ -134,7 +133,31 @@ describe('opening real encoder fixtures through openPicture', drivenAdapterUnitT
       limits,
       new AbortController().signal
     );
-    expect(opened).toMatchObject({ ok: false, refusal: expect.stringContaining(message) });
+    expect(opened).toEqual({ ok: false, refusal: expect.stringContaining(message) });
+    expect(decode).not.toHaveBeenCalled();
+    expect(worker).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      file: 'profile-animated.png',
+      type: 'image/png',
+      message: 'Animated PNG pictures are not supported',
+    },
+    {
+      file: 'profile-hdr/sdr.avif',
+      type: 'image/avif',
+      message: 'Choose a JPEG, PNG, WebP, or GIF picture.',
+    },
+  ])('rejects $file before decoding', async ({ file, type, message }) => {
+    const { decode, worker } = forbidDecoding();
+    const opened = await openPicture(
+      new Blob([await fixture(file)], { type }),
+      allHdrPolicy,
+      limits,
+      new AbortController().signal
+    );
+    expect(opened).toMatchObject({ ok: false, error: expect.stringContaining(message) });
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();
   });
@@ -184,15 +207,38 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
     expect(worker).not.toHaveBeenCalled();
   });
 
-  it('refuses formats excluded by acceptedSourceFormats and misleading bytes', async () => {
+  it('rejects formats excluded by acceptedSourceFormats, untyped/mislabelled files, and misleading bytes', async () => {
     const { decode, worker } = forbidDecoding();
     const jpegOnly = { ...picturePolicy, acceptedSourceFormats: ['image/jpeg'] };
-    const png = new Blob([await fixture('../../../web-e2e/fixtures/profile-small.png')], {
-      type: 'image/png',
-    });
-    expect(await openPicture(png, jpegOnly, limits, new AbortController().signal)).toEqual({
+    const pngBytes = await fixture('../../../web-e2e/fixtures/profile-small.png');
+    expect(
+      await openPicture(
+        new Blob([pngBytes], { type: 'image/png' }),
+        jpegOnly,
+        limits,
+        new AbortController().signal
+      )
+    ).toEqual({
       ok: false,
-      refusal: 'Choose a JPEG picture.',
+      error: 'Choose a JPEG picture.',
+    });
+    // Untyped or mislabelled SDR files are rejected by declared type, not admitted by sniffing.
+    expect(
+      await openPicture(new Blob([pngBytes]), picturePolicy, limits, new AbortController().signal)
+    ).toEqual({
+      ok: false,
+      error: 'Choose a JPEG, PNG, WebP, or GIF picture.',
+    });
+    expect(
+      await openPicture(
+        new Blob([pngBytes], { type: 'image/svg+xml' }),
+        picturePolicy,
+        limits,
+        new AbortController().signal
+      )
+    ).toEqual({
+      ok: false,
+      error: 'Choose a JPEG, PNG, WebP, or GIF picture.',
     });
     expect(
       await openPicture(
@@ -203,13 +249,20 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
       )
     ).toMatchObject({
       ok: false,
-      refusal: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
+      error: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
+      retryable: true,
     });
     expect(
-      await openPicture(new Blob(['tiny']), picturePolicy, limits, new AbortController().signal)
+      await openPicture(
+        new Blob(['tiny'], { type: 'image/png' }),
+        picturePolicy,
+        limits,
+        new AbortController().signal
+      )
     ).toMatchObject({
       ok: false,
-      refusal: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
+      error: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
+      retryable: true,
     });
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();
@@ -423,10 +476,26 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
       )
     ).toMatchObject({
       ok: false,
-      refusal: expect.stringContaining('Animated PNG pictures are not supported'),
+      error: expect.stringContaining('Animated PNG pictures are not supported'),
+      retryable: true,
     });
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();
+  });
+
+  it('reads only bounded chunk headers when inspecting a large multi-IDAT PNG', async () => {
+    stubPreviewWorker();
+    const small = await fixture('../../../web-e2e/fixtures/profile-small.png');
+    const idatChunk = pngChunk('IDAT', Buffer.alloc(65536, 1));
+    const manyIdats = Array.from({ length: 128 }, () => idatChunk);
+    const largePng = new CountedBlob(
+      [small.subarray(0, 33), ...manyIdats, small.subarray(small.length - 12)],
+      { type: 'image/png' }
+    );
+    const opened = await openPicture(largePng, picturePolicy, limits, new AbortController().signal);
+    expect(opened.ok && 'process' in opened.source).toBe(true);
+    // 8 MiB PNG inspected with one 64 KiB header window plus 8-byte IDAT headers (~66 KiB total).
+    expect(largePng.bytesRead).toBeLessThan(128 * 1024);
   });
 
   it('jumps over 32 MiB of pixels to a JPEG gain map or AVIF header without reading them', async () => {

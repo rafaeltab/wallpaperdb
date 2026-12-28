@@ -10,9 +10,10 @@ import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterIntegrationTests } from '../helpers/tags';
 
 async function openPictureSource(file: Blob, signal: AbortSignal, limits?: PictureDecodedLimits) {
-  const res = await openPicture(file, picturePolicy, limits, signal);
-  if (!res.ok || !('process' in res.source)) throw new Error(res.ok ? 'Not local' : res.refusal);
-  return res.source;
+  const r = await openPicture(file, picturePolicy, limits, signal);
+  if (!r.ok || !('process' in r.source))
+    throw new Error(r.ok ? 'HDR' : 'refusal' in r ? r.refusal : r.error);
+  return r.source;
 }
 
 afterEach(() => {

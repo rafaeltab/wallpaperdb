@@ -183,11 +183,12 @@ check: ## Build, lint, type-check, and format-check (optional PACKAGE)
 	@$(TURBO) run build lint check-types format:check $(SELECTED_REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
 CHECK_PACKAGE_TASKS := build lint lint:architecture check-types format:check test:unit test:integration coverage check-crap
+CHECK_PACKAGE_CONCURRENCY ?= $(CI_CONCURRENCY)
 
 check-package: ## Build, lint, type-check, format-check, test, cover, and CRAP-check one workspace before make ci (requires PACKAGE)
 	$(if $(PACKAGE),,$(error check-package requires PACKAGE, e.g. make check-package PACKAGE=web))
 	@$(if $(filter --dry%,$(TURBO_FLAGS)),true,$(TURBO) run crap:validate --filter=// $(TURBO_OUTPUT) >&2)
-	@$(if $(filter --dry%,$(TURBO_FLAGS)),,WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY)) $(call run-coverage-task,$(CHECK_PACKAGE_TASKS),$(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped,$(COVERAGE_TURBO_CONCURRENCY),check-package)
+	@$(if $(filter --dry%,$(TURBO_FLAGS)),,WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY)) $(call run-coverage-task,$(CHECK_PACKAGE_TASKS),$(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped,$(CHECK_PACKAGE_CONCURRENCY),check-package)
 
 run: ## Run a package.json script (requires PACKAGE and SCRIPT; optional ARGS)
 	$(if $(PACKAGE),,$(error run requires PACKAGE, e.g. make run PACKAGE=web SCRIPT=preview))

@@ -60,3 +60,24 @@ test(
 		expect(commands("auth")[1]).not.toMatch(/docker-validation/);
 	},
 );
+
+test.each([
+	["4 tasks by default", [], 4],
+	["CI_CONCURRENCY tasks", ["CI_CONCURRENCY=1"], 1],
+	[
+		"CHECK_PACKAGE_CONCURRENCY tasks when both are set",
+		["CI_CONCURRENCY=1", "CHECK_PACKAGE_CONCURRENCY=6"],
+		6,
+	],
+])(
+	"check-package runs at most %s at once",
+	commandTests,
+	(_, settings, limit) => {
+		expect(output("check-package", "PACKAGE=asset", ...settings)).toMatch(
+			new RegExp(
+				`check-crap --filter=@wallpaperdb/asset .*--concurrency=${limit}$`,
+				"m",
+			),
+		);
+	},
+);

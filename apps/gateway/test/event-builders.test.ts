@@ -83,6 +83,7 @@ describe('Event builders', functionalDetailTests, () => {
       type: 'test',
       data: {},
     });
+    expect(published).toHaveLength(4);
     for (const event of published) {
       expect(event.time).toBe(defaultEvent.time);
       expect(event.id).toContain(event.time);

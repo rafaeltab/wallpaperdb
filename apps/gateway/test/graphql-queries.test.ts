@@ -123,15 +123,23 @@ describe('GraphQL catalogue queries', functionalDetailTests, () => {
     await expect(queries.getProfiles(['first', 'second'])).rejects.toThrow('boom');
   });
 
-  it.each([
-    { label: 'SINGLE missing bits', depth: { kind: 'SINGLE', bits: null } },
-    {
-      label: 'GAIN_MAP missing baseBits',
-      depth: { kind: 'GAIN_MAP', baseBits: null, mapBits: 10 },
-    },
-    { label: 'GAIN_MAP missing mapBits', depth: { kind: 'GAIN_MAP', baseBits: 8, mapBits: null } },
-  ])('fails decoding when Asset depth is $label', async ({ depth }) => {
+  it('rejects mixed classified GraphQL search rejections instead of silently picking the first', async () => {
     const queries = new GraphqlCatalogueQueries(async () => ({
+      status: 200,
+      body: {
+        data: null,
+        errors: [
+          { message: 'bad cursor', extensions: { code: 'INVALID_CURSOR' } },
+          { message: 'bad input', extensions: { code: 'BAD_USER_INPUT' } },
+        ],
+      },
+    }));
+
+    await expect(queries.browseWallpapers()).rejects.toThrow('mixed errors');
+  });
+
+  function wallpaperResponseWithDepth(depth: unknown) {
+    return {
       status: 200,
       body: {
         data: {
@@ -158,8 +166,50 @@ describe('GraphQL catalogue queries', functionalDetailTests, () => {
           },
         },
       },
-    }));
+    };
+  }
 
-    await expect(queries.getWallpaper('wlpr_a')).rejects.toThrow();
+  it.each([
+    {
+      label: 'SINGLE',
+      raw: { kind: 'SINGLE', bits: 10, baseBits: null, mapBits: null },
+      decoded: { kind: 'single', bits: 10 },
+    },
+    {
+      label: 'GAIN_MAP',
+      raw: { kind: 'GAIN_MAP', bits: null, baseBits: 8, mapBits: 10 },
+      decoded: { kind: 'gain-map', baseBits: 8, mapBits: 10 },
+    },
+  ])('decodes valid $label Asset depth values accurately', async ({ raw, decoded }) => {
+    const queries = new GraphqlCatalogueQueries(async () => wallpaperResponseWithDepth(raw));
+
+    const outcome = await queries.getWallpaper('wlpr_a');
+
+    expect(outcome).toMatchObject({
+      _tag: 'Ok',
+      value: { asset: { capabilities: [{ depth: decoded }] } },
+    });
+  });
+
+  it.each([
+    {
+      label: 'SINGLE missing bits',
+      depth: { kind: 'SINGLE', bits: null, baseBits: null, mapBits: null },
+      field: 'bits',
+    },
+    {
+      label: 'GAIN_MAP missing baseBits',
+      depth: { kind: 'GAIN_MAP', bits: null, baseBits: null, mapBits: 10 },
+      field: 'baseBits',
+    },
+    {
+      label: 'GAIN_MAP missing mapBits',
+      depth: { kind: 'GAIN_MAP', bits: null, baseBits: 8, mapBits: null },
+      field: 'mapBits',
+    },
+  ])('fails decoding when Asset depth is $label', async ({ depth, field }) => {
+    const queries = new GraphqlCatalogueQueries(async () => wallpaperResponseWithDepth(depth));
+
+    await expect(queries.getWallpaper('wlpr_a')).rejects.toThrow(field);
   });
 });

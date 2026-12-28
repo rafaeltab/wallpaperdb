@@ -34,7 +34,10 @@ export function catalogueDomainContract(
       await dsl.expectWallpaperVisible('kept', {
         wallpaperId: 'kept',
         profileId: 'owner',
-        asset: { id: 'kept' },
+        asset: {
+          id: 'kept',
+          capabilities: [{ depth: { kind: 'single', bits: 8 } }, { depth: null }],
+        },
       });
     });
   });

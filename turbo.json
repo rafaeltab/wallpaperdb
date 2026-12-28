@@ -113,6 +113,8 @@
 				"vitest*.ts",
 				"limit-file-size.config.ts",
 				"tsconfig.tooling.json",
+				"knip.json",
+				"turbo.json",
 				"biome.json",
 				"package.json"
 			],

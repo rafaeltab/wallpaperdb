@@ -7,6 +7,7 @@ import { expect } from 'vitest';
 import { type CatalogueBackfill, createApp } from '../../../src/app.js';
 import type { Config } from '../../../src/config.js';
 import { createGatewayTester } from '../../setup.js';
+import { type AliasScope, createAliasScope } from '../domain/aliases.js';
 import {
   type AssetDeliveryCapabilities,
   emptyDelivery,
@@ -55,6 +56,10 @@ export class GatewayStackProtocol {
 
   getEnvironment() {
     return this.tester.getEnvironment();
+  }
+
+  aliases(prefix?: string): AliasScope {
+    return createAliasScope(prefix);
   }
 
   setup() {

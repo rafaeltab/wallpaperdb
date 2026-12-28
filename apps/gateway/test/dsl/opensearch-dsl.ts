@@ -10,6 +10,7 @@ import type {
   ProjectionChange,
   ProjectionOutcome,
 } from '../../src/capabilities/projection/index.js';
+import { type AliasScope, createAliasScope } from './domain/aliases.js';
 import {
   acquireScopedOpenSearch,
   LiveOpenSearchProtocol,
@@ -18,6 +19,10 @@ import {
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/;
 
 export class LiveOpenSearchDsl extends LiveOpenSearchProtocol {
+  aliases(prefix?: string): AliasScope {
+    return createAliasScope(prefix);
+  }
+
   expectCompleted(outcome: ProjectionOutcome) {
     expect(outcome).toEqual({ _tag: 'Completed' });
   }

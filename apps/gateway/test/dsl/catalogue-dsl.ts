@@ -12,6 +12,7 @@ import type {
   ProjectionChange,
   ProjectionOutcome,
 } from '../../src/capabilities/projection/index.js';
+import { type AliasScope, createAliasScope } from './domain/aliases.js';
 import type { AssetDeliveryCapabilities } from './domain/assets.js';
 import {
   buildAssetCapabilitiesAnnounced,
@@ -21,6 +22,7 @@ import {
   buildWallpaperDeleted,
   buildWallpaperPublished,
 } from './domain/events.js';
+import { AliasedCatalogueDriver } from './drivers/aliased-catalogue-driver.js';
 import type {
   CatalogueDomainDriver,
   DeleteWallpaperOptions,
@@ -40,8 +42,24 @@ export interface ExpectedHandleResolution {
   readonly profile?: Profile | Record<string, unknown>;
 }
 
+export type AliasedCatalogueDomainDsl<
+  D extends CatalogueDomainDriver = CatalogueDomainDriver,
+> = CatalogueDomainDsl<AliasedCatalogueDriver<D>> & {
+  readonly aliases: AliasScope;
+};
+
 export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomainDriver> {
-  constructor(readonly driver: D) {}
+  constructor(
+    readonly driver: D,
+    readonly aliases?: AliasScope
+  ) {}
+
+  scoped(aliases = createAliasScope()): AliasedCatalogueDomainDsl<D> {
+    return new CatalogueDomainDsl(
+      new AliasedCatalogueDriver(this.driver, aliases),
+      aliases
+    ) as AliasedCatalogueDomainDsl<D>;
+  }
 
   record(change: ProjectionChange) {
     return this.driver.record(change);
@@ -58,7 +76,7 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
       readonly delivery?: AssetDeliveryCapabilities;
     } = {}
   ): Promise<ProjectionResult> {
-    const assetId = options.assetId ?? `asset-${wallpaperId}`;
+    const assetId = options.assetId ?? (this.aliases ? wallpaperId : `asset-${wallpaperId}`);
     await this.driver.announceCapabilities(
       assetId,
       options.revision ?? '1',

@@ -1,54 +1,49 @@
 import { expect, it } from 'vitest';
-import type { CatalogueDomainDsl } from '../catalogue-dsl.js';
+import type { AliasedCatalogueDomainDsl, CatalogueDomainDsl } from '../catalogue-dsl.js';
 import { buildProfile } from '../domain/catalogue.js';
 
 export function catalogueDomainContract(
   acquire: () => Promise<CatalogueDomainDsl>,
   options: { readonly release?: (dsl: CatalogueDomainDsl) => Promise<void> } = {}
 ) {
-  const withDsl = async (run: (dsl: CatalogueDomainDsl) => Promise<void>) => {
-    const dsl = await acquire();
+  const withRawDsl = async (run: (dsl: CatalogueDomainDsl) => Promise<void>) => {
+    const raw = await acquire();
     try {
-      await run(dsl);
+      await run(raw);
     } finally {
       if (options.release) {
-        await options.release(dsl);
+        await options.release(raw);
       } else {
-        await dsl.close();
+        await raw.close();
       }
     }
   };
 
+  const withDsl = (run: (dsl: AliasedCatalogueDomainDsl) => Promise<void>) =>
+    withRawDsl((raw) => run(raw.scoped()));
+
   it('publishes a deliverable wallpaper and retrieves it by ID', async () => {
     await withDsl(async (dsl) => {
-      const profileId = `prof_contract_${dsl.driver.kind}_get`;
-      const wallpaperId = `wlpr_contract_${dsl.driver.kind}_get`;
-      const assetId = `asset_contract_${dsl.driver.kind}_get`;
+      await dsl.publishDeliverableWallpaper('kept', { profileId: 'owner', assetId: 'kept' });
 
-      await dsl.publishDeliverableWallpaper(wallpaperId, { profileId, assetId });
-
-      await dsl.expectWallpaperVisible(wallpaperId, {
-        wallpaperId,
-        profileId,
-        asset: { id: assetId },
+      await dsl.expectWallpaperVisible('kept', {
+        wallpaperId: 'kept',
+        profileId: 'owner',
+        asset: { id: 'kept' },
       });
     });
   });
 
   it('browses contributor wallpapers across multiple pages', async () => {
     await withDsl(async (dsl) => {
-      const profileId = `prof_contract_${dsl.driver.kind}_page`;
-      const firstId = `wlpr_contract_${dsl.driver.kind}_page_a`;
-      const secondId = `wlpr_contract_${dsl.driver.kind}_page_b`;
+      await dsl.publishDeliverableWallpaper('a', { profileId: 'owner' });
+      await dsl.publishDeliverableWallpaper('b', { profileId: 'owner' });
 
-      await dsl.publishDeliverableWallpaper(firstId, { profileId, assetId: `asset_${firstId}` });
-      await dsl.publishDeliverableWallpaper(secondId, { profileId, assetId: `asset_${secondId}` });
-
-      const firstPage = await dsl.expectVisibleWallpapers([firstId], { profileId, first: 1 });
+      const firstPage = await dsl.expectVisibleWallpapers(['a'], { profileId: 'owner', first: 1 });
       expect(firstPage.pageInfo.hasNextPage).toBe(true);
 
-      const secondPage = await dsl.expectVisibleWallpapers([secondId], {
-        profileId,
+      const secondPage = await dsl.expectVisibleWallpapers(['b'], {
+        profileId: 'owner',
         first: 1,
         after: firstPage.pageInfo.endCursor ?? '',
       });
@@ -58,16 +53,11 @@ export function catalogueDomainContract(
 
   it('ranks a color-measured wallpaper through color search', async () => {
     await withDsl(async (dsl) => {
-      const profileId = `prof_contract_${dsl.driver.kind}_color`;
-      const wallpaperId = `wlpr_contract_${dsl.driver.kind}_color`;
-      const assetId = `asset_contract_${dsl.driver.kind}_color`;
-      const sourceId = `source_contract_${dsl.driver.kind}_color`;
+      await dsl.publishDeliverableWallpaper('kept', { profileId: 'owner' });
+      await dsl.measureColors('kept', 'kept', { name: 'red' });
 
-      await dsl.publishDeliverableWallpaper(wallpaperId, { profileId, assetId, sourceId });
-      await dsl.measureColors(assetId, sourceId, { name: 'red' });
-
-      await dsl.expectVisibleWallpapers([wallpaperId], {
-        profileId,
+      await dsl.expectVisibleWallpapers(['kept'], {
+        profileId: 'owner',
         color: { targets: [{ color: '#ff0000' }] },
         first: 10,
       });
@@ -76,19 +66,15 @@ export function catalogueDomainContract(
 
   it('excludes wallpapers whose color measurements belong to a different source', async () => {
     await withDsl(async (dsl) => {
-      const profileId = `prof_contract_${dsl.driver.kind}_mismatch`;
-      const wallpaperId = `wlpr_contract_${dsl.driver.kind}_mismatch`;
-      const assetId = `asset_contract_${dsl.driver.kind}_mismatch`;
-
-      await dsl.publishDeliverableWallpaper(wallpaperId, {
-        profileId,
-        assetId,
-        sourceId: `source_expected_${dsl.driver.kind}`,
+      await dsl.publishDeliverableWallpaper('kept', {
+        profileId: 'owner',
+        assetId: 'kept',
+        sourceId: 'expected',
       });
-      await dsl.measureColors(assetId, `source_other_${dsl.driver.kind}`, { name: 'red' });
+      await dsl.measureColors('kept', 'other', { name: 'red' });
 
       await dsl.expectVisibleWallpapers([], {
-        profileId,
+        profileId: 'owner',
         color: { targets: [{ color: '#ff0000' }] },
         first: 10,
       });
@@ -97,31 +83,19 @@ export function catalogueDomainContract(
 
   it('paginates color-ranked wallpapers across multiple pages', async () => {
     await withDsl(async (dsl) => {
-      const profileId = `prof_contract_${dsl.driver.kind}_colpage`;
-      const firstId = `wlpr_contract_${dsl.driver.kind}_col_a`;
-      const secondId = `wlpr_contract_${dsl.driver.kind}_col_b`;
-
-      await dsl.publishDeliverableWallpaper(firstId, {
-        profileId,
-        assetId: `asset_${firstId}`,
-        sourceId: `source_${firstId}`,
-      });
-      await dsl.publishDeliverableWallpaper(secondId, {
-        profileId,
-        assetId: `asset_${secondId}`,
-        sourceId: `source_${secondId}`,
-      });
-      await dsl.measureColors(`asset_${firstId}`, `source_${firstId}`, { name: 'red' });
-      await dsl.measureColors(`asset_${secondId}`, `source_${secondId}`, { name: 'red' });
+      await dsl.publishDeliverableWallpaper('a', { profileId: 'owner' });
+      await dsl.publishDeliverableWallpaper('b', { profileId: 'owner' });
+      await dsl.measureColors('a', 'a', { name: 'red' });
+      await dsl.measureColors('b', 'b', { name: 'red' });
 
       const color = { targets: [{ color: '#ff0000' }] };
-      const firstPage = await dsl.expectVisibleWallpapers([firstId], {
-        profileId,
+      const firstPage = await dsl.expectVisibleWallpapers(['a'], {
+        profileId: 'owner',
         color,
         first: 1,
       });
-      await dsl.expectVisibleWallpapers([secondId], {
-        profileId,
+      await dsl.expectVisibleWallpapers(['b'], {
+        profileId: 'owner',
         color,
         first: 1,
         after: firstPage.pageInfo.endCursor ?? '',
@@ -131,12 +105,10 @@ export function catalogueDomainContract(
 
   it('paginates mixed-case Profile IDs in consistent code-unit order', async () => {
     await withDsl(async (dsl) => {
-      const token = `casematch${dsl.driver.kind.replaceAll('-', '')}`;
-      const lowerId = `a-${token}`;
-      const upperId = `B-${token}`;
+      const token = dsl.aliases.token('casematch');
 
-      await dsl.publishProfile(buildProfile(lowerId, `lower-${token}`, { displayName: token }));
-      await dsl.publishProfile(buildProfile(upperId, `upper-${token}`, { displayName: token }));
+      await dsl.publishProfile(buildProfile('a-profile', 'lower', { displayName: token }));
+      await dsl.publishProfile(buildProfile('B-profile', 'upper', { displayName: token }));
 
       const firstPage = dsl.expectFoundProfiles(
         await dsl.searchProfiles({ query: token, first: 1 })
@@ -151,31 +123,26 @@ export function catalogueDomainContract(
       expect([
         ...firstPage.profiles.map((item) => item.id),
         ...secondPage.profiles.map((item) => item.id),
-      ]).toEqual([upperId, lowerId]);
+      ]).toEqual(['B-profile', 'a-profile']);
     });
   });
 
   it('removes a deleted wallpaper from direct lookup and browse results', async () => {
     await withDsl(async (dsl) => {
-      const profileId = `prof_contract_${dsl.driver.kind}_del`;
-      const wallpaperId = `wlpr_contract_${dsl.driver.kind}_del`;
-      const assetId = `asset_contract_${dsl.driver.kind}_del`;
+      await dsl.publishDeliverableWallpaper('deleted', { profileId: 'owner' });
+      await dsl.expectWallpaperVisible('deleted');
 
-      await dsl.publishDeliverableWallpaper(wallpaperId, { profileId, assetId });
-      await dsl.expectWallpaperVisible(wallpaperId);
+      await dsl.deleteWallpaper('deleted');
 
-      await dsl.deleteWallpaper(wallpaperId, { assetId });
-
-      await dsl.expectWallpaperAbsent(wallpaperId);
-      await dsl.expectVisibleWallpapers([], { profileId, first: 10 });
+      await dsl.expectWallpaperAbsent('deleted');
+      await dsl.expectVisibleWallpapers([], { profileId: 'owner', first: 10 });
     });
   });
 
   it('publishes a Profile and retrieves it by ID and batch lookup', async () => {
     await withDsl(async (dsl) => {
-      const suffix = `${dsl.driver.kind}-get`;
-      const profile = buildProfile(`prof-${suffix}`, `artist-${suffix}`, {
-        displayName: `Aurora ${suffix}`,
+      const profile = buildProfile('artist', 'artist', {
+        displayName: 'Aurora Artist',
         biographyMarkdown: 'Bio text',
         claimGeneration: 2,
         version: 2,
@@ -183,75 +150,148 @@ export function catalogueDomainContract(
 
       await dsl.publishProfile(profile);
 
-      await dsl.expectProfileVisible(profile.id, {
-        id: profile.id,
-        handle: profile.handle,
+      await dsl.expectProfileVisible('artist', {
+        id: 'artist',
+        handle: 'artist',
         displayName: profile.displayName,
         biographyMarkdown: profile.biographyMarkdown,
         version: 2,
       });
-      const batch = dsl.expectValue(await dsl.getProfiles([profile.id, `missing-${suffix}`]));
-      expect(batch[0]).toMatchObject({ id: profile.id });
+      const batch = dsl.expectValue(await dsl.getProfiles(['artist', 'missing']));
+      expect(batch[0]).toMatchObject({ id: 'artist' });
       expect(batch[1]).toBeNull();
     });
   });
 
   it('resolves a Profile by canonical Handle and case-insensitive alias', async () => {
     await withDsl(async (dsl) => {
-      const suffix = `${dsl.driver.kind}-handle`;
-      const profile = buildProfile(`prof-${suffix}`, `artist-${suffix}`, {
+      const profile = buildProfile('artist', 'artist', {
         claimGeneration: 2,
         version: 2,
-        aliases: [{ handle: `former-${suffix}`, claimGeneration: 1 }],
+        aliases: [{ handle: 'former', claimGeneration: 1 }],
       });
 
       await dsl.publishProfile(profile);
 
-      await dsl.expectHandleResolvesTo(profile.handle.toUpperCase(), {
-        canonicalHandle: profile.handle,
+      await dsl.expectHandleResolvesTo('ARTIST', {
+        canonicalHandle: 'artist',
         isAlias: false,
-        profileId: profile.id,
+        profileId: 'artist',
       });
-      await dsl.expectHandleResolvesTo(`FORMER-${suffix.toUpperCase()}`, {
-        canonicalHandle: profile.handle,
+      await dsl.expectHandleResolvesTo('FORMER', {
+        canonicalHandle: 'artist',
         isAlias: true,
-        profileId: profile.id,
+        profileId: 'artist',
       });
     });
   });
 
   it('discovers a published Profile through Profile search', async () => {
     await withDsl(async (dsl) => {
-      const suffix = `${dsl.driver.kind}-search`;
-      const profile = buildProfile(`prof-${suffix}`, `discover-${suffix}`, {
-        displayName: `Aurora ${suffix}`,
-      });
+      const profile = buildProfile('artist', 'discover', { displayName: 'Aurora' });
 
       await dsl.publishProfile(profile);
 
-      await dsl.expectProfileSearchContains({ query: profile.handle, first: 10 }, profile.id);
+      await dsl.expectProfileSearchContains({ query: 'discover', first: 10 }, 'artist');
     });
   });
 
   it('erases a Profile and hides it from ID, Handle, alias, and search reads', async () => {
     await withDsl(async (dsl) => {
-      const suffix = `${dsl.driver.kind}-erase`;
-      const profile = buildProfile(`prof-${suffix}`, `erased-${suffix}`, {
-        displayName: `Erased ${suffix}`,
+      const profile = buildProfile('erased', 'erased', {
+        displayName: 'Erased Artist',
         claimGeneration: 2,
         version: 2,
-        aliases: [{ handle: `old-${suffix}`, claimGeneration: 1 }],
+        aliases: [{ handle: 'old', claimGeneration: 1 }],
       });
 
       await dsl.publishProfile(profile);
-      await dsl.expectProfileVisible(profile.id);
+      await dsl.expectProfileVisible('erased');
 
-      await dsl.eraseProfile(profile.id, 3);
+      await dsl.eraseProfile('erased', 3);
 
-      await dsl.expectProfileAbsent(profile.id);
-      await dsl.expectHandleUnknown(profile.handle);
-      await dsl.expectHandleUnknown(`old-${suffix}`);
-      await dsl.expectProfileSearchExcludes({ query: profile.handle, first: 10 }, profile.id);
+      await dsl.expectProfileAbsent('erased');
+      await dsl.expectHandleUnknown('erased');
+      await dsl.expectHandleUnknown('old');
+      await dsl.expectProfileSearchExcludes({ query: 'erased', first: 10 }, 'erased');
+    });
+  });
+
+  it('isolates concurrent aliased scopes sharing logical IDs and handles on the same backing store', async () => {
+    await withRawDsl(async (raw) => {
+      const first = raw.scoped();
+      const second = raw.scoped();
+
+      await Promise.all([
+        (async () => {
+          await first.publishDeliverableWallpaper('kept', { profileId: 'owner' });
+          await first.publishDeliverableWallpaper('erased', { profileId: 'owner' });
+          await first.deleteWallpaper('erased');
+          await first.publishProfile(
+            buildProfile('artist', 'artist', {
+              displayName: 'First Artist',
+              claimGeneration: 2,
+              version: 2,
+              aliases: [{ handle: 'former', claimGeneration: 1 }],
+            })
+          );
+          await first.publishProfile(buildProfile('erased', 'erased', { version: 1 }));
+          await first.eraseProfile('erased', 2);
+        })(),
+        (async () => {
+          await second.publishDeliverableWallpaper('kept', { profileId: 'owner' });
+          await second.publishDeliverableWallpaper('erased', { profileId: 'owner' });
+          await second.publishProfile(
+            buildProfile('artist', 'artist', {
+              displayName: 'Second Artist',
+              claimGeneration: 2,
+              version: 2,
+              aliases: [{ handle: 'former', claimGeneration: 1 }],
+            })
+          );
+          await second.publishProfile(buildProfile('erased', 'erased', { version: 1 }));
+        })(),
+      ]);
+
+      await Promise.all([
+        (async () => {
+          await first.expectVisibleWallpapers(['kept'], { profileId: 'owner', first: 10 });
+          await first.expectWallpaperAbsent('erased');
+          await first.expectHandleResolvesTo('artist', {
+            canonicalHandle: 'artist',
+            profileId: 'artist',
+            profile: { displayName: 'First Artist' },
+          });
+          await first.expectHandleResolvesTo('former', {
+            canonicalHandle: 'artist',
+            isAlias: true,
+            profileId: 'artist',
+            profile: { displayName: 'First Artist' },
+          });
+          await first.expectProfileAbsent('erased');
+          await first.expectHandleUnknown('erased');
+        })(),
+        (async () => {
+          await second.expectVisibleWallpapers(['erased', 'kept'], {
+            profileId: 'owner',
+            first: 10,
+          });
+          await second.expectWallpaperVisible('erased');
+          await second.expectHandleResolvesTo('artist', {
+            canonicalHandle: 'artist',
+            profileId: 'artist',
+            profile: { displayName: 'Second Artist' },
+          });
+          await second.expectHandleResolvesTo('former', {
+            canonicalHandle: 'artist',
+            isAlias: true,
+            profileId: 'artist',
+            profile: { displayName: 'Second Artist' },
+          });
+          await second.expectProfileVisible('erased');
+          await second.expectHandleResolvesTo('erased', { profileId: 'erased' });
+        })(),
+      ]);
     });
   });
 }

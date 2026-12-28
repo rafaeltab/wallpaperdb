@@ -128,12 +128,10 @@ export class CatalogueDomainDsl<
     } = {}
   ): Promise<ProjectionResult> {
     const assetId = this.relatedName(wallpaperId, options.assetId) ?? `asset-${wallpaperId}`;
-    await this.announceCapabilities(
-      assetId,
-      options.revision,
-      options.delivery,
-      options.occurredAt ? { occurredAt: options.occurredAt } : undefined
-    );
+    await this.announceCapabilities(assetId, options.revision, options.delivery, {
+      occurredAt: options.occurredAt,
+      eventId: options.eventId && `capabilities-${options.eventId}`,
+    });
     return this.publishWallpaper(wallpaperId, { ...options, assetId });
   }
 

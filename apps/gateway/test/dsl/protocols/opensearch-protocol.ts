@@ -9,10 +9,7 @@ import { BackfillStore } from '../../../src/capabilities/backfill/index.js';
 import {
   COLOR_UTILITY_VERSION,
   colorUtilityFields,
-  type ProfileSearchSelection,
-  type SearchSelection,
 } from '../../../src/capabilities/catalogue/index.js';
-import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import { acquireSearchFixture, createSearchFixture } from '../../search-fixture.js';
 export interface OpenSearchIndexMapping {
   readonly _meta?: Record<string, unknown>;
@@ -113,57 +110,13 @@ export class LiveOpenSearchProtocol {
     };
   }
 
-  record(change: ProjectionChange) {
-    return Effect.runPromise(this.fixture.project.record(change));
-  }
-
-  recordAll(changes: readonly ProjectionChange[]) {
-    return (async () => {
-      const results = [];
-      for (const change of changes) results.push(await this.record(change));
-      return results;
-    })();
-  }
-
   sweepTombstones() {
     return Effect.runPromise(this.fixture.retention.sweep());
-  }
-
-  readWallpaper(id: string) {
-    return Effect.runPromise(this.fixture.adapter.read.wallpaper(id));
-  }
-
-  searchWallpapers(selection: SearchSelection) {
-    return Effect.runPromise(this.fixture.adapter.read.search(selection));
-  }
-
-  readProfile(id: string) {
-    return Effect.runPromise(this.fixture.adapter.read.profile(id));
-  }
-
-  readProfileByHandle(handle: string) {
-    return Effect.runPromise(this.fixture.adapter.read.profileByHandle(handle));
-  }
-
-  readProfiles(ids: string[]) {
-    return Effect.runPromise(this.fixture.adapter.read.profiles(ids));
-  }
-
-  searchProfiles(selection: ProfileSearchSelection) {
-    return Effect.runPromise(this.fixture.adapter.read.searchProfiles(selection));
   }
 
   async readSource(index: string, id: string): Promise<Record<string, unknown> | undefined> {
     const { body } = await this.client.mget({ index, body: { ids: [id] } });
     return (body.docs[0] as { _source?: Record<string, unknown> })._source;
-  }
-
-  readWallpaperSource(id: string) {
-    return this.readSource(this.options.wallpaperIndex, id);
-  }
-
-  readAssetSource(assetId: string) {
-    return this.readSource(this.options.assetCapabilitiesIndex, assetId);
   }
 
   refreshIndex(index: string) {
@@ -431,14 +384,6 @@ export class LiveOpenSearchProtocol {
     options: { refresh?: boolean } = {}
   ) {
     return this.client.index({ index, id, body, refresh: options.refresh ?? true });
-  }
-
-  indexWallpaperDocument(
-    id: string,
-    body: Record<string, unknown>,
-    options: { refresh?: boolean } = {}
-  ) {
-    return this.indexDocument(this.options.wallpaperIndex, id, body, options);
   }
 
   openBackfillStore(options: OpenSearchGatewayOptions) {

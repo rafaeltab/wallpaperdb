@@ -47,17 +47,17 @@ describe('The three backfills of a Wallpaper', drivenAdapterIntegrationTests, ()
       ],
     ])
   )('complete one Wallpaper with its newest facts in the order %s', async (_name, order) => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('kept');
-    for (const [, change] of order) await store.record(change(id));
-    expect(await store.readWallpaperSource(id)).toMatchObject({
-      userId: `owner-${id}`,
+    const scope = store.scoped();
+    const id = 'kept';
+    for (const [, change] of order) await scope.record(change(id));
+    expect(await scope.readWallpaperSource(id)).toMatchObject({
+      userId: scope.aliases.profile(`owner-${id}`),
       uploadedAt: time,
       updatedAt: later,
       wpVer: 1,
       asset: { revision: '10', deliverable: true, snapshot: { limits: qualifiedDelivery.limits } },
       colorVer: 1,
-      colorSnapshot: { original: { assetId: `asset-${id}` } },
+      colorSnapshot: { original: { assetId: scope.aliases.asset(`asset-${id}`) } },
     });
   });
 
@@ -70,15 +70,15 @@ describe('The three backfills of a Wallpaper', drivenAdapterIntegrationTests, ()
       ] as Step,
     ].flatMap((end) => named([...pages, end]))
   )('never complete a deleted Wallpaper in the order %s', async (_name, order) => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('deleted');
-    for (const [, change] of order) await store.record(change(id));
+    const scope = store.scoped();
+    const id = 'deleted';
+    for (const [, change] of order) await scope.record(change(id));
     // The rest of what one owner knows can arrive once more, from a repeated run.
-    for (const [, change] of pages) await store.record(change(id));
-    const stored = await store.readWallpaperSource(id);
+    for (const [, change] of pages) await scope.record(change(id));
+    const stored = await scope.readWallpaperSource(id);
     if (stored !== undefined) {
-      await store.expectTombstonedWallpaper(id);
+      await scope.expectTombstonedWallpaper(id);
     }
-    await store.expectWallpaperAbsent(id);
+    await scope.expectWallpaperAbsent(id);
   });
 });

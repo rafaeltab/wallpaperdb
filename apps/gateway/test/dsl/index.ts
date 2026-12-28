@@ -19,7 +19,6 @@ import {
   InProcessAvailabilityDsl,
 } from './capability-dsls.js';
 import { CatalogueDomainDsl, ScopedCatalogueDsl } from './catalogue-dsl.js';
-import { createAliasScope } from './domain/aliases.js';
 import {
   createHttpAdmissionDriver,
   createInProcessAdmissionDriver,
@@ -142,8 +141,6 @@ import {
 export { gatewayEnvironment };
 
 export const gatewayDsl = {
-  aliases: createAliasScope,
-
   catalogue: {
     async inProcess(): Promise<CatalogueDomainDsl<InProcessCatalogueDriver>> {
       return new CatalogueDomainDsl(await createInProcessCatalogueDriver());

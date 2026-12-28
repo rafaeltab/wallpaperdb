@@ -126,7 +126,9 @@ export class AliasScope {
     return compacted;
   }
 
+  /** A query that already names the scope stays as it is, as does an empty one. */
   handleQuery(logical: string): string {
+    if (logical === '' || logical.toLowerCase().startsWith(this.prefix)) return logical;
     if (!VALID_LOGICAL_HANDLE_QUERY.test(logical)) {
       return `${this.prefix}-${logical}`;
     }
@@ -156,7 +158,7 @@ export class AliasScope {
     if (physical.startsWith(wallpaperPrefix)) {
       return physical.slice(wallpaperPrefix.length);
     }
-    return this.unalias(physical);
+    return physical;
   }
 
   ownsProfile(physical: string): boolean {
@@ -172,7 +174,7 @@ export class AliasScope {
     if (physical.startsWith(ownerPrefix)) {
       return `owner-${physical.slice(ownerPrefix.length)}`;
     }
-    return this.unalias(physical);
+    return physical;
   }
 
   unaliasAsset(physical: string): string {
@@ -184,7 +186,7 @@ export class AliasScope {
     if (physical.startsWith(derivedPrefix)) {
       return physical.slice(derivedPrefix.length);
     }
-    return this.unalias(physical);
+    return physical;
   }
 
   unaliasSource(physical: string): string {
@@ -196,7 +198,7 @@ export class AliasScope {
     if (physical.startsWith(derivedPrefix)) {
       return physical.slice(derivedPrefix.length);
     }
-    return this.unalias(physical);
+    return physical;
   }
 
   unaliasHandle(physical: string): string {
@@ -212,22 +214,6 @@ export class AliasScope {
       return physical.slice(lowerPrefix.length);
     }
     return physical;
-  }
-
-  unalias(physical: string): string {
-    const prefixes = [
-      `wlpr_${this.prefix}_`,
-      `prof_${this.prefix}_`,
-      `asset_${this.prefix}_`,
-      `source_${this.prefix}_`,
-      `evt_${this.prefix}_`,
-    ];
-    for (const prefix of prefixes) {
-      if (physical.startsWith(prefix)) {
-        return physical.slice(prefix.length);
-      }
-    }
-    return this.unaliasHandle(physical);
   }
 }
 

@@ -123,11 +123,19 @@ describe('AliasScope', functionalDetailTests, () => {
     expect(ids.handleQuery('ARTIST')).toBe(ids.handle('artist').toUpperCase());
     expect(ids.handleQuery('Former-Artist')).toBe(`${ids.prefix}-Former-Artist`);
     expect(ids.handleQuery('Former-Artist').toLowerCase()).toBe(ids.handle('former-artist'));
-    expect(ids.unalias(ids.handleQuery('ARTIST'))).toBe('ARTIST');
+    expect(ids.unaliasHandle(ids.handleQuery('ARTIST'))).toBe('ARTIST');
 
     const canonical = ids.handle('artist-1');
     for (const malformed of ['artist_1', ' artist-1 ', '@artist-1', 'artist--1']) {
       expect(ids.handleQuery(malformed).toLowerCase()).not.toBe(canonical);
+    }
+  });
+
+  it('leaves handle queries that already name the scope, and empty ones, as they are', () => {
+    const ids = createAliasScope();
+
+    for (const query of [ids.handle('artist'), ids.token('needle').toUpperCase(), '']) {
+      expect(ids.handleQuery(query)).toBe(query);
     }
   });
 
@@ -157,9 +165,18 @@ describe('AliasScope', functionalDetailTests, () => {
     const second = createAliasScope();
     const foreign = second.wallpaper('kept');
 
-    expect(first.unalias(foreign)).toBe(foreign);
+    expect(first.unaliasWallpaper(foreign)).toBe(foreign);
     expect(first.unaliasAsset(second.asset('kept'))).toBe(second.asset('kept'));
     expect(first.unaliasSource(second.source('kept'))).toBe(second.source('kept'));
+  });
+
+  it('leaves an identifier of another kind untouched, so a mixed-up field stays visible', () => {
+    const ids = createAliasScope();
+
+    expect(ids.unaliasWallpaper(ids.asset('kept'))).toBe(ids.asset('kept'));
+    expect(ids.unaliasProfile(ids.handle('artist'))).toBe(ids.handle('artist'));
+    expect(ids.unaliasAsset(ids.source('kept'))).toBe(ids.source('kept'));
+    expect(ids.unaliasSource(ids.asset('kept'))).toBe(ids.asset('kept'));
   });
 });
 

@@ -583,63 +583,58 @@ test.each([
 
 		const nodeTask = byId.get(`@wallpaperdb/web#test:${tier}:node`);
 		const browserTask = byId.get(`@wallpaperdb/web#test:${tier}:browser`);
-		expect(nodeTask).toBeTruthy();
-		expect(browserTask).toBeTruthy();
-		expect(nodeTask.command).toBe(
-			`vitest run --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/node`,
-		);
-		expect(browserTask.command).toBe(
-			`vitest run --config vitest.browser.config.ts --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/browser`,
-		);
-		expect(nodeTask.command).not.toContain("&&");
-		expect(browserTask.command).not.toContain("&&");
-		expect(nodeTask.resolvedTaskDefinition.cache).toBe(true);
-		expect(browserTask.resolvedTaskDefinition.cache).toBe(true);
-		expect(nodeTask.dependencies).toContain(
-			"@wallpaperdb/profile-markdown#build",
-		);
-		expect(browserTask.dependencies).toContain(
-			"@wallpaperdb/profile-markdown#build",
-		);
-		expect(nodeTask.resolvedTaskDefinition.outputs).toStrictEqual([
-			`coverage/${tier}/node/**`,
-		]);
-		expect(browserTask.resolvedTaskDefinition.outputs).toStrictEqual([
-			`coverage/${tier}/browser/**`,
-		]);
-
-		expect(
-			Object.hasOwn(nodeTask.inputs, "vitest.config.ts"),
-			`node ${tier} must hash vitest.config.ts`,
-		).toBeTruthy();
-		expect(
-			Object.hasOwn(nodeTask.inputs, "vitest.browser.config.ts"),
-			`node ${tier} must not hash vitest.browser.config.ts`,
-		).toBeFalsy();
-		expect(
-			Object.hasOwn(nodeTask.inputs, "test/browser/picture-processing.spec.ts"),
-			`node ${tier} must not hash browser specs`,
-		).toBeFalsy();
-
-		for (const input of [
-			"test/browser/picture-processing.spec.ts",
-			"vitest.browser.config.ts",
-			"../web-e2e/fixtures/profile-small.png",
-			"../web-e2e/fixtures/profile-transparent-p3.png",
+		for (const [task, runtime, config] of [
+			[nodeTask, "node", ""],
+			[browserTask, "browser", " --config vitest.browser.config.ts"],
 		]) {
-			expect(
-				Object.hasOwn(browserTask.inputs, input),
-				`${input} must invalidate browser ${tier} contracts`,
-			).toBeTruthy();
+			expect(task, `web must plan test:${tier}:${runtime}`).toBeTruthy();
+			expect(task.command).toBe(
+				`vitest run${config} --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}/${runtime}`,
+			);
+			expect(task.resolvedTaskDefinition.cache).toBe(true);
+			expect(task.dependencies).toContain(
+				"@wallpaperdb/profile-markdown#build",
+			);
+			expect(task.resolvedTaskDefinition.outputs).toStrictEqual([
+				`coverage/${tier}/${runtime}/**`,
+			]);
 		}
-		expect(
-			Object.hasOwn(browserTask.inputs, "vitest.config.ts"),
-			`browser ${tier} must not hash vitest.config.ts`,
-		).toBeFalsy();
-		expect(
-			Object.hasOwn(browserTask.inputs, "test/environment.test.ts"),
-			`browser ${tier} must not hash node test files`,
-		).toBeFalsy();
+
+		const nodeInputs = Object.keys(nodeTask.inputs);
+		expect(nodeInputs).toContain("vitest.config.ts");
+		expect(nodeInputs).not.toContain("vitest.browser.config.ts");
+		expect(nodeInputs).not.toContain("test/browser/picture-processing.spec.ts");
+
+		const browserInputs = Object.keys(browserTask.inputs);
+		expect(browserInputs).toEqual(
+			expect.arrayContaining([
+				"test/browser/picture-processing.spec.ts",
+				"vitest.browser.config.ts",
+			]),
+		);
+		expect(browserInputs).not.toContain("vitest.config.ts");
+		expect(browserInputs).not.toContain("test/environment.test.ts");
+	},
+);
+
+test.each([
+	["test", "test"],
+	["test-unit", "test:unit:node"],
+	["test-unit", "test:unit:browser"],
+	["test-integration", "test:integration:node"],
+	["test-integration", "test:integration:browser"],
+] as const)(
+	"make %s hashes the shared picture fixtures into web %s",
+	commandTests,
+	(target, taskName) => {
+		expect(Object.keys(plannedTask(target, "web", taskName).inputs)).toEqual(
+			expect.arrayContaining([
+				"../web-e2e/fixtures/profile-small.png",
+				"../web-e2e/fixtures/profile-transparent-p3.png",
+				"../web-e2e/fixtures/profile-pq.avif",
+				"../web-e2e/fixtures/profile-hlg-turned.avif",
+			]),
+		);
 	},
 );
 

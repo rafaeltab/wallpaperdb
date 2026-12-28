@@ -38,6 +38,7 @@ coverage
 
 # TanStack Router generated files
 **/routeTree.gen.ts
+.tanstack/
 
 .pnpm-store/
 

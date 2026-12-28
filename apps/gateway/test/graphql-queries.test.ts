@@ -89,4 +89,74 @@ describe('GraphQL catalogue queries', functionalDetailTests, () => {
 
     expect(await queries.getProfile('artist')).toStrictEqual({ _tag: 'Ok', value: exposed });
   });
+
+  it('rejects a non-200 HTTP response instead of decoding it', async () => {
+    const queries = new GraphqlCatalogueQueries(async () => ({
+      status: 500,
+      body: { errors: [{ message: 'outage', extensions: { code: 'SERVICE_UNAVAILABLE' } }] },
+    }));
+
+    await expect(queries.getProfile('artist')).rejects.toThrow('HTTP 500');
+  });
+
+  it('rejects a response that omits the requested root field instead of treating it as null', async () => {
+    const queries = new GraphqlCatalogueQueries(async () => ({
+      status: 200,
+      body: { data: {} },
+    }));
+
+    await expect(queries.getProfile('artist')).rejects.toThrow('omitted field "profile"');
+  });
+
+  it('does not mask an unexpected GraphQL error behind SERVICE_UNAVAILABLE', async () => {
+    const queries = new GraphqlCatalogueQueries(async () => ({
+      status: 200,
+      body: {
+        data: null,
+        errors: [
+          { message: 'outage', extensions: { code: 'SERVICE_UNAVAILABLE' } },
+          { message: 'boom', extensions: { code: 'INTERNAL_SERVER_ERROR' } },
+        ],
+      },
+    }));
+
+    await expect(queries.getProfiles(['first', 'second'])).rejects.toThrow('boom');
+  });
+
+  it.each([
+    { label: 'SINGLE missing bits', depth: { kind: 'SINGLE', bits: null } },
+    { label: 'GAIN_MAP missing baseBits', depth: { kind: 'GAIN_MAP', baseBits: null, mapBits: 10 } },
+    { label: 'GAIN_MAP missing mapBits', depth: { kind: 'GAIN_MAP', baseBits: 8, mapBits: null } },
+  ])('fails decoding when Asset depth is $label', async ({ depth }) => {
+    const queries = new GraphqlCatalogueQueries(async () => ({
+      status: 200,
+      body: {
+        data: {
+          getWallpaper: {
+            wallpaperId: 'wlpr_a',
+            profileId: 'owner',
+            uploadedAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+            asset: {
+              id: 'asset_a',
+              capabilities: [
+                {
+                  kind: 'QUALIFIED',
+                  format: 'AVIF',
+                  motion: 'STATIC',
+                  range: 'HDR',
+                  gamut: 'REC2020',
+                  alpha: 'OPAQUE',
+                  depth,
+                  coverage: [{ width: 1600, height: 900, limits: null }],
+                },
+              ],
+            },
+          },
+        },
+      },
+    }));
+
+    await expect(queries.getWallpaper('wlpr_a')).rejects.toThrow();
+  });
 });

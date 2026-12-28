@@ -38,6 +38,18 @@ const AssetLimitsSchema = Schema.Struct({
   fits: Schema.Array(Schema.Literals(['INSIDE', 'CONTAIN', 'COVER', 'FILL'])),
 });
 
+const AssetDepthSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal('SINGLE'),
+    bits: Schema.Number,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('GAIN_MAP'),
+    baseBits: Schema.Number,
+    mapBits: Schema.Number,
+  }),
+]);
+
 const AssetCapabilitySchema = Schema.Struct({
   kind: Schema.Literals(['QUALIFIED', 'ORIGINAL_ONLY']),
   format: Schema.Literals(['JPG', 'PNG', 'WEBP', 'AVIF', 'GIF']),
@@ -45,14 +57,7 @@ const AssetCapabilitySchema = Schema.Struct({
   range: Schema.NullOr(Schema.Literals(['SDR', 'HDR'])),
   gamut: Schema.NullOr(Schema.Literals(['SRGB', 'P3', 'REC2020'])),
   alpha: Schema.NullOr(Schema.Literals(['OPAQUE', 'BINARY', 'FRACTIONAL'])),
-  depth: Schema.NullOr(
-    Schema.Struct({
-      kind: Schema.Literals(['SINGLE', 'GAIN_MAP']),
-      bits: Schema.optional(Schema.NullOr(Schema.Number)),
-      baseBits: Schema.optional(Schema.NullOr(Schema.Number)),
-      mapBits: Schema.optional(Schema.NullOr(Schema.Number)),
-    })
-  ),
+  depth: Schema.NullOr(AssetDepthSchema),
   coverage: Schema.Array(
     Schema.Struct({
       width: Schema.Number,
@@ -126,8 +131,8 @@ function decodeWallpaper(raw: typeof WallpaperNodeSchema.Type): Wallpaper {
     alpha: cap.alpha && fromEnum(cap.alpha),
     depth: cap.depth
       ? cap.depth.kind === 'SINGLE'
-        ? { kind: 'single', bits: cap.depth.bits ?? 8 }
-        : { kind: 'gain-map', baseBits: cap.depth.baseBits ?? 8, mapBits: cap.depth.mapBits ?? 8 }
+        ? { kind: 'single', bits: cap.depth.bits }
+        : { kind: 'gain-map', baseBits: cap.depth.baseBits, mapBits: cap.depth.mapBits }
       : null,
     coverage: cap.coverage.map((cov) => ({
       width: cov.width,

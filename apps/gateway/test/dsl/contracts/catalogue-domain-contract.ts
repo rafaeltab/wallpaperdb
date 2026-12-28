@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import type { AliasedCatalogueDomainDsl, CatalogueDomainDsl } from '../catalogue-dsl.js';
+import { qualifiedDelivery } from '../domain/assets.js';
 import { buildProfile } from '../domain/catalogue.js';
 
 export function catalogueDomainContract(
@@ -24,7 +25,11 @@ export function catalogueDomainContract(
 
   it('publishes a deliverable wallpaper and retrieves it by ID', async () => {
     await withDsl(async (dsl) => {
-      await dsl.publishDeliverableWallpaper('kept', { profileId: 'owner', assetId: 'kept' });
+      await dsl.publishDeliverableWallpaper('kept', {
+        profileId: 'owner',
+        assetId: 'kept',
+        delivery: qualifiedDelivery,
+      });
 
       await dsl.expectWallpaperVisible('kept', {
         wallpaperId: 'kept',

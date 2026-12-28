@@ -17,11 +17,11 @@ Pass that same path with `--attach` and the body file with `--body-file` to `gh 
 
 After publishing:
 
-1. Check that the PR renders a video player. This prints `player found`, or exits non-zero if there is no `<video>` tag with `controls`:
+1. Check that the PR renders a video player. Expect `player found`. The command fails if no `<video>` tag has `controls`.
 
    ```bash
    gh api repos/OWNER/REPO/issues/NUMBER -H 'Accept: application/vnd.github.full+json' \
-     --jq '.body_html | if test("<video\\s[^>]*\\scontrols[\\s=>]") then "player found" else error("no video player") end'
+     --jq '.body_html | if test("<video(\\s[^>]*)?\\scontrols[\\s=>]") then "player found" else error("no video player") end'
    ```
 
 2. Copy the `https://github.com/user-attachments/assets/…` URL from the PR's Markdown body. Check that reviewers can open it:
@@ -32,7 +32,7 @@ After publishing:
 
    Expect `206` or `200` with a `video/*` type.
 
-   - Don't use `curl -I` or another `HEAD` request. It returns `403` for a working attachment.
-   - Don't use the signed URL from `<video src>`. It contains a token that gives anyone access for 5 minutes, so it proves nothing about the attachment. After that it fails.
+   - Don't use `curl -I` or another `HEAD` request. A working attachment returns `302`, or `403` if you follow the redirect.
+   - Don't use the signed URL from `<video src>`. Its token lets anyone in for 5 minutes, even if reviewers can't open the attachment. Then it expires.
 
 Fix a missing or inaccessible attachment before finishing.

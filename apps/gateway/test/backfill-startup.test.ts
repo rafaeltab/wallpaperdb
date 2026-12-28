@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
+import type { OpenSearchGatewayOptions } from '../src/adapters/opensearch/index.js';
 import { gatewayDsl } from './dsl/index.js';
 import type { BackfillRecords } from './dsl/protocols/controlled-search.js';
 import { drivenAdapterIntegrationTests } from './tags.js';
@@ -38,7 +39,11 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
     );
 
   /** Serves a deployment without run records, whose creation OpenSearch answers with an error. */
-  const withoutRecords = (error: string, status: number) =>
+  const withoutRecords = <T>(
+    error: string,
+    status: number,
+    use: (options: OpenSearchGatewayOptions) => Promise<T>
+  ) =>
     gatewayDsl.openSearch.withControlledEndpoint(
       (request, response) => {
         if (request.method === 'HEAD') response.writeHead(404).end();
@@ -48,7 +53,7 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
           gatewayDsl.openSearch.json(response, caughtUp);
         }
       },
-      (options) => gatewayDsl.openSearch.withBackfillRecords(options, ({ caughtUp }) => caughtUp),
+      use,
       mapping
     );
 
@@ -61,14 +66,19 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
   });
 
   it('opens when another replica creates the records first', async () => {
-    const opened = await withoutRecords('resource_already_exists_exception', 400);
+    const opened = await withoutRecords('resource_already_exists_exception', 400, (options) =>
+      gatewayDsl.openSearch.withBackfillRecords(options, ({ caughtUp }) => caughtUp)
+    );
     expect(opened).toBe(true);
   });
 
   it('does not start when the records cannot be created', async () => {
-    await expect(withoutRecords('cluster_block_exception', 403)).rejects.toMatchObject({
-      diagnostic: { operation: 'create-index', statusCode: 403 },
-    });
+    const failure = await withoutRecords(
+      'cluster_block_exception',
+      403,
+      gatewayDsl.openSearch.startupFailure
+    );
+    expect(failure.diagnostic).toMatchObject({ operation: 'create-index', statusCode: 403 });
   });
 
   it('waits a moment for records that cannot be read yet', async () => {

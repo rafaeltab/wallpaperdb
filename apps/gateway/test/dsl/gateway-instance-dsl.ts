@@ -32,6 +32,19 @@ export interface PollOptions {
   readonly interval?: number;
 }
 
+function resolvePollOptions(
+  options: PollOptions = {},
+  defaults: { readonly timeout: number; readonly interval: number } = {
+    timeout: 10_000,
+    interval: 25,
+  }
+) {
+  return {
+    timeout: options.timeout ?? defaults.timeout,
+    interval: options.interval ?? defaults.interval,
+  };
+}
+
 function unwrapCatalogueOutcome<A>(outcome: CatalogueOutcome<A>, operation: string): A {
   if (outcome._tag === 'Unavailable') {
     throw new Error(`Gateway ${operation} unavailable: ${String(outcome.cause)}`);
@@ -243,31 +256,29 @@ export class GatewayInstanceDsl {
   async expectWallpaperEventuallyVisible(
     id: string,
     expected?: Record<string, unknown>,
-    pollOptions: PollOptions = { timeout: 10_000, interval: 25 }
+    pollOptions: PollOptions = {}
   ) {
+    const poll = resolvePollOptions(pollOptions);
     if (expected !== undefined) {
-      await expect.poll(() => this.getWallpaper(id), pollOptions).toMatchObject(expected);
+      await expect.poll(() => this.getWallpaper(id), poll).toMatchObject(expected);
     } else {
-      await expect.poll(() => this.getWallpaper(id), pollOptions).not.toBeNull();
+      await expect.poll(() => this.getWallpaper(id), poll).not.toBeNull();
     }
   }
 
-  async expectWallpaperEventuallyAbsent(
-    id: string,
-    pollOptions: PollOptions = { timeout: 10_000, interval: 25 }
-  ) {
-    await expect.poll(() => this.getWallpaper(id), pollOptions).toBeNull();
+  async expectWallpaperEventuallyAbsent(id: string, pollOptions: PollOptions = {}) {
+    await expect.poll(() => this.getWallpaper(id), resolvePollOptions(pollOptions)).toBeNull();
   }
 
   async expectEventuallyVisibleWallpapers(
     expectedIds: readonly string[],
     filter: { profileId?: string; rendition?: RenditionFilter } = {},
-    pollOptions: PollOptions = { timeout: 10_000, interval: 25 }
+    pollOptions: PollOptions = {}
   ) {
     await expect
       .poll(
         async () => (await this.visibleWallpapers(filter)).map(({ wallpaperId }) => wallpaperId),
-        pollOptions
+        resolvePollOptions(pollOptions)
       )
       .toEqual(expectedIds);
   }
@@ -280,13 +291,13 @@ export class GatewayInstanceDsl {
       color: ColorQuery;
       first?: number;
     },
-    pollOptions: PollOptions = { timeout: 10_000, interval: 25 }
+    pollOptions: PollOptions = {}
   ) {
     await expect
       .poll(
         async () =>
           (await this.rankWallpapersByColor(options)).map(({ wallpaperId }) => wallpaperId),
-        pollOptions
+        resolvePollOptions(pollOptions)
       )
       .toEqual(expectedIds);
   }
@@ -294,35 +305,34 @@ export class GatewayInstanceDsl {
   async expectProfileEventuallyVisible(
     id: string,
     expected?: Record<string, unknown>,
-    pollOptions: PollOptions = { timeout: 10_000, interval: 25 }
+    pollOptions: PollOptions = {}
   ) {
+    const poll = resolvePollOptions(pollOptions);
     if (expected !== undefined) {
-      await expect.poll(() => this.getProfile(id), pollOptions).toMatchObject(expected);
+      await expect.poll(() => this.getProfile(id), poll).toMatchObject(expected);
     } else {
-      await expect.poll(() => this.getProfile(id), pollOptions).not.toBeNull();
+      await expect.poll(() => this.getProfile(id), poll).not.toBeNull();
     }
   }
 
-  async expectProfileEventuallyAbsent(
-    id: string,
-    pollOptions: PollOptions = { timeout: 10_000, interval: 25 }
-  ) {
-    await expect.poll(() => this.getProfile(id), pollOptions).toBeNull();
+  async expectProfileEventuallyAbsent(id: string, pollOptions: PollOptions = {}) {
+    await expect.poll(() => this.getProfile(id), resolvePollOptions(pollOptions)).toBeNull();
   }
 
   async expectHandleEventuallyResolvesTo(
     handle: string,
     expected: Record<string, unknown>,
-    pollOptions: PollOptions = { timeout: 10_000, interval: 25 }
+    pollOptions: PollOptions = {}
   ) {
-    await expect.poll(() => this.getProfileByHandle(handle), pollOptions).toMatchObject(expected);
+    await expect
+      .poll(() => this.getProfileByHandle(handle), resolvePollOptions(pollOptions))
+      .toMatchObject(expected);
   }
 
-  async expectHandleEventuallyUnknown(
-    handle: string,
-    pollOptions: PollOptions = { timeout: 10_000, interval: 25 }
-  ) {
-    await expect.poll(() => this.getProfileByHandle(handle), pollOptions).toBeNull();
+  async expectHandleEventuallyUnknown(handle: string, pollOptions: PollOptions = {}) {
+    await expect
+      .poll(() => this.getProfileByHandle(handle), resolvePollOptions(pollOptions))
+      .toBeNull();
   }
 
   async expectBackfillStatus(expected: Record<string, unknown>) {
@@ -331,27 +341,25 @@ export class GatewayInstanceDsl {
 
   async expectBackfillEventuallyCompleted(
     source: string,
-    options: PollOptions & { readonly afterStartedAt?: string } = {
-      timeout: 60_000,
-      interval: 100,
-    }
+    options: PollOptions & { readonly afterStartedAt?: string | undefined } = {}
   ) {
-    const { afterStartedAt, ...pollOptions } = options;
+    const poll = resolvePollOptions(options, { timeout: 60_000, interval: 100 });
     const readRun = async () => {
       const states: Array<{ source: string; state?: string; startedAt?: string }> = (
         await this.operateBackfills('GET')
       ).json().backfills;
       return states.find((state) => state.source === source);
     };
-    if (afterStartedAt !== undefined) {
+    if ('afterStartedAt' in options) {
+      expect(options.afterStartedAt).toEqual(expect.any(String));
       await expect
         .poll(async () => {
           const run = await readRun();
-          return run?.startedAt !== afterStartedAt && run?.state;
-        }, pollOptions)
+          return run?.startedAt !== options.afterStartedAt && run?.state;
+        }, poll)
         .toBe('completed');
     } else {
-      await expect.poll(readRun, pollOptions).toMatchObject({ state: 'completed' });
+      await expect.poll(readRun, poll).toMatchObject({ state: 'completed' });
     }
   }
 

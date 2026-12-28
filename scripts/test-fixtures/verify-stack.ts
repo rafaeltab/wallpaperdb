@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { execFileSync, spawn } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
@@ -54,8 +53,7 @@ if (process.env.FAKE_DOCKER_START_READY_PORT && args.includes("infra/docker-comp
 const fakeGit = `#!/usr/bin/env node
 const args = process.argv.slice(2);
 if (args[0] === "rev-parse") process.stdout.write((process.env.FAKE_GIT_HEAD || "abc1234567890") + "\\n");
-if (args[0] === "diff") process.stdout.write(process.env.FAKE_GIT_DIFF || "");
-if (args[0] === "ls-files") process.stdout.write((process.env.FAKE_GIT_UNTRACKED || "").replace(",", "\\0"));
+if (args[0] === "write-tree") process.stdout.write("tree1234567890\\n");
 if (args[0] === "status") process.stdout.write(process.env.FAKE_GIT_STATUS || "");
 `;
 
@@ -196,9 +194,21 @@ export async function fixture(t: TestContext) {
 		authorize,
 		stateFile: join(project, "state.json"),
 		evidence: join(project, "evidence"),
-		traces: join(project, "traces"),
+		traces: join(`${home}-traces`, "wallpaperdb-test-verify"),
 		calls: () => readFileSync(calls, "utf8"),
 		makeCalls: () => readFileSync(makeCalls, "utf8"),
+		useRealGit: () => {
+			rmSync(join(bin, "git"));
+			const git = (...args: string[]) =>
+				execFileSync("git", args, { cwd: checkout });
+			git("init", "--quiet");
+			git("add", "--all");
+			git(
+				...["-c", "user.name=Test", "-c", "user.email=test@example.com"],
+				...["-c", "commit.gpgsign=false"],
+				...["commit", "--quiet", "--no-verify", "--message=Start"],
+			);
+		},
 		installFakePlaywright: () => {
 			const webE2e = join(checkout, "apps", "web-e2e");
 			const pwDir = join(webE2e, "node_modules", "@playwright", "test");
@@ -260,7 +270,7 @@ export function recordStack(stateFile: string, head = "abc1234567890") {
 			project: "wallpaperdb-test-verify",
 			head,
 			dirty: false,
-			changes: createHash("sha256").digest("hex"),
+			tree: "tree1234567890",
 			startedAt: "2026-01-01T00:00:00.000Z",
 		}),
 	);

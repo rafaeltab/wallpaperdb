@@ -1,6 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
 	fixture,
@@ -151,7 +157,6 @@ describe("verification stack ownership", commandTests, () => {
 			FAKE_DOCKER_START_READY_PORT: String(f.ports[0]),
 			FAKE_DOCKER_READY_PID_FILE: pidFile,
 			FAKE_GIT_STATUS: " M apps/web/index.html\n",
-			FAKE_GIT_DIFF: "edited",
 		});
 
 		expect(result.status, result.stderr).toBe(0);
@@ -168,11 +173,6 @@ describe("verification stack ownership", commandTests, () => {
 		const state = JSON.parse(readFileSync(f.stateFile, "utf8"));
 		expect(state.head).toBe("abc1234567890");
 		expect(state.dirty).toBe(true);
-		const doctor = await f.verify("doctor", {
-			FAKE_DOCKER_INGRESS_OWNER: "wallpaperdb-test-verify-caddy-1\n",
-			FAKE_GIT_DIFF: "edited",
-		});
-		expect(doctor.stdout, doctor.stderr).toContain("HEALTHY");
 	});
 
 	test("doctor reports HEALTHY when state, ingress owner, and readiness pass", async (t) => {
@@ -222,25 +222,45 @@ describe("verification stack ownership", commandTests, () => {
 		expect(missingStack.stderr).toContain("No verification stack recorded");
 	});
 
-	test("drive and doctor refuse code that changed since start", async (t) => {
+	test("drive and doctor refuse code edited since start, but not documentation", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile);
-		await startReadyServer(t, f.ports[0]);
-		writeFileSync(join(f.checkout, "new.ts"), "added");
+		const write = (path: string, text: string) => {
+			mkdirSync(dirname(join(f.checkout, path)), { recursive: true });
+			writeFileSync(join(f.checkout, path), text);
+		};
+		write("apps/web/index.html", "committed");
+		f.useRealGit();
+		write("apps/web/index.html", "edited before start");
+		const pidFile = join(f.root, "ready.pid");
+		t.onTestFinished(() => {
+			process.kill(Number(readFileSync(pidFile, "utf8")));
+		});
+		const started = await f.verify("start", {
+			FAKE_DOCKER_START_READY_PORT: String(f.ports[0]),
+			FAKE_DOCKER_READY_PID_FILE: pidFile,
+		});
+		expect(started.status, started.stderr).toBe(0);
+		const doctor = async () =>
+			(
+				await f.verify("doctor", {
+					FAKE_DOCKER_INGRESS_OWNER: "wallpaperdb-test-verify-caddy-1\n",
+				})
+			).stderr;
 
-		const refusals = [
-			await f.verify(["drive", "journey.ts"], { FAKE_GIT_DIFF: "edited" }),
-			await f.verify(["drive", "journey.ts"], {
-				FAKE_GIT_UNTRACKED: "new.ts,",
-			}),
-			await f.verify("doctor", { FAKE_GIT_DIFF: "edited" }),
-		];
+		write(".agents/skills/drive.ts", "new recipe");
+		write("apps/web/README.md", "new text");
+		expect(await doctor()).toBe("");
 
-		for (const { status, stderr } of refusals) {
-			expect(status).toBe(1);
-			expect(stderr).toContain("Code changed since start");
-		}
-		expect(existsSync(f.evidence)).toBe(false);
+		write("apps/web/new.ts", "untracked");
+		expect(await doctor()).toContain("Code changed since start");
+		rmSync(join(f.checkout, "apps/web/new.ts"));
+		expect(await doctor()).toBe("");
+
+		write("apps/web/index.html", "edited after start");
+		expect(await doctor()).toContain("Code changed since start");
+		const drive = await f.verify(["drive", "journey.ts"]);
+		expect(drive.status).toBe(1);
+		expect(drive.stderr).toContain("Code changed since start");
 	});
 
 	test("drive refuses a stack built from another commit", async (t) => {

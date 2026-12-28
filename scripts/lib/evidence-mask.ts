@@ -25,7 +25,7 @@ export const maskPrivateData = `{
 	sheet.replaceSync(${JSON.stringify(styles)});
 	document.adoptedStyleSheets.push(sheet);
 	addEventListener("input", ({ target }) => {
-		if (target.matches(${JSON.stringify(privateFields)})) ${reportPrivateValue}(target.value);
+		if (target.matches?.(${JSON.stringify(privateFields)})) ${reportPrivateValue}(target.value);
 	}, true);
 	const highlight = new Highlight();
 	CSS.highlights.set("private", highlight);
@@ -34,7 +34,8 @@ export const maskPrivateData = `{
 		const texts = document.createTreeWalker(document, NodeFilter.SHOW_TEXT);
 		while (texts.nextNode()) {
 			const node = texts.currentNode;
-			for (const match of node.data.matchAll(/[^\\s@]+@[^\\s@]+\\.[^\\s@]+|\\S*\\/erasure-status\\/\\S+/g))
+			if (!/@|erasure-status/.test(node.data) || node.parentNode.matches?.("script, style")) continue;
+			for (const match of node.data.matchAll(/[^\\s@]{1,64}@[^\\s@]{1,255}|\\S{0,200}\\/erasure-status\\/\\S+/g))
 				highlight.add(new StaticRange({
 					startContainer: node,
 					startOffset: match.index,

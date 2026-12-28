@@ -146,6 +146,11 @@ describe("evidence text", functionalDetailTests, () => {
 			`{"client_secret":"two words","id":1}`,
 			`{"client_secret":<redacted>,"id":1}`,
 		],
+		[
+			"a secret with escaped quotes",
+			String.raw`{"password":"hunter\"two","id":1} or {\"token\":\"one two\"}`,
+			`{"password":<redacted>,"id":1} or {\\"token\\":<redacted>}`,
+		],
 		["a camel-case token", "refreshToken: 'abc'", "refreshToken: <redacted>"],
 		[
 			"a JSON Web Token",
@@ -157,6 +162,11 @@ describe("evidence text", functionalDetailTests, () => {
 			"a typed value in a Playwright call log",
 			`locator.fill: Timeout\n  - fill("hunter "2")`,
 			"locator.fill: Timeout\n  - fill(<redacted>)",
+		],
+		[
+			"typed text of several lines",
+			`- fill("line one\nline "two") now")\n  - retrying`,
+			"- fill(<redacted>)\n  - retrying",
 		],
 		[
 			"a user name in a local path",
@@ -200,8 +210,9 @@ describe("evidence text", functionalDetailTests, () => {
 	});
 
 	it.each([
-		"upload 1/3",
-		"Save/Cancel",
+		"upload 1/3 at 1920/1080, 50/50% or 3/1200",
+		"Save/Cancel, PNG/JPEG and N/A",
+		"The bearer token is missing",
 		"The password is too short",
 		"Your session expired. Sign in again.",
 		`showed ${wallpaper}`,

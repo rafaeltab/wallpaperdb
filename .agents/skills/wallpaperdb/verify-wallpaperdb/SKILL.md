@@ -51,7 +51,7 @@ Each drive writes a folder under `$TMPDIR/wallpaperdb-verify/<project>/evidence/
 - `steps.log`: each step, console errors, page errors, failed requests, and responses with status 400 or higher.
 - `result.json`: the status, the journey, and the commit the stack was built from.
 
-To debug a journey, add `--trace` and open the printed file with `pnpm --filter @wallpaperdb/web-e2e exec playwright show-trace <path>`. Never attach or share a trace, least of all from a run that signs in. It contains passwords, sessions, and responses.
+To debug a journey, add `--trace` and open the printed file with `pnpm --filter @wallpaperdb/web-e2e exec playwright show-trace <path>`. Never attach or share a trace. It records sessions and responses, and in a run that signs in also the password.
 
 A proof meets these standards:
 

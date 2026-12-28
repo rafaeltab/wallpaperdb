@@ -5,6 +5,26 @@ import { searchScopedProfiles } from './dsl/drivers/scoped-profile-search.js';
 import { gatewayDsl } from './dsl/index.js';
 import { functionalDetailTests } from './tags.js';
 
+type SearchPhysicalProfiles = Parameters<typeof searchScopedProfiles>[0];
+
+function foundNothing(nextCursor?: string): Awaited<ReturnType<SearchPhysicalProfiles>> {
+  return {
+    _tag: 'Ok',
+    value: {
+      _tag: 'Found',
+      value: {
+        profiles: [],
+        pageInfo: {
+          hasNextPage: nextCursor !== undefined,
+          hasPreviousPage: false,
+          startCursor: null,
+          endCursor: nextCursor ?? null,
+        },
+      },
+    },
+  };
+}
+
 describe('AliasedCatalogueDriver', functionalDetailTests, () => {
   it('round-trips omitted profileId on publishDeliverableWallpaper through browseWallpapers', async () => {
     const raw = await gatewayDsl.catalogue.inProcess();
@@ -201,30 +221,20 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     expect(page.profiles.map((profile) => profile.id)).toEqual(['ours']);
   });
 
-  it('fails a scoped search when the catalogue cursor stops advancing', async () => {
+  it.each([
+    { repeats: 'the same page', cursors: ['stalled'] },
+    { repeats: 'an earlier page', cursors: ['page-a', 'page-b'] },
+  ])('fails a scoped search when the catalogue cursor returns to $repeats', async ({ cursors }) => {
     let searches = 0;
-    const stalledCatalogue: Parameters<typeof searchScopedProfiles>[0] = async () => {
+    const cyclingCatalogue: SearchPhysicalProfiles = async ({ after }) => {
       searches += 1;
-      if (searches > 6) throw new Error('the scan kept asking for the same page');
-      return {
-        _tag: 'Ok',
-        value: {
-          _tag: 'Found',
-          value: {
-            profiles: [],
-            pageInfo: {
-              hasNextPage: true,
-              hasPreviousPage: false,
-              startCursor: null,
-              endCursor: 'stalled',
-            },
-          },
-        },
-      };
+      if (searches > 6) throw new Error('the scan kept asking for the same pages');
+      const position = after === undefined ? -1 : cursors.indexOf(after);
+      return foundNothing(cursors[(position + 1) % cursors.length]);
     };
 
     await expect(
-      searchScopedProfiles(stalledCatalogue, createAliasScope(), { query: 'aurora' })
+      searchScopedProfiles(cyclingCatalogue, createAliasScope(), { query: 'aurora' })
     ).rejects.toThrow('did not advance');
   });
 

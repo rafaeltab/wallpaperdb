@@ -20,6 +20,7 @@ async function scanOwnedProfiles(
   query: string,
   owned: Map<string, Profile>
 ): Promise<CatalogueOutcome<void>> {
+  const seen = new Set<string>();
   let after: string | undefined;
   do {
     const outcome = await search({ query, first: SCAN_PAGE_SIZE, after });
@@ -32,8 +33,13 @@ async function scanOwnedProfiles(
       }
     }
     const next = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
-    if (next !== undefined && next === after) {
-      throw new Error(`Profile search for "${query}" did not advance past cursor ${next}`);
+    if (next !== undefined) {
+      if (seen.has(next)) {
+        throw new Error(
+          `Profile search for "${query}" did not advance: it repeated cursor ${next}`
+        );
+      }
+      seen.add(next);
     }
     after = next;
   } while (after);

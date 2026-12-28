@@ -15,7 +15,6 @@ export function buildWebE2EConfig(
   env: WebE2EEnv,
 ): Pick<
   PlaywrightTestConfig,
-  | "expect"
   | "fullyParallel"
   | "forbidOnly"
   | "failOnFlakyTests"
@@ -52,8 +51,6 @@ export function buildWebE2EConfig(
     forbidOnly: true,
     failOnFlakyTests: true,
     workers: 1,
-    // Playwright's 5-second default fails on a busy machine.
-    expect: { timeout: 15_000 },
     retries: env.CI ? 1 : 0,
     outputDir: artifacts ? join(artifacts, "test-results") : "test-results",
     reporter: [

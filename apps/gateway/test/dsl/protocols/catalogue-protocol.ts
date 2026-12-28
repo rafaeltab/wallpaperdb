@@ -4,6 +4,8 @@ import type {
   CatalogueCursors,
   CatalogueUnavailable,
   CursorValue,
+  Profile,
+  ProfileSearchOutcome,
   SearchProfiles,
   SearchWallpapers,
 } from '../../../src/capabilities/catalogue/index.js';
@@ -20,7 +22,26 @@ export type ProjectionResult =
   | { readonly _tag: 'Ok'; readonly outcome: ProjectionOutcome }
   | { readonly _tag: 'Unavailable'; readonly error: ProjectionUnavailable };
 
-export type ProfileByHandleLookup = Effect.Success<ReturnType<Catalogue['profileByHandle']>>;
+/** What GraphQL exposes of a Profile, which leaves out its Handle claims. */
+export type PublicProfile = Omit<Profile, 'claimGeneration' | 'aliases'>;
+
+/** A Profile through any driver. Absent claims mean that the driver can't see them. */
+export type ObservedProfile = PublicProfile & Partial<Profile>;
+
+type HandleResolution = NonNullable<Effect.Success<ReturnType<Catalogue['profileByHandle']>>>;
+
+export type ProfileByHandleLookup<P = ObservedProfile> =
+  | (Omit<HandleResolution, 'profile'> & { readonly profile: P })
+  | null;
+
+type FoundProfiles = Extract<ProfileSearchOutcome, { _tag: 'Found' }>;
+
+export type ProfileSearchResult<P = ObservedProfile> =
+  | Exclude<ProfileSearchOutcome, FoundProfiles>
+  | {
+      readonly _tag: 'Found';
+      readonly value: Omit<FoundProfiles['value'], 'profiles'> & { readonly profiles: P[] };
+    };
 
 export function mapOutcome<A, B>(
   outcome: CatalogueOutcome<A>,

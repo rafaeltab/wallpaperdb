@@ -9,7 +9,11 @@ import type {
 } from '../../src/capabilities/catalogue/index.js';
 import { type WallpaperSummary, wallpaperDetails } from './drivers/graphql-codec.js';
 import { GraphqlCatalogueQueries } from './drivers/graphql-queries.js';
-import type { CatalogueOutcome, ProfileByHandleLookup } from './protocols/catalogue-protocol.js';
+import type {
+  CatalogueOutcome,
+  ProfileByHandleLookup,
+  PublicProfile,
+} from './protocols/catalogue-protocol.js';
 
 export const defaultGatewayOperatorToken = 'gateway-operator-token-of-more-than-32-characters';
 
@@ -138,11 +142,11 @@ export class GatewayInstanceDsl {
     );
   }
 
-  async getProfile(id: string): Promise<Profile | null> {
+  async getProfile(id: string): Promise<PublicProfile | null> {
     return unwrapCatalogueOutcome(await this.catalogue.getProfile(id), 'getProfile');
   }
 
-  async getProfileByHandle(handle: string): Promise<ProfileByHandleLookup> {
+  async getProfileByHandle(handle: string): Promise<ProfileByHandleLookup<PublicProfile>> {
     return unwrapCatalogueOutcome(
       await this.catalogue.getProfileByHandle(handle),
       'getProfileByHandle'

@@ -4,6 +4,7 @@ import type {
   Wallpaper,
 } from '../../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
+import type { ObservedProfile } from '../protocols/catalogue-protocol.js';
 import type { AliasScope } from './aliases.js';
 
 function aliasProfile(aliases: AliasScope, profile: Profile): Profile {
@@ -18,7 +19,7 @@ function aliasProfile(aliases: AliasScope, profile: Profile): Profile {
   };
 }
 
-export function unaliasProfile(aliases: AliasScope, profile: Profile): Profile {
+export function unaliasProfile<P extends ObservedProfile>(aliases: AliasScope, profile: P): P {
   return {
     ...profile,
     id: aliases.unaliasProfile(profile.id),

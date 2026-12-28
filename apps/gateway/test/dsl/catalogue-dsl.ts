@@ -2,7 +2,6 @@ import { Effect } from 'effect';
 import { expect } from 'vitest';
 import type {
   Profile,
-  ProfileSearchOutcome,
   SearchOutcome,
   SearchProfiles,
   SearchWallpapers,
@@ -31,7 +30,9 @@ import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './drivers/typ
 import { expectMatch, expectVisible, type MatchOptions } from './expectations.js';
 import type {
   CatalogueOutcome,
+  ObservedProfile,
   ProfileByHandleLookup,
+  ProfileSearchResult,
   ProjectionResult,
 } from './protocols/catalogue-protocol.js';
 
@@ -157,7 +158,7 @@ export class CatalogueDomainDsl<
     return outcome.value.value;
   }
 
-  expectFoundProfiles(outcome: CatalogueOutcome<ProfileSearchOutcome>) {
+  expectFoundProfiles(outcome: CatalogueOutcome<ProfileSearchResult>) {
     expect(outcome._tag).toBe('Ok');
     if (outcome._tag !== 'Ok') throw new Error('Expected catalogue response');
     expect(outcome.value._tag).toBe('Found');
@@ -166,7 +167,7 @@ export class CatalogueDomainDsl<
   }
 
   expectInvalidSearch(
-    outcome: CatalogueOutcome<SearchOutcome | ProfileSearchOutcome>,
+    outcome: CatalogueOutcome<SearchOutcome | ProfileSearchResult>,
     reason?: string
   ) {
     expect(outcome._tag).toBe('Ok');
@@ -178,7 +179,7 @@ export class CatalogueDomainDsl<
     }
   }
 
-  expectInvalidCursor(outcome: CatalogueOutcome<SearchOutcome | ProfileSearchOutcome>) {
+  expectInvalidCursor(outcome: CatalogueOutcome<SearchOutcome | ProfileSearchResult>) {
     expect(outcome).toEqual({ _tag: 'Ok', value: { _tag: 'InvalidCursor' } });
   }
 
@@ -227,7 +228,7 @@ export class CatalogueDomainDsl<
     id: string,
     expected?: Record<string, unknown> | Profile,
     options?: MatchOptions
-  ): Promise<Profile> {
+  ): Promise<ObservedProfile> {
     return expectVisible(
       this.expectValue(await this.getProfile(id)),
       `profile ${id}`,

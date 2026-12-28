@@ -2,11 +2,11 @@ import { Schema } from 'effect';
 import type {
   AssetCapability,
   ColorQuery,
-  Profile,
   RenditionFilter,
   SearchWallpapers,
   Wallpaper,
 } from '../../../src/capabilities/catalogue/index.js';
+import type { PublicProfile } from '../protocols/catalogue-protocol.js';
 
 const WALLPAPER_IDENTITY_FIELDS = 'wallpaperId profileId uploadedAt updatedAt';
 const CAPABILITY_FIELDS =
@@ -138,7 +138,7 @@ function decodeWallpaper(raw: typeof WallpaperNodeSchema.Type): Wallpaper {
   return { ...raw, asset: { id: raw.asset.id, capabilities } };
 }
 
-export function decodeProfile(raw: typeof ProfileNodeSchema.Type): Profile {
+export function decodeProfile(raw: typeof ProfileNodeSchema.Type): PublicProfile {
   const hdr = raw.picture?.hdr;
   return {
     id: raw.id,
@@ -156,7 +156,6 @@ export function decodeProfile(raw: typeof ProfileNodeSchema.Type): Profile {
         }
       : {}),
     version: raw.version,
-    claimGeneration: 1,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };

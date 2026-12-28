@@ -1,7 +1,5 @@
 import { Schema } from 'effect';
 import type {
-  Profile,
-  ProfileSearchOutcome,
   SearchOutcome,
   SearchProfiles,
   SearchWallpapers,
@@ -11,6 +9,8 @@ import {
   type CatalogueOutcome,
   mapOutcome,
   type ProfileByHandleLookup,
+  type ProfileSearchResult,
+  type PublicProfile,
 } from '../protocols/catalogue-protocol.js';
 import {
   decodeProfile,
@@ -62,12 +62,14 @@ function rejectSearch(code: string | undefined, reason: string): SearchRejection
   return undefined;
 }
 
+const decodeProfileNode = Schema.decodeUnknownSync(Schema.NullOr(ProfileNodeSchema));
+
 export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
   constructor(private readonly execute: GraphqlExecutor) {}
 
-  private async request<A, R = never>(
-    field: string,
-    schema: Schema.Decoder<A>,
+  private async send<A, R = never>(
+    operation: string,
+    decode: (data: Readonly<Record<string, unknown>>) => A,
     document: string,
     variables: Record<string, unknown>,
     reject: (code: string | undefined, message: string) => R | undefined = () => undefined
@@ -79,10 +81,21 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
       const code = error.extensions?.code;
       if (code === 'SERVICE_UNAVAILABLE') return { _tag: 'Unavailable', cause: error.message };
       const rejection = reject(code, error.message);
-      if (rejection === undefined) throw new Error(`GraphQL ${field} failed: ${error.message}`);
+      if (rejection === undefined) throw new Error(`GraphQL ${operation} failed: ${error.message}`);
       return { _tag: 'Ok', value: rejection };
     }
-    return { _tag: 'Ok', value: Schema.decodeUnknownSync(schema)(data?.[field] ?? null) };
+    return { _tag: 'Ok', value: decode(data ?? {}) };
+  }
+
+  private request<A, R = never>(
+    field: string,
+    schema: Schema.Decoder<A>,
+    document: string,
+    variables: Record<string, unknown>,
+    reject?: (code: string | undefined, message: string) => R | undefined
+  ): Promise<CatalogueOutcome<A | R>> {
+    const decode = Schema.decodeUnknownSync(schema);
+    return this.send(field, (data) => decode(data[field] ?? null), document, variables, reject);
   }
 
   async getWallpaperAs<Node, A>(
@@ -161,7 +174,7 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
     return this.browseWallpapersAs(wallpaperDetails.listed, query);
   }
 
-  async getProfile(id: string): Promise<CatalogueOutcome<Profile | null>> {
+  async getProfile(id: string): Promise<CatalogueOutcome<PublicProfile | null>> {
     const outcome = await this.request(
       'profile',
       Schema.NullOr(ProfileNodeSchema),
@@ -171,7 +184,9 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
     return mapOutcome(outcome, (node) => (node === null ? null : decodeProfile(node)));
   }
 
-  async getProfileByHandle(handle: string): Promise<CatalogueOutcome<ProfileByHandleLookup>> {
+  async getProfileByHandle(
+    handle: string
+  ): Promise<CatalogueOutcome<ProfileByHandleLookup<PublicProfile>>> {
     const outcome = await this.request(
       'profileByHandle',
       Schema.NullOr(
@@ -194,16 +209,22 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
     );
   }
 
-  async getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<Profile | null>>> {
-    const profiles: Array<Profile | null> = [];
-    for (const outcome of await Promise.all(ids.map((id) => this.getProfile(id)))) {
-      if (outcome._tag === 'Unavailable') return outcome;
-      profiles.push(outcome.value);
-    }
-    return { _tag: 'Ok', value: profiles };
+  async getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<PublicProfile | null>>> {
+    if (ids.length === 0) return { _tag: 'Ok', value: [] };
+    const outcome = await this.send(
+      'profile batch',
+      (data) => ids.map((_, index) => decodeProfileNode(data[`p${index}`])),
+      `query (${ids.map((_, index) => `$id${index}: ID!`).join(', ')}) {
+        ${ids.map((_, index) => `p${index}: profile(id: $id${index}) { ${PROFILE_FIELDS} }`).join('\n')}
+      }`,
+      Object.fromEntries(ids.map((id, index) => [`id${index}`, id]))
+    );
+    return mapOutcome(outcome, (nodes) => nodes.map((node) => node && decodeProfile(node)));
   }
 
-  async searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
+  async searchProfiles(
+    query: SearchProfiles
+  ): Promise<CatalogueOutcome<ProfileSearchResult<PublicProfile>>> {
     const outcome = await this.request(
       'searchProfiles',
       connectionOf(ProfileNodeSchema),

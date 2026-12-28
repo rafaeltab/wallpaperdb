@@ -1,12 +1,13 @@
-import type {
-  Profile,
-  ProfileSearchOutcome,
-  SearchProfiles,
-} from '../../../src/capabilities/catalogue/index.js';
+import type { SearchProfiles } from '../../../src/capabilities/catalogue/index.js';
 import type { AliasScope } from '../domain/aliases.js';
-import { type CatalogueOutcome, mapOutcome } from '../protocols/catalogue-protocol.js';
+import {
+  type CatalogueOutcome,
+  mapOutcome,
+  type ObservedProfile,
+  type ProfileSearchResult,
+} from '../protocols/catalogue-protocol.js';
 
-type SearchProfilesIn = (query: SearchProfiles) => Promise<CatalogueOutcome<ProfileSearchOutcome>>;
+type SearchProfilesIn = (query: SearchProfiles) => Promise<CatalogueOutcome<ProfileSearchResult>>;
 
 const QUERY_PARTS = /^(\s*@?\s*)(.*?)(\s*)$/;
 export const HANDLE_FRAGMENT = /^[a-z0-9-]+$/;
@@ -18,7 +19,7 @@ async function scanOwnedProfiles(
   search: SearchProfilesIn,
   aliases: AliasScope,
   query: string,
-  owned: Map<string, Profile>
+  owned: Map<string, ObservedProfile>
 ): Promise<CatalogueOutcome<void>> {
   const seen = new Set<string>();
   let after: string | undefined;
@@ -73,7 +74,7 @@ export async function searchScopedProfiles(
   search: SearchProfilesIn,
   aliases: AliasScope,
   query: SearchProfiles
-): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
+): Promise<CatalogueOutcome<ProfileSearchResult>> {
   const [, leading = '', written = '', trailing = ''] = QUERY_PARTS.exec(query.query) ?? [];
   const fragment = written.toLowerCase();
   if (fragment.startsWith(aliases.prefix)) {
@@ -99,7 +100,7 @@ export async function searchScopedProfiles(
   const physicalQueries = HANDLE_FRAGMENT.test(fragment)
     ? [`${leading}${aliases.handleQuery(fragment)}${trailing}`, query.query]
     : [query.query];
-  const owned = new Map<string, Profile>();
+  const owned = new Map<string, ObservedProfile>();
   for (const physical of physicalQueries) {
     const scanned = await scanOwnedProfiles(search, aliases, physical, owned);
     if (scanned._tag !== 'Ok') return scanned;
@@ -108,7 +109,7 @@ export async function searchScopedProfiles(
   const start = resumed ? matches.findIndex(({ id }) => id === resumed.profileId) + 1 : 0;
   const size = query.first ?? DEFAULT_PAGE_SIZE;
   const profiles = resumed && start === 0 ? [] : matches.slice(start, start + size);
-  const cursorOf = (profile: Profile | undefined) =>
+  const cursorOf = (profile: ObservedProfile | undefined) =>
     profile ? encodeCursor(aliases, query.query, profile.id) : null;
   return {
     _tag: 'Ok',

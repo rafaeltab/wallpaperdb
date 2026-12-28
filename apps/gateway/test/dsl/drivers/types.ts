@@ -16,7 +16,7 @@ import type {
   ObservedProfile,
   ProfileByHandleLookup,
   ProfileSearchResult,
-  ProjectionResult,
+  WriteResult,
 } from '../protocols/catalogue-protocol.js';
 
 export interface CatalogueQueryDriver {
@@ -32,7 +32,7 @@ export type CatalogueDriverKind = 'in-process' | 'graphql' | 'opensearch' | 'rea
 
 export interface CatalogueDomainDriver extends CatalogueQueryDriver {
   readonly kind: CatalogueDriverKind;
-  record(change: ProjectionChange): Promise<ProjectionResult>;
+  record(change: ProjectionChange): Promise<WriteResult>;
   sweepTombstones(): Promise<number>;
   close?(): Promise<void>;
 }

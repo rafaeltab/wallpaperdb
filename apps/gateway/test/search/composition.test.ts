@@ -136,6 +136,22 @@ describe('Gateway composition with real adapters', () => {
   );
 
   it(
+    'claims no more than an acknowledgement for an event that Gateway ignored',
+    serviceCompositionTests,
+    async () => {
+      const scope = stack.scoped();
+      await scope.publishDeliverableWallpaper('kept', { profileId: 'owner', version: 2 });
+
+      const outdated = await scope.publishWallpaper('kept', { profileId: 'former', version: 1 });
+
+      await scope.expectWallpaperVisible('kept', { profileId: 'owner' });
+      expect(() => scope.expectCompleted(outdated)).toThrow();
+      expect(() => scope.expectIgnored(outdated)).toThrow();
+      scope.expectAcknowledged(outdated);
+    }
+  );
+
+  it(
     'joins published Wallpaper and Asset color events into one snapshot',
     serviceCompositionTests,
     async () => {

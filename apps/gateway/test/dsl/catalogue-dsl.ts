@@ -33,7 +33,7 @@ import type {
   ObservedProfile,
   ProfileByHandleLookup,
   ProfileSearchResult,
-  ProjectionResult,
+  WriteResult,
 } from './protocols/catalogue-protocol.js';
 
 abstract class CatalogueFacts<Recorded> {
@@ -84,7 +84,7 @@ export type AliasedCatalogueDomainDsl<D extends CatalogueDomainDriver = Catalogu
 
 export class CatalogueDomainDsl<
   D extends CatalogueDomainDriver = CatalogueDomainDriver,
-> extends CatalogueFacts<Promise<ProjectionResult>> {
+> extends CatalogueFacts<Promise<WriteResult>> {
   constructor(
     readonly driver: D,
     readonly aliases?: AliasScope
@@ -109,7 +109,7 @@ export class CatalogueDomainDsl<
       readonly revision?: string;
       readonly delivery?: AssetDeliveryCapabilities;
     } = {}
-  ): Promise<ProjectionResult> {
+  ): Promise<WriteResult> {
     const published = buildWallpaperPublished(wallpaperId, options);
     await this.announceCapabilities(published.assetId, options.revision, options.delivery, {
       occurredAt: options.occurredAt,
@@ -193,12 +193,16 @@ export class CatalogueDomainDsl<
     return outcome.value;
   }
 
-  expectCompleted(result: ProjectionResult) {
+  expectCompleted(result: WriteResult) {
     expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Completed' } });
   }
 
-  expectIgnored(result: ProjectionResult) {
+  expectIgnored(result: WriteResult) {
     expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Ignored' } });
+  }
+
+  expectAcknowledged(result: WriteResult) {
+    expect(result).toEqual({ _tag: 'Acknowledged' });
   }
 
   async expectWallpaperVisible(

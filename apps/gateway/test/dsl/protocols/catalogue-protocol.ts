@@ -22,6 +22,13 @@ export type ProjectionResult =
   | { readonly _tag: 'Ok'; readonly outcome: ProjectionOutcome }
   | { readonly _tag: 'Unavailable'; readonly error: ProjectionUnavailable };
 
+/** Gateway acknowledges an event whether it applied or ignored it, so neither outcome is known. */
+export interface AcknowledgedWrite {
+  readonly _tag: 'Acknowledged';
+}
+
+export type WriteResult = ProjectionResult | AcknowledgedWrite;
+
 /** What GraphQL exposes of a Profile, which leaves out its Handle claims. */
 export type PublicProfile = Omit<Profile, 'claimGeneration' | 'aliases'>;
 

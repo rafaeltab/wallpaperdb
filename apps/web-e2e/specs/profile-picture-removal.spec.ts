@@ -57,7 +57,7 @@ test(
         const publicPage = await visitor.newPage();
         await expect(async () => {
           await publicPage.goto(`/web/profiles/@${String(handle)}`);
-          await expectGeneratedAvatar(publicPage);
+          await expectGeneratedAvatar(publicPage, { timeout: 5000 });
         }).toPass({ timeout: 30000 });
       } finally {
         await visitor.close();
@@ -66,7 +66,7 @@ test(
       await page.reload();
       const editor = await openPictureEditor(page);
       await save(editor, "blue");
-      // Asset has just started, so attaching can take longer than the default 5 s.
+      // Asset has just started, so attaching can be slow.
       await expect(editor).not.toBeVisible({ timeout: 30000 });
       const later = await ownerProfile(page);
       expect(later.pictureAssetId).toMatch(/^asset_/);

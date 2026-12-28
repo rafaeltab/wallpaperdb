@@ -47,15 +47,15 @@ The [testing glossary](../../../../TESTING_GLOSSARY.md) defines the scopes, boun
 
 To repair a tracked flaky test:
 
-1. Reproduce the failure before you change anything. If it never fails, check whether another change already fixed it.
-   - **Vitest test:** Run `make test-repeat PACKAGE=<workspace> RUNS=<n> ARGS='<file or filter>'`. Add `BURNERS=<n>` if it doesn't fail without load. If the test is quarantined, add `--tags-filter=status/quarantined` to `ARGS`.
-   - **Browser journey:** Run `make test-e2e PACKAGE=web-e2e ARGS='<spec> --repeat-each=<n>'`.
+1. Reproduce the failure before you change anything. If it never fails, try again under CPU load. If it still never fails, check whether another change already fixed it.
+   - **Vitest test:** Run `make test-repeat PACKAGE=<workspace> RUNS=<n> ARGS='<file or filter>'`. `BURNERS=<n>` adds CPU load. If the test is quarantined, add `--tags-filter=status/quarantined` to `ARGS`.
+   - **Journey test:** Run `make test-e2e PACKAGE=web-e2e ARGS='<spec> --repeat-each=<n>'`.
 2. Fix the cause, and check sibling tests for the same cause.
-3. If you rewrote the test, temporarily put back the defect it was written to catch, and check that the test fails.
+3. If you changed the test or its helpers, temporarily put back the defect the test was written to catch, and check that it fails.
 4. Prove the fix. A few green runs prove nothing.
-   - **Vitest test:** Get the verdict `PROVEN` from `make test-repeat`. Set `BASE` to a commit that has the flakiness but not the fix, such as `HEAD` while the fix is uncommitted.
-   - **Browser journey:** Without the fix, at least 10 of `n` runs must fail. With the fix, `n` runs must pass.
-5. If you can't reproduce the failure, or the proof would take more than two hours, don't call the flake fixed. Report the failed and total runs with and without the fix, and your evidence for the cause. Leave the issue open and the tags in place.
+   - **Vitest test:** Get the verdict `PROVEN` from `make test-repeat`. Set `BASE` to a commit that has the flakiness but not the fix, such as `HEAD` while the fix is uncommitted. Keep `status/quarantined` on until then.
+   - **Journey test:** Choose `n` first, and use the same `n` and CPU load with and without the fix. Without it, at least 10 runs must independently fail with the tracked error. With it, every run must pass. Count all runs, and never rerun only one side.
+5. If you can't reproduce the failure under load, or the proof would take more than two hours, don't call the flake fixed. Report your commands, the failed and total runs with and without the fix, and your evidence for the cause. You may propose the fix, labelled as unproven. Leave the issue open and the tags in place.
 
 ## Run tests
 

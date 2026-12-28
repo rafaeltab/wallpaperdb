@@ -376,10 +376,7 @@ export class LiveOpenSearchProtocol {
     }
     await this.createIndex(targetIndex, {
       settings: { 'index.mapping.total_fields.limit': 10100 },
-      mappings: {
-        ...(cloned._source ? { _source: cloned._source } : {}),
-        properties: cloned.properties,
-      },
+      mappings: cloned,
     });
     return removed;
   }

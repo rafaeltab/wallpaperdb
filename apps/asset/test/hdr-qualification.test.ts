@@ -252,7 +252,7 @@ describe('same-transfer HDR AVIF qualification', capabilityTests, () => {
     expect(support.classifyJob(jobFrom(qualified, source(), { gamut: 'srgb' }))).toBeUndefined();
   });
 
-  it('enforces configured animation limits consistently across outputs, qualify, and classifyJob', () => {
+  it('clamps outputs to configured animation limits even when per-call limits are wider and matches classifyJob', () => {
     const animated = source({
       model: 'animated-hdr-pq-avif',
       width: 512,

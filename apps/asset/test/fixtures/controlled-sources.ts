@@ -16,6 +16,7 @@ import {
   type MaterializedBytesPort,
   type MaterializedRecordsPort,
   type MaterializedRendition,
+  type ProcessingSupport,
   type RenditionQualification,
   type SourceInspection,
   type SourceState,
@@ -112,6 +113,7 @@ export function controlledRenditionProcessor(
     readonly revision?: string;
     /** Whether equal jobs repeat their bytes, as they do by default. */
     readonly repeats?: boolean;
+    readonly support?: ProcessingSupport;
     readonly qualification?: RenditionQualification;
     readonly onJob?: (job: RenditionProcessingJob) => void;
     readonly onProcess?: (
@@ -122,7 +124,8 @@ export function controlledRenditionProcessor(
     readonly onAsset?: (event: 'open' | 'close', assetId: string) => void;
   } = {}
 ): RenditionProcessorPort {
-  const qualification = options.qualification ?? defaultSupport;
+  const support = options.qualification ? undefined : (options.support ?? defaultSupport);
+  const qualification = options.qualification ?? support ?? defaultSupport;
   const port: RenditionProcessorPort = {
     outputKey: (job) =>
       options.repeats === false || (job.format === 'avif' && job.motion === 'animated')
@@ -139,10 +142,8 @@ export function controlledRenditionProcessor(
       ),
     process: (job) => {
       options.onJob?.(job);
-      if ('classifyJob' in qualification && typeof qualification.classifyJob === 'function') {
-        if (!qualification.classifyJob(job))
-          return Effect.fail(new SourceFailure({ operation: 'unsupported-path', cause: job.path }));
-      }
+      if (support && !support.classifyJob(job))
+        return Effect.fail(new SourceFailure({ operation: 'unsupported-path', cause: job.path }));
       if (options.onProcess) return options.onProcess(job);
       const payload = new TextEncoder().encode(
         `resized:${job.sourceId}:${job.width}x${job.height}`

@@ -83,7 +83,7 @@ async function jobFor(query: Record<string, unknown>, hdrTools: boolean) {
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
-              qualification: processingSupport(hdrTools),
+              support: processingSupport(hdrTools),
               onJob: (job) => jobs.push(job),
             })
           )

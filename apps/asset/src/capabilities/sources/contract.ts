@@ -19,13 +19,7 @@ export * from './contract/outbox.js';
 export * from './contract/analysis-input.js';
 import type { AnimationLimits, DescribedPolicy, SourcePolicy } from './contract/limits.js';
 export * from './contract/limits.js';
-import type {
-  RenditionFormat,
-  RenditionFraming,
-  RenditionRead,
-  RenditionRequest,
-  ResolvedRenditionGeometry,
-} from './contract/rendition-request.js';
+import type { RenditionRead, RenditionRequest } from './contract/rendition-request.js';
 export * from './contract/rendition-request.js';
 import type {
   AcceptedSource,

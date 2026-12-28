@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   type AcceptedSource,
-  processorQualification,
+  processingSupport,
   type RenditionProcessingJob,
   RenditionProcessor,
   type SourceFacts,
@@ -160,7 +160,7 @@ async function hdrInputs(): Promise<Input[]> {
   ];
 }
 
-const qualification = processorQualification(true);
+const qualification = processingSupport(true);
 const limits = { maxAnimationFrames: 10, maxAnimationPixels: 1_000_000 };
 
 /** A job for every output the service offers for a Source. */

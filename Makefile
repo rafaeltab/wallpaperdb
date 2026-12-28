@@ -139,11 +139,11 @@ test-focused: ## Build the workspace and run selected tests serially (requires P
 	@$(TURBO) run $(if $(filter coverage-tools,$(PACKAGE)),build:tools,build)$(if $(filter asset,$(PACKAGE)), build:hdr-toolchain) --filter="$(TURBO_PACKAGE)..." --concurrency=1 $(TURBO_OUTPUT)
 	@$(VITEST_COMPACT_ENV) pnpm $(if $(filter scripts,$(PACKAGE)),--workspace-root,$(PNPM_PACKAGE)) exec vitest run --maxWorkers=1 --no-file-parallelism $(if $(findstring --coverage,$(ARGS)),,--coverage.enabled=false) $(FOCUSED_ARGS)
 
-# $(value) keeps $ in test names from being expanded by Make.
+# $(value) keeps $ in test names from being expanded by Make, and exec lets signals reach the cleanup.
 test-repeat: override export ARGS := $(value ARGS)
 test-repeat: ## Repeat focused tests RUNS times, alternating with BASE=<ref> to prove a flaky-test fix (requires PACKAGE and RUNS; optional ARGS, BASE and BURNERS=<CPU hogs>)
 	$(if $(PACKAGE),,$(error test-repeat requires PACKAGE, e.g. make test-repeat PACKAGE=web RUNS=20))
-	@PACKAGE="$(PACKAGE)" RUNS="$(RUNS)" BASE="$(BASE)" BURNERS="$(BURNERS)" node scripts/test-repeat.ts
+	@PACKAGE="$(PACKAGE)" RUNS="$(RUNS)" BASE="$(BASE)" BURNERS="$(BURNERS)" exec node scripts/test-repeat.ts
 
 test-unit: ## Run unit tests (no containers; optional PACKAGE)
 	@$(TURBO) run test:unit $(TURBO_FLAGS) $(TURBO_OUTPUT)

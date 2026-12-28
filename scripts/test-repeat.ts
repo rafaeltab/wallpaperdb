@@ -5,6 +5,7 @@
  * Make exposes it as `make test-repeat`.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
 	closeSync,
 	existsSync,
@@ -59,6 +60,8 @@ const env = Object.fromEntries(
 			),
 	),
 );
+const processTag = `TEST_REPEAT_ID=${randomUUID()}`;
+env.TEST_REPEAT_ID = processTag.split("=")[1];
 
 function count(name: string, fallback?: string) {
 	const value = process.env[name] || fallback;
@@ -67,25 +70,42 @@ function count(name: string, fallback?: string) {
 	return Number(value);
 }
 
-function signalGroup(id: number, signal: NodeJS.Signals | 0) {
+/** Finds processes by the tag they inherit, so one that detached itself is not missed. */
+function startedProcesses() {
+	return readdirSync("/proc").filter((id) => {
+		try {
+			return (
+				/^\d+$/.test(id) &&
+				readFileSync(`/proc/${id}/environ`, "utf8").includes(processTag)
+			);
+		} catch {
+			return false; // Another user's process, or one that just ended.
+		}
+	});
+}
+
+function signalProcess(id: string, signal: NodeJS.Signals) {
 	try {
-		return process.kill(-id, signal);
+		process.kill(Number(id), signal);
 	} catch (error) {
-		if (errorCode(error) === "ESRCH") return false;
-		throw error;
+		if (errorCode(error) !== "ESRCH") throw error;
 	}
 }
 
-async function stopGroup(id: number) {
-	signalGroup(id, "SIGTERM");
-	for (let waited = 0; signalGroup(id, 0); waited += 100) {
-		if (waited === 5_000) signalGroup(id, "SIGKILL");
-		if (waited === 10_000) throw new Error(`Process group ${id} is stuck`);
+async function stopStartedProcesses() {
+	for (const id of startedProcesses()) signalProcess(id, "SIGTERM");
+	for (let waited = 0; ; waited += 100) {
+		const remaining = startedProcesses();
+		if (remaining.length === 0) return;
+		if (waited >= 10_000)
+			throw new Error(`Processes ${remaining} did not stop`);
+		if (waited >= 5_000)
+			for (const id of remaining) signalProcess(id, "SIGKILL");
 		await setTimeout(100);
 	}
 }
 
-/** Runs a command in its own process group, which never outlives this call. */
+/** Runs a command whose processes never outlive this call. */
 async function run(command: string, args: string[], cwd: string, log: string) {
 	interruption.signal.throwIfAborted();
 	const output = openSync(log, "a");
@@ -96,10 +116,9 @@ async function run(command: string, args: string[], cwd: string, log: string) {
 		stdio: ["ignore", output, output],
 	});
 	closeSync(output);
-	const stop = () => child.pid && stopGroup(child.pid);
-	let stopping: ReturnType<typeof stop>;
+	let stopping: Promise<void> | undefined;
 	const interrupt = () => {
-		stopping = stop();
+		stopping = stopStartedProcesses();
 	};
 	interruption.signal.addEventListener("abort", interrupt);
 	const status = await new Promise<number>((resolve, reject) => {
@@ -107,7 +126,7 @@ async function run(command: string, args: string[], cwd: string, log: string) {
 		child.on("exit", (code) => resolve(code ?? 1));
 	});
 	interruption.signal.removeEventListener("abort", interrupt);
-	await (stopping ?? stop());
+	await (stopping ?? stopStartedProcesses());
 	interruption.signal.throwIfAborted();
 	return status;
 }
@@ -149,14 +168,16 @@ function startBurners(amount: number) {
 	return burners;
 }
 
-const isTestName = (option?: string) =>
-	option === "-t" || option === "--testNamePattern";
+const namesTest = /^(-t|--testNamePattern)(=|$)/;
 
 /** Test names go through the environment, where neither Make nor the shell changes them. */
 function focusedArguments(words: string[]) {
 	return words
 		.map((word, index) => {
-			if (/^[\w@+=:,./-]+$/.test(word) && !isTestName(words[index - 1]))
+			const isName = [word, words[index - 1] ?? ""].some((option) =>
+				namesTest.test(option),
+			);
+			if (/^[\w@+=:,./-]+$/.test(word) && (word === "-t" || !isName))
 				return word;
 			env[`TEST_REPEAT_ARG_${index}`] = word;
 			return `"$$TEST_REPEAT_ARG_${index}"`;
@@ -183,11 +204,20 @@ async function runTests(side: Side, words: string[], log: string) {
 	return classifyRun(text, status, testNamePattern(words));
 }
 
+/** The tests of the first run, which every later run on either side must repeat. */
+let expected: string | undefined;
+
 function record(side: Side, outcome: Outcome, log: string) {
 	const label = `${side.name} run ${side.runs + 1}`;
 	if (outcome.kind === "invalid")
 		throw new Error(`${label}: ${outcome.reason}; see ${log}`);
-	console.log(`${label} ${outcome.kind} (tests: ${outcome.tests})`);
+	const tests = [...outcome.tests].sort().join("\n  ");
+	expected ??= tests;
+	if (tests !== expected)
+		throw new Error(
+			`${label} ran other tests than the first run; see ${log}\nFirst run:\n  ${expected}\nThis run:\n  ${tests}`,
+		);
+	console.log(`${label} ${outcome.kind} (tests: ${outcome.tests.length})`);
 	side.runs++;
 	if (outcome.kind === "failed")
 		side.failed.push({ log, failures: outcome.failures });
@@ -284,7 +314,6 @@ try {
 	const { result, reason } = await main(logs);
 	console.log(`\n${result}: ${reason}`);
 	process.exitCode = result === "PASSED" || result === "PROVEN" ? 0 : 1;
-	if (readdirSync(logs).length === 0) rmdirSync(logs);
 } catch (error) {
 	if (error instanceof Interrupted) {
 		console.error("\nInterrupted");
@@ -293,4 +322,6 @@ try {
 		console.error(`\nINVALID: ${errorMessage(error)}`);
 		process.exitCode = 2;
 	}
+} finally {
+	if (readdirSync(logs).length === 0) rmdirSync(logs);
 }

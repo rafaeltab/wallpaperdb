@@ -96,8 +96,16 @@ ${body}`,
 				...options(),
 				encoding: "utf8",
 			}),
-		start: (...args: string[]) =>
-			spawn("make", [...command, ...args], { ...options(), detached: true }),
+		start: (...args: string[]) => {
+			const make = spawn("make", [...command, ...args], {
+				...options(),
+				detached: true,
+			});
+			t.onTestFinished(() => {
+				if (make.pid && isAlive(-make.pid)) process.kill(-make.pid, "SIGTERM");
+			});
+			return make;
+		},
 	};
 }
 
@@ -131,6 +139,14 @@ function addUserState(f: ReturnType<typeof fixture>) {
 	f.git("add", "staged.txt");
 	f.write("untracked.txt", "untracked\n");
 }
+
+const isAlive = (pid: number) => {
+	try {
+		return process.kill(pid, 0);
+	} catch {
+		return false;
+	}
+};
 
 const burnerIds = (stdout: string) =>
 	/^Burning CPU in processes ([\d,]+)$/m
@@ -168,8 +184,9 @@ describe("make test-repeat", commandTests, () => {
 	test("shows what a failed run logged", (t) => {
 		const f = fixture(
 			t,
-			`test("logs", () => { console.log("clue"); throw new Error("no"); });`,
+			`test("logs", () => { console.log("cl" + "ue"); throw new Error("no"); });`,
 		);
+		f.write("vitest.config.js", "export default { test: { silent: true } };");
 
 		const result = f.repeat("ARGS=a.test.js", "RUNS=1");
 
@@ -184,6 +201,7 @@ describe("make test-repeat", commandTests, () => {
 		],
 		[`isn't apps/scripts/a.test.ts`, `-t "isn't apps/scripts/a.test.ts"`],
 		["named", `-t "^suite > named$"`],
+		["reads b.test.ts", "-t=b.test.ts"],
 	])("selects the test named %s", ([name, args], t) => {
 		const f = fixture(
 			t,
@@ -201,7 +219,7 @@ describe("suite", () => {
 	});
 
 	test.for<[string, string, string, RegExp]>([
-		["zero tests", "", "a.test.js", /no selected test ran|report/],
+		["zero tests", "", "a.test.js", /no selected test ran/],
 		[
 			"a skipped test",
 			`test.skip("a", () => {}); test("b", () => {});`,
@@ -224,7 +242,7 @@ describe("suite", () => {
 			"a typo in the file name",
 			`test("steady", () => {});`,
 			"b.test.js",
-			/no selected test ran|report/,
+			/no selected test ran/,
 		],
 		[
 			"a runner that crashes before its report",
@@ -269,18 +287,23 @@ describe("suite", () => {
 	});
 
 	test.for([
-		["no RUNS", "ARGS=a.test.js"],
-		["zero RUNS", "ARGS=a.test.js", "RUNS=0"],
-		["RUNS that is not a number", "ARGS=a.test.js", "RUNS=ten"],
-		["an unknown BASE", "ARGS=a.test.js", "RUNS=1", "BASE=missing"],
-		["an unclosed quote", `ARGS=a.test.js -t "a`, "RUNS=1"],
-	])("rejects %s before running a test", ([, ...args], t) => {
+		["no RUNS", "test-repeat requires RUNS", "ARGS=a.test.js"],
+		["zero RUNS", "RUNS must be at least 1", "RUNS=0"],
+		["RUNS that is not a number", "test-repeat requires RUNS", "RUNS=ten"],
+		[
+			"an unknown BASE",
+			"BASE=missing is not a commit",
+			"RUNS=1",
+			"BASE=missing",
+		],
+		["an unclosed quote", "Unclosed quote", `ARGS=a.test.js -t "a`, "RUNS=1"],
+	])("rejects %s before running a test", ([, reason, ...args], t) => {
 		const f = fixture(t, `test("a", () => { visit("a"); });`);
 
 		const result = f.repeat(...args);
 
 		expect(result.status).not.toBe(0);
-		expect(result.stderr).toContain("INVALID");
+		expect(result.stderr).toContain(`INVALID: ${reason}`);
 		expect(f.visits("a")).toBe(0);
 	});
 });
@@ -304,6 +327,22 @@ describe("make test-repeat with BASE", commandTests, () => {
 		expect(result.stdout).toContain("current: 0 of 10 runs failed");
 		expect(result.stdout).toMatch(/^PROVEN: 10 clean runs;.* asks for 5$/m);
 		expect(f.baseCheckouts()).toEqual([]);
+	});
+
+	test("is INVALID when the fix renames the test and only a sibling still matches", (t) => {
+		const f = fixture(
+			t,
+			`test("saves", () => { throw new Error("no"); }); test("saves twice", () => {});`,
+		);
+		f.writeTest(`test("stores", () => {}); test("saves twice", () => {});`);
+
+		const result = f.repeat("ARGS=a.test.js -t saves", "RUNS=10", "BASE=HEAD");
+
+		expect(result.status).not.toBe(0);
+		expect(result.stderr).toContain(
+			"INVALID: current run 1 ran other tests than the first run",
+		);
+		expect(result.stdout).not.toContain("PROVEN");
 	});
 
 	test("does not call a fix proven when the base never failed", (t) => {
@@ -360,14 +399,6 @@ describe("make test-repeat with BASE", commandTests, () => {
 	});
 });
 
-const isAlive = (pid: number) => {
-	try {
-		return process.kill(pid, 0);
-	} catch {
-		return false;
-	}
-};
-
 describe("make test-repeat processes", commandTests, () => {
 	test("stops its burners when it finishes", (t) => {
 		const f = fixture(t, `test("a", () => {});`);
@@ -380,16 +411,23 @@ describe("make test-repeat processes", commandTests, () => {
 		expect(burners.filter(isAlive)).toEqual([]);
 	});
 
-	test.for(["SIGINT", "SIGTERM", "SIGHUP"] as const)(
-		"cleans up only what it started on %s",
-		async (signal, t) => {
+	// A terminal signals its whole foreground process group; a supervisor may signal only Make.
+	test.for([
+		["SIGINT", "every process", -1],
+		["SIGHUP", "every process", -1],
+		["SIGTERM", "every process", -1],
+		["SIGTERM", "only Make", 1],
+	] as const)(
+		"cleans up only what it started when %s reaches %s",
+		async ([signal, , target], t) => {
 			const f = fixture(
 				t,
 				`import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 test("hangs", async () => {
 	const child = spawn("sleep", ["600"]);
-	writeFileSync("pids", process.pid + " " + child.pid);
+	const detached = spawn("sleep", ["600"], { detached: true });
+	writeFileSync("pids", [process.pid, child.pid, detached.pid].join(" "));
 	visit("started");
 	await new Promise(() => {});
 }, 600_000);`,
@@ -418,10 +456,9 @@ test("hangs", async () => {
 				"utf8",
 			).split(" ");
 			const started = [...running.map(Number), ...burnerIds(stdout)];
-			expect(started.filter(isAlive)).toHaveLength(3);
+			expect(started.filter(isAlive)).toHaveLength(4);
 
-			// A terminal signals its whole foreground process group.
-			process.kill(-Number(make.pid), signal);
+			process.kill(target * Number(make.pid), signal);
 			await closed;
 
 			await vi.waitFor(() => expect(f.baseCheckouts()).toEqual([]), 30_000);

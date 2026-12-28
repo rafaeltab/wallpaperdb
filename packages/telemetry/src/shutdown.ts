@@ -2,7 +2,6 @@ import { Cause, Effect } from "effect";
 import type { TelemetryExportTransport } from "./export-transport.js";
 
 interface TelemetryShutdown {
-  /** Names the service in the shutdown warning. */
   readonly service: string;
   readonly endpoint: string;
   readonly sdk: { shutdown(): Promise<void> };
@@ -49,12 +48,16 @@ function decoded(value: string): string {
   }
 }
 
-/** URLs, user info and query strings, with or without a scheme. */
-const privateWord = /:\/\/|@|\?./;
-const authorizationScheme = /\b(bearer|basic)\s+\S+/gi;
-/** Drops the rest of the text, because a value may contain spaces. */
-const namedSecret =
-  /(token|secret|password|passwd|credentials?|authorization|api[-_]?key)["']?\s*[=:].*/is;
+/** URLs, user info and query strings, with or without a scheme, and assigned values. */
+const privateWord = /:\/\/|@|\?.|=/;
+/** Whatever follows a credential's name may be its value, in any notation. */
+const namedCredential =
+  /(token|secret|passw(?:or)?d|credential|authorization|bearer|basic|cookie|session|signature|key).+/is;
+
+/** Unlabelled tokens mix digits and lowercase letters, unlike words, addresses and error codes. */
+function isPrivate(word: string): boolean {
+  return privateWord.test(word) || (word.length >= 16 && /\d/.test(word) && /[a-z]/.test(word));
+}
 
 function redactEndpoint(endpoint: string) {
   const secrets = endpointSecrets(endpoint);
@@ -62,9 +65,8 @@ function redactEndpoint(endpoint: string) {
     let safe = text;
     for (const secret of secrets) safe = safe.replaceAll(secret, "[redacted]");
     return safe
-      .replace(/\S+/g, (word) => (privateWord.test(word) ? "[redacted]" : word))
-      .replace(authorizationScheme, "$1 [redacted]")
-      .replace(namedSecret, "$1 [redacted]")
+      .replace(/\S+/g, (word) => (isPrivate(word) ? "[redacted]" : word))
+      .replace(namedCredential, "$1 [redacted]")
       .replace(/\p{Cc}/gu, " ")
       .slice(0, 512);
   };
@@ -84,7 +86,6 @@ async function flushAndShutDown({ sdk, traceExporter }: TelemetryShutdown): Prom
   }
 }
 
-/** Deliver pending telemetry within four seconds, then release its transports. Never fails. */
 export const shutdownTelemetry = (telemetry: TelemetryShutdown): Effect.Effect<void> =>
   Effect.tryPromise(() => flushAndShutDown(telemetry)).pipe(
     Effect.interruptible,

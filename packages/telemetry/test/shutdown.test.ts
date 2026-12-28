@@ -171,22 +171,20 @@ describe("Telemetry shutdown", functionalDetailTests, () => {
     }
   );
 
-  it("logs the name, message and code that explain the failure", async () => {
-    const error = Object.assign(new Error("connect ECONNREFUSED 10.0.0.7:4318"), {
+  it.each([
+    ["connect ECONNREFUSED 10.0.0.7:4318", "ECONNREFUSED"],
+    ["Stream closed with error code NGHTTP2_REFUSED_STREAM", "ERR_HTTP2_STREAM_ERROR"],
+    ["Service Unavailable", 503],
+  ])("logs the name, message and code that explain the failure: %s", async (message, code) => {
+    const error = Object.assign(new Error(message), {
       name: "OTLPExporterError",
-      code: "ECONNREFUSED",
+      code,
       data: "private collector response body",
     });
     expect(await loggedShutdownFailure(error)).toEqual([
       [
         "Contract telemetry shutdown failed",
-        {
-          cause: {
-            name: "OTLPExporterError",
-            message: "connect ECONNREFUSED 10.0.0.7:4318",
-            code: "ECONNREFUSED",
-          },
-        },
+        { cause: { name: "OTLPExporterError", message, code } },
       ],
     ]);
   });
@@ -198,9 +196,16 @@ describe("Telemetry shutdown", functionalDetailTests, () => {
     ["a URL without a scheme", "proxy operator:private@other.test:4318 refused"],
     ["a relative URL's query", "GET /v1/traces?sig=private failed"],
     ["a bearer token", "rejected Bearer private"],
+    ["a described bearer token", "invalid bearer token private"],
     ["an authorization header", "authorization: ApiKey private"],
     ["a named token", 'rejected {"access_token": "private"}'],
+    ["a quoted token", 'invalid token "private"'],
     ["an API key", "x-api-key=private is not allowed"],
+    ["a described API key", "invalid API key private"],
+    ["a secret key", "secret_key: private"],
+    ["a cookie", "cookie: session=private"],
+    ["a signature", "sig=private rejected"],
+    ["an unlabelled token", "rejected eyJhbGciOiJIUzI1NiJ9.private.dBjftJeZ4CVP"],
   ])("never logs credentials from %s", async (_source, message) => {
     const error = Object.assign(new Error(`Export failed: ${message}`), { code: message });
     error.name = message;

@@ -147,14 +147,14 @@ export function pictureCropLayer(options: Options) {
               graph: cropGraph(job.pixels, output),
             };
             if (job.facts.model === 'animated-hdr-pq-avif') {
-              const maxOutputFrames = job.maxOutputFrames ?? job.facts.animation?.frames ?? 0;
-              if (maxOutputFrames < 2) return { kind: 'output-limit-exceeded' } as const;
+              if (!Number.isInteger(job.maxOutputFrames) || job.maxOutputFrames < 2)
+                return { kind: 'output-limit-exceeded' } as const;
               const result = yield* transformAnimatedHdrAvif({
                 ...common,
                 ...output,
                 accepts: (source) => source.transfer === 'pq',
                 sizeFit: true,
-                maxOutputFrames,
+                maxOutputFrames: job.maxOutputFrames,
                 reserveExtra: scratch.reserve,
               });
               if ('limitExceeded' in result) return { kind: 'output-limit-exceeded' } as const;

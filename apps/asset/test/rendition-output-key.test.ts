@@ -2,7 +2,7 @@ import syncFs from 'node:fs';
 import fs, { mkdir, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { Effect, Layer, Logger, ManagedRuntime } from 'effect';
+import { Layer, Logger, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
@@ -14,7 +14,7 @@ import {
   SourceBytes,
 } from '../src/capabilities/sources/index.js';
 import { outputKeyContract } from './contracts/output-key.js';
-import { controlledMaterializedBytes } from './fixtures/controlled-sources.js';
+import { controlledMaterializedBytes, unusedSourceBytes } from './fixtures/controlled-sources.js';
 import { half, hdrScratchDir, job, pq10, removeHdrScratch } from './fixtures/hdr-processing.js';
 import { markQualifiedBuild } from './fixtures/hdr-tools.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
@@ -33,14 +33,13 @@ async function withPort<A>(
   use: (port: RenditionProcessorPort) => A,
   logs: string[] = []
 ) {
-  const unused = () => Effect.die('unused');
   const runtime = ManagedRuntime.make(
     renditionProcessorLayer({ timeoutMs: 60000, ...options }).pipe(
       Layer.provide(
         Layer.mergeAll(
           Logger.layer([Logger.map(Logger.formatJson, (line) => logs.push(line))]),
           nativeWorkLayer({ maxFiles: 2, maxBackgroundFiles: 1 }),
-          Layer.succeed(SourceBytes, { put: unused, prepare: unused, read: unused }),
+          Layer.succeed(SourceBytes, unusedSourceBytes()),
           Layer.succeed(MaterializedBytes, controlledMaterializedBytes())
         )
       )

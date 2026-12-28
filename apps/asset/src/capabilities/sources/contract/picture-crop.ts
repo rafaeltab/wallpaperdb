@@ -14,13 +14,11 @@ export interface PictureCropJob {
   readonly bytes: AsyncIterable<Uint8Array>;
   /** The verified facts of those bytes. Width and height are the displayed size. */
   readonly facts: SourceFacts;
-  /** The resolved square region in whole displayed pixels. */
   readonly pixels: PictureCropPixels;
   /** Edge of the square output in pixels. A smaller crop is enlarged to it. */
   readonly size: number;
   readonly maxOutputBytes: number;
-  /** Upper bound on encoded frames for an animated crop. */
-  readonly maxOutputFrames?: number;
+  readonly maxOutputFrames: number;
 }
 
 export type PictureCropResult =

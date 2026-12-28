@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -18,7 +18,7 @@ import {
   PictureCrop,
 } from '../src/capabilities/sources/index.js';
 import { chartSource, pq10 } from './fixtures/hdr-processing.js';
-import { hdrToolchainDir } from './fixtures/hdr-tools.js';
+import { hdrToolchainDir, markQualifiedBuild } from './fixtures/hdr-tools.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 let stagingDir: string;
@@ -62,6 +62,7 @@ describe('pictures whose download stalls', drivenAdapterIntegrationTests, () => 
         ).pipe(Effect.flip)
       );
       expect(failed).toMatchObject({ operation: 'inspect-mandatory', bound: 'capacity' });
+      expect(failed.processingTimeout).toBeUndefined();
       expect(reads).toBe(whole + 1);
       expect(await readdir(stagingDir)).toEqual([]);
     } finally {
@@ -99,15 +100,64 @@ describe('pictures whose download stalls', drivenAdapterIntegrationTests, () => 
             pixels: { left: 24, top: 8, size: 48 },
             size: 512,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 1,
           })
         ).pipe(Effect.flip)
       );
       expect(failed).toMatchObject({ operation: 'crop-picture', bound: 'capacity' });
+      expect(failed.processingTimeout).toBeUndefined();
       expect(await readdir(stagingDir)).toEqual([]);
       expect(stagedBudget.usedBytes()).toBe(0);
     } finally {
       bytes.destroy();
       await runtime.dispose();
+    }
+  });
+
+  it('marks an inspection that times out after all bytes arrive as a processing timeout', async () => {
+    const body = await chartSource(pq10);
+    const stalled = await mkdtemp(join(tmpdir(), 'inspect-stalled-tools-'));
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Length': body.length });
+      response.end(body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP port');
+    await mkdir(join(stalled, 'bin'));
+    await markQualifiedBuild(stalled);
+    for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
+      await writeFile(join(stalled, 'bin', tool), '#!/bin/sh\nexec /bin/sleep 1000\n');
+      await chmod(join(stalled, 'bin', tool), 0o755);
+    }
+    const runtime = ManagedRuntime.make(
+      sourceStorageLayer({
+        endpoint: `http://127.0.0.1:${address.port}`,
+        region: 'us-east-1',
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+        bucket: 'stalled',
+        inspectionTimeoutMs: 400,
+        stagingDir,
+        hdrToolchainDir: stalled,
+      }).pipe(Layer.provide(nativeWorkLayer()))
+    );
+    try {
+      const failed = await runtime.runPromise(
+        MandatoryInspection.use((intake) =>
+          intake.inspect('cand_slow_tool', initialSourcePolicies.picture)
+        ).pipe(Effect.flip)
+      );
+      expect(failed).toMatchObject({
+        operation: 'inspect-mandatory',
+        bound: 'deadline',
+        processingTimeout: true,
+      });
+    } finally {
+      await runtime.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(stalled, { recursive: true, force: true });
     }
   });
 });

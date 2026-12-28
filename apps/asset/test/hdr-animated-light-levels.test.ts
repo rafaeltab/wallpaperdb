@@ -70,6 +70,7 @@ describe('light levels of an animated PQ AVIF', drivenAdapterIntegrationTests, (
             pixels: { left: 24, top: 8, size: 48 },
             size: 64,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 95,
           })
         )
       );

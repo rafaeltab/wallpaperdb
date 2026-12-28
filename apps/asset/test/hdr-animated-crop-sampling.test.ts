@@ -122,6 +122,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
             pixels: fullSquare(96),
             size: 96,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -165,6 +166,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
             pixels: fullSquare(96),
             size: 96,
             maxOutputBytes: tightCap,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -213,6 +215,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
             pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -251,6 +254,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
             pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: tightCap,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -290,6 +294,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
             pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -303,6 +308,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
             pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: slowQ98Cap,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -347,6 +353,7 @@ describe('animated PQ crop sampling and staged budget', drivenAdapterIntegration
       pixels: fullSquare(64),
       size,
       maxOutputBytes: 1048576,
+      maxOutputFrames: 95,
     });
 
     const decodeTight = await boundedCropper(body.length + 1_300_000);

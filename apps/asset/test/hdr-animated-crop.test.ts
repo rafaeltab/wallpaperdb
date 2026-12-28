@@ -129,6 +129,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
             pixels: quarter,
             size: 512,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -203,6 +204,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
             pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -219,6 +221,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
             pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: tightLimit,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -250,6 +253,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
             pixels: fullSquare(64),
             size: 64,
             maxOutputBytes: 500,
+            maxOutputFrames: 95,
           })
         )
       );
@@ -393,6 +397,7 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
       pixels: fullSquare(64),
       size: 512,
       maxOutputBytes: 5242880,
+      maxOutputFrames: 95,
     });
     // One filtered 512 x 512 frame reserves about 2 MiB plus the output cap, so four never fit in 10 MiB.
     const small = await cropper(10 * 1048576);

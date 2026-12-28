@@ -112,8 +112,8 @@ describe("test-repeat run classification", functionalDetailTests, () => {
 
 	test.each([
 		["a crash without a report", undefined, 1, undefined, /without a report/],
-		["a truncated report", '{"testResults":[', 1, undefined, /report/],
-		["an unknown report", "{}", 0, undefined, /report/],
+		["a truncated report", '{"testResults":[', 1, undefined, /unreadable/],
+		["an unknown report", "{}", 0, undefined, /unreadable/],
 		["no tests", report(), 1, undefined, /no selected test ran/i],
 		["a name typo", report(passed), 0, /oen/, /no selected test ran/i],
 		["only skipped tests", report(skipped), 0, undefined, /suite > two/],

@@ -20,9 +20,12 @@ const vitest = join(import.meta.dirname, "node_modules", "vitest");
 
 // The script calls this checkout's own `install` and `test-focused`, so a small
 // Makefile with the real Vitest stands in for the repository's build.
-const fixtureMakefile = `
+const focusedArgs = /^FOCUSED_ARGS = .*$/m.exec(
+	readFileSync(makefile, "utf8"),
+)?.[0];
+const fixtureMakefile = `${focusedArgs}
 install: ; @ln -s ${dirname(vitest)} node_modules
-test-focused: ; @node ${join(vitest, "vitest.mjs")} run $(ARGS)
+test-focused: ; @node ${join(vitest, "vitest.mjs")} run $(FOCUSED_ARGS)
 `;
 
 function fixture(t: TestContext, testFile: string) {
@@ -197,22 +200,26 @@ describe("make test-repeat", commandTests, () => {
 	test.for([
 		[
 			`costs $5 or \${HOME} $(id) $$ \`id\`  "net"`,
-			`-t "costs \\$5 or \\$\\{HOME\\} \\$\\(id\\) \\$\\$ \`id\`  \\"net\\""`,
+			`a.test.js -t "costs \\$5 or \\$\\{HOME\\} \\$\\(id\\) \\$\\$ \`id\`  \\"net\\""`,
 		],
-		[`isn't apps/scripts/a.test.ts`, `-t "isn't apps/scripts/a.test.ts"`],
-		["named", `-t "^suite > named$"`],
-		["reads b.test.ts", "-t=b.test.ts"],
+		[
+			`isn't apps/scripts/a.test.ts`,
+			`a.test.js -t "isn't apps/scripts/a.test.ts"`,
+		],
+		["named", `a.test.js -t "^suite > named$"`],
+		["reads b.test.ts", "a.test.js -t=b.test.ts"],
+		["saves", "-t=saves apps/scripts/a.test.js"],
 	])("selects the test named %s", ([name, args], t) => {
 		const f = fixture(
 			t,
 			`import { describe } from "vitest";
 describe("suite", () => {
 	test(${JSON.stringify(name)}, () => { visit("named"); });
-	test("other", () => { visit("other"); });
+	test("other b.test.js", () => { visit("other"); });
 });`,
 		);
 
-		const result = f.repeat(`ARGS=a.test.js ${args}`, "RUNS=1");
+		const result = f.repeat(`ARGS=${args}`, "RUNS=1");
 
 		expect(result.status, result.stdout + result.stderr).toBe(0);
 		expect([f.visits("named"), f.visits("other")]).toEqual([1, 0]);

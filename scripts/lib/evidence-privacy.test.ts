@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+import { functionalDetailTests } from "../test-tags.ts";
+import { evidenceText, evidenceUrl } from "./evidence-privacy.ts";
+
+const wallpaper = "wlp_0b0c1f4e-5c0e-4c57-9d3f-6a1f0c7a2b11";
+const receipt = "q7Zt-3nVbX0aLw9KcRfYp2HsUe5MjGd8To1iNx4ByQk";
+
+describe("evidence URLs", functionalDetailTests, () => {
+	it.each([
+		[
+			"route words and public IDs",
+			`http://localhost:8000/wallpaper/wallpapers/${wallpaper}`,
+			`http://localhost:8000/wallpaper/wallpapers/${wallpaper}`,
+		],
+		[
+			"script names",
+			"http://localhost:8000/web/assets/index-Bx81_kQz.js",
+			"http://localhost:8000/web/assets/index-Bx81_kQz.js",
+		],
+		[
+			"API versions and trailing slashes",
+			"https://clerk.example/v1/client/",
+			"https://clerk.example/v1/client/",
+		],
+	])("keep %s", (_, url, logged) => {
+		expect(evidenceUrl(url)).toBe(logged);
+	});
+
+	it.each([
+		[
+			"the query string and fragment",
+			"https://cdn.example/picture?X-Amz-Signature=abc#token=def",
+			"https://cdn.example/picture",
+		],
+		[
+			"user info",
+			"https://ada:hunter2@storage.example/bucket",
+			"https://storage.example/bucket",
+		],
+		[
+			"a token in the path",
+			`https://storage.example/signed/${receipt}/picture`,
+			"https://storage.example/signed/<redacted>/picture",
+		],
+		[
+			"a JSON Web Token",
+			"https://api.example/verify/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+			"https://api.example/verify/<redacted>",
+		],
+		[
+			"a session ID",
+			"https://clerk.example/v1/client/sessions/sess_2abCDefGhIjKlMnOpQrStUvWxYz/tokens",
+			"https://clerk.example/v1/client/sessions/<redacted>/tokens",
+		],
+		[
+			"an encoded email address",
+			"https://api.example/users/ada%40example.com",
+			"https://api.example/users/<redacted>",
+		],
+		[
+			"everything after an erasure receipt's route",
+			"http://localhost:8000/web/Erasure-Status/looks-like-words/more",
+			"http://localhost:8000/web/<redacted>/<redacted>/<redacted>",
+		],
+		[
+			"a receipt that reads like route words",
+			"http://localhost:8000/user/erasure-status/looks-like-words/more",
+			"http://localhost:8000/user/erasure-status/<redacted>/<redacted>",
+		],
+		[
+			"everything after an encoded part",
+			"http://localhost:8000/user/erasure%2Dstatus/looks-like-words",
+			"http://localhost:8000/user/<redacted>/<redacted>",
+		],
+		["inline data", "data:text/plain,ada@example.com", "data:<redacted>"],
+		[
+			"an object URL",
+			"blob:http://localhost:8000/0b0c1f4e-5c0e-4c57-9d3f-6a1f0c7a2b11",
+			"blob:<redacted>",
+		],
+		["text that is no URL", "ada@example.com", "<redacted>"],
+	])("leave out %s", (_, url, logged) => {
+		expect(evidenceUrl(url)).toBe(logged);
+	});
+});
+
+describe("evidence text", functionalDetailTests, () => {
+	it("cleans every URL and keeps the text around it", () => {
+		expect(
+			evidenceText(
+				`Failed (https://a.example/x?token=1), then "wss://ada:pw@b.example/live#s".`,
+			),
+		).toBe(`Failed (https://a.example/x), then "wss://b.example/live".`);
+	});
+
+	it.each([
+		["No user found for ada@example.com.", "No user found for <email>."],
+		["ada.love+test@mail.example.co.uk signed in", "<email> signed in"],
+		["value=ada%40example.com&next", "value=<email>&next"],
+	])("replaces the email address in %s", (text, logged) => {
+		expect(evidenceText(text)).toBe(logged);
+	});
+
+	it("keeps Profile handles and package versions", () => {
+		const text = "open @ada.lovelace with vitest@5.0.2";
+
+		expect(evidenceText(text)).toBe(text);
+	});
+});

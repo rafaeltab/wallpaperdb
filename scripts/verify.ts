@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { errorCode, errorMessage } from "./lib/errors.ts";
+import { evidenceText, evidenceUrl } from "./lib/evidence-privacy.ts";
 
 // Starts, checks, drives, and removes a disposable stack owned by verification
 // runs. The stack reuses this worktree's ports under its own Compose project,
@@ -68,6 +69,8 @@ const home = join(
 const stateFile = join(home, "state.json");
 const evidenceRoot = join(home, "evidence");
 const ingress = `http://localhost:${worktree.INGRESS_PORT}`;
+const headMoved =
+	"HEAD moved since start; images run older code. Restart with make verify-stop verify-start.";
 const environment: NodeJS.ProcessEnv = {
 	...process.env,
 	...worktree,
@@ -202,6 +205,28 @@ async function waitUntilReady(timeoutMs: number) {
 	}
 }
 
+type Authority = {
+	identityProviders?: { clerk?: { authorizedParties?: string[] } };
+};
+
+// Asset answers 401 to browsers on an origin it doesn't list, and the readiness
+// probes can't see that because they don't sign in.
+function assertIngressAuthorized() {
+	const path = "apps/asset/.authority.json";
+	const authority: Authority = JSON.parse(
+		readFileSync(join(root, path), "utf8"),
+	);
+	if (authority.identityProviders?.clerk?.authorizedParties?.includes(ingress))
+		return;
+	throw new Error(
+		[
+			`${path} doesn't authorize this worktree's ingress, ${ingress}, so Asset would reject every signed-in request.`,
+			"Add it, then run make verify-start again:",
+			`make run PACKAGE=asset SCRIPT=dev:configure ARGS="--authorized-origin ${ingress}"`,
+		].join("\n"),
+	);
+}
+
 async function start() {
 	if (readState())
 		throw new Error(
@@ -212,19 +237,20 @@ async function start() {
 			`Docker resources for ${project} exist without a state file. They were not started by this skill; inspect them before removing anything.`,
 		);
 	for (const key of portKeys) await portFree(key);
+	// Regenerates the broker and Asset authority files that the stack mounts.
+	await run("make", ["run", "PACKAGE=asset", "SCRIPT=dev:configure"]);
+	assertIngressAuthorized();
 	mkdirSync(home, { recursive: true });
 	const state: State = {
 		project,
 		...(await checkout()),
 		startedAt: new Date().toISOString(),
 	};
-	// Record ownership before creating anything so a failed start can be stopped.
+	// Record ownership before creating any container so a failed start can be stopped.
 	writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`);
 	console.log(
 		`Building images for ${project} at ${state.head.slice(0, 12)}${state.dirty ? " (dirty)" : ""}.`,
 	);
-	// Regenerates the broker and Asset authority files that the stack mounts.
-	await run("make", ["run", "PACKAGE=asset", "SCRIPT=dev:configure"]);
 	await run("docker", compose("apps", "build"));
 	await run(
 		"docker",
@@ -262,10 +288,7 @@ async function doctor() {
 	console.log(
 		`checkout  ${current.head.slice(0, 12)}${current.dirty ? " +uncommitted" : ""}`,
 	);
-	if (current.head !== state.head)
-		problems.push(
-			"HEAD moved since start; images run older code. Restart with make verify-stop verify-start.",
-		);
+	if (current.head !== state.head) problems.push(headMoved);
 	const owner = await run(
 		"docker",
 		[
@@ -307,7 +330,17 @@ type Journey = (tools: {
 }) => Promise<void>;
 
 // Playwright resolves from apps/web-e2e at run time, so its types are not
-// visible here. These describe only what sign-in uses.
+// visible here. These describe only what sign-in and the log use.
+type BrowserRequest = {
+	method: () => string;
+	url: () => string;
+	failure: () => { errorText: string } | null;
+};
+type BrowserResponse = {
+	status: () => number;
+	url: () => string;
+	request: () => BrowserRequest;
+};
 type SignInPage = {
 	goto: (url: string) => Promise<unknown>;
 	getByTestId: (id: string) => {
@@ -355,8 +388,10 @@ async function drive(args: string[]) {
 		throw new Error(
 			"Usage: make verify-drive ARGS='<journey.ts> [--anonymous]'",
 		);
-	if (!readState())
+	const state = readState();
+	if (!state)
 		throw new Error("No verification stack recorded. Run make verify-start.");
+	if ((await checkout()).head !== state.head) throw new Error(headMoved);
 	await readiness();
 	const name = basename(file, extname(file));
 	const evidence = join(
@@ -364,7 +399,8 @@ async function drive(args: string[]) {
 		`${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`,
 	);
 	mkdirSync(evidence, { recursive: true });
-	const log = (line: string) => {
+	const log = (text: string) => {
+		const line = evidenceText(text);
 		appendFileSync(
 			join(evidence, "steps.log"),
 			`${new Date().toISOString()} ${line}\n`,
@@ -384,6 +420,17 @@ async function drive(args: string[]) {
 	});
 	rmSync(storage, { force: true });
 	await context.tracing.start({ screenshots: true, snapshots: true });
+	context.on("requestfailed", (request: BrowserRequest) =>
+		log(
+			`request failed ${request.method()} ${evidenceUrl(request.url())} ${request.failure()?.errorText}`,
+		),
+	);
+	context.on("response", (response: BrowserResponse) => {
+		if (response.status() >= 400)
+			log(
+				`response ${response.status()} ${response.request().method()} ${evidenceUrl(response.url())}`,
+			);
+	});
 	const page = await context.newPage();
 	page.on("console", (message: { type: () => string; text: () => string }) => {
 		if (message.type() === "error") log(`console.error ${message.text()}`);
@@ -424,7 +471,7 @@ async function drive(args: string[]) {
 	if (video) renameSync(join(evidence, video), join(evidence, "journey.webm"));
 	writeFileSync(
 		join(evidence, "result.json"),
-		`${JSON.stringify({ journey: resolve(file), anonymous, status: failure ? "failed" : "passed", error: failure ? errorMessage(failure) : undefined, state: readState() }, null, 2)}\n`,
+		`${JSON.stringify({ journey: resolve(file), anonymous, status: failure ? "failed" : "passed", error: failure ? evidenceText(errorMessage(failure)) : undefined, state }, null, 2)}\n`,
 	);
 	console.log(`${failure ? "FAILED" : "PASSED"} evidence: ${evidence}`);
 	if (failure) process.exitCode = 1;

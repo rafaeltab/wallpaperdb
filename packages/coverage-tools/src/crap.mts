@@ -11,6 +11,7 @@ import {
 } from "@wallpaperdb/crap-typescript-core";
 import type { MethodDescriptor } from "@wallpaperdb/crap-typescript-core";
 import config from "./crap.config.mjs";
+import { workspacesWithScript } from "./inventory.mjs";
 import { workspaceArguments } from "./workspace.mjs";
 
 type Coverage = Awaited<ReturnType<typeof parseCoverageReport>>;
@@ -18,7 +19,8 @@ type MethodCoverage = ReturnType<typeof coverageForMethods>[number];
 
 function readThreshold([mode, ...extra]: string[]) {
 	assert(
-		extra.length === 0 && ["report", "check", "validate"].includes(mode),
+		extra.length === 0 &&
+			["report", "check", "complexity", "validate"].includes(mode),
 		"Usage: make crap | make check-crap CRAP_THRESHOLD=<finite non-negative number>",
 	);
 	if (mode === "report") return null;
@@ -81,20 +83,65 @@ async function analyze(root: string, files: string[], coverage: Coverage) {
 	);
 }
 
-async function main() {
-	const { root, args } = workspaceArguments(process.argv.slice(2));
-	const threshold = readThreshold(args);
-	if (args[0] === "validate") return;
-
+async function sourceFiles(root: string, workspace: string) {
 	const candidates = await expandExplicitPaths(root, [
-		path.join(process.cwd(), config.sourceDirectory),
+		path.join(workspace, config.sourceDirectory),
 	]);
 	const { files } = await filterSourceFiles(
 		root,
 		candidates,
 		config.sourceExclusions,
 	);
-	assert(files.length > 0, "No in-scope source files found");
+	assert(
+		files.length > 0,
+		`No in-scope source files found in ${path.relative(root, workspace)}`,
+	);
+	return files;
+}
+
+/** Full coverage lowers a CRAP score to the complexity, so no test can save these functions. */
+async function checkComplexity(root: string, threshold: number) {
+	const rows = [];
+	for (const { directory } of await workspacesWithScript(root, "check-crap")) {
+		for (const file of await sourceFiles(root, path.join(root, directory))) {
+			for (const method of await parseFileMethods(file)) {
+				const location = `${path.relative(root, file)}:${method.startLine}`;
+				rows.push({ ...method, location });
+			}
+		}
+	}
+	assert(rows.length > 0, "No in-scope functions found");
+	const selected = rows
+		.filter(({ complexity }) => complexity > threshold)
+		.sort((a, b) => b.complexity - a.complexity);
+	if (selected.length > 0) {
+		const lines = selected.map(
+			({ complexity, location, displayName }) =>
+				`${complexity}\t${location}\t${displayName}`,
+		);
+		process.stdout.write(
+			`${["Complexity\tLocation\tFunction", ...lines].join("\n")}\n`,
+		);
+	}
+	console.error(
+		`Complexity: ${selected.length} of ${rows.length} functions exceed ${threshold}.`,
+	);
+	if (selected.length > 0) {
+		console.error(
+			"No amount of coverage brings these functions within the CRAP limit. Reduce their complexity.",
+		);
+		process.exitCode = 1;
+	}
+}
+
+async function main() {
+	const { root, args } = workspaceArguments(process.argv.slice(2));
+	const threshold = readThreshold(args);
+	if (args[0] === "validate") return;
+	if (args[0] === "complexity" && threshold !== null)
+		return checkComplexity(root, threshold);
+
+	const files = await sourceFiles(root, process.cwd());
 	const coverage = await parseCoverageReport(
 		"coverage/workspace/coverage-final.json",
 		root,

@@ -588,3 +588,89 @@ test(
 		expect(result.stdout).toMatch(/100\.00%/);
 	},
 );
+
+test(
+	"the complexity check fails without coverage on exactly the functions full coverage cannot save",
+	commandTests,
+	(t) => {
+		const { complexity, write } = complexityFixture(t);
+		write(
+			"apps/scored/src/index.ts",
+			branchy("atLimit", 3),
+			branchy("over", 4),
+		);
+		write("apps/scored/src/index.generated.ts", branchy("generated", 9));
+		write("apps/scored/test/index.ts", branchy("testHelper", 9));
+		write("apps/unscored/src/index.ts", branchy("unscored", 9));
+
+		const failure = complexity(3);
+		expect(failure.status, failure.stderr).toBe(1);
+		expect(failure.stdout).toBe(
+			"Complexity\tLocation\tFunction\n4\tapps/scored/src/index.ts:2\tover\n",
+		);
+		expect(failure.stderr).toMatch(/1 of 2 functions exceed 3\b/);
+
+		const equality = complexity(4);
+		expect(equality.status, equality.stderr).toBe(0);
+		expect(equality.stdout).toBe("");
+		expect(equality.stderr).toMatch(/0 of 2 functions exceed 4\b/);
+	},
+);
+
+test(
+	"the complexity check requires an explicit threshold",
+	commandTests,
+	(t) => {
+		const { complexity, write } = complexityFixture(t);
+		write("apps/scored/src/index.ts", branchy("simple", 1));
+		const result = complexity("");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toMatch(/an explicit threshold is required/);
+	},
+);
+
+/** One line of source holding a function of the given cyclomatic complexity. */
+function branchy(name: string, complexity: number) {
+	const decisions = Array.from(
+		{ length: complexity - 1 },
+		(_, index) => `if (value === ${index}) return ${index};`,
+	);
+	return `export function ${name}(value: number) { ${decisions.join(" ")} return -1; }`;
+}
+
+/** Two workspaces without any coverage report; only apps/scored has a check-crap script. */
+function complexityFixture(t: TestContext & object) {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "crap-complexity-"));
+	t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
+	const write = (file: string, ...lines: string[]) => {
+		fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+		fs.writeFileSync(path.join(root, file), `${lines.join("\n")}\n`);
+	};
+	write("pnpm-workspace.yaml", "packages: [apps/*]");
+	write(
+		"apps/scored/package.json",
+		JSON.stringify({
+			name: "scored",
+			scripts: { "check-crap": "wallpaperdb-crap check" },
+		}),
+	);
+	write(
+		"apps/unscored/package.json",
+		JSON.stringify({
+			name: "unscored",
+			scripts: { coverage: "wallpaperdb-coverage" },
+		}),
+	);
+	const complexity = (threshold: string | number) =>
+		spawnSync(
+			process.execPath,
+			[path.join(repository, "bin/crap.mjs"), "complexity"],
+			{
+				cwd: root,
+				encoding: "utf8",
+				timeout: 30_000,
+				env: { ...process.env, CRAP_THRESHOLD: String(threshold) },
+			},
+		);
+	return { complexity, write };
+}

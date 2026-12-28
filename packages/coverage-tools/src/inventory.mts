@@ -4,7 +4,8 @@ import { dirname, resolve } from "node:path";
 import { glob, readFile } from "node:fs/promises";
 import yaml from "yaml";
 
-export async function coverageWorkspaces(root: string) {
+/** Non-root workspaces whose package.json has the given script, like a Turbo run of that task. */
+export async function workspacesWithScript(root: string, script: string) {
 	const { packages } = z
 		.object({ packages: z.array(z.string()) })
 		.parse(
@@ -24,7 +25,7 @@ export async function coverageWorkspaces(root: string) {
 		const manifest = workspaceManifestSchema.parse(
 			JSON.parse(await readFile(resolve(root, path), "utf8")),
 		);
-		if (!manifest.scripts?.coverage) continue;
+		if (!manifest.scripts?.[script]) continue;
 		if (!manifest.name) throw new Error(`Missing workspace name in ${path}`);
 		workspaces.push({ directory, name: manifest.name });
 	}

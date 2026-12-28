@@ -186,6 +186,16 @@ describe("boat sandbox", commandTests, () => {
 		);
 	});
 
+	test("start allows memory overcommit before it installs", (t) => {
+		const f = fixture(t);
+
+		expect(f.boat("start").status).toBe(0);
+
+		expect(f.scripts()).toMatch(
+			/^sudo -n sysctl -w vm\.overcommit_memory=1 \|\| true$[^]*^make install$/m,
+		);
+	});
+
 	test("start copies the user's secrets into a private file on the sandbox", (t) => {
 		const f = fixture(t);
 

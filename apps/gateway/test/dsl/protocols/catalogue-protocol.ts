@@ -7,10 +7,18 @@ import type {
   SearchProfiles,
   SearchWallpapers,
 } from '../../../src/capabilities/catalogue/index.js';
+import type {
+  ProjectionOutcome,
+  ProjectionUnavailable,
+} from '../../../src/capabilities/projection/index.js';
 
 export type CatalogueOutcome<A> =
   | { readonly _tag: 'Ok'; readonly value: A }
   | { readonly _tag: 'Unavailable'; readonly cause: unknown };
+
+export type ProjectionResult =
+  | { readonly _tag: 'Ok'; readonly outcome: ProjectionOutcome }
+  | { readonly _tag: 'Unavailable'; readonly error: ProjectionUnavailable };
 
 export type ProfileByHandleLookup = Effect.Success<ReturnType<Catalogue['profileByHandle']>>;
 
@@ -29,6 +37,19 @@ function captureCatalogue<A>(
       Effect.map((value): CatalogueOutcome<A> => ({ _tag: 'Ok', value })),
       Effect.catchTag('CatalogueUnavailable', (error) =>
         Effect.succeed<CatalogueOutcome<A>>({ _tag: 'Unavailable', cause: error.cause })
+      )
+    )
+  );
+}
+
+export function captureProjection(
+  effect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable>
+): Promise<ProjectionResult> {
+  return Effect.runPromise(
+    effect.pipe(
+      Effect.map((outcome): ProjectionResult => ({ _tag: 'Ok', outcome })),
+      Effect.catchTag('ProjectionUnavailable', (error) =>
+        Effect.succeed<ProjectionResult>({ _tag: 'Unavailable', error })
       )
     )
   );

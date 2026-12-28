@@ -1,5 +1,3 @@
-import { once } from 'node:events';
-import { createServer, request as forwardHttpRequest } from 'node:http';
 import { Client } from '@opensearch-project/opensearch';
 import { Context, Effect, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
@@ -15,42 +13,7 @@ import {
   type SearchSelection,
 } from '../../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
-import {
-  acquireSearchFixture,
-  createSearchFixture,
-  searchSetupTimeout,
-} from '../../search-fixture.js';
-import {
-  wallpaperMapping,
-  withControlledSearch,
-  withSearchEndpoint,
-  json as writeJsonResponse,
-} from './controlled-search.js';
-import {
-  apply,
-  expectAllWritesApplied,
-  expectWriteApplied,
-  expectWriteSucceeded,
-  expectWriteUnavailable,
-  expectWriteUnchanged,
-  withSearchServer,
-} from './search-server.js';
-
-export {
-  apply,
-  expectAllWritesApplied,
-  expectWriteApplied,
-  expectWriteSucceeded,
-  expectWriteUnavailable,
-  expectWriteUnchanged,
-  searchSetupTimeout,
-  wallpaperMapping,
-  withControlledSearch,
-  withSearchEndpoint,
-  withSearchServer,
-  writeJsonResponse,
-};
-
+import { acquireSearchFixture, createSearchFixture } from '../../search-fixture.js';
 export interface OpenSearchIndexMapping {
   readonly _meta?: Record<string, unknown>;
   readonly _source?: Record<string, unknown>;
@@ -374,51 +337,49 @@ export class LiveOpenSearchProtocol {
     return this.client.indices.close({ index });
   }
 
-  async createWallpaperIndexWithoutFields(
+  /** Creates an index from the current wallpaper mapping after `change` has altered a copy. */
+  private async cloneWallpaperIndex<A>(
+    targetIndex: string,
+    change: (mapping: OpenSearchIndexMapping) => A
+  ): Promise<A> {
+    const mappings = structuredClone(await this.getIndexMapping(this.options.wallpaperIndex));
+    const changed = change(mappings);
+    await this.createIndex(targetIndex, {
+      settings: { 'index.mapping.total_fields.limit': 10100 },
+      mappings,
+    });
+    return changed;
+  }
+
+  createWallpaperIndexWithoutFields(
     targetIndex: string,
     omittedFields: readonly string[]
   ): Promise<Record<string, unknown>> {
-    const current = await this.getIndexMapping(this.options.wallpaperIndex);
-    const cloned = structuredClone(current);
-    const removed: Record<string, unknown> = {};
-    for (const field of omittedFields) {
-      removed[field] = cloned.properties[field];
-      delete cloned.properties[field];
-    }
-    await this.createIndex(targetIndex, {
-      settings: { 'index.mapping.total_fields.limit': 10100 },
-      mappings: cloned,
+    return this.cloneWallpaperIndex(targetIndex, ({ properties }) => {
+      const removed: Record<string, unknown> = {};
+      for (const field of omittedFields) {
+        removed[field] = properties[field];
+        delete properties[field];
+      }
+      return removed;
     });
-    return removed;
   }
 
-  async createWallpaperIndexWithoutAssetOutputs(
-    targetIndex: string
-  ): Promise<Record<string, unknown>> {
-    const current = await this.getIndexMapping(this.options.wallpaperIndex);
-    const cloned = structuredClone(current);
-    const outputs = cloned.properties.asset.properties.outputs as Record<string, unknown>;
-    delete cloned.properties.asset.properties.outputs;
-    await this.createIndex(targetIndex, {
-      settings: { 'index.mapping.total_fields.limit': 10100 },
-      mappings: cloned,
+  createWallpaperIndexWithoutAssetOutputs(targetIndex: string): Promise<Record<string, unknown>> {
+    return this.cloneWallpaperIndex(targetIndex, ({ properties }) => {
+      const outputs = properties.asset.properties.outputs as Record<string, unknown>;
+      delete properties.asset.properties.outputs;
+      return outputs;
     });
-    return outputs;
   }
 
-  async createWallpaperIndexWithDateFormat(
+  createWallpaperIndexWithDateFormat(
     targetIndex: string,
     fields: readonly ('uploadedAt' | 'updatedAt')[],
     format: string
   ): Promise<void> {
-    const current = await this.getIndexMapping(this.options.wallpaperIndex);
-    const cloned = structuredClone(current);
-    for (const field of fields) {
-      cloned.properties[field].format = format;
-    }
-    await this.createIndex(targetIndex, {
-      settings: { 'index.mapping.total_fields.limit': 10100 },
-      mappings: cloned,
+    return this.cloneWallpaperIndex(targetIndex, ({ properties }) => {
+      for (const field of fields) properties[field].format = format;
     });
   }
 
@@ -489,76 +450,5 @@ export class LiveOpenSearchProtocol {
 
   refuseBackfillStore(options: OpenSearchGatewayOptions) {
     return Effect.scoped(this.openBackfillStore(options)).pipe(Effect.flip);
-  }
-
-  async startFaultyProjectionProxy(
-    id: string,
-    mode: 'stall' | 'conflict' | 'ambiguous' | 'unavailable'
-  ) {
-    let writes = 0;
-    const dependency = createServer((incoming, outgoing) => {
-      const targeted = incoming.method === 'PUT' && incoming.url?.includes(`/_doc/${id}`);
-      if (targeted) {
-        writes++;
-        if (mode === 'stall') return;
-        if (mode === 'conflict' || mode === 'unavailable') {
-          const status = mode === 'conflict' ? 409 : 503;
-          outgoing.writeHead(status, { 'Content-Type': 'application/json' });
-          outgoing.end(
-            JSON.stringify({
-              error: {
-                type: mode === 'conflict' ? 'version_conflict_engine_exception' : 'unavailable',
-              },
-              status,
-            })
-          );
-          return;
-        }
-      }
-      const forwarded = forwardHttpRequest(
-        new URL(incoming.url ?? '/', this.options.url),
-        { method: incoming.method, headers: incoming.headers },
-        (response) => {
-          if (targeted && mode === 'ambiguous') {
-            response.resume();
-            response.once('end', () => {
-              outgoing.writeHead(200, { 'Content-Type': 'application/json' });
-              outgoing.end(
-                JSON.stringify({
-                  _index: this.options.wallpaperIndex,
-                  _id: 'wrong-id',
-                  result: 'updated',
-                  _shards: { failed: 0 },
-                })
-              );
-            });
-          } else {
-            outgoing.writeHead(response.statusCode ?? 500, response.headers);
-            response.pipe(outgoing);
-          }
-        }
-      );
-      forwarded.on('error', () => outgoing.destroy());
-      incoming.pipe(forwarded);
-    });
-    dependency.listen(0, '127.0.0.1');
-    await once(dependency, 'listening');
-    const address = dependency.address();
-    if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
-    const proxied = await acquireSearchFixture({
-      ...this.options,
-      url: `http://127.0.0.1:${address.port}`,
-    });
-    return {
-      project: proxied.project,
-      writes: () => writes,
-      async dispose() {
-        await proxied.dispose();
-        dependency.closeAllConnections();
-        await new Promise<void>((resolveClosed, reject) =>
-          dependency.close((error) => (error ? reject(error) : resolveClosed()))
-        );
-      },
-    };
   }
 }

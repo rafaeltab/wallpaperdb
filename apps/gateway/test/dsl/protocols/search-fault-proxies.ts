@@ -1,16 +1,94 @@
 import { once } from 'node:events';
-import { createServer, request } from 'node:http';
+import { createServer, type IncomingMessage, request, type ServerResponse } from 'node:http';
 import type { OpenSearchGatewayOptions } from '../../../src/adapters/opensearch/index.js';
 import { acquireSearchFixture } from '../../search-fixture.js';
 import { deliverableAssetDocument as assetFor } from '../domain/assets.js';
 import { rankingCases as references } from '../domain/color-ranking.js';
+
+/** Puts a proxy in front of the search server and connects the search adapter through it. */
+async function connectThroughProxy(
+  options: OpenSearchGatewayOptions,
+  handle: (incoming: IncomingMessage, outgoing: ServerResponse) => void
+) {
+  const proxy = createServer(handle);
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  const address = proxy.address();
+  if (address === null || typeof address === 'string') throw new Error('Expected TCP listener');
+  const fixture = await acquireSearchFixture({
+    ...options,
+    url: `http://127.0.0.1:${address.port}`,
+  });
+  return {
+    fixture,
+    async close() {
+      try {
+        await fixture.dispose();
+      } finally {
+        proxy.closeAllConnections();
+        await new Promise<void>((resolveClosed, reject) =>
+          proxy.close((error) => (error ? reject(error) : resolveClosed()))
+        );
+      }
+    },
+  };
+}
+
+/** Fails, stalls, or misreports the write of one wallpaper document; forwards everything else. */
+export async function startFaultyProjectionProxy(
+  options: OpenSearchGatewayOptions,
+  id: string,
+  mode: 'stall' | 'conflict' | 'ambiguous' | 'unavailable'
+) {
+  let writes = 0;
+  const { fixture, close } = await connectThroughProxy(options, (incoming, outgoing) => {
+    const targeted = incoming.method === 'PUT' && incoming.url?.includes(`/_doc/${id}`);
+    if (targeted) {
+      writes++;
+      if (mode === 'stall') return;
+      if (mode === 'conflict' || mode === 'unavailable') {
+        const status = mode === 'conflict' ? 409 : 503;
+        const type = mode === 'conflict' ? 'version_conflict_engine_exception' : 'unavailable';
+        outgoing.writeHead(status, { 'Content-Type': 'application/json' });
+        outgoing.end(JSON.stringify({ error: { type }, status }));
+        return;
+      }
+    }
+    const forwarded = request(
+      new URL(incoming.url ?? '/', options.url),
+      { method: incoming.method, headers: incoming.headers },
+      (response) => {
+        if (targeted && mode === 'ambiguous') {
+          response.resume();
+          response.once('end', () => {
+            outgoing.writeHead(200, { 'Content-Type': 'application/json' });
+            outgoing.end(
+              JSON.stringify({
+                _index: options.wallpaperIndex,
+                _id: 'wrong-id',
+                result: 'updated',
+                _shards: { failed: 0 },
+              })
+            );
+          });
+        } else {
+          outgoing.writeHead(response.statusCode ?? 500, response.headers);
+          response.pipe(outgoing);
+        }
+      }
+    );
+    forwarded.on('error', () => outgoing.destroy());
+    incoming.pipe(forwarded);
+  });
+  return { project: fixture.project, writes: () => writes, dispose: close };
+}
 
 export async function startRankingFaultProxy(options: OpenSearchGatewayOptions) {
   let fault: string | undefined;
   let firstHit: unknown;
   let referenceHits: Array<{ _id: string }> = [];
 
-  const proxy = createServer((incoming, outgoing) => {
+  const { fixture, close } = await connectThroughProxy(options, (incoming, outgoing) => {
     const requestChunks: Buffer[] = [];
     let hasCursor = false;
     let scoreOrder: string | undefined;
@@ -112,15 +190,6 @@ export async function startRankingFaultProxy(options: OpenSearchGatewayOptions) 
     incoming.pipe(forwarded);
   });
 
-  proxy.listen(0, '127.0.0.1');
-  await once(proxy, 'listening');
-  const address = proxy.address();
-  if (address === null || typeof address === 'string') throw new Error('Expected TCP listener');
-  const fixture = await acquireSearchFixture({
-    ...options,
-    url: `http://127.0.0.1:${address.port}`,
-  });
-
   return {
     adapter: fixture.adapter,
     injectFault(next: string | undefined) {
@@ -130,15 +199,6 @@ export async function startRankingFaultProxy(options: OpenSearchGatewayOptions) 
       fault = undefined;
       firstHit = undefined;
     },
-    async close() {
-      try {
-        await fixture.dispose();
-      } finally {
-        proxy.closeAllConnections();
-        await new Promise<void>((resolveClosed, reject) =>
-          proxy.close((error) => (error ? reject(error) : resolveClosed()))
-        );
-      }
-    },
+    close,
   };
 }

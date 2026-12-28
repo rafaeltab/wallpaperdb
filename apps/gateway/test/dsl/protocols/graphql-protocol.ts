@@ -1,7 +1,6 @@
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import mercurius from 'mercurius';
-import { expect } from 'vitest';
 import {
   type Catalogue,
   CatalogueUnavailable,
@@ -144,44 +143,15 @@ export async function closeGraphqlApps(): Promise<void> {
   await Promise.all(activeApps.splice(0).map((app) => app.close()));
 }
 
-export class GraphqlProtocol {
-  constructor(
-    readonly app: FastifyInstance,
-    readonly inbound: ControlledCatalogueInbound | undefined,
-    readonly catalogueDriver: InProcessCatalogueDriver | undefined,
-    readonly graphql?: ReturnType<typeof createGraphql>
-  ) {}
-
-  async execute(
-    query: string,
-    options: { variables?: Record<string, unknown>; headers?: Record<string, string> } = {}
-  ): Promise<GraphqlResponse> {
-    const response = await this.app.inject({
-      method: 'POST',
-      url: '/graphql',
-      headers: options.headers,
-      payload: options.variables ? { query, variables: options.variables } : { query },
-    });
-    return {
-      status: response.statusCode,
-      rawBody: response.body,
-      body: response.json(),
-    };
-  }
-
-  expectNoErrors(response: GraphqlResponse) {
-    expect(response.body.errors).toBeUndefined();
-    return response.body.data;
-  }
-
-  expectErrorCode(response: GraphqlResponse, code: string) {
-    expect(response.body.errors?.[0]?.extensions?.code).toBe(code);
-    return response.body.errors[0];
-  }
+export interface GraphqlHarness {
+  readonly app: FastifyInstance;
+  readonly inbound?: ControlledCatalogueInbound;
+  readonly catalogueDriver?: InProcessCatalogueDriver;
+  readonly graphql?: ReturnType<typeof createGraphql>;
 }
 
-export const graphqlDsl = {
-  async withControlledCatalogue(asset: Partial<AssetUrls> = {}) {
+export const graphqlHarness = {
+  async withControlledCatalogue(asset: Partial<AssetUrls> = {}): Promise<GraphqlHarness> {
     const inbound = new ControlledCatalogueInbound();
     const app = Fastify();
     activeApps.push(app);
@@ -197,15 +167,13 @@ export const graphqlDsl = {
     });
     await app.register(mercurius, { ...graphql });
     await app.ready();
-    return new GraphqlProtocol(app, inbound, undefined, graphql);
+    return { app, inbound, graphql };
   },
 
-  async withRealCatalogue(config: HttpConfig = httpConfig) {
+  async withRealCatalogue(config: HttpConfig = httpConfig): Promise<GraphqlHarness> {
     const catalogueDriver = await createInProcessCatalogueDriver();
     const app = await createTestHttpApp(config, { catalogue: catalogueDriver.catalogue });
     activeApps.push(app);
-    return new GraphqlProtocol(app, undefined, catalogueDriver);
+    return { app, catalogueDriver };
   },
-
-  closeAll: closeGraphqlApps,
 };

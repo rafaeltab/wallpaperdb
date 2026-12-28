@@ -12,8 +12,11 @@ import type {
   ProjectionOutcome,
 } from '../../../src/capabilities/projection/index.js';
 import type { CatalogueReadinessState } from '../protocols/availability-protocol.js';
-import type { CatalogueOutcome, ProfileByHandleLookup } from '../protocols/catalogue-protocol.js';
-import type { ProjectionResult } from '../protocols/projection-protocol.js';
+import type {
+  CatalogueOutcome,
+  ProfileByHandleLookup,
+  ProjectionResult,
+} from '../protocols/catalogue-protocol.js';
 
 export interface CatalogueQueryDriver {
   getWallpaper(id: string): Promise<CatalogueOutcome<Wallpaper | null>>;

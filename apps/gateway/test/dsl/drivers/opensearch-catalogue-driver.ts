@@ -6,12 +6,16 @@ import {
   catalogueLayer,
 } from '../../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
-import { CatalogueServiceQueries, ControlledCursors } from '../protocols/catalogue-protocol.js';
+import {
+  CatalogueServiceQueries,
+  ControlledCursors,
+  captureProjection,
+  type ProjectionResult,
+} from '../protocols/catalogue-protocol.js';
 import {
   acquireScopedOpenSearch,
   LiveOpenSearchProtocol,
 } from '../protocols/opensearch-protocol.js';
-import { captureProjection, type ProjectionResult } from '../protocols/projection-protocol.js';
 import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './types.js';
 
 export class OpenSearchCatalogueDriver

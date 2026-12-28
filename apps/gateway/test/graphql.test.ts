@@ -7,8 +7,8 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CatalogueUnavailable, COLOR_FEATURE_NAMES } from '../src/capabilities/catalogue/index.js';
-import type { GraphqlGatewayDsl } from './dsl/adapter-dsls.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
+import type { GraphqlGatewayDsl } from './dsl/graphql-dsl.js';
 import { gatewayDsl } from './dsl/index.js';
 import {
   sampleGraphqlPage,

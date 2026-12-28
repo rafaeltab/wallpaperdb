@@ -5,13 +5,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
-import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
 import { once } from 'node:events';
 import { core } from '@opentelemetry/sdk-node';
 import { propagation } from '@opentelemetry/api';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { GenericContainer, Wait } from 'testcontainers';
 import { AckPolicy, connect, RetentionPolicy, DiscardPolicy, StorageType } from 'nats';
 import { expect, it } from 'vitest';
@@ -402,8 +402,8 @@ it(
         .start();
       defer(() => postgres.stop());
       const databaseUrl = `postgresql://postgres:test@${postgres.getHost()}:${postgres.getMappedPort(5432)}/wallpaper`;
-      const pool = new Pool({ connectionString: databaseUrl });
-      defer(() => pool.end());
+      const { pool, close } = openPool(databaseUrl);
+      defer(close);
       await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
       const directory = await mkdtemp(join(tmpdir(), 'wallpaper-quarantine-receipts-'));
       defer(() => rm(directory, { recursive: true, force: true }));
@@ -716,8 +716,8 @@ it(
         .start();
       defer(() => postgres.stop());
       const databaseUrl = `postgresql://postgres:test@${postgres.getHost()}:${postgres.getMappedPort(5432)}/wallpaper`;
-      const pool = new Pool({ connectionString: databaseUrl });
-      defer(() => pool.end());
+      const { pool, close } = openPool(databaseUrl);
+      defer(close);
       const notices: { recoveryId: string; recoveryScope: string }[] = [];
       const inbox = createServer(async (request, response) => {
         if (request.headers.authorization !== 'Bearer test') {

@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import Fastify from 'fastify';
 import { connect } from 'nats';
+// biome-ignore lint/plugin/no-raw-test-pool: This process owns no container, and its parent stops PostgreSQL only after it exits.
 import { Pool } from 'pg';
 import { contributorErasureLayer } from '../../src/adapters/contributor-erasure/index.js';
 import { workflowPostgresLayer } from '../../src/adapters/workflow/index.js';

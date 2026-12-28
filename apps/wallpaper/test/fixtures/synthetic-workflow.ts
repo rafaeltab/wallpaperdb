@@ -1,9 +1,9 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { AckPolicy, connect, StorageType } from 'nats';
-import { Pool } from 'pg';
 import { GenericContainer, Wait } from 'testcontainers';
 import {
   contributorErasureAccount,
@@ -18,8 +18,8 @@ export async function syntheticWorkflow(
   databaseUrl: string,
   defer: (release: () => Promise<unknown>) => void
 ) {
-  const pool = new Pool({ connectionString: databaseUrl });
-  defer(() => pool.end());
+  const { pool, close } = openPool(databaseUrl);
+  defer(close);
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
   const nats = await new GenericContainer('nats:2.10-alpine')
     .withCopyContentToContainer([

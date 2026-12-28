@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect } from 'effect';
+// biome-ignore lint/plugin/no-raw-test-pool: This process owns no container, and its parent stops PostgreSQL only after it exits.
 import { Pool } from 'pg';
 import { createApp } from '../../src/app.js';
 import { profilePolicy } from '../helpers/profiles.js';

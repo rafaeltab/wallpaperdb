@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from 'effect';
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import {
@@ -23,7 +24,15 @@ import { beginWallpaper } from './helpers/wallpapers.js';
 let container: StartedTestContainer;
 const databaseUrl = () =>
   `postgresql://postgres:test@${container.getHost()}:${container.getMappedPort(5432)}/wallpaper`;
+const storeLayer = () =>
+  workflowPostgresLayer({
+    databaseUrl: databaseUrl(),
+    maxAttempts: 3,
+    retryDelayMs: 1,
+    leaseMs: 20,
+  });
 let pool: Pool;
+let closePool: () => Promise<void>;
 beforeAll(async () => {
   container = await new GenericContainer('postgres:16-alpine')
     .withCommand(['postgres', '-c', 'shared_preload_libraries=pg_stat_statements'])
@@ -31,12 +40,12 @@ beforeAll(async () => {
     .withExposedPorts(5432)
     .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
     .start();
-  pool = new Pool({ connectionString: databaseUrl() });
+  ({ pool, close: closePool } = openPool(databaseUrl()));
   await pool.query('CREATE EXTENSION pg_stat_statements');
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
 });
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 beforeEach(async () => {
@@ -48,14 +57,7 @@ it(
   'durably reserves one identity and its command across concurrent callers and restart',
   drivenAdapterIntegrationTests,
   async () => {
-    const layer = () =>
-      workflowPostgresLayer({
-        databaseUrl: databaseUrl(),
-        maxAttempts: 3,
-        retryDelayMs: 1,
-        leaseMs: 20,
-      });
-    let runtime = ManagedRuntime.make(layer());
+    let runtime = ManagedRuntime.make(storeLayer());
     try {
       const results = await Promise.all(
         Array.from({ length: 5 }, () =>
@@ -67,7 +69,7 @@ it(
       expect(new Set(results.map((w) => w.id)).size).toBe(1);
       expect(results[0]?.id).not.toBe(results[0]?.commandId);
       await runtime.dispose();
-      runtime = ManagedRuntime.make(layer());
+      runtime = ManagedRuntime.make(storeLayer());
       const replay = await runtime.runPromise(
         beginWallpaper({ namespace: 'authors', subject: 'creator' }, 'same-key')
       );
@@ -737,17 +739,7 @@ it(
   'retains concurrent first-Source registrations across restart and atomically publishes the confirmed first Default once',
   drivenAdapterIntegrationTests,
   async () => {
-    const layer = () =>
-      creationLayer('authors').pipe(
-        Layer.provideMerge(
-          workflowPostgresLayer({
-            databaseUrl: databaseUrl(),
-            maxAttempts: 3,
-            retryDelayMs: 1,
-            leaseMs: 20,
-          })
-        )
-      );
+    const layer = () => creationLayer('authors').pipe(Layer.provideMerge(storeLayer()));
     let runtime = ManagedRuntime.make(layer());
     const owner = { namespace: 'authors', subject: 'concurrent-initial-owner' };
     try {
@@ -839,14 +831,7 @@ it(
   'commits one Source registration with its state and rolls both back on a persistence constraint failure',
   drivenAdapterIntegrationTests,
   async () => {
-    const runtime = ManagedRuntime.make(
-      workflowPostgresLayer({
-        databaseUrl: databaseUrl(),
-        maxAttempts: 3,
-        retryDelayMs: 1,
-        leaseMs: 20,
-      })
-    );
+    const runtime = ManagedRuntime.make(storeLayer());
     try {
       const w = await runtime.runPromise(
         beginWallpaper(
@@ -910,14 +895,7 @@ it(
   'pages past 100 creations without losing older published or pending work or leaking other owners',
   drivenAdapterIntegrationTests,
   async () => {
-    const runtime = ManagedRuntime.make(
-      workflowPostgresLayer({
-        databaseUrl: databaseUrl(),
-        maxAttempts: 3,
-        retryDelayMs: 1,
-        leaseMs: 20,
-      })
-    );
+    const runtime = ManagedRuntime.make(storeLayer());
     const owner = { namespace: 'authors', subject: 'paging-owner' };
     try {
       const records: LiveWallpaper[] = [];

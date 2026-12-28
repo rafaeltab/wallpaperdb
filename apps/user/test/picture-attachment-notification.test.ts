@@ -4,11 +4,11 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { AckPolicy, connect, StorageType } from 'nats';
-import { Pool } from 'pg';
 import { GenericContainer, Wait } from 'testcontainers';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -39,8 +39,8 @@ it(
       const database = await new PostgreSqlContainer('postgres:16-alpine').start();
       releases.push(() => database.stop());
       const databaseUrl = database.getConnectionUri();
-      const pool = new Pool({ connectionString: databaseUrl });
-      releases.push(() => pool.end());
+      const { pool, close } = openPool(databaseUrl);
+      releases.push(close);
       await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
       await pool.query(
         "insert into profiles(id,display_name,handle) values ('owner','Owner','owner')"

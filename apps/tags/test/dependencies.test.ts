@@ -1,7 +1,8 @@
 import { createConnection, createServer, type Socket } from 'node:net';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/testcontainers';
 import { Cause, Effect, Exit, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { dependencyProbeLayer } from '../src/adapters/dependencies/index.js';
@@ -12,6 +13,7 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
   let postgres: StartedTestContainer;
   let nats: StartedNatsContainer;
   let admin: Pool;
+  let closeAdmin: () => Promise<void>;
   const runtimes: Array<ManagedRuntime.ManagedRuntime<AvailabilityProbe, unknown>> = [];
 
   beforeAll(async () => {
@@ -21,7 +23,7 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
       .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
       .start();
     nats = await createNatsContainer({ enableJetStream: false });
-    admin = new Pool({ connectionString: databaseUrl() });
+    ({ pool: admin, close: closeAdmin } = openPool(databaseUrl()));
   });
 
   afterEach(async () => {
@@ -29,7 +31,7 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
   });
 
   afterAll(async () => {
-    await admin?.end();
+    await closeAdmin?.();
     await nats?.stop();
     await postgres?.stop();
   });

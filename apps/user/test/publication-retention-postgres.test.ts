@@ -1,8 +1,9 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { databaseLayer } from '../src/adapters/database/index.js';
 import { eventStoreLayer } from '../src/adapters/events/index.js';
@@ -12,13 +13,14 @@ import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 let container: StartedPostgreSqlContainer;
 let pool: Pool;
+let closePool: () => Promise<void>;
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16-alpine').start();
-  pool = new Pool({ connectionString: container.getConnectionUri() });
+  ({ pool, close: closePool } = openPool(container.getConnectionUri()));
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
 });
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 

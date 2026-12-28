@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { AckPolicy, connect } from 'nats';
-import { Pool } from 'pg';
 import { GenericContainer, Wait } from 'testcontainers';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -117,8 +117,8 @@ it(
         .start();
       defer(() => database.stop());
       const base = `postgresql://postgres:test@${database.getHost()}:${database.getMappedPort(5432)}`;
-      const pool = new Pool({ connectionString: `${base}/user` });
-      defer(() => pool.end());
+      const { pool, close } = openPool(`${base}/user`);
+      defer(close);
       await pool.query('CREATE DATABASE wallpaper');
       const migrations = new URL('../drizzle/', import.meta.url);
       for (const name of readdirSync(migrations)

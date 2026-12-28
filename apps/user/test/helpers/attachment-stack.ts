@@ -4,10 +4,10 @@ import {
   DockerTesterBuilder,
   S3TesterBuilder,
 } from '@wallpaperdb/test-utils';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { connect } from 'nats';
-import { Pool } from 'pg';
 import { GenericContainer, Wait } from 'testcontainers';
 import { z } from 'zod';
 import type { Config } from '../../src/config.js';
@@ -61,10 +61,14 @@ export async function startAttachmentStack(options: {
       database(),
       owned(tester.setup(), () => tester.destroy()),
     ]);
-    const pool = (connectionString: string) =>
-      owned(Promise.resolve(new Pool({ connectionString })), (resource) => resource.end());
-    const userPool = await pool(userDatabase.getConnectionUri());
-    const assetPool = await pool(assetDatabase.getConnectionUri());
+    const databasePool = async (connectionString: string) => {
+      const { pool } = await owned(Promise.resolve(openPool(connectionString)), ({ close }) =>
+        close()
+      );
+      return pool;
+    };
+    const userPool = await databasePool(userDatabase.getConnectionUri());
+    const assetPool = await databasePool(assetDatabase.getConnectionUri());
     await migrate(drizzle(userPool), {
       migrationsFolder: new URL('../../drizzle/', import.meta.url).pathname,
     });

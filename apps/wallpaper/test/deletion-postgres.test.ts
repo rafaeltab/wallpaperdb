@@ -1,10 +1,11 @@
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { Cause, Exit, ManagedRuntime } from 'effect';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +25,7 @@ import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 let container: StartedTestContainer;
 let pool: Pool;
+let closePool: () => Promise<void>;
 const databaseUrl = (name = 'wallpaper') =>
   `postgresql://postgres:test@${container.getHost()}:${container.getMappedPort(5432)}/${name}`;
 beforeAll(async () => {
@@ -32,11 +34,11 @@ beforeAll(async () => {
     .withExposedPorts(5432)
     .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
     .start();
-  pool = new Pool({ connectionString: databaseUrl() });
+  ({ pool, close: closePool } = openPool(databaseUrl()));
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
 });
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 beforeEach(async () => {
@@ -81,30 +83,29 @@ describe('PostgreSQL deletion store', drivenAdapterIntegrationTests, () => {
     const { id, assetId } = await s.publish('pg-messages', 'key');
     await s.deletion((d) => d.deleteWallpaper(id));
     const messages = await s.claimed(id);
+    const envelope = {
+      specversion: '1.0',
+      source: 'https://wallpaperdb/wallpaper',
+      time: expect.any(String),
+      datacontenttype: 'application/json',
+      correlationid: id,
+    };
     expect(messages.map(({ destination, event }) => ({ destination, event }))).toEqual([
       {
         destination: 'asset-delete',
         event: {
-          specversion: '1.0',
+          ...envelope,
           id: `asset-delete:${id}`,
-          source: 'https://wallpaperdb/wallpaper',
           type: 'asset.command.delete',
-          time: expect.any(String),
-          datacontenttype: 'application/json',
-          correlationid: id,
           data: { commandId: `delete:${id}`, applicationReference: id, assetId },
         },
       },
       {
         destination: 'deletion',
         event: {
-          specversion: '1.0',
+          ...envelope,
           id: `deleted:${id}`,
-          source: 'https://wallpaperdb/wallpaper',
           type: 'wallpaper.deleted',
-          time: expect.any(String),
-          datacontenttype: 'application/json',
-          correlationid: id,
           data: { wallpaperId: id, assetId, version: 2 },
         },
       },
@@ -450,7 +451,7 @@ it(
   async () => {
     const directory = await mkdtemp(join(tmpdir(), 'wallpaper-migrations-'));
     await pool.query('CREATE DATABASE upgrade');
-    const upgrade = new Pool({ connectionString: databaseUrl('upgrade') });
+    const { pool: upgrade, close } = openPool(databaseUrl('upgrade'));
     try {
       await cp('./drizzle', directory, { recursive: true });
       const journalPath = join(directory, 'meta/_journal.json');
@@ -482,7 +483,7 @@ it(
         { ...published, publishedAt: createdAt },
       ]);
     } finally {
-      await upgrade.end();
+      await close();
       await rm(directory, { recursive: true, force: true });
     }
   }

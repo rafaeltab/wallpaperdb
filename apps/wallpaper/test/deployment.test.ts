@@ -3,8 +3,8 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { freePorts } from '@wallpaperdb/scripts/test-ports';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { AckPolicy, connect, StorageType } from 'nats';
-import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
@@ -41,7 +41,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
       .withExposedPorts(5432)
       .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
       .start();
-    const pool = new Pool({ connectionString: databaseUrl() });
+    const { pool, close } = openPool(databaseUrl());
     const setupFailures: unknown[] = [];
     try {
       await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
@@ -49,7 +49,7 @@ describe('deployed Wallpaper service', serviceCompositionTests, () => {
       setupFailures.push(cause);
     }
     try {
-      await pool.end();
+      await close();
     } catch (cause) {
       setupFailures.push(cause);
     }

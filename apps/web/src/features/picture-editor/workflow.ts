@@ -138,7 +138,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
     return controller;
   }
   function finishOpening(controller: Operation) {
-    opening = null;
+    if (opening === controller) opening = null;
     if (operation === controller) {
       operation = null;
       update({ processing: false });
@@ -346,16 +346,15 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
         )
       );
     } catch (cause) {
-      if (stale()) return;
-      finishOpening(controller);
-      reportOpenFailure(cause, framed, localPending, file);
+      if (!stale()) reportOpenFailure(cause, framed, localPending, file);
       return;
+    } finally {
+      finishOpening(controller);
     }
     if (stale()) {
       if (result.ok) result.source.dispose();
       return;
     }
-    finishOpening(controller);
     settleOpen(result, framed, file, localPending);
   }
 

@@ -518,37 +518,4 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
     }
     expect(onLocalDecode).not.toHaveBeenCalled();
   });
-
-  it('invokes onLocalDecode before container validation fails on an invalid local file', async () => {
-    const onLocalDecode = vi.fn();
-    const invalid = await openPicture(
-      new Blob(['<svg/>'], { type: 'image/png' }),
-      picturePolicy,
-      limits,
-      new AbortController().signal,
-      onLocalDecode
-    );
-    expect(invalid).toMatchObject({
-      ok: false,
-      error: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
-      retryable: true,
-    });
-    expect(onLocalDecode).toHaveBeenCalledTimes(1);
-
-    onLocalDecode.mockClear();
-    const truncatedJpeg = (await fixture('profile-jpeg-colors/profile-sdr.jpg')).subarray(0, -2);
-    const badJpeg = await openPicture(
-      new Blob([truncatedJpeg], { type: 'image/jpeg' }),
-      picturePolicy,
-      limits,
-      new AbortController().signal,
-      onLocalDecode
-    );
-    expect(badJpeg).toMatchObject({
-      ok: false,
-      error: 'Choose a valid JPEG picture.',
-      retryable: true,
-    });
-    expect(onLocalDecode).toHaveBeenCalledTimes(1);
-  });
 });

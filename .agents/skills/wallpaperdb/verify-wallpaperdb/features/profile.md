@@ -30,7 +30,7 @@ Preconditions:
 For `profile-picture`:
 
 - **Open the editor.** On the settings page, choose `Edit profile picture`. The dialog named `Profile picture` opens. If it has a `Reset` button, the User already has a picture that you can't restore, so stop and report it.
-- **Choose a picture.** `await page.getByLabel("Choose picture", { exact: true }).setInputFiles(<absolute path>)`. The image named `Selected avatar` appears.
+- **Choose a picture.** Wait until `page.getByLabel("Choose picture", { exact: true })` is enabled, because the editor ignores a file chosen earlier. Then call its `setInputFiles(<absolute path>)`. The image named `Selected avatar` appears.
 - **Save it.** Choose `Apply`. The dialog closes, and the image named `<Display name>'s profile picture` in `main` shows the picture instead of initials.
 - **Public view.** Open the public page as above. Reload until the same image shows the picture, with a deadline.
 - **Proof.** Capture the public page.

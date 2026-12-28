@@ -19,7 +19,7 @@ import { aliasSearchStore, type SearchStore } from './drivers/aliased-search-sto
 import { expectVisible, type MatchOptions } from './expectations.js';
 import { signedCursorAdapter } from './protocols/cursor-protocol.js';
 import {
-  acquireScopedOpenSearch,
+  acquireEmptiedOpenSearch,
   LiveOpenSearchProtocol,
 } from './protocols/opensearch-protocol.js';
 import { ProjectedStoreClient } from './protocols/search-client.js';
@@ -246,10 +246,15 @@ export class LiveOpenSearchDsl extends LiveOpenSearchProtocol {
   scoped() {
     return new AliasedOpenSearchDsl(this, createAliasScope());
   }
+
+  /** Runs with this store to itself. Every use starts with an empty one. */
+  emptied() {
+    return acquireEmptiedOpenSearchDsl(this);
+  }
 }
 
-export function acquireScopedOpenSearchDsl() {
-  return Effect.map(acquireScopedOpenSearch(), (scoped) => ({
+function acquireEmptiedOpenSearchDsl(store: LiveOpenSearchProtocol) {
+  return Effect.map(acquireEmptiedOpenSearch(store), (scoped) => ({
     ...scoped,
     expectWallpaperVisible: (id: string) =>
       Effect.map(scoped.adapter.read.wallpaper(id), (wallpaper) => {

@@ -9,23 +9,19 @@ import {
   buildProfilePublished as published,
 } from '../dsl/domain/events.js';
 import { gatewayDsl } from '../dsl/index.js';
-import { acquireSearchFixture, createSearchFixture } from '../search-fixture.js';
+import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
-  const empty = gatewayDsl.openSearch.scoped().pipe(
-    Effect.map((scoped) => ({
-      ...scoped,
-      read: (id: string) => scoped.adapter.read.profile(id),
-    }))
-  );
-  beforeAll(() => createSearchFixture().connect(), gatewayDsl.openSearch.setupTimeout);
+  const store = gatewayDsl.openSearch.live();
+  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
+  afterAll(() => store.disconnect());
 
-  profileTombstoneContract(gatewayDsl.catalogue.withOpenSearchScoped());
+  profileTombstoneContract(gatewayDsl.catalogue.withEmptiedOpenSearch(store));
 
   effectIt.effect('hides a deleted Profile from every read and keeps no other Profile data', () =>
     Effect.gen(function* () {
-      const { adapter, project, readProfileSource } = yield* empty;
+      const { adapter, project, readProfileSource } = yield* store.emptied();
       const erased = profile('erased', 2, {
         aliases: [{ handle: 'former-handle', claimGeneration: 1 }],
       });

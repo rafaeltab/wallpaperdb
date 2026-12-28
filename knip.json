@@ -63,7 +63,7 @@
 				"test/**/*.test.ts",
 				"vitest.mutation.config.ts",
 				"src/**/*.test.ts",
-				"test/search-global-setup.ts",
+				"test/shared-servers-global-setup.ts",
 				"test/fixtures/telemetry-privacy.ts"
 			]
 		},

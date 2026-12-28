@@ -1,11 +1,21 @@
 import { createRequire } from 'node:module';
 import { compiledDependencySources, defineNativeConfig } from '@wallpaperdb/vitest-config';
 import type { ViteUserConfig } from 'vitest/config';
+import { BaseSequencer, type TestSpecification } from 'vitest/node';
 
 const require = createRequire(import.meta.url);
 const output = 'dist/compiled/';
 // Projects differ only in execution configuration; tags select tests (TESTING_GLOSSARY.md).
 const instrumentationTests = [`${output}test/instrumentation/**/*.test.js`];
+
+/** Runs the tests of the shared OpenSearch server last, because it takes seconds to start. */
+class SearchTestsLast extends BaseSequencer {
+  override async sort(files: TestSpecification[]) {
+    const sorted = await super.sort(files);
+    const searches = ({ moduleId }: TestSpecification) => moduleId.includes('/test/search/');
+    return [...sorted.filter((file) => !searches(file)), ...sorted.filter(searches)];
+  }
+}
 
 export const configuration = {
   resolve: {
@@ -22,6 +32,7 @@ export const configuration = {
     maxWorkers: 2,
     // Fixtures own mutable state; reuse loaded modules within each worker.
     isolate: false,
+    sequence: { sequencer: SearchTestsLast },
     projects: [
       {
         extends: true,
@@ -29,8 +40,8 @@ export const configuration = {
           name: 'gateway-node',
           include: [`${output}test/**/*.test.js`, `${output}src/**/*.test.js`],
           exclude: instrumentationTests,
-          // Starts OpenSearch only when a selected test first requests it.
-          globalSetup: [`./${output}test/search-global-setup.js`],
+          // Starts a server only when a selected test first requests it.
+          globalSetup: [`./${output}test/shared-servers-global-setup.js`],
         },
       },
       {

@@ -16,6 +16,7 @@ export class SearchServer {
     string,
     { readonly seqNo: number; readonly source: object; searchable: boolean }
   >();
+  private sequence = 0;
   private readonly received = new ChangeSignal();
   private readonly held = new Map<string, Promise<void>>();
 
@@ -75,6 +76,12 @@ export class SearchServer {
         stored ? 200 : 404
       );
     }
+    if (request.method === 'DELETE')
+      return this.reply(
+        `delete ${key}`,
+        () => ({ result: 'deleted' }),
+        this.documents.delete(key) ? 200 : 404
+      );
     return this.write(index, id, body, searchParams);
   }
 
@@ -131,10 +138,15 @@ export class SearchServer {
     );
     if (status !== 200) return [response, status];
     const expected = options.get('if_seq_no');
-    if (String(this.documents.get(key)?.seqNo ?? null) !== String(expected))
+    const stored = this.documents.get(key);
+    const conflicts =
+      expected === null
+        ? options.get('op_type') === 'create' && stored !== undefined
+        : stored?.seqNo !== Number(expected);
+    if (conflicts)
       return [{ error: { type: 'version_conflict_engine_exception' }, status: 409 }, 409];
     const { utilities: _excluded, ...source } = JSON.parse(body) as { utilities?: object };
-    this.documents.set(key, { seqNo: Number(expected ?? -1) + 1, source, searchable: false });
+    this.documents.set(key, { seqNo: ++this.sequence, source, searchable: false });
     if (refreshes) for (const document of this.storedIn(index)) document.searchable = true;
     return [response, status];
   }

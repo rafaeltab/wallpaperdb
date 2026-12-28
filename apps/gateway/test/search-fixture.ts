@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from '@opensearch-project/opensearch';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { inject } from 'vitest';
 import {
   OpenSearchGateway,
   type OpenSearchGatewayOptions,
@@ -17,12 +16,7 @@ import {
   tombstoneRetentionLayer,
 } from '../src/capabilities/tombstones/index.js';
 import { SearchAdapterClient } from './dsl/protocols/search-client.js';
-
-declare module 'vitest' {
-  export interface ProvidedContext {
-    gatewaySearchServer: string;
-  }
-}
+import { connectSharedServer } from './shared-servers.js';
 
 interface SearchConnection {
   url: string;
@@ -30,32 +24,11 @@ interface SearchConnection {
   password: string;
 }
 
-/**
- * Hook budget for suites that connect first, because the first connection in a run
- * pulls and starts the server. Connecting gives up shortly before the hook does.
- */
-export const searchSetupTimeout = 600_000;
-const connectDeadline = searchSetupTimeout - 10_000;
-
 let connecting: Promise<SearchConnection> | undefined;
 let connected: SearchConnection | undefined;
 
-/** Polls the invocation's shared server until it is ready; the first request starts it. */
-async function request(): Promise<SearchConnection> {
-  const deadline = Date.now() + connectDeadline;
-  for (;;) {
-    if (Date.now() > deadline)
-      throw new Error(`OpenSearch server was not ready within ${connectDeadline} ms`);
-    const response = await fetch(inject('gatewaySearchServer'));
-    const body = await response.text();
-    if (response.status === 202) continue;
-    if (!response.ok) throw new Error(`OpenSearch server unavailable: ${body}`);
-    return JSON.parse(body) as SearchConnection;
-  }
-}
-
 function connect() {
-  connecting ??= request().then((connection) => {
+  connecting ??= connectSharedServer<SearchConnection>('/opensearch').then((connection) => {
     connected = connection;
     return connection;
   });

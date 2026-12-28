@@ -1,42 +1,24 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import prototype from '../dsl/domain/color-reference.js';
 import {
-  buildAssetCapabilitiesAnnounced,
-  buildAssetColorsMeasured,
-  buildWallpaperDeleted,
-  buildWallpaperPublished,
-} from '../dsl/domain/events.js';
+  colors,
+  deleted,
+  later,
+  reference,
+  removesUnsearchableColorsContract,
+  snapshot,
+  terminal,
+} from '../dsl/contracts/asset-colors-contract.js';
+import prototype from '../dsl/domain/color-reference.js';
+import { buildAssetCapabilitiesAnnounced } from '../dsl/domain/events.js';
 import { gatewayDsl } from '../dsl/index.js';
-import type { AliasedOpenSearchDsl } from '../dsl/opensearch-dsl.js';
 import { holdFirstWrite } from '../dsl/protocols/search-fault-proxies.js';
 import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
-
-const time = '2026-01-01T00:00:00.000Z';
-const later = '2026-02-01T00:00:00.000Z';
 
 describe('Asset color projection', drivenAdapterIntegrationTests, () => {
   const store = gatewayDsl.openSearch.live();
   beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
-
-  const reference = (id: string) => buildWallpaperPublished(id);
-  const deleted = (id: string) => buildWallpaperDeleted(id);
-  const colors = (id: string, name = 'red', occurredAt = time, sourceId = `source-${id}`) =>
-    buildAssetColorsMeasured(`asset-${id}`, sourceId, { occurredAt, name });
-  const terminal = (id: string) => buildAssetCapabilitiesAnnounced(`asset-${id}`, '9', 'terminal');
-  const snapshot = ({ aliases }: AliasedOpenSearchDsl, id: string, name = 'red') => ({
-    colorReady: 'linked-3-linear-10-v1',
-    colorSnapshot: {
-      descriptor: colors(id, name).descriptor,
-      provenance: colors(id, name).provenance,
-      original: {
-        owner: 'asset',
-        assetId: aliases.asset(`asset-${id}`),
-        sourceId: aliases.source(`source-${id}`),
-      },
-    },
-  });
 
   it.each([
     ['colors-first', (id: string) => [colors(id), reference(id)] as const],
@@ -61,33 +43,6 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
       scope.record(colors(id)),
       scope.record(colors(id)),
     ]);
-    expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
-  });
-
-  it('never joins colors of another Source of the same Asset', async () => {
-    const scope = store.scoped();
-    const id = 'kept';
-    const replacement = 'replacement';
-    await scope.recordAll([reference(id), colors(id, 'dark-red', time, replacement)]);
-    expect((await scope.readWallpaperSource(id))?.colorReady).toBeUndefined();
-    await scope.recordAll([colors(id), colors(id, 'dark-red', later, replacement)]);
-    expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
-  });
-
-  it('keeps colors through a later measurement without a higher revision', async () => {
-    const scope = store.scoped();
-    const id = 'final';
-    await scope.recordAll([reference(id), colors(id)]);
-    await scope.expectRecordedIgnored(colors(id, 'dark-red', later));
-    expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
-  });
-
-  it('completes a join that stopped before the Wallpaper was written', async () => {
-    const scope = store.scoped();
-    const id = 'interrupted';
-    await scope.recordAll([reference(id), colors(id)]);
-    await scope.deleteWallpaperDocument(id);
-    await scope.expectRecordedCompleted(colors(id));
     expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
   });
 
@@ -146,44 +101,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     await scope.expectColorRecordCount(`asset-${neighbor}`, 1);
   });
 
-  it('removes color records that no search could find yet when their Wallpaper is deleted', async () => {
-    const scope = store.scoped();
-    const wallpapers = Array.from({ length: 10 }, (_, index) => `unsearchable-${index}`);
-    for (const id of wallpapers) {
-      await scope.record(reference(id));
-      await scope.record(colors(id));
-      await scope.expectRecordedCompleted(deleted(id));
-    }
-    for (const id of wallpapers) await scope.expectColorRecordCount(`asset-${id}`, 0);
-  });
-
-  it.each([
-    ['colors, then the publication', (id: string) => [colors(id), reference(id)]],
-    ['the publication, then colors', (id: string) => [reference(id), colors(id)]],
-  ])('stores no colors when a deletion is followed by %s', async (_order, late) => {
-    const scope = store.scoped();
-    const id = 'deleted';
-    await scope.expectRecordedCompleted(deleted(id));
-    for (const event of late(id)) await scope.expectRecordedIgnored(event);
-    await scope.expectColorRecordCount(`asset-${id}`, 0);
-    await scope.expectTombstonedWallpaper(id);
-  });
-
-  it('stays deleted when the Asset ends after its Wallpaper, and after the tombstone is gone', async () => {
-    const scope = store.scoped();
-    const id = 'both-ends';
-    await scope.recordAll([reference(id), colors(id), deleted(id), terminal(id)]);
-    await scope.deleteWallpaperDocument(id);
-    for (const event of [
-      reference(id),
-      buildAssetCapabilitiesAnnounced(`asset-${id}`, '10'),
-      colors(id),
-    ]) {
-      await scope.expectRecordedIgnored(event);
-    }
-    await scope.expectColorRecordCount(`asset-${id}`, 0);
-    await scope.expectWallpaperSourceAbsent(id);
-  });
+  removesUnsearchableColorsContract(store);
 
   it.each([
     ['colors', 'its Wallpaper is deleted', colors, deleted],

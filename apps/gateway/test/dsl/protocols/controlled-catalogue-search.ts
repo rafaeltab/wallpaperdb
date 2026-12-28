@@ -1,12 +1,15 @@
 import { DateTime } from 'effect';
-import type {
-  CursorValue,
-  Profile,
-  ProfileSearchBatch,
-  ProfileSearchSelection,
-  SearchBatch,
-  SearchSelection,
-  Wallpaper,
+import {
+  type ColorDescriptor,
+  type ColorRanking,
+  type CursorValue,
+  encodeColorUtilities,
+  type Profile,
+  type ProfileSearchBatch,
+  type ProfileSearchSelection,
+  type SearchBatch,
+  type SearchSelection,
+  type Wallpaper,
 } from '../../../src/capabilities/catalogue/index.js';
 
 function compareCodeUnits(left: string, right: string): number {
@@ -72,38 +75,53 @@ function activeAliases(profile: Profile, nowMs: number) {
   );
 }
 
+export interface MeasuredWallpaper {
+  readonly wallpaper: Wallpaper;
+  readonly descriptor: ColorDescriptor;
+}
+
+function colorScore(descriptor: ColorDescriptor, ranking: ColorRanking): number {
+  const utilities = encodeColorUtilities(descriptor);
+  return ranking.utilities.reduce(
+    (score, { key, multiplicity }) =>
+      score + ((utilities[key] ?? 0) * multiplicity) / ranking.targetCount,
+    0
+  );
+}
+
+export function rankWallpapers(
+  candidates: readonly MeasuredWallpaper[],
+  ranking: ColorRanking,
+  selection: SearchSelection
+): SearchBatch {
+  const entries = candidates
+    .map(({ wallpaper, descriptor }) => ({ wallpaper, score: colorScore(descriptor, ranking) }))
+    .sort((left, right) => {
+      const ascending =
+        left.score - right.score ||
+        compareCodeUnits(right.wallpaper.wallpaperId, left.wallpaper.wallpaperId);
+      return selection.sortOrder === 'desc' ? -ascending : ascending;
+    })
+    .filter(({ wallpaper, score }) =>
+      matchesColorSearchAfter(
+        score,
+        wallpaper.wallpaperId,
+        selection.searchAfter,
+        selection.sortOrder
+      )
+    )
+    .slice(0, selection.size)
+    .map(({ wallpaper, score }) => {
+      const cursor: CursorValue[] = [score, wallpaper.wallpaperId];
+      return { wallpaper, cursor };
+    });
+  return { entries, total: candidates.length };
+}
+
 export function pageWallpapers(
   candidates: readonly Wallpaper[],
   selection: SearchSelection
 ): SearchBatch {
-  const total = candidates.length;
-  if (selection.color !== undefined) {
-    const scored = candidates.map((wallpaper) => ({ wallpaper, score: 1 }));
-    scored.sort((left, right) => {
-      const scoreDiff =
-        selection.sortOrder === 'desc' ? right.score - left.score : left.score - right.score;
-      if (scoreDiff !== 0) return scoreDiff;
-      return selection.sortOrder === 'desc'
-        ? compareCodeUnits(left.wallpaper.wallpaperId, right.wallpaper.wallpaperId)
-        : compareCodeUnits(right.wallpaper.wallpaperId, left.wallpaper.wallpaperId);
-    });
-    const entries = scored
-      .filter(({ wallpaper, score }) =>
-        matchesColorSearchAfter(
-          score,
-          wallpaper.wallpaperId,
-          selection.searchAfter,
-          selection.sortOrder
-        )
-      )
-      .slice(0, selection.size)
-      .map(({ wallpaper, score }) => {
-        const cursor: CursorValue[] = [score, wallpaper.wallpaperId];
-        return { wallpaper, cursor };
-      });
-    return { entries, total };
-  }
-
   const entries = [...candidates]
     .sort((left, right) =>
       compareWallpaperIds(left.wallpaperId, right.wallpaperId, selection.sortOrder)
@@ -113,7 +131,7 @@ export function pageWallpapers(
     )
     .slice(0, selection.size)
     .map((wallpaper) => ({ wallpaper, cursor: [wallpaper.wallpaperId] }));
-  return { entries, total };
+  return { entries, total: candidates.length };
 }
 
 export function pageProfiles(

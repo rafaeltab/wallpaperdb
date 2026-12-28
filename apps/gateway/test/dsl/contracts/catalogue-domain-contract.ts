@@ -51,12 +51,15 @@ export function catalogueDomainContract(
     });
   });
 
-  it('ranks a color-measured wallpaper through color search', async () => {
+  it('ranks color-measured wallpapers by how well they match the searched color', async () => {
     await withDsl(async (dsl) => {
-      await dsl.publishDeliverableWallpaper('kept', { profileId: 'owner' });
-      await dsl.measureColors('kept', 'kept', { name: 'red' });
+      // The better match sorts last by ID, so ID order can't pass for a ranking.
+      await dsl.publishDeliverableWallpaper('a-dark-red', { profileId: 'owner' });
+      await dsl.publishDeliverableWallpaper('b-red', { profileId: 'owner' });
+      await dsl.measureColors('a-dark-red', 'a-dark-red', { name: 'dark-red' });
+      await dsl.measureColors('b-red', 'b-red', { name: 'red' });
 
-      await dsl.expectVisibleWallpapers(['kept'], {
+      await dsl.expectVisibleWallpapers(['b-red', 'a-dark-red'], {
         profileId: 'owner',
         color: { targets: [{ color: '#ff0000' }] },
         first: 10,

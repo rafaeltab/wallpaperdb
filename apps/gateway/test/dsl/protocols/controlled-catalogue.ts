@@ -3,6 +3,7 @@ import {
   type AssetCapability,
   type CatalogueRead,
   CatalogueUnavailable,
+  type ColorDescriptor,
   type Profile,
   type ProfileSearchBatch,
   type ProfileSearchSelection,
@@ -17,7 +18,13 @@ import type {
   ProjectionWrite,
 } from '../../../src/capabilities/projection/index.js';
 import type { TombstoneStore } from '../../../src/capabilities/tombstones/index.js';
-import { pageProfiles, pageWallpapers, resolveHandle } from './controlled-catalogue-search.js';
+import {
+  type MeasuredWallpaper,
+  pageProfiles,
+  pageWallpapers,
+  rankWallpapers,
+  resolveHandle,
+} from './controlled-catalogue-search.js';
 
 interface LiveWallpaperRecord {
   readonly kind: 'live';
@@ -63,6 +70,11 @@ interface TombstoneProfileRecord {
 
 type ProfileRecord = LiveProfileRecord | TombstoneProfileRecord;
 
+interface AssetColorsRecord {
+  readonly revision: number;
+  readonly descriptor: ColorDescriptor;
+}
+
 function expandAssetCapabilities(snapshot: AssetSnapshot): AssetCapability[] {
   return snapshot.capabilities.map((capability) => ({
     kind: capability.kind,
@@ -99,7 +111,7 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
   private readonly directWallpapers = new Map<string, Wallpaper>();
   private readonly wallpapers = new Map<string, WallpaperRecord>();
   private readonly assets = new Map<string, AssetRecord>();
-  private readonly colors = new Map<string, number>();
+  private readonly colors = new Map<string, AssetColorsRecord>();
   private readonly profileRecords = new Map<string, ProfileRecord>();
 
   setWallpaperSearchResult(entries: SearchBatch['entries'], total = entries.length): void {
@@ -167,11 +179,11 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
       case 'AssetColorsMeasured': {
         if (this.assets.get(change.assetId)?.kind === 'ended') return { _tag: 'Unchanged' };
         const key = `${change.assetId}:${change.sourceId}`;
-        const existingRevision = this.colors.get(key);
-        if (existingRevision !== undefined && existingRevision >= change.revision) {
+        const existing = this.colors.get(key);
+        if (existing !== undefined && existing.revision >= change.revision) {
           return { _tag: 'Unchanged' };
         }
-        this.colors.set(key, change.revision);
+        this.colors.set(key, { revision: change.revision, descriptor: change.descriptor });
         return { _tag: 'Applied' };
       }
       case 'WallpaperDeleted': {
@@ -256,13 +268,14 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
     this.selections.push(selection);
     if (this.responseOverride !== undefined) return this.read(this.responseOverride);
 
-    const candidates = this.allDeliverableWallpapers().filter((item) => {
-      if (selection.profileId !== undefined && item.profileId !== selection.profileId) return false;
-      if (selection.color === undefined) return true;
-      const record = this.wallpapers.get(item.wallpaperId);
-      return record?.kind === 'live' && this.colors.has(`${record.assetId}:${record.sourceId}`);
-    });
-    return this.read(pageWallpapers(candidates, selection));
+    const candidates = this.allDeliverableWallpapers().filter(
+      ({ profileId }) => selection.profileId === undefined || profileId === selection.profileId
+    );
+    return this.read(
+      selection.color === undefined
+        ? pageWallpapers(candidates, selection)
+        : rankWallpapers(this.measuredAmong(candidates), selection.color, selection)
+    );
   }
 
   readonly searchProfiles = Effect.fnUntraced(function* (
@@ -327,6 +340,15 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
       if (resolved) byId.set(id, resolved);
     }
     return [...byId.values()];
+  }
+
+  private measuredAmong(candidates: readonly Wallpaper[]): MeasuredWallpaper[] {
+    return candidates.flatMap((wallpaper) => {
+      const record = this.wallpapers.get(wallpaper.wallpaperId);
+      if (record?.kind !== 'live') return [];
+      const measured = this.colors.get(`${record.assetId}:${record.sourceId}`);
+      return measured ? [{ wallpaper, descriptor: measured.descriptor }] : [];
+    });
   }
 
   private liveProfiles(): Profile[] {

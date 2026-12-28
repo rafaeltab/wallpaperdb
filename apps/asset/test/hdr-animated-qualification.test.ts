@@ -111,7 +111,7 @@ async function deliver(
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
-              qualification: processingSupport(hdrTools, renditionLimits),
+              support: processingSupport(hdrTools, renditionLimits),
               onJob: (job) => jobs.push(job),
             })
           )
@@ -460,7 +460,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
             Layer.succeed(
               RenditionProcessor,
               controlledRenditionProcessor({
-                qualification: processingSupport(true),
+                support: processingSupport(true),
                 onJob: (job) => jobs.push(job),
               })
             )
@@ -554,7 +554,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
             unusedPictureCropLayer,
             Layer.succeed(
               RenditionProcessor,
-              controlledRenditionProcessor({ qualification: processingSupport(true) })
+              controlledRenditionProcessor({ support: processingSupport(true) })
             )
           )
         )

@@ -10,7 +10,12 @@ import type {
 } from './characteristics.js';
 import type { AnimationLimits, ConfiguredAnimationLimits } from './limits.js';
 import type { MaterializedProvenance, QualifiedPathKind, StoredProfile } from './materialized.js';
-import type { RenditionRequest } from './rendition-request.js';
+import type {
+  RenditionFormat,
+  RenditionFraming,
+  RenditionRequest,
+  ResolvedRenditionGeometry,
+} from './rendition-request.js';
 
 export type SourceDepth =
   | { readonly kind: 'single'; readonly bits: number }
@@ -21,17 +26,6 @@ export interface SupplementaryFacts {
   readonly gamut: 'srgb' | 'p3' | 'rec2020' | null;
   readonly depth: SourceDepth | null;
   readonly alpha: 'opaque' | 'binary' | 'fractional' | null;
-}
-export type RenditionFormat = Exclude<RenditionRequest['format'], 'preserve' | 'inherit'>;
-export type RenditionFraming = 'proportional' | 'contain' | 'cover' | 'fill';
-export interface ResolvedRenditionGeometry {
-  readonly width: number;
-  readonly height: number;
-  readonly exact: boolean;
-  readonly fullFrameProportional: boolean;
-  readonly framing: 'exact' | RenditionFraming;
-  readonly contentWidth: number;
-  readonly contentHeight: number;
 }
 /** One jointly qualified output combination of a Source, as published in capabilities. */
 export interface QualifiedOutput {

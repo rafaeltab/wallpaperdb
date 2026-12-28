@@ -21,6 +21,7 @@ export {
   type RenditionFormat,
   type QualifiedRenditionPath,
   type RenditionQualification,
+  type ProcessingSupport,
   type HdrJobOutput,
   type QualifiedOutput,
   type RenditionProcessingJob,

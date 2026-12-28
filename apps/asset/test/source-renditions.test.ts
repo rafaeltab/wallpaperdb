@@ -3521,7 +3521,7 @@ describe('Sources.deliver', capabilityTests, () => {
       }
     });
 
-    it('returns metadata-pending for an inspected 16-bit PNG resize under depth=preserve against a pending PNG Default under defaultRenditionQualification', async () => {
+    it('returns metadata-pending for an inspected 16-bit PNG resize under depth=preserve against a pending PNG Default under processingSupport(false)', async () => {
       const h = harness(
         asset([png('def-png-pending', 1280, 720), png('sec-16', 3840, 2160)], 'def-png-pending', {
           'def-png-pending': { status: 'pending', retryAt: Date.now() + 3000, facts: null },

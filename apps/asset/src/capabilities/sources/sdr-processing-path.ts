@@ -166,6 +166,8 @@ function paddedAlpha(
   return alpha === 'fractional' && format !== 'gif' ? 'fractional' : 'binary';
 }
 
+/** Chromatic sRGB colors are only encoded where the output transfer is known to be the sRGB
+ * curve; black, white and transparent are transfer-independent. */
 function colorEncodable(color: RenditionColor | 'transparent', gamut: RenditionGamut | null) {
   return transferIndependentColors.has(color) || (gamut !== null && srgbTransferGamuts.has(gamut));
 }
@@ -434,12 +436,16 @@ function validJobFraming(job: RenditionProcessingJob) {
   );
 }
 
+/** The ICC conversion is only faithful from and to 8-bit samples; the worker rejects 16-bit
+ * Sources it finds. */
 function validJobColor(job: RenditionProcessingJob, bits: OutputBits) {
   if (job.gamutOperation === 'convert' && (!srgbTransferGamuts.has(job.gamut) || bits !== 8))
     return false;
   return job.format !== 'gif' || job.gamut === 'srgb';
 }
 
+/** Job-level checks for native SDR conversion. Source gamut is not part of the job, so the
+ * worker checks Source samples it cannot convert. */
 function classifySdrJob(job: RenditionProcessingJob): QualifiedJobTarget | undefined {
   if (job.path !== 'sdr-resize' && job.path !== 'convert') return undefined;
   if (job.range !== 'sdr' || !decodableSource(job.sourceFacts)) return undefined;

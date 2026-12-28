@@ -90,7 +90,7 @@ async function jobFor(
           Layer.succeed(
             RenditionProcessor,
             controlledRenditionProcessor({
-              qualification: processingSupport(hdrTools),
+              support: processingSupport(hdrTools),
               onJob: (job) => jobs.push(job),
             })
           )
@@ -179,6 +179,7 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
       kind: 'gain-map-base',
     });
     expect(valid && support.classifyJob({ ...valid, storedProfile: 'sdr-hq-2' })).toBeUndefined();
+    expect(valid && support.classifyJob({ ...valid, alpha: 'fractional' })).toBeUndefined();
     expect(
       valid && support.classifyJob({ ...valid, width: 385, contentWidth: 385 })
     ).toBeUndefined();
@@ -210,7 +211,7 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
               unusedPictureCropLayer,
               Layer.succeed(
                 RenditionProcessor,
-                controlledRenditionProcessor({ qualification: processingSupport(false) })
+                controlledRenditionProcessor({ support: processingSupport(false) })
               )
             )
           )
@@ -249,5 +250,50 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
     expect(await pendingKind({ format: 'webp', range: 'hdr', gamut: 'srgb', w: '192' })).toBe(
       'unsupported'
     );
+  });
+
+  it('returns unsupported immediately for a pending gain-map JPEG requesting a non-WebP SDR conversion', async () => {
+    const pendingState: SourceState = {
+      ...stateWith('p3'),
+      inspections: { photo: { status: 'pending', facts: null } },
+    };
+    const runtime = ManagedRuntime.make(
+      sourcesLayer({ revision: 'revision-1', types: initialSourcePolicies }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(SourceStore, controlledSources(pendingState).port),
+            Layer.succeed(SourceBytes, {
+              put: () => Effect.die('unused'),
+              readCandidate: () => Effect.die('unused'),
+              prepare: () => Effect.die('unused'),
+              read: () => Effect.die('unused'),
+            }),
+            Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+            unusedMaterializedBytesLayer,
+            unusedPictureCropLayer,
+            Layer.succeed(
+              RenditionProcessor,
+              controlledRenditionProcessor({ support: processingSupport(false) })
+            )
+          )
+        )
+      )
+    );
+    try {
+      for (const query of [
+        { w: '192', range: 'sdr', gamut: 'srgb' },
+        { w: '192', format: 'jpg', range: 'sdr', gamut: 'srgb' },
+        { w: '192', format: 'png', range: 'sdr', gamut: 'srgb' },
+      ]) {
+        const parsed = normalizeRenditionRequest(query);
+        if (parsed.kind !== 'valid') throw new Error(parsed.reason);
+        const outcome = await runtime.runPromise(
+          Sources.use((sources) => sources.deliver('asset_1', parsed.request, { bytes: false }))
+        );
+        expect(outcome.kind).toBe('unsupported');
+      }
+    } finally {
+      await runtime.dispose();
+    }
   });
 });

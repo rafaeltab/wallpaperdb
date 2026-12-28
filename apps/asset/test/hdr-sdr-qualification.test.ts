@@ -250,23 +250,43 @@ describe('HDR to SDR qualification', capabilityTests, () => {
     expect(may({ depth: 12 })).toBe(true);
     expect(may({ range: 'preserve' }, pq10, { ...pq10, range: 'sdr', gamut: 'srgb' })).toBe(true);
     expect(may({ range: 'preserve' }, pq10, null)).toBe(true);
+    expect(may({ range: 'preserve' })).toBe(false);
+    expect(may({ range: 'inherit' })).toBe(false);
+    expect(may({ range: 'hdr' })).toBe(false);
     expect(may({ gamut: 'p3' })).toBe(false);
     expect(may({ gamut: 'inherit' })).toBe(false);
     expect(may({ gamut: 'inherit' }, null)).toBe(true);
     expect(may({ depth: 8 })).toBe(false);
     expect(may({ depth: 10 })).toBe(false);
-    expect(may({ format: 'webp', depth: 8 })).toBe(true);
-    expect(may({ format: 'webp', depth: 12 })).toBe(false);
-    expect(may({ format: 'jpg', depth: 8 }, opaque)).toBe(true);
-    expect(may({ format: 'jpg' }, null)).toBe(true);
-    expect(may({ format: 'jpg' }, pq10)).toBe(false);
-    expect(may({ format: 'jpg', depth: 16 }, opaque)).toBe(false);
-    expect(may({ format: 'png', depth: 16 }, pq10)).toBe(true);
-    expect(may({ format: 'png', depth: 8 }, pq10)).toBe(false);
     expect(may({ motion: 'animated' })).toBe(false);
     expect(may({ transparency: '#000000' })).toBe(false);
     expect(may({}, { ...pq10, range: 'sdr' })).toBe(false);
     expect(may({}, pq10, pq10, 'contain')).toBe(false);
+
+    // WebP negatives
+    expect(may({ format: 'webp' })).toBe(true);
+    expect(may({ format: 'webp', depth: 8 })).toBe(true);
+    expect(may({ format: 'webp', depth: 12 })).toBe(false);
+    expect(may({ format: 'webp', gamut: 'p3' })).toBe(false);
+    expect(may({ format: 'webp', range: 'hdr' })).toBe(false);
+    expect(may({ format: 'webp', motion: 'animated' })).toBe(false);
+
+    // JPEG negatives (opaque only, 8-bit only, static only)
+    expect(may({ format: 'jpg', depth: 8 }, opaque)).toBe(true);
+    expect(may({ format: 'jpg' }, null)).toBe(true);
+    expect(may({ format: 'jpg' }, pq10)).toBe(false);
+    expect(may({ format: 'jpg', depth: 16 }, opaque)).toBe(false);
+    expect(may({ format: 'jpg', motion: 'animated' }, opaque)).toBe(false);
+    expect(may({ format: 'jpg', range: 'hdr' }, opaque)).toBe(false);
+    expect(may({ format: 'jpg', gamut: 'p3' }, opaque)).toBe(false);
+
+    // PNG negatives (16-bit only, static only)
+    expect(may({ format: 'png', depth: 16 }, pq10)).toBe(true);
+    expect(may({ format: 'png', depth: 16 }, opaque)).toBe(true);
+    expect(may({ format: 'png', depth: 8 }, pq10)).toBe(false);
+    expect(may({ format: 'png', motion: 'animated' }, pq10)).toBe(false);
+    expect(may({ format: 'png', gamut: 'p3' }, pq10)).toBe(false);
+    expect(may({ format: 'png', range: 'hdr' }, pq10)).toBe(false);
   });
 
   it('agrees across outputs, qualify, mayQualify, and job classification for every HDR-to-SDR format', () => {
@@ -367,6 +387,30 @@ describe('HDR to SDR qualification', capabilityTests, () => {
     ).toBeUndefined();
     expect(
       support.classifyJob(jobFrom(baseAvif, source(), { framing: 'contain', padding: '#000000' }))
+    ).toBeUndefined();
+
+    // Per-format WebP, JPEG, and PNG job rejections
+    expect(
+      support.classifyJob(
+        jobFrom(baseAvif, source(), { format: 'webp', depth: { kind: 'single', bits: 12 } })
+      )
+    ).toBeUndefined();
+    const baseJpg = qualify({ format: 'jpg', mimeType: 'image/jpeg' }, opaque)!;
+    expect(
+      support.classifyJob(jobFrom(baseJpg, source(), { alpha: 'fractional' }))
+    ).toBeUndefined();
+    expect(
+      support.classifyJob(jobFrom(baseJpg, source(), { depth: { kind: 'single', bits: 16 } }))
+    ).toBeUndefined();
+    expect(support.classifyJob(jobFrom(baseJpg, source(), { motion: 'animated' }))).toBeUndefined();
+
+    const basePng = qualify({ format: 'png', mimeType: 'image/png' }, pq10)!;
+    expect(
+      support.classifyJob(jobFrom(basePng, source(), { depth: { kind: 'single', bits: 8 } }))
+    ).toBeUndefined();
+    expect(support.classifyJob(jobFrom(basePng, source(), { motion: 'animated' }))).toBeUndefined();
+    expect(
+      support.classifyJob(jobFrom(basePng, source(), { gamutOperation: 'keep' }))
     ).toBeUndefined();
   });
 });

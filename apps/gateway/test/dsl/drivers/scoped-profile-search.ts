@@ -48,8 +48,11 @@ async function scanOwnedProfiles(
         owned.set(profile.id, profile);
       }
     }
-    const next = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
-    if (next !== undefined) {
+    if (pageInfo.hasNextPage) {
+      const next = pageInfo.endCursor;
+      if (!next) {
+        throw new Error(`Profile search for "${query}" reported hasNextPage without an endCursor`);
+      }
       // Most catalogues issue a fresh cursor every time, even for a page they repeat.
       if (seen.has(next) || scanned.size === scannedBefore) {
         throw new Error(
@@ -57,8 +60,10 @@ async function scanOwnedProfiles(
         );
       }
       seen.add(next);
+      after = next;
+    } else {
+      after = undefined;
     }
-    after = next;
   } while (after);
   return { _tag: 'Ok', value: undefined };
 }

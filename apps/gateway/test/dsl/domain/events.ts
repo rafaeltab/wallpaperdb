@@ -28,7 +28,6 @@ export interface PublishWallpaperOptions extends EventOccurrenceOptions {
 
 export interface DeleteWallpaperOptions extends EventOccurrenceOptions {
   readonly assetId?: string;
-  readonly version?: number;
 }
 
 export interface MeasureColorsOptions extends EventOccurrenceOptions {
@@ -82,21 +81,35 @@ export function buildWallpaperPublished(
   };
 }
 
+export function wallpaperDeletedEventId(
+  wallpaperId: string,
+  options: EventOccurrenceOptions & { readonly version?: number } = {}
+): string {
+  const version = options.version ?? 2;
+  return (
+    options.eventId ??
+    defaultEventId(
+      'wallpaper-deleted',
+      [wallpaperId, version],
+      options.occurredAt ?? DEFAULT_TIMESTAMP
+    )
+  );
+}
+
 export function buildWallpaperDeleted(
   wallpaperId: string,
   options: DeleteWallpaperOptions = {}
 ): Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }> {
-  const version = options.version ?? 2;
+  const occurredAt = options.occurredAt ?? DEFAULT_TIMESTAMP;
   return {
     _tag: 'WallpaperDeleted',
     wallpaperId,
     assetId: options.assetId ?? `asset-${wallpaperId}`,
-    occurrence: occurrenceOf(
-      'https://wallpaperdb/wallpaper',
-      'wallpaper-deleted',
-      [wallpaperId, version],
-      options
-    ),
+    occurrence: {
+      source: options.source ?? 'https://wallpaperdb/wallpaper',
+      id: wallpaperDeletedEventId(wallpaperId, { ...options, occurredAt, version: 2 }),
+      occurredAt,
+    },
   };
 }
 

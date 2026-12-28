@@ -132,16 +132,21 @@ export abstract class CatalogueServiceQueries {
               profile: profiles[index] ?? null,
             }))
           );
-          const next = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
-          if (next !== undefined) {
+          if (pageInfo.hasNextPage) {
+            const next = pageInfo.endCursor;
+            if (!next) {
+              throw new Error('Wallpaper search reported hasNextPage without an endCursor');
+            }
             if (seenCursors.has(next) || seenWallpapers.size === seenBefore) {
               throw new Error(
                 `Wallpaper search did not advance: it repeated the page before cursor ${next}`
               );
             }
             seenCursors.add(next);
+            after = next;
+          } else {
+            after = undefined;
           }
-          after = next;
         } while (after);
         return items;
       })

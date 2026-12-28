@@ -12,7 +12,9 @@ import {
   buildProfilePublished,
   buildWallpaperDeleted,
   buildWallpaperPublished,
+  wallpaperDeletedEventId,
 } from './dsl/domain/events.js';
+import { RealStackCatalogueDriver } from './dsl/drivers/real-stack-catalogue-driver.js';
 import { GatewayStackProtocol } from './dsl/protocols/gateway-protocol.js';
 import { functionalDetailTests } from './tags.js';
 
@@ -26,7 +28,6 @@ describe('Event builders', functionalDetailTests, () => {
       buildWallpaperPublished('kept', { version: 2 }),
       buildWallpaperPublished('kept', { version: 2, occurredAt: later }),
       buildWallpaperDeleted('kept'),
-      buildWallpaperDeleted('kept', { version: 3 }),
       buildWallpaperDeleted('kept', { occurredAt: later }),
       buildAssetCapabilitiesAnnounced('kept', '1'),
       buildAssetCapabilitiesAnnounced('kept', '2'),
@@ -145,5 +146,39 @@ describe('Event builders', functionalDetailTests, () => {
       id: buildWallpaperPublished('kept', { profileId: 'owner', occurredAt: later }).occurrence.id,
     });
     expect(published[4]?.id).not.toBe(published[0]?.id);
+  });
+
+  it('keeps WallpaperDeleted event IDs and wire payload versions aligned on the real stack', async () => {
+    const decodeDelete = Schema.decodeUnknownSync(
+      Schema.Struct({
+        id: Schema.String,
+        time: Schema.String,
+        data: Schema.Struct({ wallpaperId: Schema.String, version: Schema.Number }),
+      })
+    );
+    const stack = new GatewayStackProtocol();
+    const deleted: Array<ReturnType<typeof decodeDelete>> = [];
+    stack.publish = async (_subject, event) => {
+      deleted.push(decodeDelete(event));
+    };
+
+    const driver = new RealStackCatalogueDriver(stack);
+    const domainDelete = buildWallpaperDeleted('kept');
+    await driver.record(domainDelete);
+    await stack.deleteWallpaper({ wallpaperId: 'kept', version: 3 });
+
+    expect(deleted).toEqual([
+      {
+        id: domainDelete.occurrence.id,
+        time: domainDelete.occurrence.occurredAt,
+        data: { wallpaperId: 'kept', version: 2 },
+      },
+      {
+        id: wallpaperDeletedEventId('kept', { version: 3 }),
+        time: domainDelete.occurrence.occurredAt,
+        data: { wallpaperId: 'kept', version: 3 },
+      },
+    ]);
+    expect(deleted[0]?.id).not.toBe(deleted[1]?.id);
   });
 });

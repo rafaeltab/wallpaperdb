@@ -527,6 +527,17 @@ test.each(["lint", "check"])(
 	},
 );
 
+test.each(["check", "format-check"])(
+	"make %s checks formatting in every workspace, or only the selected one",
+	commandTests,
+	(target) => {
+		expect(output(target)).toMatch(/ run (?!.*--filter).*\bformat:check /);
+		expect(output(target, "PACKAGE=web")).toMatch(
+			/ run .*\bformat:check .*--filter=@wallpaperdb\/web /,
+		);
+	},
+);
+
 test("local infrastructure owns its stream setup test", commandTests, () => {
 	const task = plannedTask("test-unit", "infra-local", "test:unit");
 	expect(task.dependencies).toContain("@wallpaperdb/vitest-config#build");
@@ -1188,6 +1199,7 @@ test.each([
 	["lint"],
 	["lint-fix"],
 	["format"],
+	["format-check"],
 	["check-types"],
 	["check"],
 	["coverage"],
@@ -1335,7 +1347,10 @@ test(
 function formatCheckFixture(t: TestContext & object) {
 	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-format-cache-"));
 	t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
-	copyFileSync("turbo.json", join(directory, "turbo.json"));
+	for (const file of ["turbo.json", "knip.json", "limit-file-size.config.ts"]) {
+		copyFileSync(file, join(directory, file));
+	}
+	const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
 	writeFileSync(join(directory, ".gitignore"), ".turbo\n");
 	writeFileSync(
 		join(directory, "pnpm-workspace.yaml"),
@@ -1357,12 +1372,7 @@ function formatCheckFixture(t: TestContext & object) {
 			name: "@wallpaperdb/root",
 			private: true,
 			packageManager: "pnpm@10.18.3",
-			scripts: {
-				format:
-					"biome format --write test/integration/*.ts vitest*.ts tsconfig.tooling.json",
-				"format:check":
-					"biome format test/integration/*.ts vitest*.ts tsconfig.tooling.json",
-			},
+			scripts: { "format:check": scripts["format:check"] },
 		}),
 	);
 	writeFileSync(
@@ -1416,71 +1426,31 @@ test(
 	"format:check tasks are cacheable with explicit inputs while mutating format tasks stay uncached",
 	commandTests,
 	() => {
-		const plan = (workspace: string) => {
-			const packageName =
-				workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
-			return turboPlan([
-				"format",
-				`PACKAGE=${workspace}`,
-				`TURBO_FLAGS=format:check --filter=${packageName} --dry=json`,
-			]) as Array<{
-				taskId: string;
-				dependencies: string[];
-				inputs: Record<string, string>;
-				resolvedTaskDefinition: { cache: boolean; outputs: string[] };
-			}>;
-		};
-
-		const expectFormatPair = (workspace: string) => {
-			const packageName =
-				workspace === "root" ? "//" : `@wallpaperdb/${workspace}`;
-			const tasks = plan(workspace);
-			const formatCheck = tasks.find(
-				(task) => task.taskId === `${packageName}#format:check`,
-			);
-			const format = tasks.find(
-				(task) => task.taskId === `${packageName}#format`,
-			);
-			assert.ok(formatCheck, `${workspace} must plan format:check`);
-			assert.ok(format, `${workspace} must plan format`);
-			expect(formatCheck.resolvedTaskDefinition.cache).toBe(true);
-			expect(formatCheck.resolvedTaskDefinition.outputs).toStrictEqual([]);
-			expect(formatCheck.dependencies).toStrictEqual([]);
-			expect(format.resolvedTaskDefinition.cache).toBe(false);
-			return formatCheck;
-		};
-
-		const rootFormatCheck = expectFormatPair("root");
-		for (const input of [
-			"biome.json",
-			"package.json",
-			"tsconfig.tooling.json",
-			"vitest.config.ts",
-			"vitest.integration.config.ts",
-		]) {
-			expect(
-				Object.hasOwn(rootFormatCheck.inputs, input),
-				`${input} must invalidate //#format:check`,
-			).toBeTruthy();
-		}
-		expect(
-			Object.keys(rootFormatCheck.inputs).some(
-				(input) =>
-					input.startsWith("test/integration/") && input.endsWith(".ts"),
-			),
-			"test/integration/*.ts must invalidate //#format:check",
-		).toBeTruthy();
-
-		for (const [workspace, rootBiomeInput] of [
-			["web", "../../biome.json"],
-			["istanbul-lib-coverage", "../../biome.json"],
-			["scripts", "../biome.json"],
+		for (const [workspace, inputs] of [
+			[
+				"root",
+				[
+					"biome.json",
+					"knip.json",
+					"package.json",
+					"tsconfig.tooling.json",
+					"turbo.json",
+					"vitest.config.ts",
+					"vitest.integration.config.ts",
+					"test/integration/test-policy.test.ts",
+				],
+			],
+			["web", ["../../biome.json"]],
+			["istanbul-lib-coverage", ["../../biome.json"]],
+			["scripts", ["../biome.json"]],
 		] as const) {
-			const formatCheck = expectFormatPair(workspace);
-			expect(
-				Object.hasOwn(formatCheck.inputs, rootBiomeInput),
-				`root biome.json (${rootBiomeInput}) must invalidate ${workspace}#format:check`,
-			).toBeTruthy();
+			const check = plannedTask("format-check", workspace, "format:check");
+			expect(check.resolvedTaskDefinition.cache).toBe(true);
+			expect(check.resolvedTaskDefinition.outputs).toStrictEqual([]);
+			expect(check.dependencies).toStrictEqual([]);
+			expectInputs(check, [...inputs]);
+			const format = plannedTask("format", workspace, "format");
+			expect(format.resolvedTaskDefinition.cache).toBe(false);
 		}
 	},
 );
@@ -1562,16 +1532,22 @@ test(
 		expect(second.status, second.stdout + second.stderr).toBe(0);
 		expect(second.stdout).toContain("3 cached, 3 total");
 
-		const alphaFile = join(directory, "packages/alpha/src/index.ts");
-		const originalAlpha = readFileSync(alphaFile, "utf8");
-		writeFileSync(alphaFile, 'export const alpha="misformatted"\n');
-		const failed = runFixtureTurbo(directory, "run", "format:check");
-		expect(failed.status, failed.stdout + failed.stderr).not.toBe(0);
+		for (const file of [
+			"packages/alpha/src/index.ts",
+			"turbo.json",
+			"knip.json",
+		]) {
+			const path = join(directory, file);
+			const original = readFileSync(path, "utf8");
+			writeFileSync(path, `${original}\n\n`);
+			const failed = runFixtureTurbo(directory, "run", "format:check");
+			expect(failed.status, `misformatted ${file} must fail`).not.toBe(0);
 
-		writeFileSync(alphaFile, originalAlpha);
-		const restored = runFixtureTurbo(directory, "run", "format:check");
-		expect(restored.status, restored.stdout + restored.stderr).toBe(0);
-		expect(restored.stdout).toContain("3 cached, 3 total");
+			writeFileSync(path, original);
+			const restored = runFixtureTurbo(directory, "run", "format:check");
+			expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+			expect(restored.stdout).toContain("3 cached, 3 total");
+		}
 	},
 );
 

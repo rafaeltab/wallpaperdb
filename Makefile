@@ -83,7 +83,7 @@ FILTER = $(if $(PACKAGE),--filter=$(TURBO_PACKAGE))
 TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
 .PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-summary \
-        format lint lint-fix check-types check check-package run docker-status docker-run verify-start verify-doctor verify-drive verify-stop boat-start boat-sync boat-run boat-forward boat-stop \
+        format format-check lint lint-fix check-types check check-package run docker-status docker-run verify-start verify-doctor verify-drive verify-stop boat-start boat-sync boat-run boat-forward boat-stop \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs hdr-toolchain \
         restore-replay restore-purge-unowned migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
         coverage coverage-tasks coverage-summary crap check-crap \
@@ -157,6 +157,9 @@ endif
 format: ## Format workspace code (optional PACKAGE)
 	@$(TURBO) run format $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
+format-check: ## Check workspace formatting without writing (optional PACKAGE)
+	@$(TURBO) run format:check $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
+
 lint: ## Lint workspace code (optional PACKAGE)
 	@$(TURBO) run lint $(SELECTED_REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
@@ -166,8 +169,8 @@ lint-fix: ## Fix workspace lint issues (optional PACKAGE)
 check-types: ## Type-check workspaces and root tooling (optional PACKAGE)
 	@$(TURBO) run check-types $(TURBO_FLAGS) $(TURBO_OUTPUT)
 
-check: ## Build, lint, and type-check (optional PACKAGE)
-	@$(TURBO) run build lint check-types $(SELECTED_REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
+check: ## Build, lint, type-check, and format-check (optional PACKAGE)
+	@$(TURBO) run build lint check-types format:check $(SELECTED_REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
 CHECK_PACKAGE_TASKS := build lint lint:architecture check-types format:check test:unit test:integration coverage check-crap
 

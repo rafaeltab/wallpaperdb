@@ -251,11 +251,11 @@ async function create() {
 	);
 	const next = id
 		? `${stateFile} records ${id}; ${makeTarget("boat-stop")} stops it.`
-		: "boat reported no sandbox.";
+		: "boat reported no sandbox; boat list shows whether it still made one.";
 	if (interrupted !== undefined)
 		throw new BoatError(`Interrupted. ${next}`, interrupted);
-	if (id && status === 0 && lines.some((line) => line.event === "ready"))
-		return id;
+	const ready = lines.some((line) => line.event === "ready");
+	if (id && status === 0 && ready) return id;
 	throw new BoatError(
 		`boat new failed (${status}): ${lines.map((line) => JSON.stringify(line)).join("\n")}\n${next}${limitsAfter(lines)}`,
 	);

@@ -280,8 +280,8 @@ function sync(id: string) {
 	syncFiles(id);
 }
 
-/** Runs a script in the checkout, relaying its output; resolves to its exit code. */
-function exec(id: string, script: string) {
+/** Runs a script in the checkout, with args as $1 and up, relaying its output; resolves to its exit code. */
+function exec(id: string, script: string, ...args: string[]) {
 	return new Promise<number>((resolve, reject) => {
 		const child = spawn(
 			"boat",
@@ -297,6 +297,8 @@ function exec(id: string, script: string) {
 				"bash",
 				"-lc",
 				script,
+				"bash",
+				...args,
 			],
 			{ stdio: ["ignore", "pipe", "inherit"] },
 		);
@@ -333,7 +335,12 @@ async function run(command: string) {
 	if (!command.trim()) throw new BoatError("Nothing to run.");
 	const id = requireId();
 	sync(id);
-	return exec(id, `${remotePath}\n${command}`);
+	// As an argument, the command reaches the inner shell without being parsed on the way.
+	return exec(
+		id,
+		`${remotePath}\nexec scripts/project-mise.sh exec -- bash -c "$1"`,
+		command,
+	);
 }
 
 function forward() {

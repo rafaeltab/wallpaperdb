@@ -1,6 +1,6 @@
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 import { afterEach, describe, expect, it } from "vitest";
-import { createOtelSdk, shutdownOtelSdk } from "../../src/otel.js";
+import { createOtelSdk } from "../../src/otel.js";
 import { OtelConnection } from "../../src/otel-connection.js";
 import type { OtelConfig } from "../../src/types.js";
 import { drivenAdapterUnitTests } from "../helpers/tags.js";
@@ -12,9 +12,8 @@ describe("OtelConnection (Integration)", drivenAdapterUnitTests, () => {
   afterEach(async () => {
     // Cleanup any SDKs created during tests
     for (const sdk of createdSdks) {
-      if (!sdk) continue;
       try {
-        await shutdownOtelSdk(sdk);
+        await sdk?.shutdown();
       } catch {
         // Ignore errors during cleanup
       }

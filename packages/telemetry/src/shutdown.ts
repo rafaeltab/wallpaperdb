@@ -79,6 +79,7 @@ async function flushAndShutDown({ sdk, traceExporter }: TelemetryShutdown): Prom
   try {
     await traceExporter.forceFlush();
   } finally {
+    // biome-ignore lint/nursery/noJsRestrictedProperties: services must call this helper instead.
     await sdk.shutdown();
   }
 }

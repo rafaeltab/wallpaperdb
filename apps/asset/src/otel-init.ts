@@ -1,6 +1,7 @@
 import {
   incomingRequestAttributes,
   InstrumentationErrorPrivacy,
+  shutdownTelemetry,
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
@@ -27,14 +28,6 @@ class OtelInitializationError extends Schema.TaggedError<OtelInitializationError
 
 const exportTimeoutMillis = telemetryExportTimeoutMillis;
 
-const shutdownSdk = (sdk: NodeSDK, transports: TelemetryExportTransport) =>
-  Effect.tryPromise(() => sdk.shutdown()).pipe(
-    Effect.interruptible,
-    Effect.timeout('4 seconds'),
-    Effect.catch(() => Effect.logWarning('Asset telemetry shutdown failed')),
-    Effect.ensuring(Effect.promise(() => transports.close()))
-  );
-
 /** Initialize before loading adapters so auto-instrumentation sees their first imports. */
 export const initializeOtel = Effect.fn('asset.telemetry.initialize')(function* (config: {
   readonly otelEndpoint?: string;
@@ -55,6 +48,13 @@ export const initializeOtel = Effect.fn('asset.telemetry.initialize')(function* 
       Effect.provide(Resource.layer({ serviceName: config.otelServiceName }))
     );
     const transport = transports.options;
+    const traceExporter = yield* Effect.try({
+      try: () =>
+        transports.monitor(new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })),
+      catch: (cause) => new OtelInitializationError({ cause }),
+    });
+    const shutdownSdk = (sdk: NodeSDK) =>
+      shutdownTelemetry({ service: 'Asset', endpoint, sdk, traceExporter, transports });
     const acquireSdk = Effect.gen(function* () {
       const sdk = yield* Effect.try({
         try: () =>
@@ -62,12 +62,7 @@ export const initializeOtel = Effect.fn('asset.telemetry.initialize')(function* 
             serviceName: config.otelServiceName,
             spanProcessors: [
               new InstrumentationErrorPrivacy(),
-              new BatchSpanProcessor(
-                transports.monitor(
-                  new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })
-                ),
-                telemetryBatchOptions
-              ),
+              new BatchSpanProcessor(traceExporter, telemetryBatchOptions),
             ],
             logRecordProcessors: [
               new sdkLogs.BatchLogRecordProcessor({
@@ -101,12 +96,12 @@ export const initializeOtel = Effect.fn('asset.telemetry.initialize')(function* 
       yield* Effect.try({
         try: () => sdk.start(),
         catch: (cause) => new OtelInitializationError({ cause }),
-      }).pipe(Effect.onError(() => shutdownSdk(sdk, transports)));
+      }).pipe(Effect.onError(() => shutdownSdk(sdk)));
       return sdk;
     });
     yield* Effect.acquireRelease(
       acquireSdk.pipe(Effect.onError(() => Effect.promise(() => transports.close()))),
-      (sdk) => shutdownSdk(sdk, transports)
+      shutdownSdk
     );
     return { _tag: 'Started' } as const;
   });

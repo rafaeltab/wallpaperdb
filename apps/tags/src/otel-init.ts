@@ -1,6 +1,8 @@
 import {
+  shutdownTelemetry,
   TelemetryExportTransport,
   telemetryBatchOptions,
+  telemetryDiagnostic,
   telemetryExportTimeoutMillis,
 } from '@wallpaperdb/telemetry';
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base';
@@ -11,7 +13,7 @@ import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { logs as sdkLogs, NodeSDK } from '@opentelemetry/sdk-node';
-import { Cause, Effect, Schema, type Scope } from 'effect';
+import { Effect, Schema, type Scope } from 'effect';
 
 export type OtelStatus =
   | { readonly _tag: 'Disabled' }
@@ -24,57 +26,6 @@ class OtelInitializationError extends Schema.TaggedError<OtelInitializationError
 ) {}
 
 const exportTimeoutMillis = telemetryExportTimeoutMillis;
-
-/** Keep useful error fields while excluding raw inputs, response bodies, stacks and nested objects. */
-function diagnostic(cause: unknown, endpoint: string) {
-  const error = Cause.isUnknownError(cause) ? cause.cause : cause;
-  if (!(error instanceof Error)) return { name: 'UnknownError' };
-  const redact = redactEndpoint(endpoint);
-  return {
-    name: redact(error.name),
-    message: redact(error.message),
-    ...('code' in error && (typeof error.code === 'string' || typeof error.code === 'number')
-      ? { code: typeof error.code === 'string' ? redact(error.code) : error.code }
-      : {}),
-  };
-}
-
-function redactEndpoint(endpoint: string) {
-  const sensitive = [endpoint];
-  try {
-    const url = new URL(endpoint);
-    for (const value of [url.username, url.password, ...url.searchParams.values()]) {
-      if (value) {
-        sensitive.push(value);
-        try {
-          sensitive.push(decodeURIComponent(value));
-        } catch {
-          // An invalid escape in one value must not stop redaction of the other credentials.
-        }
-      }
-    }
-  } catch {
-    // Malformed endpoint errors still exclude their raw input and redact the complete endpoint.
-  }
-  sensitive.sort((left, right) => right.length - left.length);
-  return (message: string) => {
-    let safe = message.replace(/\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>)]*/gi, '[redacted URL]');
-    for (const value of sensitive) safe = safe.replaceAll(value, '[redacted]');
-    return safe.replace(/\p{Cc}/gu, ' ').slice(0, 512);
-  };
-}
-
-const shutdownSdk = (sdk: NodeSDK, endpoint: string, transports: TelemetryExportTransport) =>
-  Effect.tryPromise(() => sdk.shutdown()).pipe(
-    Effect.interruptible,
-    Effect.timeout('4 seconds'),
-    Effect.catch((error) =>
-      Effect.logWarning('Tags telemetry shutdown failed', {
-        cause: diagnostic(error, endpoint),
-      })
-    ),
-    Effect.ensuring(Effect.promise(() => transports.close()))
-  );
 
 /** Initialize before loading adapters so auto-instrumentation sees their first imports. */
 export const initializeOtel = Effect.fn('tags.telemetry.initialize')(function* (config: {
@@ -96,19 +47,19 @@ export const initializeOtel = Effect.fn('tags.telemetry.initialize')(function* (
       Effect.provide(Resource.layer({ serviceName: config.otelServiceName }))
     );
     const transport = transports.options;
+    const traceExporter = yield* Effect.try({
+      try: () =>
+        transports.monitor(new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })),
+      catch: (cause) => new OtelInitializationError({ cause }),
+    });
+    const shutdownSdk = (sdk: NodeSDK) =>
+      shutdownTelemetry({ service: 'Tags', endpoint, sdk, traceExporter, transports });
     const acquireSdk = Effect.gen(function* () {
       const sdk = yield* Effect.try({
         try: () =>
           new NodeSDK({
             serviceName: config.otelServiceName,
-            spanProcessors: [
-              new BatchSpanProcessor(
-                transports.monitor(
-                  new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })
-                ),
-                telemetryBatchOptions
-              ),
-            ],
+            spanProcessors: [new BatchSpanProcessor(traceExporter, telemetryBatchOptions)],
             logRecordProcessors: [
               new sdkLogs.BatchLogRecordProcessor({
                 exporter: transports.monitor(
@@ -138,16 +89,16 @@ export const initializeOtel = Effect.fn('tags.telemetry.initialize')(function* (
       yield* Effect.try({
         try: () => sdk.start(),
         catch: (cause) => new OtelInitializationError({ cause }),
-      }).pipe(Effect.onError(() => shutdownSdk(sdk, endpoint, transports)));
+      }).pipe(Effect.onError(() => shutdownSdk(sdk)));
       return sdk;
     });
-    yield* Effect.acquireRelease(acquireSdk, (sdk) => shutdownSdk(sdk, endpoint, transports));
+    yield* Effect.acquireRelease(acquireSdk, shutdownSdk);
     return { _tag: 'Started' } as const;
   });
   return yield* initialize.pipe(
     Effect.catchTag('OtelInitializationError', (error) =>
       Effect.logWarning('Tags telemetry initialization failed', {
-        cause: diagnostic(error.cause, endpoint),
+        cause: telemetryDiagnostic(error.cause, endpoint),
       }).pipe(Effect.as<OtelStatus>({ _tag: 'Unavailable' }))
     )
   );

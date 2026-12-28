@@ -60,11 +60,3 @@ export function createOtelSdk(config: OtelConfig, options: OtelOptions = {}): No
   sdk.start();
   return sdk;
 }
-
-/**
- * Shuts down an OpenTelemetry SDK instance.
- */
-export async function shutdownOtelSdk(sdk: NodeSDK | null): Promise<void> {
-  if (!sdk) return;
-  await sdk.shutdown();
-}

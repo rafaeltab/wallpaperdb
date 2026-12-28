@@ -15,6 +15,27 @@
       }
     },
     {
+      "includes": ["**/src/**/*.ts"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noJsRestrictedProperties": {
+              "level": "error",
+              "options": {
+                "entries": [
+                  {
+                    "object": "sdk",
+                    "property": "shutdown",
+                    "message": "Use shutdownTelemetry from @wallpaperdb/telemetry. It delivers a scheduled export and logs why shutdown failed."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": [
         "**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
         "**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}"

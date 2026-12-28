@@ -28,7 +28,7 @@ export {
   RedisConnection,
   type RedisConnectionOptions,
 } from "./redis-connection.js";
-export { createOtelSdk, shutdownOtelSdk, type OtelOptions } from "./otel.js";
+export { createOtelSdk, type OtelOptions } from "./otel.js";
 export { OtelConnection, type OtelConnectionOptions } from "./otel-connection.js";
 export {
   createOpenSearchClient,

@@ -1,6 +1,7 @@
 import {
   incomingRequestAttributes,
   InstrumentationErrorPrivacy,
+  shutdownTelemetry,
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
@@ -27,24 +28,6 @@ class OtelInitializationError extends Schema.TaggedError<OtelInitializationError
 
 const exportTimeoutMillis = telemetryExportTimeoutMillis;
 
-// Shutting down the span processor does not wait for a scheduled export, unlike logs and
-// metrics. The exporter allows one export at a time, so the final batch would be rejected,
-// and that rejection would cut off every signal. The transport deadline bounds this wait.
-const shutdownSdk = (
-  sdk: NodeSDK,
-  traceExporter: OTLPTraceExporter,
-  transports: TelemetryExportTransport
-) =>
-  Effect.tryPromise(async () => {
-    await traceExporter.forceFlush();
-    await sdk.shutdown();
-  }).pipe(
-    Effect.interruptible,
-    Effect.timeout('4 seconds'),
-    Effect.catch(() => Effect.logWarning('User telemetry shutdown failed')),
-    Effect.ensuring(Effect.promise(() => transports.close()))
-  );
-
 /** Initialize before loading adapters so auto-instrumentation sees their first imports. */
 export const initializeOtel = Effect.fn('user.telemetry.initialize')(function* (config: {
   readonly otelEndpoint?: string;
@@ -68,6 +51,8 @@ export const initializeOtel = Effect.fn('user.telemetry.initialize')(function* (
     const traceExporter = transports.monitor(
       new OTLPTraceExporter({ ...transport, url: `${endpoint}/v1/traces` })
     );
+    const shutdownSdk = (sdk: NodeSDK) =>
+      shutdownTelemetry({ service: 'User', endpoint, sdk, traceExporter, transports });
     const acquireSdk = Effect.gen(function* () {
       const sdk = yield* Effect.try({
         try: () =>
@@ -114,12 +99,12 @@ export const initializeOtel = Effect.fn('user.telemetry.initialize')(function* (
       yield* Effect.try({
         try: () => sdk.start(),
         catch: (cause) => new OtelInitializationError({ cause }),
-      }).pipe(Effect.onError(() => shutdownSdk(sdk, traceExporter, transports)));
+      }).pipe(Effect.onError(() => shutdownSdk(sdk)));
       return sdk;
     });
     yield* Effect.acquireRelease(
       acquireSdk.pipe(Effect.onError(() => Effect.promise(() => transports.close()))),
-      (sdk) => shutdownSdk(sdk, traceExporter, transports)
+      shutdownSdk
     );
     return { _tag: 'Started' } as const;
   });

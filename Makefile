@@ -68,6 +68,9 @@ BOAT_SCRIPT = BOAT_NAME="$(BOAT)" BOAT_TYPE="$(BOAT_TYPE)" BOAT_HOURS="$(BOAT_HO
 ARGS ?=
 FORCE ?=
 AFFECTED ?=
+RUNS ?=
+BASE ?=
+BURNERS ?=
 WORKSPACES := root scripts infra-local infra-turbo-cache $(notdir $(patsubst %/,%,$(dir $(wildcard apps/*/package.json packages/*/package.json))))
 ifneq ($(strip $(PACKAGE)),)
 ifneq ($(words $(PACKAGE)),1)
@@ -82,7 +85,7 @@ PNPM_PACKAGE = $(if $(filter root,$(PACKAGE)),--workspace-root,--filter @wallpap
 FILTER = $(if $(PACKAGE),--filter=$(TURBO_PACKAGE))
 TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
 
-.PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-mutation mutation-summary \
+.PHONY: help install dev stop build test test-unit test-integration test-e2e test-focused test-repeat test-mutation mutation-summary \
         format format-check lint lint-fix check-types check check-package run docker-status docker-run verify-start verify-doctor verify-drive verify-stop boat-start boat-sync boat-run boat-forward boat-stop \
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs hdr-toolchain \
         restore-replay restore-purge-unowned migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
@@ -95,6 +98,7 @@ help: ## Show commands and selectors
 	@echo "Workspace tasks default to all packages. FORCE=1 bypasses Turbo cache."
 	@echo "Output is compact by default: failed task logs in full, successes briefly. For full logs, add COMPACT_OUTPUT=0."
 	@echo "One-off scripts: make run PACKAGE=web SCRIPT=preview ARGS='--host 0.0.0.0'"
+	@echo "Flaky tests: make test-repeat PACKAGE=gateway ARGS='<file> -t \"<name>\"' RUNS=50 BASE=origin/main BURNERS=8"
 	@echo ""
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-z0-9-]*:.*## / {printf "  %-22s %s\n", $$1, $$2}' Makefile
 
@@ -134,6 +138,12 @@ test-focused: ## Build the workspace and run selected tests serially (requires P
 	$(if $(PACKAGE),,$(error test-focused requires PACKAGE, e.g. make test-focused PACKAGE=web))
 	@$(TURBO) run $(if $(filter coverage-tools,$(PACKAGE)),build:tools,build)$(if $(filter asset,$(PACKAGE)), build:hdr-toolchain) --filter="$(TURBO_PACKAGE)..." --concurrency=1 $(TURBO_OUTPUT)
 	@$(VITEST_COMPACT_ENV) pnpm $(if $(filter scripts,$(PACKAGE)),--workspace-root,$(PNPM_PACKAGE)) exec vitest run --maxWorkers=1 --no-file-parallelism $(if $(findstring --coverage,$(ARGS)),,--coverage.enabled=false) $(FOCUSED_ARGS)
+
+# $(value) keeps $ in test names from being expanded by Make.
+test-repeat: override export ARGS := $(value ARGS)
+test-repeat: ## Repeat focused tests RUNS times, alternating with BASE=<ref> to prove a flaky-test fix (requires PACKAGE and RUNS; optional ARGS, BASE and BURNERS=<CPU hogs>)
+	$(if $(PACKAGE),,$(error test-repeat requires PACKAGE, e.g. make test-repeat PACKAGE=web RUNS=20))
+	@PACKAGE="$(PACKAGE)" RUNS="$(RUNS)" BASE="$(BASE)" BURNERS="$(BURNERS)" node scripts/test-repeat.ts
 
 test-unit: ## Run unit tests (no containers; optional PACKAGE)
 	@$(TURBO) run test:unit $(TURBO_FLAGS) $(TURBO_OUTPUT)

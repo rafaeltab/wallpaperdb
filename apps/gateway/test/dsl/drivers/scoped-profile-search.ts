@@ -87,7 +87,12 @@ export async function searchScopedProfiles(
   const resumed = decodeCursor(aliases, query.after);
   const validated = await search({ ...query, after: resumed ? undefined : query.after });
   if (validated._tag !== 'Ok' || validated.value._tag !== 'Found') return validated;
-  if (query.after !== undefined && resumed?.query !== query.query) return invalidCursor;
+  if (query.after !== undefined && !resumed) {
+    throw new Error(
+      `The catalogue accepted cursor ${query.after}, which this scope did not issue for "${query.query}"`
+    );
+  }
+  if (resumed && resumed.query !== query.query) return invalidCursor;
 
   // Handles carry the scope prefix and display names do not, so a handle-shaped query is
   // searched both ways.

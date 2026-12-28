@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process";
 import {
 	appendFileSync,
+	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
-	readdirSync,
 	readFileSync,
-	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -24,6 +23,7 @@ import {
 	evidenceText,
 	evidenceUrl,
 } from "./lib/evidence-privacy.ts";
+import { type StackInputs, stackInputs } from "./lib/stack-inputs.ts";
 
 // Starts, checks, drives, and removes a disposable stack owned by verification
 // runs. The stack reuses this worktree's ports under its own Compose project,
@@ -56,7 +56,7 @@ type State = {
 	head: string;
 	dirty: boolean;
 	// Missing when an older version of this script started the stack.
-	tree?: string;
+	inputs?: StackInputs;
 	startedAt: string;
 };
 
@@ -70,11 +70,14 @@ const worktree = readEnvFile(join(root, ".worktree"));
 if (!worktree.COMPOSE_PROJECT_NAME || !worktree.INGRESS_PORT)
 	throw new Error("Incomplete .worktree. Run make install first.");
 const project = `${worktree.COMPOSE_PROJECT_NAME.slice(0, 55)}-verify`;
-const verifyHome =
-	process.env.VERIFY_HOME || join(tmpdir(), "wallpaperdb-verify");
+const verifyHome = resolve(
+	process.env.VERIFY_HOME || join(tmpdir(), "wallpaperdb-verify"),
+);
 const home = join(verifyHome, project);
 // Outside the tree that people copy evidence from.
 const traces = join(`${verifyHome}-traces`, project);
+// Older versions of this script could leave a signed-in session here.
+const oldSession = join(home, "auth.json");
 const stateFile = join(home, "state.json");
 const evidenceRoot = join(home, "evidence");
 const ingress = `http://localhost:${worktree.INGRESS_PORT}`;
@@ -152,48 +155,23 @@ function readState(): State | undefined {
 	return value;
 }
 
-// Hashes the code as if it were committed, without touching the user's index.
-// Agent instructions and Markdown don't reach the running apps, so editing a
-// recipe between drives is fine.
-async function codeTree() {
-	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-verify-index-"));
-	const git = (...args: string[]) =>
-		run("git", args, {
-			capture: true,
-			env: { GIT_INDEX_FILE: join(directory, "index") },
-		});
-	try {
-		await git("read-tree", "HEAD");
-		const excluded = [":(exclude).agents", ":(exclude)*.md"];
-		await git("add", "--all", "--", ".", ...excluded);
-		return (await git("write-tree")).trim();
-	} finally {
-		rmSync(directory, { recursive: true });
-	}
-}
-
 async function checkout() {
-	const head = (
-		await run("git", ["rev-parse", "HEAD"], { capture: true })
-	).trim();
-	const status = await run("git", ["status", "--porcelain"], { capture: true });
+	const git = (args: string[], env?: NodeJS.ProcessEnv) =>
+		run("git", args, { capture: true, env });
 	return {
-		head,
-		dirty: status.trim() !== "",
-		tree: await codeTree(),
+		head: (await git(["rev-parse", "HEAD"])).trim(),
+		dirty: (await git(["status", "--porcelain"])).trim() !== "",
+		inputs: await stackInputs(root, git),
 	};
 }
 
-function staleness(
-	state: State,
-	current: Awaited<ReturnType<typeof checkout>>,
-) {
-	const moved =
-		current.head !== state.head
-			? "HEAD moved"
-			: current.tree !== state.tree && "Code changed";
-	return moved
-		? `${moved} since start; images run older code. Restart with make verify-stop verify-start.`
+function staleness({ inputs }: State, current: StackInputs) {
+	const changed =
+		current.code !== inputs?.code
+			? "Code"
+			: current.config !== inputs.config && "Configuration";
+	return changed
+		? `${changed} of the running apps changed since start. Restart with make verify-stop verify-start.`
 		: undefined;
 }
 
@@ -336,7 +314,7 @@ async function doctor() {
 	console.log(
 		`checkout  ${current.head.slice(0, 12)}${current.dirty ? " +uncommitted" : ""}`,
 	);
-	const stale = staleness(state, current);
+	const stale = staleness(state, current.inputs);
 	if (stale) problems.push(stale);
 	const owner = await run(
 		"docker",
@@ -404,12 +382,13 @@ type SignInPage = {
 type SignInBrowser = {
 	newContext: (options: object) => Promise<{
 		newPage: () => Promise<SignInPage>;
-		storageState: (options: { path: string }) => Promise<unknown>;
+		storageState: () => Promise<object>;
 		close: () => Promise<void>;
 	}>;
 };
 
-async function signIn(browser: SignInBrowser, storage: string) {
+// Returns the session instead of saving it, so no failure can leave it on disk.
+async function signIn(browser: SignInBrowser) {
 	const env = {
 		...readEnvFile(join(root, "apps/web-e2e/.env")),
 		...process.env,
@@ -426,8 +405,9 @@ async function signIn(browser: SignInBrowser, storage: string) {
 	await page.waitForURL((url: URL) => !url.pathname.endsWith("/sign-in"), {
 		timeout: 20_000,
 	});
-	await context.storageState({ path: storage });
+	const session = await context.storageState();
 	await context.close();
+	return session;
 }
 
 function storedCredentials() {
@@ -452,8 +432,9 @@ async function drive(args: string[]) {
 	const state = readState();
 	if (!state)
 		throw new Error("No verification stack recorded. Run make verify-start.");
-	const stale = staleness(state, await checkout());
+	const stale = staleness(state, (await checkout()).inputs);
 	if (stale) throw new Error(stale);
+	rmSync(oldSession, { force: true });
 	await readiness();
 	const name = basename(file, extname(file));
 	const drive = `${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`;
@@ -466,34 +447,40 @@ async function drive(args: string[]) {
 		);
 		console.log(line);
 	};
-	const privateValues = new Set(storedCredentials());
+	const privateValues = storedCredentials();
 	const log = (text: string) => writeLine(evidenceText(text, privateValues));
 	const require = createRequire(join(root, "apps/web-e2e/package.json"));
 	const { chromium, expect } = require("@playwright/test");
 	const browser = await chromium.launch();
-	const storage = join(home, "auth.json");
-	if (!anonymous) await signIn(browser, storage);
+	const storageState = anonymous ? undefined : await signIn(browser);
+	// The mask misses a page opened with window.open, so its video stays out of
+	// the evidence.
+	const videos = mkdtempSync(join(tmpdir(), "wallpaperdb-verify-videos-"));
 	const context = await browser.newContext({
 		baseURL: `${ingress}/web`,
 		viewport: { width: 1280, height: 720 },
-		recordVideo: { dir: evidence, size: { width: 1280, height: 720 } },
-		...(anonymous ? {} : { storageState: storage }),
+		recordVideo: { dir: videos, size: { width: 1280, height: 720 } },
+		storageState,
 	});
-	rmSync(storage, { force: true });
-	await context.exposeBinding(reportPrivateValue, (_: unknown, value: string) =>
-		privateValues.add(value),
+	await context.exposeBinding(
+		reportPrivateValue,
+		(_: unknown, value: string, replaced?: string) => {
+			const index = replaced ? privateValues.lastIndexOf(replaced) : -1;
+			if (index >= 0) privateValues.splice(index, 1);
+			privateValues.push(value);
+		},
 	);
 	await context.addInitScript({ content: maskPrivateData });
 	if (trace)
 		await context.tracing.start({ screenshots: true, snapshots: true });
 	context.on("requestfailed", (request: BrowserRequest) =>
-		writeLine(
+		log(
 			`request failed ${request.method()} ${evidenceUrl(request.url())} ${request.failure()?.errorText}`,
 		),
 	);
 	context.on("response", (response: BrowserResponse) => {
 		if (response.status() >= 400)
-			writeLine(
+			log(
 				`response ${response.status()} ${response.request().method()} ${evidenceUrl(response.url())}`,
 			);
 	});
@@ -543,11 +530,12 @@ async function drive(args: string[]) {
 	}
 	await context.close();
 	await browser.close();
-	const video = readdirSync(evidence).find((entry) => entry.endsWith(".webm"));
-	if (video) renameSync(join(evidence, video), join(evidence, "journey.webm"));
+	copyFileSync(await page.video().path(), join(evidence, "journey.webm"));
+	rmSync(videos, { recursive: true });
+	const { inputs: _, ...stack } = state;
 	writeFileSync(
 		join(evidence, "result.json"),
-		`${JSON.stringify({ journey: evidenceText(basename(file), privateValues), anonymous, status: failure ? "failed" : "passed", error: failure ? evidenceText(errorMessage(failure), privateValues) : undefined, state }, null, 2)}\n`,
+		`${JSON.stringify({ journey: evidenceText(basename(file), privateValues), anonymous, status: failure ? "failed" : "passed", error: failure ? evidenceText(errorMessage(failure), privateValues) : undefined, state: stack }, null, 2)}\n`,
 	);
 	console.log(`${failure ? "FAILED" : "PASSED"} evidence: ${evidence}`);
 	if (failure) process.exitCode = 1;
@@ -582,6 +570,7 @@ async function stop() {
 			`Cleanup of ${project} incomplete; state kept at ${stateFile} so make verify-stop can retry.`,
 		);
 	rmSync(stateFile, { force: true });
+	rmSync(oldSession, { force: true });
 	console.log(`STOPPED ${project}. Evidence kept in ${evidenceRoot}`);
 }
 

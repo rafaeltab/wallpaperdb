@@ -48,7 +48,7 @@ describe("verification stack ownership", commandTests, () => {
 
 	test("stop removes only the verification project and keeps the evidence", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile);
+		await recordStack(f);
 		mkdirSync(f.evidence, { recursive: true });
 		writeFileSync(join(f.evidence, "journey.webm"), "video");
 
@@ -70,7 +70,7 @@ describe("verification stack ownership", commandTests, () => {
 
 	test("stop keeps the state file when cleanup fails so retries can finish", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile);
+		await recordStack(f);
 
 		const result = await f.verify("stop", {
 			FAKE_DOCKER_FAIL: "docker-compose.apps",
@@ -115,7 +115,7 @@ describe("verification stack ownership", commandTests, () => {
 
 	test("start refuses to start a second stack over a recorded one", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile);
+		await recordStack(f);
 
 		const result = await f.verify("start");
 
@@ -177,7 +177,7 @@ describe("verification stack ownership", commandTests, () => {
 
 	test("doctor reports HEALTHY when state, ingress owner, and readiness pass", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile, "abc1234567890");
+		await recordStack(f);
 		await startReadyServer(t, f.ports[0]);
 
 		const result = await f.verify("doctor", {
@@ -197,14 +197,13 @@ describe("verification stack ownership", commandTests, () => {
 		expect(result.stderr).toContain("No verification stack recorded");
 	});
 
-	test("doctor reports HEAD drift, missing ingress owner, and readiness failure", async (t) => {
+	test("doctor reports missing ingress owner, and readiness failure", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile, "oldhead123456");
+		await recordStack(f);
 
-		const result = await f.verify("doctor", { FAKE_GIT_HEAD: "newhead654321" });
+		const result = await f.verify("doctor");
 
 		expect(result.status).toBe(1);
-		expect(result.stderr).toContain("HEAD moved since start");
 		expect(result.stderr).toContain(
 			`Port ${f.ports[0]} is not published by wallpaperdb-test-verify`,
 		);
@@ -222,14 +221,17 @@ describe("verification stack ownership", commandTests, () => {
 		expect(missingStack.stderr).toContain("No verification stack recorded");
 	});
 
-	test("drive and doctor refuse code edited since start, but not documentation", async (t) => {
+	test("drive and doctor refuse a stack whose apps changed, and nothing else", async (t) => {
 		const f = await fixture(t);
 		const write = (path: string, text: string) => {
 			mkdirSync(dirname(join(f.checkout, path)), { recursive: true });
 			writeFileSync(join(f.checkout, path), text);
 		};
 		write("apps/web/index.html", "committed");
-		f.useRealGit();
+		write(".gitignore", ".env\n.authority.json\n.worktree\n");
+		write("apps/web/.env", "KEY=start");
+		const git = f.useRealGit();
+		git.commit();
 		write("apps/web/index.html", "edited before start");
 		const pidFile = join(f.root, "ready.pid");
 		t.onTestFinished(() => {
@@ -247,33 +249,55 @@ describe("verification stack ownership", commandTests, () => {
 				})
 			).stderr;
 
-		write(".agents/skills/drive.ts", "new recipe");
-		write("apps/web/README.md", "new text");
+		for (const path of [
+			".agents/skills/drive.ts",
+			"notes.txt",
+			"docs/guide.md",
+			"apps/web/README.md",
+			"apps/web/test/page.ts",
+			"apps/web/src/page.test.tsx",
+			"apps/web-e2e/.env",
+			"apps/factory/src/index.ts",
+			"packages/factory-http/src/index.ts",
+			"scripts/verify.ts",
+		])
+			write(path, "changed");
+		expect(await doctor()).toBe("");
+		git.commit();
 		expect(await doctor()).toBe("");
 
 		write("apps/web/new.ts", "untracked");
-		expect(await doctor()).toContain("Code changed since start");
+		expect(await doctor()).toContain("Code of the running apps changed");
+		git.commit();
+		expect(await doctor()).toContain("Code of the running apps changed");
 		rmSync(join(f.checkout, "apps/web/new.ts"));
 		expect(await doctor()).toBe("");
 
-		write("apps/web/index.html", "edited after start");
-		expect(await doctor()).toContain("Code changed since start");
+		const authority = readFileSync(
+			join(f.checkout, "apps/asset/.authority.json"),
+			"utf8",
+		);
+		f.authorize(["http://localhost:1"]);
+		expect(await doctor()).toContain("Configuration of the running apps");
+		write("apps/asset/.authority.json", authority);
+		write("apps/web/.env", "KEY=changed");
 		const drive = await f.verify(["drive", "journey.ts"]);
 		expect(drive.status).toBe(1);
-		expect(drive.stderr).toContain("Code changed since start");
+		expect(drive.stderr).toContain("Configuration of the running apps");
+		expect(existsSync(f.evidence)).toBe(false);
 	});
 
-	test("drive refuses a stack built from another commit", async (t) => {
+	test("a stack that an older version started must be restarted", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile, "oldhead123456");
-		await startReadyServer(t, f.ports[0]);
+		await recordStack(f);
+		const { inputs: _, ...state } = JSON.parse(
+			readFileSync(f.stateFile, "utf8"),
+		);
+		writeFileSync(f.stateFile, JSON.stringify(state));
 
-		const result = await f.verify(["drive", "journey.ts", "--anonymous"], {
-			FAKE_GIT_HEAD: "newhead654321",
-		});
+		const result = await f.verify(["drive", "journey.ts", "--anonymous"]);
 
 		expect(result.status).toBe(1);
-		expect(result.stderr).toContain("HEAD moved since start");
-		expect(existsSync(f.evidence)).toBe(false);
+		expect(result.stderr).toContain("changed since start");
 	});
 });

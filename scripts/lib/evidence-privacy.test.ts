@@ -139,8 +139,55 @@ describe("evidence text", functionalDetailTests, () => {
 			"Authorization: Digest user=ada, x=1\nnext line",
 			"Authorization: <redacted>\nnext line",
 		],
+		["lowercase basic credentials", "basic YWRhOnB3", "basic <redacted>"],
+		[
+			"a cookie in escaped JSON",
+			String.raw`{\"n\":1,\"cookie\":\"sid=abc; b=c\"}`,
+			String.raw`{\"n\":1,\"cookie\":<redacted>`,
+		],
+		[
+			"an authorization header in escaped JSON",
+			String.raw`{\"authorization\":\"Digest user=ada\"}`,
+			String.raw`{\"authorization\":<redacted>`,
+		],
+		[
+			"a cookie on the next line",
+			"cookie:\n  sid=abc",
+			"cookie:\n  <redacted>",
+		],
+		[
+			"a secret with quotes escaped twice",
+			String.raw`{\"token\":\"a\\\"b c\",\"id\":1}`,
+			String.raw`{\"token\":<redacted>,\"id\":1}`,
+		],
+		[
+			"a secret of several words",
+			"password: two, words",
+			"password: <redacted>",
+		],
+		["an encoded secret", "password%3Dabc%20def", "password%3D<redacted>"],
+		[
+			"an encoded secret in JSON",
+			"%7B%22password%22%3A%22abc%22%7D",
+			"%7B%22password%22%3A<redacted>",
+		],
+		[
+			"a secret on the next line",
+			"password:\n  abc\nend",
+			"password:\n  <redacted>\nend",
+		],
+		[
+			"short names of secrets",
+			"pass=a\npwd: b\notp=c",
+			"pass=<redacted>\npwd: <redacted>\notp=<redacted>",
+		],
+		[
+			"a one-time code",
+			`code: 493817, "code":"4938"`,
+			`code: <redacted>, "code":"<redacted>"`,
+		],
 		["cookies", "Cookie: __session=abc; __client=def", "Cookie: <redacted>"],
-		["a password", "password=hunter2&next", "password=<redacted>&next"],
+		["a password", "password=hunter2&next=1", "password=<redacted>&next=1"],
 		[
 			"a quoted secret",
 			`{"client_secret":"two words","id":1}`,
@@ -167,6 +214,21 @@ describe("evidence text", functionalDetailTests, () => {
 			"typed text of several lines",
 			`- fill("line one\nline "two") now")\n  - retrying`,
 			"- fill(<redacted>)\n  - retrying",
+		],
+		[
+			"inserted text",
+			`- keyboard.insertText("abc")`,
+			"- keyboard.insertText(<redacted>)",
+		],
+		[
+			"typed text of several lines in single quotes",
+			"- fill('one (1)\ntwo')\n  - retrying",
+			"- fill(<redacted>)\n  - retrying",
+		],
+		[
+			"typed text of several lines with options",
+			"- fill('one\ntwo', { force: true })",
+			"- fill(<redacted>)",
 		],
 		[
 			"a user name in a local path",
@@ -207,11 +269,29 @@ describe("evidence text", functionalDetailTests, () => {
 		expect(evidenceText("said hunter 2, not hunter", ["hunter 2"])).toBe(
 			"said <redacted>, not hunter",
 		);
+		expect(
+			evidenceText("at http://a.example/hunter/next and /hunter", ["hunter"]),
+		).toBe("at http://a.example/<redacted>/next and /<redacted>");
+	});
+
+	it("doesn't change text that is clean already", () => {
+		const text = `GET ${evidenceUrl(`http://a.example/x/${receipt}/y`)} failed, password: <redacted>`;
+
+		expect(evidenceText(text, ["redacted"])).toBe(text);
 	});
 
 	it.each([
 		"upload 1/3 at 1920/1080, 50/50% or 3/1200",
 		"Save/Cancel, PNG/JPEG and N/A",
+		"commit e41fdce77e67d1324d99b2f94afa8808724b007d",
+		"request 0b0c1f4e-5c0e-4c57-9d3f-6a1f0c7a2b11",
+		"drive 2026-12-28T06-01-22-585Z-wrong-password-2",
+		"/evidence/2026-12-28T06-01-22-585Z-profile",
+		'getByTestId("upload-form-step-2-primary-input")',
+		`getByTestId("candidate-card-${wallpaper}")`,
+		"status code: 404, code: ENOENT",
+		"pass open upload, 3 passed: yes",
+		"basic settings",
 		"The bearer token is missing",
 		"The password is too short",
 		"Your session expired. Sign in again.",

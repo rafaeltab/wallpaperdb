@@ -14,6 +14,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type TestContext } from "vitest";
+import { stackInputs } from "../lib/stack-inputs.ts";
 
 const script = new URL("../verify.ts", import.meta.url).pathname;
 
@@ -52,8 +53,7 @@ if (process.env.FAKE_DOCKER_START_READY_PORT && args.includes("infra/docker-comp
 
 const fakeGit = `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args[0] === "rev-parse") process.stdout.write((process.env.FAKE_GIT_HEAD || "abc1234567890") + "\\n");
-if (args[0] === "write-tree") process.stdout.write("tree1234567890\\n");
+if (args[0] === "rev-parse") process.stdout.write("abc1234567890\\n");
 if (args[0] === "status") process.stdout.write(process.env.FAKE_GIT_STATUS || "");
 `;
 
@@ -71,11 +71,17 @@ module.exports = {
 		async launch() {
 			return {
 				async newContext(options) {
+					if (options.storageState) throw new Error("Refused " + options.storageState.session);
 					const videoDir = options && options.recordVideo && options.recordVideo.dir;
 					const contextHandlers = {};
 					return {
 						async exposeBinding() {},
 						async addInitScript() {},
+						async storageState({ path } = {}) {
+							const state = { session: "signed-in-session" };
+							if (path) writeFileSync(path, JSON.stringify(state));
+							return state;
+						},
 						on(event, fn) { contextHandlers[event] = fn; },
 						emit(event, payload) { contextHandlers[event](payload); },
 						tracing: {
@@ -85,9 +91,13 @@ module.exports = {
 						async newPage() {
 							const handlers = {};
 							return {
+								video() { return { path: async () => join(videoDir, "raw.webm") }; },
 								on(event, fn) { handlers[event] = fn; },
 								emit(event, payload) { if (handlers[event]) handlers[event](payload); },
 								url() { return "http://localhost/web/upload"; },
+								async goto() {},
+								getByTestId() { return { async fill() {}, async click() {} }; },
+								async waitForURL() {},
 								async screenshot({ path }) { writeFileSync(path, "png"); },
 								locator() { return { async ariaSnapshot() { return "- document: ok\\n"; } }; },
 							};
@@ -102,6 +112,14 @@ module.exports = {
 		},
 	},
 };
+`;
+
+// Answers for Clerk, so a drive can sign in without the network.
+const fakeClerk = `
+const real = globalThis.fetch;
+globalThis.fetch = (url, options) => String(url).startsWith("https://api.clerk.com/")
+	? Promise.resolve(Response.json([{ id: "user_1", bypass_client_trust: true, email_addresses: [{ email_address: "ada@example.com" }] }]))
+	: real(url, options);
 `;
 
 async function freePorts(count: number) {
@@ -189,6 +207,7 @@ export async function fixture(t: TestContext) {
 	const project = join(home, "wallpaperdb-test-verify");
 	return {
 		root,
+		home,
 		checkout,
 		ports,
 		authorize,
@@ -202,12 +221,16 @@ export async function fixture(t: TestContext) {
 			const git = (...args: string[]) =>
 				execFileSync("git", args, { cwd: checkout });
 			git("init", "--quiet");
-			git("add", "--all");
-			git(
-				...["-c", "user.name=Test", "-c", "user.email=test@example.com"],
-				...["-c", "commit.gpgsign=false"],
-				...["commit", "--quiet", "--no-verify", "--message=Start"],
-			);
+			return {
+				commit: () => {
+					git("add", "--all");
+					git(
+						...["-c", "user.name=Test", "-c", "user.email=test@example.com"],
+						...["-c", "commit.gpgsign=false"],
+						...["commit", "--quiet", "--no-verify", "--message=Change"],
+					);
+				},
+			};
 		},
 		installFakePlaywright: () => {
 			const webE2e = join(checkout, "apps", "web-e2e");
@@ -219,6 +242,15 @@ export async function fixture(t: TestContext) {
 				'{"name":"@playwright/test","main":"index.cjs"}\n',
 			);
 			writeFileSync(join(pwDir, "index.cjs"), fakePlaywrightModule);
+		},
+		installFakeSignIn: () => {
+			const clerk = join(root, "clerk.mjs");
+			writeFileSync(clerk, fakeClerk);
+			writeFileSync(
+				join(checkout, "apps", "web-e2e", ".env"),
+				"E2E_BASE_TEST_EMAIL=ada@example.com\nE2E_BASE_TEST_PASSWORD=hunter2\n",
+			);
+			return { NODE_OPTIONS: `--import=${clerk}`, CLERK_SECRET_KEY: "test" };
 		},
 		installRealPlaywright: () => {
 			const webE2e = join(checkout, "apps", "web-e2e");
@@ -262,15 +294,19 @@ export async function fixture(t: TestContext) {
 	};
 }
 
-export function recordStack(stateFile: string, head = "abc1234567890") {
+export async function recordStack({
+	checkout,
+	stateFile,
+}: Pick<Awaited<ReturnType<typeof fixture>>, "checkout" | "stateFile">) {
 	mkdirSync(join(stateFile, ".."), { recursive: true });
 	writeFileSync(
 		stateFile,
 		JSON.stringify({
 			project: "wallpaperdb-test-verify",
-			head,
+			head: "abc1234567890",
 			dirty: false,
-			tree: "tree1234567890",
+			// The stand-in Git lists no files.
+			inputs: await stackInputs(checkout, async () => ""),
 			startedAt: "2026-01-01T00:00:00.000Z",
 		}),
 	);
@@ -281,21 +317,23 @@ export async function driveJourney(
 	f: Awaited<ReturnType<typeof fixture>>,
 	journey: string,
 	options: string[] = [],
+	env: Record<string, string> = {},
 ) {
-	recordStack(f.stateFile);
+	await recordStack(f);
 	f.installFakePlaywright();
 	await startReadyServer(t, f.ports[0]);
-	return runJourney(f, journey, options);
+	return runJourney(f, journey, options, env);
 }
 
 export async function runJourney(
 	f: Awaited<ReturnType<typeof fixture>>,
 	journey: string,
 	options: string[] = [],
+	env: Record<string, string> = {},
 ) {
 	const file = join(f.root, "journey.mjs");
 	writeFileSync(file, journey);
-	const run = await f.verify(["drive", file, "--anonymous", ...options]);
+	const run = await f.verify(["drive", file, "--anonymous", ...options], env);
 	const runs = readdirSync(f.evidence);
 	expect(runs).toHaveLength(1);
 	const directory = join(f.evidence, runs[0]);

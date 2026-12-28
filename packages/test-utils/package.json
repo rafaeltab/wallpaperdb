@@ -14,6 +14,10 @@
     "./event-contracts": {
       "types": "./src/event-contracts/index.ts",
       "import": "./dist/event-contracts/index.js"
+    },
+    "./postgres": {
+      "types": "./src/postgres.ts",
+      "import": "./dist/postgres.js"
     }
   },
   "scripts": {
@@ -37,6 +41,7 @@
     "@wallpaperdb/test-logger": "workspace:*",
     "@wallpaperdb/testcontainers": "workspace:*",
     "nats": "^2.29.1",
+    "pg": "^8.13.1",
     "postgres": "^3.4.3",
     "redis": "^4.7.0",
     "sharp": "^0.33.5",
@@ -50,7 +55,6 @@
     "@wallpaperdb/vitest-config": "workspace:*",
     "dockerode": "^4.0.9",
     "typescript": "^5.3.3",
-    "vitest": "5.0.2",
-    "pg": "^8.13.1"
+    "vitest": "5.0.2"
   }
 }

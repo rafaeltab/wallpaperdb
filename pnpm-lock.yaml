@@ -2428,6 +2428,9 @@ importers:
       nats:
         specifier: ^2.29.1
         version: 2.29.3(patch_hash=6cd944b2572f0b3f276cace32d697ab22d9f274f32bd1dd20b6794ed3b9d3cc3)
+      pg:
+        specifier: ^8.13.1
+        version: 8.16.3
       postgres:
         specifier: ^3.4.3
         version: 3.4.7
@@ -2459,9 +2462,6 @@ importers:
       dockerode:
         specifier: ^4.0.9
         version: 4.0.9
-      pg:
-        specifier: ^8.13.1
-        version: 8.16.3
       typescript:
         specifier: ^5.3.3
         version: 5.9.3

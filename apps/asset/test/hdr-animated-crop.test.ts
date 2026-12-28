@@ -346,21 +346,23 @@ describe('native animated PQ picture crop', drivenAdapterIntegrationTests, () =>
 
     const tooTight = await cropper();
     try {
-      const result = await tooTight.runtime.runPromise(
-        PictureCrop.use((port) =>
-          port.crop({
-            bytes: (async function* () {
-              yield shortBody;
-            })(),
-            facts: factsFor(shortBody, [25, 25, 25, 25]),
-            pixels: fullSquare(64),
-            size: 512,
-            maxOutputBytes: 5242880,
-            maxOutputFrames: 1,
-          })
-        )
-      );
-      expect(result).toEqual({ kind: 'output-limit-exceeded' });
+      for (const maxOutputFrames of [1, 2.5]) {
+        const result = await tooTight.runtime.runPromise(
+          PictureCrop.use((port) =>
+            port.crop({
+              bytes: (async function* () {
+                yield shortBody;
+              })(),
+              facts: factsFor(shortBody, [25, 25, 25, 25]),
+              pixels: fullSquare(64),
+              size: 512,
+              maxOutputBytes: 5242880,
+              maxOutputFrames,
+            })
+          )
+        );
+        expect(result).toEqual({ kind: 'output-limit-exceeded' });
+      }
       expect(tooTight.stagedBudget.usedBytes()).toBe(0);
     } finally {
       await tooTight.runtime.dispose();

@@ -35,6 +35,7 @@ import {
   type UsableCrop,
   validRevision,
 } from './candidate-rules.js';
+import { maxHdrSourcePixels } from './hdr-qualification.js';
 import { withoutHdrModels } from './policy.js';
 import { animationWithinLimits } from './rendition-motion.js';
 
@@ -248,6 +249,13 @@ export function candidateIntake({
     size: number,
     policy: SourcePolicy
   ) => {
+    if (
+      facts.width * facts.height > maxHdrSourcePixels ||
+      (facts.model === 'animated-hdr-pq-avif' &&
+        facts.animation !== undefined &&
+        !animationWithinLimits(facts, animationLimits))
+    )
+      return Effect.succeed<UsableCrop>({ kind: 'unusable', reason: 'unsupported-source-model' });
     const maxOutputFrames =
       facts.model === 'animated-hdr-pq-avif'
         ? Math.min(

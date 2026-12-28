@@ -18,6 +18,7 @@ export interface PictureCropJob {
   /** Edge of the square output in pixels. A smaller crop is enlarged to it. */
   readonly size: number;
   readonly maxOutputBytes: number;
+  /** Maximum encoded frames for animated output; ignored for still pictures. */
   readonly maxOutputFrames: number;
 }
 

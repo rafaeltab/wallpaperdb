@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Cause, Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
+import { TestClock } from 'effect/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import {
@@ -117,6 +118,8 @@ describe('pictures whose download stalls', drivenAdapterIntegrationTests, () => 
   it('marks an inspection that times out after all bytes arrive as a processing timeout', async () => {
     const body = await chartSource(pq10);
     const stalled = await mkdtemp(join(tmpdir(), 'inspect-stalled-tools-'));
+    const startedMarker = join(stalled, 'started');
+    const inspectionTimeoutMs = 20000;
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'Content-Length': body.length });
       response.end(body);
@@ -127,32 +130,53 @@ describe('pictures whose download stalls', drivenAdapterIntegrationTests, () => 
     await mkdir(join(stalled, 'bin'));
     await markQualifiedBuild(stalled);
     for (const tool of ['avifdec', 'avifenc', 'ffmpeg']) {
-      await writeFile(join(stalled, 'bin', tool), '#!/bin/sh\nexec /bin/sleep 1000\n');
+      await writeFile(
+        join(stalled, 'bin', tool),
+        `#!/bin/sh\n: > "${startedMarker}"\nexec /bin/sleep 1000\n`
+      );
       await chmod(join(stalled, 'bin', tool), 0o755);
     }
     const runtime = ManagedRuntime.make(
-      sourceStorageLayer({
-        endpoint: `http://127.0.0.1:${address.port}`,
-        region: 'us-east-1',
-        accessKeyId: 'test',
-        secretAccessKey: 'test',
-        bucket: 'stalled',
-        inspectionTimeoutMs: 400,
-        stagingDir,
-        hdrToolchainDir: stalled,
-      }).pipe(Layer.provide(nativeWorkLayer()))
+      Layer.merge(
+        sourceStorageLayer({
+          endpoint: `http://127.0.0.1:${address.port}`,
+          region: 'us-east-1',
+          accessKeyId: 'test',
+          secretAccessKey: 'test',
+          bucket: 'stalled',
+          inspectionTimeoutMs,
+          stagingDir,
+          hdrToolchainDir: stalled,
+        }).pipe(Layer.provide(nativeWorkLayer())),
+        TestClock.layer()
+      )
     );
     try {
-      const failed = await runtime.runPromise(
+      const fiber = await runtime.runPromise(
         MandatoryInspection.use((intake) =>
           intake.inspect('cand_slow_tool', initialSourcePolicies.picture)
-        ).pipe(Effect.flip)
+        ).pipe(Effect.forkDetach)
       );
-      expect(failed).toMatchObject({
-        operation: 'inspect-mandatory',
-        bound: 'deadline',
-        processingTimeout: true,
-      });
+      await expect
+        .poll(
+          () =>
+            access(startedMarker).then(
+              () => true,
+              () => false
+            ),
+          { timeout: 10000 }
+        )
+        .toBe(true);
+      await runtime.runPromise(TestClock.adjust(inspectionTimeoutMs));
+      const exit = await runtime.runPromise(Fiber.await(fiber));
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        expect(Cause.squash(exit.cause)).toMatchObject({
+          operation: 'inspect-mandatory',
+          bound: 'deadline',
+          processingTimeout: true,
+        });
+      }
     } finally {
       await runtime.dispose();
       server.closeAllConnections();

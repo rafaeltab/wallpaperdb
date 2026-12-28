@@ -41,12 +41,21 @@ The [testing glossary](../../../../TESTING_GLOSSARY.md) defines the scopes, boun
 ## Flaky tests
 
 - Fix a test that your change made flaky in that same change.
-- Before you change anything, reproduce the tracked failure. `make test-repeat` does this for Vitest tests; repeat a browser journey with `make test-e2e`. For a quarantined Vitest test, add `--tags-filter=status/quarantined` to `ARGS`. If it never fails, even with `BURNERS`, check whether another change already fixed it.
-- Don't hide flakiness with retries. Raise a timeout only as a last resort, and only when the user agrees after seeing how long the step takes in your measurements.
-- Prove the fix of a Vitest test with `make test-repeat`. Set `BASE` to a commit that has the flakiness but not the fix, such as `HEAD` while the fix is uncommitted. Only the verdict `PROVEN` counts, not a few green runs.
-- If you rewrite a test, temporarily put back the defect it was written to catch, and check that the test fails.
-- Check sibling tests for the same cause.
+- Don't hide flakiness with retries.
+- Raise a timeout only as a last resort, and only when the user agrees after seeing how long the step takes in your measurements.
 - Quarantine a flaky test only with an issue that tracks its repair. Remove `status/quarantined` once the repair is verified. Remove `status/flaky` once the evidence shows the test is stable.
+
+To repair a tracked flaky test:
+
+1. Reproduce the failure before you change anything. If it never fails, check whether another change already fixed it.
+   - **Vitest test:** Run `make test-repeat`, with `BURNERS` if it doesn't fail without load. If the test is quarantined, add `--tags-filter=status/quarantined` to `ARGS`.
+   - **Browser journey:** Run `make test-e2e PACKAGE=web-e2e ARGS='<spec> --repeat-each=<n>'`.
+2. Fix the cause, and check sibling tests for the same cause.
+3. If you rewrote the test, temporarily put back the defect it was written to catch, and check that the test fails.
+4. Prove the fix. A few green runs prove nothing.
+   - **Vitest test:** Get the verdict `PROVEN` from `make test-repeat`. Set `BASE` to a commit that has the flakiness but not the fix, such as `HEAD` while the fix is uncommitted.
+   - **Browser journey:** Without the fix, at least 10 of `n` runs must fail. With the fix, `n` runs must pass.
+5. If you can't reproduce the failure, or the proof would take more than two hours, don't call the flake fixed. Report the failed and total runs with and without the fix, and your evidence for the cause. Leave the issue open and the tags in place.
 
 ## Run tests
 

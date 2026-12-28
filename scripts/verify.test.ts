@@ -72,7 +72,10 @@ module.exports = {
 			return {
 				async newContext(options) {
 					const videoDir = options && options.recordVideo && options.recordVideo.dir;
+					const contextHandlers = {};
 					return {
+						on(event, fn) { contextHandlers[event] = fn; },
+						emit(event, payload) { contextHandlers[event](payload); },
 						tracing: {
 							async start() {},
 							async stop({ path }) { writeFileSync(path, "trace"); },
@@ -162,6 +165,17 @@ async function fixture(t: TestContext) {
 	chmodSync(join(bin, "git"), 0o755);
 	writeFileSync(join(bin, "make"), fakeMake);
 	chmodSync(join(bin, "make"), 0o755);
+	const authority = join(checkout, "apps", "asset", ".authority.json");
+	const authorize = (origins: string[]) => {
+		mkdirSync(join(authority, ".."), { recursive: true });
+		writeFileSync(
+			authority,
+			JSON.stringify({
+				identityProviders: { clerk: { authorizedParties: origins } },
+			}),
+		);
+	};
+	authorize([`http://localhost:${ports[0]}`]);
 	const calls = join(root, "calls");
 	const makeCalls = join(root, "make-calls");
 	writeFileSync(calls, "");
@@ -171,6 +185,7 @@ async function fixture(t: TestContext) {
 		root,
 		checkout,
 		ports,
+		authorize,
 		stateFile: join(project, "state.json"),
 		evidence: join(project, "evidence"),
 		calls: () => readFileSync(calls, "utf8"),
@@ -341,6 +356,23 @@ describe("verification stack ownership", commandTests, () => {
 		expect(f.calls()).toBe("");
 	});
 
+	test("start refuses when Asset would reject sign-ins from this ingress", async (t) => {
+		const f = await fixture(t);
+		f.authorize(["http://localhost:8000"]);
+
+		const result = await f.verify("start");
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(
+			`doesn't authorize this worktree's ingress, http://localhost:${f.ports[0]}`,
+		);
+		expect(result.stderr).toContain(
+			`make run PACKAGE=asset SCRIPT=dev:configure ARGS="--authorized-origin http://localhost:${f.ports[0]}"`,
+		);
+		expect(existsSync(f.stateFile)).toBe(false);
+		expect(f.calls()).not.toMatch(/ up | build|down/);
+	});
+
 	test("start builds, launches infra and apps, records state, and prints READY", async (t) => {
 		const f = await fixture(t);
 		const pidFile = join(f.root, "ready.pid");
@@ -420,6 +452,65 @@ describe("verification stack ownership", commandTests, () => {
 		const missingStack = await f.verify(["drive", "journey.ts"]);
 		expect(missingStack.status).toBe(1);
 		expect(missingStack.stderr).toContain("No verification stack recorded");
+	});
+
+	test("drive refuses a stack built from another commit", async (t) => {
+		const f = await fixture(t);
+		recordStack(f.stateFile, "oldhead123456");
+		await startReadyServer(t, f.ports[0]);
+
+		const result = await f.verify(["drive", "journey.ts", "--anonymous"], {
+			FAKE_GIT_HEAD: "newhead654321",
+		});
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("HEAD moved since start");
+		expect(existsSync(f.evidence)).toBe(false);
+	});
+
+	test("drive logs failed requests without the private parts of any text or URL", async (t) => {
+		const f = await fixture(t);
+		recordStack(f.stateFile);
+		f.installFakePlaywright();
+		await startReadyServer(t, f.ports[0]);
+		const journeyFile = join(f.root, "requests.mjs");
+		writeFileSync(
+			journeyFile,
+			`const request = (method, url, errorText) => ({
+				method: () => method, url: () => url, failure: () => ({ errorText }),
+			});
+			const response = (status, method, url) => ({
+				status: () => status, url: () => url, request: () => request(method, url),
+			});
+			export default async ({ page, context, step }) => {
+				context.emit("requestfailed", request("PUT", "https://ada:pw@storage.example/upload?signature=private-query#private-fragment", "net::ERR_FAILED"));
+				context.emit("response", response(404, "GET", "http://localhost/user/erasure-status/private-receipt?page=1"));
+				context.emit("response", response(399, "GET", "http://localhost/redirected"));
+				page.emit("console", { type: () => "error", text: () => "Rejected ada@example.com at https://api.example/me?token=private-query" });
+				page.emit("pageerror", new Error("No ada@example.com"));
+				await step("fail", async () => { throw new Error("Expected ada@example.com\\nat https://api.example/me?token=private-query"); });
+			};\n`,
+		);
+
+		const result = await f.verify(["drive", journeyFile, "--anonymous"]);
+
+		expect(result.status).toBe(1);
+		const dir = join(f.evidence, readdirSync(f.evidence)[0]);
+		const log = readFileSync(join(dir, "steps.log"), "utf8");
+		expect(log).toContain(
+			"request failed PUT https://storage.example/upload net::ERR_FAILED\n",
+		);
+		expect(log).toContain(
+			"response 404 GET http://localhost/user/erasure-status/<redacted>\n",
+		);
+		expect(log).not.toContain("redirected");
+		expect(log).toContain(
+			"console.error Rejected <email> at https://api.example/me\n",
+		);
+		const evidence =
+			log + result.stdout + readFileSync(join(dir, "result.json"), "utf8");
+		expect(evidence).toContain("Expected <email>");
+		expect(evidence).not.toMatch(/ada|private-/);
 	});
 
 	test("drive --anonymous runs a passing journey and records evidence", async (t) => {

@@ -31,7 +31,11 @@ async function scanOwnedProfiles(
         owned.set(profile.id, profile);
       }
     }
-    after = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
+    const next = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
+    if (next !== undefined && next === after) {
+      throw new Error(`Profile search for "${query}" did not advance past cursor ${next}`);
+    }
+    after = next;
   } while (after);
   return { _tag: 'Ok', value: undefined };
 }

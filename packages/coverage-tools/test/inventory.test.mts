@@ -2,12 +2,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { coverageWorkspaces } from "../dist/inventory.mjs";
+import { workspacesWithScript } from "../dist/inventory.mjs";
 import { functionalDetailTests } from "./helpers/tags.mts";
 
 // classification/uncertain: detail/unit — reads and writes temp files on the real filesystem, which the glossary lists as infrastructure; is driven-adapter/integration the better fit?
 test(
-	"only non-root workspaces with a coverage script supply reports",
+	"only non-root workspaces with the requested script are selected",
 	functionalDetailTests,
 	async (t) => {
 		const root = await mkdtemp(join(tmpdir(), "coverage-inventory-"));
@@ -27,7 +27,7 @@ test(
 				JSON.stringify({ name, scripts }),
 			);
 		}
-		expect(await coverageWorkspaces(root)).toEqual([
+		expect(await workspacesWithScript(root, "coverage")).toEqual([
 			{ directory: "infra", name: "infra" },
 		]);
 	},

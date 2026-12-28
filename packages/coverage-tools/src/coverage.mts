@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import { createCoverageMap, publishReports } from "./publish-reports.mjs";
-import { coverageWorkspaces } from "./inventory.mjs";
+import { workspacesWithScript } from "./inventory.mjs";
 import { reconcileFunctionRanges } from "./reconcile-functions.mjs";
 import { reportInput } from "./report-input.mjs";
 import { workspaceArguments } from "./workspace.mjs";
@@ -18,7 +18,7 @@ assert(
 
 let inputs = args;
 if (args.length === 1 && args[0] === "--workspaces") {
-	const workspaces = await coverageWorkspaces(root);
+	const workspaces = await workspacesWithScript(root, "coverage");
 	inputs = workspaces.map(({ directory }) =>
 		resolve(root, directory, "coverage/workspace/coverage-final.json"),
 	);

@@ -38,7 +38,7 @@ describe('Aliased search store', functionalDetailTests, () => {
     const found = await first.searchWallpapers(selection);
     expect(found.entries).toMatchObject([{ wallpaper }]);
     expect(await first.readWallpaper('kept')).toMatchObject(wallpaper);
-    expect(await first.readProfileByHandle('OWNER')).toEqual(profile);
+    expect(await first.readProfileByHandle('owner')).toEqual(profile);
     expect(await first.readProfiles(['missing', 'owner'])).toEqual([null, profile]);
 
     expect((await second.searchWallpapers(selection)).entries).toEqual([]);

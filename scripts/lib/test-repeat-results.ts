@@ -4,8 +4,8 @@ interface Failure {
 }
 
 export type Outcome =
-	| { kind: "passed"; tests: number }
-	| { kind: "failed"; tests: number; failures: Failure[] }
+	| { kind: "passed"; tests: string[] }
+	| { kind: "failed"; tests: string[]; failures: Failure[] }
 	| { kind: "invalid"; reason: string };
 
 interface Side {
@@ -91,11 +91,11 @@ export function classifyRun(
 	const failures = tests
 		.filter(({ status }) => status === "failed")
 		.map(({ name, error }) => ({ test: name, error }));
-	if (failures.length > 0)
-		return { kind: "failed", tests: tests.length, failures };
+	const names = tests.map(({ name }) => name);
+	if (failures.length > 0) return { kind: "failed", tests: names, failures };
 	if (exitCode !== 0)
 		return invalid(`every test passed, but the runner exited with ${exitCode}`);
-	return { kind: "passed", tests: tests.length };
+	return { kind: "passed", tests: names };
 }
 
 /** Groups by test and error, ignoring numbers and UUIDs that change between runs. */

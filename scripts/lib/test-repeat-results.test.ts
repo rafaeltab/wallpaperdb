@@ -86,14 +86,14 @@ describe("test-repeat run classification", functionalDetailTests, () => {
 	test("passes when every selected test passed", () => {
 		expect(classifyRun(report(passed), 0)).toEqual({
 			kind: "passed",
-			tests: 1,
+			tests: ["suite > one"],
 		});
 	});
 
 	test("ignores tests the name filter left out", () => {
 		expect(classifyRun(report(passed, skipped), 0, /^suite > one$/)).toEqual({
 			kind: "passed",
-			tests: 1,
+			tests: ["suite > one"],
 		});
 	});
 
@@ -105,7 +105,7 @@ describe("test-repeat run classification", functionalDetailTests, () => {
 		};
 		expect(classifyRun(report(passed, failed), 1)).toEqual({
 			kind: "failed",
-			tests: 2,
+			tests: ["suite > one", "suite > two"],
 			failures: [{ test: "suite > two", error: "Error: boom" }],
 		});
 	});

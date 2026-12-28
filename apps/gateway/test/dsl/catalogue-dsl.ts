@@ -130,6 +130,10 @@ export class CatalogueDomainDsl<
     return this.driver.browseWallpapers(query);
   }
 
+  browseWallpapersWithProfiles(query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}) {
+    return this.driver.browseWallpapersWithProfiles(query);
+  }
+
   getProfile(id: string) {
     return this.driver.getProfile(id);
   }

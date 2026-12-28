@@ -142,6 +142,10 @@ export class AliasScope {
     return `${this.prefix}_${slugifyIndex(logical)}`;
   }
 
+  ownsWallpaper(physical: string): boolean {
+    return physical.startsWith(`wlpr_${this.prefix}_`);
+  }
+
   unaliasWallpaper(physical: string): string {
     const wallpaperPrefix = `wlpr_${this.prefix}_`;
     if (physical.startsWith(wallpaperPrefix)) {

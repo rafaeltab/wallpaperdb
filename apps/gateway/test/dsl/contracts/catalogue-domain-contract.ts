@@ -171,6 +171,32 @@ export function catalogueDomainContract(
     });
   });
 
+  it('resolves each Wallpaper contributor Profile in order across a batch', async () => {
+    await withDsl(async (dsl) => {
+      await dsl.publishProfile(buildProfile('alpha', 'alpha', { displayName: 'Alpha' }));
+      await dsl.publishProfile(buildProfile('beta', 'beta', { displayName: 'Beta' }));
+      await dsl.publishProfile(buildProfile('gamma', 'gamma', { displayName: 'Gamma' }));
+      await dsl.publishDeliverableWallpaper('a', { profileId: 'alpha' });
+      await dsl.publishDeliverableWallpaper('b', { profileId: 'missing' });
+      await dsl.publishDeliverableWallpaper('c', { profileId: 'beta' });
+      await dsl.publishDeliverableWallpaper('d', { profileId: 'gamma' });
+
+      const wallpapers = dsl.expectValue(await dsl.browseWallpapersWithProfiles());
+
+      expect(
+        wallpapers.map(({ wallpaperId, profile }) => ({
+          wallpaperId,
+          profile: profile && { id: profile.id, displayName: profile.displayName },
+        }))
+      ).toEqual([
+        { wallpaperId: 'a', profile: { id: 'alpha', displayName: 'Alpha' } },
+        { wallpaperId: 'b', profile: null },
+        { wallpaperId: 'c', profile: { id: 'beta', displayName: 'Beta' } },
+        { wallpaperId: 'd', profile: { id: 'gamma', displayName: 'Gamma' } },
+      ]);
+    });
+  });
+
   it('resolves a Profile by canonical Handle and case-insensitive alias', async () => {
     await withDsl(async (dsl) => {
       const profile = buildProfile('artist', 'artist', {

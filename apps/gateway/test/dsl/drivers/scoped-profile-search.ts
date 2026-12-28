@@ -80,8 +80,7 @@ export async function searchScopedProfiles(
   query: SearchProfiles
 ): Promise<CatalogueOutcome<ProfileSearchResult>> {
   const [, leading = '', written = '', trailing = ''] = QUERY_PARTS.exec(query.query) ?? [];
-  const fragment = written.toLowerCase();
-  if (fragment.startsWith(aliases.prefix)) {
+  if (written.toLowerCase().startsWith(aliases.prefix)) {
     return mapOutcome(await search(query), (outcome) => {
       if (outcome._tag !== 'Found') return outcome;
       const profiles = outcome.value.profiles.filter(({ id }) => aliases.ownsProfile(id));
@@ -100,9 +99,9 @@ export async function searchScopedProfiles(
   if (resumed && resumed.query !== query.query) return invalidCursor;
 
   // Handles carry the scope prefix and display names do not, so a handle-shaped query is
-  // searched both ways.
-  const physicalQueries = HANDLE_FRAGMENT.test(fragment)
-    ? [`${leading}${aliases.handleQuery(fragment)}${trailing}`, query.query]
+  // searched both ways without folding its case before the catalogue sees it.
+  const physicalQueries = HANDLE_FRAGMENT.test(written.toLowerCase())
+    ? [`${leading}${aliases.handleQuery(written)}${trailing}`, query.query]
     : [query.query];
   const owned = new Map<string, ObservedProfile>();
   for (const physical of physicalQueries) {

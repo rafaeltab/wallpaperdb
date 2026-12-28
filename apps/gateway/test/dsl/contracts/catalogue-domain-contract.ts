@@ -196,6 +196,7 @@ export function catalogueDomainContract(
       await dsl.publishProfile(profile);
 
       await dsl.expectProfileSearchContains({ query: 'discover', first: 10 }, 'artist');
+      await dsl.expectProfileSearchContains({ query: 'DISCOVER', first: 10 }, 'artist');
     });
   });
 

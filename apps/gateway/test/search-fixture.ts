@@ -65,6 +65,19 @@ function connect() {
   return connecting;
 }
 
+/** Where one fixture's documents live. */
+export interface SearchIndices {
+  connect(): Promise<void>;
+  readonly options: { readonly url: string } & Required<
+    Pick<
+      OpenSearchGatewayOptions,
+      'wallpaperIndex' | 'profileIndex' | 'assetColorsIndex' | 'assetCapabilitiesIndex'
+    >
+  >;
+  index(name: string): string;
+  destroy(): Promise<void>;
+}
+
 /**
  * Unique persistence per fixture, including concurrent fixtures within one test file.
  * Await `connect()` from a hook or test before reading `options`.

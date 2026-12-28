@@ -34,19 +34,22 @@ export function json(response: ServerResponse, body: unknown, status = 200) {
   response.end(JSON.stringify(body));
 }
 
-export async function withSearchEndpoint<T>(
+/** The indices that exist from the start, under the names Gateway gives them by default. */
+const endpointIndices = {
+  wallpaperIndex: 'wallpapers',
+  profileIndex: 'profiles',
+  assetColorsIndex: 'asset-colors',
+  assetCapabilitiesIndex: 'asset-capabilities',
+};
+
+export async function startSearchEndpoint(
   respond: (request: IncomingMessage, response: ServerResponse) => void,
-  use: (options: { url: string; wallpaperIndex: string; profileIndex: string }) => Promise<T>,
   mapping: unknown = wallpaperMapping()
 ) {
+  const existing = Object.values(endpointIndices).map((name) => `/${name}`);
   const server = createServer((request, response) => {
     request.resume();
-    if (
-      request.method === 'HEAD' &&
-      ['/wallpapers', '/profiles', '/asset-colors', '/asset-capabilities'].includes(
-        request.url ?? ''
-      )
-    ) {
+    if (request.method === 'HEAD' && existing.includes(request.url ?? '')) {
       response.writeHead(200);
       response.end();
     } else if (request.method === 'GET' && request.url === '/wallpapers/_mapping') {
@@ -61,19 +64,29 @@ export async function withSearchEndpoint<T>(
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
+  return {
+    options: { url: `http://127.0.0.1:${address.port}`, ...endpointIndices },
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve()))
+      );
+    },
+  };
+}
+
+export async function withSearchEndpoint<T>(
+  respond: (request: IncomingMessage, response: ServerResponse) => void,
+  use: (options: { url: string; wallpaperIndex: string; profileIndex: string }) => Promise<T>,
+  mapping?: unknown
+) {
+  const endpoint = await startSearchEndpoint(respond, mapping);
   try {
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
-    return await use({
-      url: `http://127.0.0.1:${address.port}`,
-      wallpaperIndex: 'wallpapers',
-      profileIndex: 'profiles',
-    });
+    return await use(endpoint.options);
   } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve, reject) =>
-      server.close((error) => (error ? reject(error) : resolve()))
-    );
+    await endpoint.close();
   }
 }
 

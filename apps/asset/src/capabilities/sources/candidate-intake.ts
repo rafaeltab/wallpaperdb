@@ -133,6 +133,29 @@ export function candidateIntake({
       }),
       selection
     );
+  const transactCandidate = <A>(
+    owner: Owner,
+    assetId: string,
+    id: string,
+    denied: A,
+    change: (state: SourceState, candidate: Candidate) => A,
+    activeRevision: string | null = null,
+    context?: CommandContext
+  ) =>
+    store.transact<A>(
+      assetId,
+      activeRevision,
+      (state) => {
+        if (!owns(owner, state)) return { state, result: denied, cleanupContext: context };
+        const found = state.candidates.find((c) => c.candidateId === id);
+        if (!found) return { state, result: denied, cleanupContext: context };
+        const wasPending = nonterminal(found);
+        const outcome = change(state, found);
+        if (wasPending && !nonterminal(found)) state.nonterminalCandidateCount--;
+        return { state, result: outcome, cleanupContext: context };
+      },
+      { candidateId: id }
+    );
   const candidate = (
     owner: Owner,
     assetId: string,
@@ -140,22 +163,7 @@ export function candidateIntake({
     change: (state: SourceState, candidate: Candidate) => SourceOutcome,
     activeRevision: string | null = null,
     context?: CommandContext
-  ) =>
-    modify(
-      owner,
-      assetId,
-      activeRevision,
-      (state) => {
-        const found = state.candidates.find((c) => c.candidateId === id);
-        if (!found) return unavailable;
-        const wasPending = nonterminal(found);
-        const outcome = change(state, found);
-        if (wasPending && !nonterminal(found)) state.nonterminalCandidateCount--;
-        return outcome;
-      },
-      context,
-      { candidateId: id }
-    );
+  ) => transactCandidate(owner, assetId, id, unavailable, change, activeRevision, context);
   const policyOf = (assetId: string) =>
     store.transact(assetId, null, (state) => ({
       state,
@@ -246,8 +254,8 @@ export function candidateIntake({
             animationLimits.maxAnimationFrames,
             Math.floor(animationLimits.maxAnimationPixels / (size * size))
           )
-        : undefined;
-    if (maxOutputFrames !== undefined && maxOutputFrames < 2)
+        : 1;
+    if (facts.model === 'animated-hdr-pq-avif' && maxOutputFrames < 2)
       return Effect.succeed<UsableCrop>({ kind: 'unusable', reason: 'encoded-size-limit' });
     return Effect.scoped(
       Effect.gen(function* () {
@@ -263,7 +271,7 @@ export function candidateIntake({
             pixels,
             size,
             maxOutputBytes: policy.admission.maxBytes,
-            ...(maxOutputFrames !== undefined ? { maxOutputFrames } : {}),
+            maxOutputFrames,
           }),
           policy
         );
@@ -353,16 +361,12 @@ export function candidateIntake({
     ),
     crop: Effect.fn('asset.sources.crop')(function* (owner, assetId, id, region, context) {
       const now = yield* Clock.currentTimeMillis;
-      let resolvedPixels: PictureCropPixels | undefined;
-      const reserved = yield* candidate(
+      const { outcome: reserved, pixels } = yield* transactCandidate(
         owner,
         assetId,
         id,
-        (_state, found) => {
-          const reservedCrop = reserveCrop(found, region, now);
-          resolvedPixels = reservedCrop.pixels;
-          return reservedCrop.outcome;
-        },
+        { outcome: unavailable },
+        (_state, found) => reserveCrop(found, region, now),
         null,
         context
       );
@@ -371,8 +375,8 @@ export function candidateIntake({
       const facts = reserved.candidate.temporary?.facts;
       const policy = yield* policyOf(assetId);
       const size = policy?.admission.squareSize;
-      if (!facts || !policy || size === undefined || !resolvedPixels) return unavailable;
-      const crop = yield* cropStored(id, facts, resolvedPixels, size, policy);
+      if (!facts || !policy || size === undefined || !pixels) return unavailable;
+      const crop = yield* cropStored(id, facts, pixels, size, policy);
       if (crop.kind === 'usable') yield* storage.put(id, crop.bytes, crop.facts.digest, 'crop');
       return yield* candidate(
         owner,

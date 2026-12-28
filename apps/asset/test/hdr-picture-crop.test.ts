@@ -97,6 +97,7 @@ const crop = (
         pixels,
         size: 512,
         maxOutputBytes,
+        maxOutputFrames: 1,
       })
     )
   );
@@ -275,6 +276,7 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
             pixels: quarter,
             size: 512,
             maxOutputBytes: 5242880,
+            maxOutputFrames: 1,
           })
         ).pipe(Effect.flip)
       );
@@ -320,6 +322,7 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
       await expect(crop(runtime, body, source, quarter, 5242880)).rejects.toMatchObject({
         operation: 'crop-picture',
         bound: 'deadline',
+        processingTimeout: true,
       });
       expect(await readdir(stagingDir)).toEqual([]);
       expect(stagedBudget.usedBytes()).toBe(0);
@@ -336,10 +339,16 @@ describe('native canonical picture crop', drivenAdapterIntegrationTests, () => {
       const attempt = () => crop(runtime, body, source, quarter, 5242880);
       // Two crops take both native slots, so the third only waits.
       const ended = await Promise.allSettled([attempt(), attempt(), attempt()]);
-      expect(ended.map((crop) => crop.status === 'rejected' && crop.reason.bound)).toEqual([
-        'deadline',
-        'deadline',
-        'capacity',
+      expect(
+        ended.map((crop) =>
+          crop.status === 'rejected'
+            ? [crop.reason.bound, crop.reason.processingTimeout]
+            : undefined
+        )
+      ).toEqual([
+        ['deadline', true],
+        ['deadline', true],
+        ['capacity', undefined],
       ]);
     } finally {
       await runtime.dispose();

@@ -16,9 +16,11 @@ const rendition = { format: 'png' as const, coverage: { minWidth: 1920, minHeigh
 
 describe('Native wallpaper search port contract', drivenAdapterIntegrationTests, () => {
   const store = gatewayDsl.openSearch.live();
+  const fixtureIds = store.aliases();
+  const rankingProfile = fixtureIds.profile('ranking');
   const selection = (color = references[0].ranking): SearchSelection => ({
     color,
-    profileId: 'ranking',
+    profileId: rankingProfile,
     rendition,
     size: 100,
     sortOrder: 'desc',
@@ -30,15 +32,16 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       Object.keys(utilitiesReference.cases[0].utilities).map((key) => [key, 0])
     );
     const index = async (
-      id: string,
+      logicalId: string,
       utilities: Record<string, number>,
       extra: Record<string, unknown> = {}
     ) => {
+      const id = fixtureIds.wallpaper(logicalId);
       await store.indexWallpaperDocument(
         id,
         {
           wallpaperId: id,
-          userId: 'ranking',
+          userId: rankingProfile,
           asset: assetFor(id),
           uploadedAt: timestamp,
           updatedAt: timestamp,
@@ -60,10 +63,10 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     const highBank = Object.fromEntries(Object.keys(zeroBank).map((key) => [key, 1]));
     await index('incomplete', highBank, { colorReady: undefined });
     await index('incompatible', highBank, { colorReady: 'other-version' });
-    await index('outside-profile', highBank, { userId: 'outside' });
+    await index('outside-profile', highBank, { userId: fixtureIds.profile('outside') });
     await index('missing-contributor', highBank, { userId: undefined });
     await index('outside-rendition', highBank, {
-      asset: assetFor('outside-rendition', 800, 720),
+      asset: assetFor(fixtureIds.wallpaper('outside-rendition'), 800, 720),
     });
     await store.refreshWallpaperIndex();
   }, gatewayDsl.openSearch.setupTimeout);
@@ -75,7 +78,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     async (quality) => {
       for (const entry of references.filter((reference) => reference.quality === quality)) {
         const reference = await store.executeReferenceColorRanking(entry.body, {
-          profileId: 'ranking',
+          profileId: rankingProfile,
           rendition,
         });
         expect(reference.timedOut).toBe(false);
@@ -87,13 +90,17 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
           entry.name
         ).toEqual(expected);
         expect(actual.total, entry.name).toBe(expected.length);
-        expect(expected.some((hit: { id: string }) => hit.id === 'zero-score')).toBe(true);
         expect(
-          expected.some(
-            (hit: { id: string }) =>
-              hit.id.startsWith('outside') ||
-              ['incomplete', 'incompatible', 'missing-contributor'].includes(hit.id)
-          )
+          expected.some((hit: { id: string }) => hit.id === fixtureIds.wallpaper('zero-score'))
+        ).toBe(true);
+        expect(
+          expected.some((hit: { id: string }) => {
+            const logical = fixtureIds.unaliasWallpaper(hit.id);
+            return (
+              logical.startsWith('outside') ||
+              ['incomplete', 'incompatible', 'missing-contributor'].includes(logical)
+            );
+          })
         ).toBe(false);
       }
     }
@@ -118,11 +125,15 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       after = page.entries.at(-1)?.cursor;
     }
     expect(all).toEqual(full.entries);
-    expect(all.findIndex((hit) => hit.wallpaper.wallpaperId === 'near-b')).toBeLessThan(
-      all.findIndex((hit) => hit.wallpaper.wallpaperId === 'near-a')
+    expect(
+      all.findIndex((hit) => hit.wallpaper.wallpaperId === fixtureIds.wallpaper('near-b'))
+    ).toBeLessThan(
+      all.findIndex((hit) => hit.wallpaper.wallpaperId === fixtureIds.wallpaper('near-a'))
     );
-    expect(all.findIndex((hit) => hit.wallpaper.wallpaperId === 'tie-a')).toBeLessThan(
-      all.findIndex((hit) => hit.wallpaper.wallpaperId === 'tie-z')
+    expect(
+      all.findIndex((hit) => hit.wallpaper.wallpaperId === fixtureIds.wallpaper('tie-a'))
+    ).toBeLessThan(
+      all.findIndex((hit) => hit.wallpaper.wallpaperId === fixtureIds.wallpaper('tie-z'))
     );
 
     const backward: typeof full.entries = [];
@@ -142,13 +153,14 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
   });
 
   it('continues after a cursor document is removed from an otherwise unchanged ranking', async () => {
-    const id = 'removed-cursor';
+    const ids = store.aliases();
+    const id = ids.wallpaper('removed-cursor');
     const bank = Object.fromEntries(
       Object.keys(utilitiesReference.cases[0].utilities).map((key) => [key, 1])
     );
     await store.indexDocument(store.options.wallpaperIndex, id, {
       wallpaperId: id,
-      userId: 'ranking',
+      userId: rankingProfile,
       asset: assetFor(id),
       uploadedAt: timestamp,
       updatedAt: timestamp,
@@ -173,6 +185,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
   });
 
   it('rejects a ready bank missing a requested utility', async () => {
+    const ids = store.aliases();
     const color = references.find((reference) => reference.ranking.utilities.length > 1)?.ranking;
     const missing = color?.utilities.at(-1)?.key;
     if (!color || !missing) throw new Error('Expected a multiple-target ranking fixture');
@@ -181,11 +194,11 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         .filter((key) => key !== missing)
         .map((key) => [key, 0])
     );
-    const id = 'missing-requested-utility';
+    const id = ids.wallpaper('missing-requested-utility');
     try {
       await store.indexDocument(store.options.wallpaperIndex, id, {
         wallpaperId: id,
-        userId: 'ranking',
+        userId: rankingProfile,
         asset: assetFor(id),
         uploadedAt: timestamp,
         updatedAt: timestamp,
@@ -272,7 +285,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
 
     it('serves a full non-color first page without requiring a reverse query', async () => {
       const uncolored: SearchSelection = {
-        profileId: 'ranking',
+        profileId: rankingProfile,
         rendition,
         size: 3,
         sortOrder: 'asc',
@@ -298,7 +311,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       'rejects an incomplete non-color %s cursor page in %s order',
       async (omission, sortOrder) => {
         const uncolored: SearchSelection = {
-          profileId: 'ranking',
+          profileId: rankingProfile,
           rendition,
           size: 100,
           sortOrder,
@@ -323,7 +336,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       'rejects a non-color hit with %s despite a matching ID and cursor',
       async (selectedFault) => {
         const uncolored: SearchSelection = {
-          profileId: 'ranking',
+          profileId: rankingProfile,
           rendition,
           size: 100,
           sortOrder: 'asc',

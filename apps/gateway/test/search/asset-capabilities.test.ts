@@ -5,8 +5,8 @@ import {
   buildAssetColorsMeasured,
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
-import { acquireSearchFixture } from '../search-fixture.js';
 import { gatewayDsl } from '../dsl/index.js';
+import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const later = '2026-02-01T00:00:00.000Z';
@@ -26,9 +26,12 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     store.expectWallpaperAbsent(id, { profileId: `owner-${id}` });
 
   it.each([
-    ['published-first', [published('published-first'), capabilities('published-first')]],
-    ['delivery-first', [capabilities('delivery-first'), published('delivery-first')]],
-  ])('returns a Wallpaper once both facts arrived: %s', async (id, [first, second]) => {
+    ['published-first', (id: string) => [published(id), capabilities(id)] as const],
+    ['delivery-first', (id: string) => [capabilities(id), published(id)] as const],
+  ])('returns a Wallpaper once both facts arrived: %s', async (_order, build) => {
+    const ids = store.aliases();
+    const id = ids.wallpaper('kept');
+    const [first, second] = build(id);
     await store.expectRecordedCompleted(first);
     await expectHidden(id);
     await store.expectRecordedCompleted(second);
@@ -63,7 +66,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('returns a Wallpaper when both facts arrive together', async () => {
-    const id = 'together';
+    const ids = store.aliases();
+    const id = ids.wallpaper('together');
     await Promise.all([
       store.record(published(id)),
       store.record(capabilities(id)),
@@ -73,7 +77,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('names the native size and limits behind every output', async () => {
-    const id = 'coverage';
+    const ids = store.aliases();
+    const id = ids.wallpaper('coverage');
     await store.recordAll([published(id), capabilities(id, '1', qualifiedDelivery)]);
     const [limits] = qualifiedDelivery.limits;
     const wallpaper = await store.expectWallpaperVisible(id);
@@ -84,7 +89,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('follows delivery in both directions and keeps the numerically highest revision', async () => {
-    const id = 'revisions';
+    const ids = store.aliases();
+    const id = ids.wallpaper('revisions');
     await store.recordAll([published(id), capabilities(id, '9', emptyDelivery)]);
     await expectHidden(id);
 
@@ -112,7 +118,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('removes an ended Wallpaper for good and forgets its contributor', async () => {
-    const id = 'ended';
+    const ids = store.aliases();
+    const id = ids.wallpaper('ended');
     const earlier = [
       published(id),
       capabilities(id, '1'),
@@ -142,7 +149,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('never creates a Wallpaper whose Asset ended first', async () => {
-    const id = 'ended-first';
+    const ids = store.aliases();
+    const id = ids.wallpaper('ended-first');
     await store.record(terminal(id, '1'));
     await store.expectRecordedIgnored(published(id));
     await store.record(buildAssetColorsMeasured(`asset-${id}`, `source-${id}`));
@@ -151,7 +159,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('does not bring back an ended Wallpaper after its own document is swept', async () => {
-    const id = 'swept';
+    const ids = store.aliases();
+    const id = ids.wallpaper('swept');
     const colors = buildAssetColorsMeasured(`asset-${id}`, `source-${id}`);
     await store.recordAll([published(id), capabilities(id), colors, terminal(id)]);
     await store.deleteDocument(store.options.wallpaperIndex, id);
@@ -171,7 +180,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('completes a removal that stopped before the Wallpaper was replaced', async () => {
-    const id = 'interrupted';
+    const ids = store.aliases();
+    const id = ids.wallpaper('interrupted');
     await store.recordAll([published(id), capabilities(id)]);
     const before = await store.readWallpaperSource(id);
     await store.record(terminal(id));
@@ -185,7 +195,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('completes a publication that stopped before the Wallpaper was written', async () => {
-    const id = 'unfinished';
+    const ids = store.aliases();
+    const id = ids.wallpaper('unfinished');
     await store.recordAll([published(id), capabilities(id)]);
     await store.deleteDocument(store.options.wallpaperIndex, id);
     await store.expectRecordedCompleted(published(id));
@@ -193,10 +204,11 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   });
 
   it('adds the Asset facts and owner versions to a wallpaper index from before them', async () => {
+    const ids = store.aliases();
     const options = {
       ...store.options,
-      wallpaperIndex: store.search.index('earlier_wallpapers'),
-      assetCapabilitiesIndex: store.search.index('earlier_asset_capabilities'),
+      wallpaperIndex: store.search.index(ids.index('earlier-wallpapers')),
+      assetCapabilitiesIndex: store.search.index(ids.index('earlier-asset-capabilities')),
     };
     const removed = await store.createWallpaperIndexWithoutFields(options.wallpaperIndex, [
       'asset',

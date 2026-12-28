@@ -9,7 +9,7 @@ const HASH_SUFFIX_LENGTH = 8;
 
 let nextScopeCounter = 0;
 
-export function createScopePrefix(): string {
+function createScopePrefix(): string {
   const sequence = (++nextScopeCounter).toString(36).padStart(2, '0');
   const random = (randomBytes(3).readUIntBE(0, 3) % BASE36_FOUR_DIGITS)
     .toString(36)

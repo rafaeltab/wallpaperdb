@@ -22,6 +22,7 @@ import type {
 
 const PROFILE_SEARCH_QUERY_PARTS = /^(\s*@?\s*)(.*?)(\s*)$/;
 const MAX_PROFILE_SEARCH_QUERY_LENGTH = 100;
+const DEFAULT_PROFILE_PAGE_SIZE = 10;
 
 export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueDomainDriver>
   implements CatalogueDomainDriver
@@ -280,43 +281,110 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
     };
   }
 
-  private aliasProfileSearchQuery(rawQuery: string): string {
+  private aliasProfileSearchQuery(rawQuery: string): {
+    readonly physicalQuery: string;
+    readonly scoped: boolean;
+  } {
     const match = PROFILE_SEARCH_QUERY_PARTS.exec(rawQuery);
     const leading = match?.[1] ?? '';
     const core = match?.[2] ?? rawQuery;
     const trailing = match?.[3] ?? '';
-    if (
-      core.length === 0 ||
-      core.length > MAX_PROFILE_SEARCH_QUERY_LENGTH ||
-      core.toLowerCase().startsWith(this.aliases.prefix)
-    ) {
-      return rawQuery;
+    if (core.length === 0 || core.length > MAX_PROFILE_SEARCH_QUERY_LENGTH) {
+      return { physicalQuery: rawQuery, scoped: true };
+    }
+    if (core.toLowerCase().startsWith(this.aliases.prefix)) {
+      return { physicalQuery: rawQuery, scoped: true };
     }
     const normalized = core.toLowerCase();
     const matchesPublishedHandle = [...this.publishedHandles].some((handle) =>
       handle.startsWith(normalized)
     );
     return matchesPublishedHandle
-      ? `${leading}${this.aliases.prefix}-${core}${trailing}`
-      : rawQuery;
+      ? { physicalQuery: `${leading}${this.aliases.prefix}-${core}${trailing}`, scoped: true }
+      : { physicalQuery: rawQuery, scoped: false };
   }
 
-  async searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
-    const physicalQuery = this.aliasProfileSearchQuery(query.query);
-    const outcome = await this.inner.searchProfiles({ ...query, query: physicalQuery });
-    if (outcome._tag !== 'Ok' || outcome.value._tag !== 'Found') return outcome;
+  private async collectOwnedProfilePage(
+    physicalQuery: string,
+    query: SearchProfiles
+  ): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
+    const limit = query.first ?? DEFAULT_PROFILE_PAGE_SIZE;
+    const collected: Profile[] = [];
+    let startCursor: string | null = null;
+    let endCursor: string | null = null;
+    let hasNextPage = false;
+    let cursor = query.after;
+
+    while (true) {
+      const step = await this.inner.searchProfiles({
+        query: physicalQuery,
+        first: 1,
+        ...(cursor !== undefined ? { after: cursor } : {}),
+      });
+      if (step._tag !== 'Ok' || step.value._tag !== 'Found') return step;
+      const page = step.value.value;
+      const [profile] = page.profiles;
+      if (!profile) break;
+
+      if (this.aliases.ownsProfile(profile.id)) {
+        if (collected.length < limit) {
+          collected.push(this.unaliasProfile(profile));
+          startCursor ??= page.pageInfo.startCursor;
+          endCursor = page.pageInfo.endCursor;
+        } else {
+          hasNextPage = true;
+          break;
+        }
+      }
+
+      if (
+        !page.pageInfo.hasNextPage ||
+        page.pageInfo.endCursor === null ||
+        page.pageInfo.endCursor === cursor
+      ) {
+        break;
+      }
+      cursor = page.pageInfo.endCursor;
+    }
+
     return {
       _tag: 'Ok',
       value: {
         _tag: 'Found',
         value: {
-          ...outcome.value.value,
-          profiles: outcome.value.value.profiles
-            .filter((profile) => this.aliases.ownsProfile(profile.id))
-            .map((profile) => this.unaliasProfile(profile)),
+          profiles: collected,
+          pageInfo: {
+            hasNextPage,
+            hasPreviousPage: query.after !== undefined,
+            startCursor,
+            endCursor,
+          },
         },
       },
     };
+  }
+
+  async searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
+    const { physicalQuery, scoped } = this.aliasProfileSearchQuery(query.query);
+    const outcome = await this.inner.searchProfiles({ ...query, query: physicalQuery });
+    if (outcome._tag !== 'Ok' || outcome.value._tag !== 'Found') return outcome;
+    const page = outcome.value.value;
+    const allOwned = page.profiles.every((profile) => this.aliases.ownsProfile(profile.id));
+    if (scoped || (allOwned && !page.pageInfo.hasNextPage)) {
+      return {
+        _tag: 'Ok',
+        value: {
+          _tag: 'Found',
+          value: {
+            ...page,
+            profiles: page.profiles
+              .filter((profile) => this.aliases.ownsProfile(profile.id))
+              .map((profile) => this.unaliasProfile(profile)),
+          },
+        },
+      };
+    }
+    return this.collectOwnedProfilePage(physicalQuery, query);
   }
 
   close(): Promise<void> {

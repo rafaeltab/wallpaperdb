@@ -249,4 +249,55 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     );
     expect(secondByDisplayName.profiles.map((profile) => profile.id)).toEqual(['other']);
   });
+
+  it('refills display-name pages across foreign-scope profiles and preserves cursor pagination', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const foreignBefore = raw.scoped();
+    const ours = raw.scoped();
+    const foreignAfter = raw.scoped();
+
+    await foreignBefore.publishProfile(
+      buildProfile('f1', 'foreign-one', { displayName: 'Aurora Artist' })
+    );
+    await foreignBefore.publishProfile(
+      buildProfile('f2', 'foreign-two', { displayName: 'Aurora Artist' })
+    );
+    await ours.publishProfile(buildProfile('first', 'ours-one', { displayName: 'Aurora Artist' }));
+    await ours.publishProfile(buildProfile('second', 'ours-two', { displayName: 'Aurora Artist' }));
+    await foreignAfter.publishProfile(
+      buildProfile('f3', 'foreign-three', { displayName: 'Aurora Artist' })
+    );
+
+    const firstPage = ours.expectFoundProfiles(
+      await ours.searchProfiles({ query: 'Aurora', first: 1 })
+    );
+    expect(firstPage.profiles.map((profile) => profile.id)).toEqual(['first']);
+    expect(firstPage.pageInfo.hasPreviousPage).toBe(false);
+    expect(firstPage.pageInfo.hasNextPage).toBe(true);
+    expect(firstPage.pageInfo.endCursor).toEqual(expect.any(String));
+
+    const secondPage = ours.expectFoundProfiles(
+      await ours.searchProfiles({
+        query: 'Aurora',
+        first: 1,
+        after: firstPage.pageInfo.endCursor ?? undefined,
+      })
+    );
+    expect(secondPage.profiles.map((profile) => profile.id)).toEqual(['second']);
+    expect(secondPage.pageInfo.hasPreviousPage).toBe(true);
+    expect(secondPage.pageInfo.hasNextPage).toBe(false);
+    expect(secondPage.pageInfo.endCursor).toEqual(expect.any(String));
+
+    const exhausted = ours.expectFoundProfiles(
+      await ours.searchProfiles({
+        query: 'Aurora',
+        first: 1,
+        after: secondPage.pageInfo.endCursor ?? undefined,
+      })
+    );
+    expect(exhausted.profiles).toEqual([]);
+    expect(exhausted.pageInfo.hasNextPage).toBe(false);
+    expect(exhausted.pageInfo.startCursor).toBeNull();
+    expect(exhausted.pageInfo.endCursor).toBeNull();
+  });
 });

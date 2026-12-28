@@ -203,5 +203,50 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     expect(hyphenScoped.profiles.map((profile) => profile.id)).toEqual(['alpha']);
 
     dsl.expectInvalidSearch(await dsl.searchProfiles({ query: 'a'.repeat(101), first: 10 }));
+    dsl.expectInvalidSearch(await dsl.searchProfiles({ query: '   ', first: 10 }));
+    dsl.expectInvalidSearch(await dsl.searchProfiles({ query: '@', first: 10 }));
+  });
+
+  it('supports both handle-prefix and display-name profile searches without cross-scope leaks', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const first = raw.scoped();
+    const second = raw.scoped();
+
+    await first.publishProfile(
+      buildProfile('artist', 'artist', {
+        displayName: 'Aurora Artist',
+        aliases: [{ handle: 'former-name', claimGeneration: 1 }],
+      })
+    );
+    await second.publishProfile(
+      buildProfile('other', 'other', {
+        displayName: 'Aurora Artist',
+      })
+    );
+
+    const byDisplayName = first.expectFoundProfiles(
+      await first.searchProfiles({ query: 'Aurora', first: 10 })
+    );
+    expect(byDisplayName.profiles.map((profile) => profile.id)).toEqual(['artist']);
+
+    const byFullDisplayName = first.expectFoundProfiles(
+      await first.searchProfiles({ query: 'Aurora Artist', first: 10 })
+    );
+    expect(byFullDisplayName.profiles.map((profile) => profile.id)).toEqual(['artist']);
+
+    const byHandlePrefix = first.expectFoundProfiles(
+      await first.searchProfiles({ query: 'art', first: 10 })
+    );
+    expect(byHandlePrefix.profiles.map((profile) => profile.id)).toEqual(['artist']);
+
+    const byAliasPrefix = first.expectFoundProfiles(
+      await first.searchProfiles({ query: 'former', first: 10 })
+    );
+    expect(byAliasPrefix.profiles.map((profile) => profile.id)).toEqual(['artist']);
+
+    const secondByDisplayName = second.expectFoundProfiles(
+      await second.searchProfiles({ query: 'Aurora', first: 10 })
+    );
+    expect(secondByDisplayName.profiles.map((profile) => profile.id)).toEqual(['other']);
   });
 });

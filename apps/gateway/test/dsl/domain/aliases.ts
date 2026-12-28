@@ -157,6 +157,10 @@ export class AliasScope {
     return this.unalias(physical);
   }
 
+  ownsProfile(physical: string): boolean {
+    return physical.startsWith(`prof_${this.prefix}_`);
+  }
+
   unaliasProfile(physical: string): string {
     const profilePrefix = `prof_${this.prefix}_`;
     if (physical.startsWith(profilePrefix)) {

@@ -25,6 +25,7 @@ interface LiveWallpaperRecord {
   readonly version: number;
   readonly profileId: string;
   readonly assetId: string;
+  readonly sourceId: string;
   readonly uploadedAt: string;
   readonly updatedAt: string;
 }
@@ -160,7 +161,6 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
   private readonly wallpapers = new Map<string, WallpaperRecord>();
   private readonly assets = new Map<string, AssetRecord>();
   private readonly colors = new Map<string, number>();
-  private readonly measuredAssets = new Set<string>();
   private readonly profileRecords = new Map<string, ProfileRecord>();
 
   setWallpaperSearchResult(entries: SearchBatch['entries'], total = entries.length): void {
@@ -180,7 +180,6 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
   }
 
   private clearAssetColors(assetId: string): void {
-    this.measuredAssets.delete(assetId);
     const prefix = `${assetId}:`;
     for (const key of this.colors.keys()) {
       if (key.startsWith(prefix)) this.colors.delete(key);
@@ -234,7 +233,6 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
           return { _tag: 'Unchanged' };
         }
         this.colors.set(key, change.revision);
-        this.measuredAssets.add(change.assetId);
         return { _tag: 'Applied' };
       }
       case 'WallpaperDeleted': {
@@ -258,6 +256,7 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
           version: change.version,
           profileId: change.profileId,
           assetId: change.assetId,
+          sourceId: change.sourceId,
           uploadedAt: change.occurrence.occurredAt,
           updatedAt: change.occurrence.occurredAt,
         });
@@ -322,7 +321,10 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
       (item) => selection.profileId === undefined || item.profileId === selection.profileId
     );
     if (selection.color !== undefined) {
-      all = all.filter((item) => this.measuredAssets.has(item.asset.id));
+      all = all.filter((item) => {
+        const record = this.wallpapers.get(item.wallpaperId);
+        return record?.kind === 'live' && this.colors.has(`${record.assetId}:${record.sourceId}`);
+      });
       const total = all.length;
       const scored = all.map((wallpaper) => ({ wallpaper, score: 1 }));
       scored.sort((left, right) => {

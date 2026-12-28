@@ -73,4 +73,61 @@ export function wallpaperTombstoneContract(
       expect(yield* dsl.getWallpaper('kept')).not.toBeNull();
     })
   );
+
+  it.effect(
+    'tombstones live wallpapers on terminal capability announcements and preserves ended-asset retention',
+    () =>
+      Effect.gen(function* () {
+        const dsl = yield* acquire;
+        yield* dsl.publishWallpaper('term', { assetId: 'asset-term' });
+        yield* dsl.announceCapabilities('asset-term', '1');
+        expect(yield* dsl.getWallpaper('term')).not.toBeNull();
+
+        expect(yield* dsl.announceCapabilities('asset-term', '2', 'terminal')).toEqual({
+          _tag: 'Completed',
+        });
+        expect(yield* dsl.getWallpaper('term')).toBeNull();
+
+        yield* TestClock.adjust('14 days');
+        expect(yield* dsl.sweepTombstones()).toBe(1);
+        expect(yield* dsl.deleteWallpaper('term', { assetId: 'asset-term' })).toEqual({
+          _tag: 'Completed',
+        });
+        yield* TestClock.adjust('14 days');
+        expect(yield* dsl.sweepTombstones()).toBe(2);
+      })
+  );
+
+  it.effect('ignores duplicate and older Wallpaper publication versions', () =>
+    Effect.gen(function* () {
+      const dsl = yield* acquire;
+      expect(yield* dsl.publishWallpaper('ver', { version: 2 })).toEqual({ _tag: 'Completed' });
+      expect(yield* dsl.publishWallpaper('ver', { version: 2 })).toEqual({ _tag: 'Ignored' });
+      expect(yield* dsl.publishWallpaper('ver', { version: 1 })).toEqual({ _tag: 'Ignored' });
+    })
+  );
+
+  it.effect('ignores duplicate and older Asset capability revisions', () =>
+    Effect.gen(function* () {
+      const dsl = yield* acquire;
+      expect(yield* dsl.announceCapabilities('asset-ver', '2')).toEqual({ _tag: 'Completed' });
+      expect(yield* dsl.announceCapabilities('asset-ver', '2')).toEqual({ _tag: 'Ignored' });
+      expect(yield* dsl.announceCapabilities('asset-ver', '1')).toEqual({ _tag: 'Ignored' });
+    })
+  );
+
+  it.effect('ignores duplicate color revisions and applies newer revisions', () =>
+    Effect.gen(function* () {
+      const dsl = yield* acquire;
+      expect(yield* dsl.measureColors('asset-col', 'source-col', { revision: 1 })).toEqual({
+        _tag: 'Completed',
+      });
+      expect(yield* dsl.measureColors('asset-col', 'source-col', { revision: 1 })).toEqual({
+        _tag: 'Ignored',
+      });
+      expect(yield* dsl.measureColors('asset-col', 'source-col', { revision: 2 })).toEqual({
+        _tag: 'Completed',
+      });
+    })
+  );
 }

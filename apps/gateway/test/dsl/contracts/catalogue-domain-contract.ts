@@ -80,6 +80,94 @@ export function catalogueDomainContract(
     });
   });
 
+  it('excludes wallpapers whose color measurements belong to a different source', async () => {
+    await withDsl(async (dsl) => {
+      const profileId = `prof_contract_${dsl.driver.kind}_mismatch`;
+      const wallpaperId = `wlpr_contract_${dsl.driver.kind}_mismatch`;
+      const assetId = `asset_contract_${dsl.driver.kind}_mismatch`;
+
+      await dsl.publishDeliverableWallpaper(wallpaperId, {
+        profileId,
+        assetId,
+        sourceId: `source_expected_${dsl.driver.kind}`,
+      });
+      await dsl.measureColors(assetId, `source_other_${dsl.driver.kind}`, { name: 'red' });
+
+      const page = dsl.expectFoundWallpapers(
+        await dsl.browseWallpapers({
+          profileId,
+          color: { targets: [{ color: '#ff0000' }] },
+          first: 10,
+        })
+      );
+      expect(page.wallpapers).toEqual([]);
+    });
+  });
+
+  it('paginates color-ranked wallpapers across multiple pages', async () => {
+    await withDsl(async (dsl) => {
+      const profileId = `prof_contract_${dsl.driver.kind}_colpage`;
+      const firstId = `wlpr_contract_${dsl.driver.kind}_col_a`;
+      const secondId = `wlpr_contract_${dsl.driver.kind}_col_b`;
+
+      await dsl.publishDeliverableWallpaper(firstId, {
+        profileId,
+        assetId: `asset_${firstId}`,
+        sourceId: `source_${firstId}`,
+      });
+      await dsl.publishDeliverableWallpaper(secondId, {
+        profileId,
+        assetId: `asset_${secondId}`,
+        sourceId: `source_${secondId}`,
+      });
+      await dsl.measureColors(`asset_${firstId}`, `source_${firstId}`, { name: 'red' });
+      await dsl.measureColors(`asset_${secondId}`, `source_${secondId}`, { name: 'red' });
+
+      const color = { targets: [{ color: '#ff0000' }] };
+      const firstPage = dsl.expectFoundWallpapers(
+        await dsl.browseWallpapers({ profileId, color, first: 1 })
+      );
+      const secondPage = dsl.expectFoundWallpapers(
+        await dsl.browseWallpapers({
+          profileId,
+          color,
+          first: 1,
+          after: firstPage.pageInfo.endCursor ?? '',
+        })
+      );
+      expect([
+        ...firstPage.wallpapers.map((item) => item.wallpaperId),
+        ...secondPage.wallpapers.map((item) => item.wallpaperId),
+      ]).toEqual([firstId, secondId]);
+    });
+  });
+
+  it('paginates mixed-case Profile IDs in consistent code-unit order', async () => {
+    await withDsl(async (dsl) => {
+      const token = `casematch${dsl.driver.kind.replaceAll('-', '')}`;
+      const lowerId = `a-${token}`;
+      const upperId = `B-${token}`;
+
+      await dsl.publishProfile(buildProfile(lowerId, `lower-${token}`, { displayName: token }));
+      await dsl.publishProfile(buildProfile(upperId, `upper-${token}`, { displayName: token }));
+
+      const firstPage = dsl.expectFoundProfiles(
+        await dsl.searchProfiles({ query: token, first: 1 })
+      );
+      const secondPage = dsl.expectFoundProfiles(
+        await dsl.searchProfiles({
+          query: token,
+          first: 1,
+          after: firstPage.pageInfo.endCursor ?? '',
+        })
+      );
+      expect([
+        ...firstPage.profiles.map((item) => item.id),
+        ...secondPage.profiles.map((item) => item.id),
+      ]).toEqual([upperId, lowerId]);
+    });
+  });
+
   it('removes a deleted wallpaper from direct lookup and browse results', async () => {
     await withDsl(async (dsl) => {
       const profileId = `prof_contract_${dsl.driver.kind}_del`;

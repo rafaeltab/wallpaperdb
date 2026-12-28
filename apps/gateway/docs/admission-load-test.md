@@ -96,7 +96,7 @@ A small load fixture cannot prove these guarantees. `make ci` runs the tests tha
 | Guarantee | Tests |
 | --- | --- |
 | Weighted admission, inspection penalty, local exhaustion, refill, and recovery | [Admission](../test/admission.test.ts) |
-| Operation selection, query limits, spoofed identity, GET/POST, response codes and headers | [GraphQL HTTP contract](../test/graphql-security.test.ts) |
+| Operation selection, query limits, spoofed identity, GET/POST, response codes and headers | [GraphQL security](../test/graphql-security.test.ts), [query limits](../test/graphql-security-limits.test.ts), [pagination limits](../test/graphql-security-pagination.test.ts), [transport hardening](../test/graphql-security-transport.test.ts) |
 | Atomic shared reservations, denial without debit, Redis outage and reconnect, command saturation | [Redis](../test/redis.test.ts) |
 | Per-replica active limits, deadline and disconnect cancellation, slots held until cleanup, shutdown | [HTTP lifecycle](../test/http-lifecycle.test.ts) |
 | Production trust and enforcement configuration | [Configuration](../test/config.test.ts) |

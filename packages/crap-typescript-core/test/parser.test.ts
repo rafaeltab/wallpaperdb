@@ -1,3 +1,4 @@
+// Modified by WallpaperDB: expect no branch coverage for optional chaining; see ../UPSTREAM.md.
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 

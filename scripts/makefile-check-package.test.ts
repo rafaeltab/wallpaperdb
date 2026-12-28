@@ -63,21 +63,15 @@ test(
 
 test.each([
 	["4 tasks by default", [], 4],
-	["CI_CONCURRENCY tasks", ["CI_CONCURRENCY=1"], 1],
-	[
-		"CHECK_PACKAGE_CONCURRENCY tasks when both are set",
-		["CI_CONCURRENCY=1", "CHECK_PACKAGE_CONCURRENCY=6"],
-		6,
-	],
-])(
-	"check-package runs at most %s at once",
-	commandTests,
-	(_, settings, limit) => {
-		expect(output("check-package", "PACKAGE=asset", ...settings)).toMatch(
-			new RegExp(
-				`check-crap --filter=@wallpaperdb/asset .*--concurrency=${limit}$`,
-				"m",
-			),
-		);
-	},
-);
+	["CHECK_PACKAGE_CONCURRENCY tasks", ["CHECK_PACKAGE_CONCURRENCY=6"], 6],
+	["COVERAGE_TURBO_CONCURRENCY tasks", ["COVERAGE_TURBO_CONCURRENCY=8"], 8],
+	["1 task when CI_CONCURRENCY is 1", ["CI_CONCURRENCY=1"], 1],
+	["1 task when COVERAGE_CONCURRENCY is 1", ["COVERAGE_CONCURRENCY=1"], 1],
+])("check-package runs at most %s", commandTests, (_, settings, limit) => {
+	expect(output("check-package", "PACKAGE=asset", ...settings)).toMatch(
+		new RegExp(
+			`check-crap --filter=@wallpaperdb/asset .*--concurrency=${limit}$`,
+			"m",
+		),
+	);
+});

@@ -185,10 +185,11 @@ check: ## Build, lint, type-check, and format-check (optional PACKAGE)
 CHECK_PACKAGE_TASKS := build lint lint:architecture check-types format:check test:unit test:integration coverage check-crap
 CHECK_PACKAGE_CONCURRENCY ?= $(CI_CONCURRENCY)
 
+check-package: COVERAGE_TURBO_LIMIT = $(CHECK_PACKAGE_CONCURRENCY)
 check-package: ## Build, lint, type-check, format-check, test, cover, and CRAP-check one workspace before make ci (requires PACKAGE)
 	$(if $(PACKAGE),,$(error check-package requires PACKAGE, e.g. make check-package PACKAGE=web))
 	@$(if $(filter --dry%,$(TURBO_FLAGS)),true,$(TURBO) run crap:validate --filter=// $(TURBO_OUTPUT) >&2)
-	@$(if $(filter --dry%,$(TURBO_FLAGS)),,WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY)) $(call run-coverage-task,$(CHECK_PACKAGE_TASKS),$(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped,$(CHECK_PACKAGE_CONCURRENCY),check-package)
+	@$(if $(filter --dry%,$(TURBO_FLAGS)),,WALLPAPERDB_SUITE_SLOTS=$(COVERAGE_CONCURRENCY) WALLPAPERDB_DOCKER_SLOTS=$(COVERAGE_DOCKER_CONCURRENCY)) $(call run-coverage-task,$(CHECK_PACKAGE_TASKS),$(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped,$(COVERAGE_TURBO_CONCURRENCY),check-package)
 
 run: ## Run a package.json script (requires PACKAGE and SCRIPT; optional ARGS)
 	$(if $(PACKAGE),,$(error run requires PACKAGE, e.g. make run PACKAGE=web SCRIPT=preview))
@@ -348,7 +349,8 @@ COVERAGE_MANIFEST = $(wildcard apps/$(PACKAGE)/package.json packages/$(PACKAGE)/
 COVERAGE_DOCKER ?= $(if $(and $(COVERAGE_MANIFEST),$(filter-out url-ipv4-resolver,$(PACKAGE))),$(if $(shell rg -l '"test:integration"\s*:' $(COVERAGE_MANIFEST)),1,0),1)
 COVERAGE_CONCURRENCY ?= $(if $(filter 1,$(CI_CONCURRENCY)),1,2)
 COVERAGE_DOCKER_CONCURRENCY ?= 1
-COVERAGE_TURBO_CONCURRENCY ?= $(if $(filter 1,$(COVERAGE_CONCURRENCY)),1,12)
+COVERAGE_TURBO_LIMIT = 12
+COVERAGE_TURBO_CONCURRENCY ?= $(if $(filter 1,$(COVERAGE_CONCURRENCY)),1,$(COVERAGE_TURBO_LIMIT))
 CRAP_EXCLUDED = --filter='!@wallpaperdb/scripts' --filter='!@wallpaperdb/web-e2e'
 CRAP_FILTERS = $(if $(PACKAGE),,$(CRAP_EXCLUDED)) $(TURBO_FLAGS)
 run-coverage-task = $(if $(filter 1,$(COVERAGE_DOCKER)),$(if $(filter --dry%,$(2)),,node scripts/docker-validation.ts --label $(or $(4),$(1)) --)) $(TURBO) run $(1) $(2) --concurrency=$(or $(3),1)

@@ -27,7 +27,7 @@ export function splitArguments(text: string) {
 	);
 }
 
-/** The `-t` filter, which Vitest matches against "suite names test name". */
+/** The `-t` filter, which Vitest matches against "suite > test". */
 export function testNamePattern(words: string[]) {
 	for (const [index, word] of words.entries()) {
 		const option = /^(?:-t|--testNamePattern)(?:=(.*))?$/s.exec(word);
@@ -50,13 +50,15 @@ function firstLine(messages: unknown) {
 	return Array.isArray(messages) ? String(messages[0]).split("\n")[0] : "";
 }
 
+const ancestors = (titles: unknown) => (Array.isArray(titles) ? titles : []);
+
 function reportedTests(report: string) {
 	try {
 		const parsed: unknown = JSON.parse(report);
 		return records(isRecord(parsed) && parsed.testResults)
 			.flatMap((file) => records(file.assertionResults))
 			.map((test) => ({
-				name: String(test.fullName),
+				name: [...ancestors(test.ancestorTitles), test.title].join(" > "),
 				status: String(test.status),
 				error: firstLine(test.failureMessages),
 			}));
@@ -77,7 +79,10 @@ export function classifyRun(
 	const reported = reportedTests(report);
 	if (!reported) return invalid("Vitest's JSON report is unreadable");
 	const tests = reported.filter(({ name }) => !pattern || pattern.test(name));
-	if (tests.length === 0) return invalid("no selected test ran");
+	if (tests.length === 0)
+		return invalid(
+			'no selected test ran; -t is a regular expression over "suite > test"',
+		);
 	const idle = tests.filter(
 		({ status }) => status !== "passed" && status !== "failed",
 	);

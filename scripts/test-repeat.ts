@@ -79,8 +79,8 @@ function signalGroup(id: number, signal: NodeJS.Signals | 0) {
 async function stopGroup(id: number) {
 	signalGroup(id, "SIGTERM");
 	for (let waited = 0; signalGroup(id, 0); waited += 100) {
-		if (waited === 10_000) signalGroup(id, "SIGKILL");
-		if (waited === 15_000) throw new Error(`Process group ${id} is stuck`);
+		if (waited === 5_000) signalGroup(id, "SIGKILL");
+		if (waited === 10_000) throw new Error(`Process group ${id} is stuck`);
 		await setTimeout(100);
 	}
 }
@@ -96,14 +96,18 @@ async function run(command: string, args: string[], cwd: string, log: string) {
 		stdio: ["ignore", output, output],
 	});
 	closeSync(output);
-	const interrupt = () => child.pid && signalGroup(child.pid, "SIGTERM");
+	const stop = () => child.pid && stopGroup(child.pid);
+	let stopping: ReturnType<typeof stop>;
+	const interrupt = () => {
+		stopping = stop();
+	};
 	interruption.signal.addEventListener("abort", interrupt);
 	const status = await new Promise<number>((resolve, reject) => {
 		child.on("error", reject);
 		child.on("exit", (code) => resolve(code ?? 1));
 	});
 	interruption.signal.removeEventListener("abort", interrupt);
-	if (child.pid) await stopGroup(child.pid);
+	await (stopping ?? stop());
 	interruption.signal.throwIfAborted();
 	return status;
 }

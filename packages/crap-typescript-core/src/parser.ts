@@ -634,9 +634,6 @@ function hasBranchSyntax(node: ts.Node): boolean {
   if (BRANCH_SYNTAX_KINDS.has(node.kind)) {
     return true;
   }
-  if (hasOwnOptionalChainToken(node)) {
-    return true;
-  }
   return ts.isBinaryExpression(node) && SHORT_CIRCUIT_KINDS.has(node.operatorToken.kind);
 }
 

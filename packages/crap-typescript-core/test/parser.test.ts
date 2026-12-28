@@ -228,7 +228,7 @@ export function oneCaseAndDefault(value: number): number {
     });
   });
 
-  it("counts each optional chaining token as one branch and complexity contribution", async () => {
+  it("counts optional chaining toward complexity without expecting branch coverage", async () => {
     const tempDir = await createTempDir("crap-parser-");
     tempDirs.push(tempDir);
     const filePath = path.join(tempDir, "optional-chain.ts");
@@ -249,6 +249,10 @@ export function regularThenOptionalCall(value: { first?: () => string }): string
 export function optionalPropertyThenRegularCall(value?: { first: () => string }): string | undefined {
   return value?.first();
 }
+
+export function optionalWithFallback(value?: { first?: string }): string {
+  return value?.first ?? "";
+}
 `,
       "utf8",
     );
@@ -258,18 +262,22 @@ export function optionalPropertyThenRegularCall(value?: { first: () => string })
 
     expect(byName.get("optionalProperties")).toMatchObject({
       complexity: 3,
-      expectsBranchCoverage: true,
+      expectsBranchCoverage: false,
     });
     expect(byName.get("optionalThenRegularAccess")).toMatchObject({
       complexity: 2,
-      expectsBranchCoverage: true,
+      expectsBranchCoverage: false,
     });
     expect(byName.get("regularThenOptionalCall")).toMatchObject({
       complexity: 2,
-      expectsBranchCoverage: true,
+      expectsBranchCoverage: false,
     });
     expect(byName.get("optionalPropertyThenRegularCall")).toMatchObject({
       complexity: 2,
+      expectsBranchCoverage: false,
+    });
+    expect(byName.get("optionalWithFallback")).toMatchObject({
+      complexity: 3,
       expectsBranchCoverage: true,
     });
   });

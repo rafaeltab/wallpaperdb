@@ -7,6 +7,7 @@ import type {
 } from './contract.js';
 import { motionOf, requestedMotion } from './rendition-motion.js';
 
+/** Geometry resampled in linear light or from the authored base; contain padding is not drawn. */
 export const wholeFrameFramings: ReadonlySet<QualifiedRenditionTarget['framing']> = new Set([
   'proportional',
   'cover',
@@ -68,9 +69,8 @@ export function effectiveHdrLimits(
   configured: ConfiguredAnimationLimits | undefined,
   requested: ConfiguredAnimationLimits
 ): AnimationLimits {
-  const call = hdrCropAnimationLimits(requested);
-  if (!configured) return call;
   const bound = hdrCropAnimationLimits(configured);
+  const call = hdrCropAnimationLimits(requested);
   return {
     maxAnimationFrames: Math.min(bound.maxAnimationFrames, call.maxAnimationFrames),
     maxAnimationPixels: Math.min(bound.maxAnimationPixels, call.maxAnimationPixels),

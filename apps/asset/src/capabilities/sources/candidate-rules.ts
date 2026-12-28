@@ -10,7 +10,7 @@ import {
   type SourceState,
   temporaryInputExpiry,
 } from './contract.js';
-import { maxHdrSourcePixels } from './processing-support.js';
+import { maxHdrSourcePixels } from './processing-rules.js';
 import { resolvePictureCrop } from './picture-crop.js';
 
 export const unavailable = { kind: 'unavailable' } as const;

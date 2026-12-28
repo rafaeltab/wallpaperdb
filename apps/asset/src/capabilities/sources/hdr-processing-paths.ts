@@ -98,6 +98,7 @@ const validAvifAnimation = (facts: SourceFacts) =>
   facts.animation.frames >= 2 &&
   facts.animation.delaysMs.length === facts.animation.frames;
 
+/** Container rotation and mirroring are applied once by the decoder, so any orientation runs. */
 const supportedAvif = (facts: SourceFacts) =>
   facts.mimeType === 'image/avif' &&
   facts.width * facts.height <= maxHdrSourcePixels &&
@@ -170,6 +171,7 @@ const mayKeepHdrDepth = ({ request, sourceSup }: RenditionPotentialInput) => {
 };
 
 const mayMapHdrToSdrColor = (input: RenditionPotentialInput, spec: HdrToSdrSpec) => {
+  // Alpha that is not known yet may still turn out to suit the format.
   const alpha = input.sourceSup ? effectiveAlpha(input.source.facts, input.sourceSup) : null;
   if (alpha && !spec.alpha && alpha !== 'opaque') return false;
   const gamut = requestedGamut(input);
@@ -219,6 +221,7 @@ export function hdrAvifPaths(
         !hdrMotionAllowed(source.facts, true, target.motion, hdrLimits)
       )
         return undefined;
+      // Static extraction from an animated Source changes motion even at the Source's exact size.
       if (target.exactGeometry && !(src.animated && target.motion === 'static')) return undefined;
       if (
         target.format !== 'avif' ||
@@ -279,6 +282,7 @@ export function hdrAvifPaths(
     qualify: ({ source, supplementary, target }): QualifiedRenditionPath | undefined => {
       const spec = hdrToSdrByFormat[target.format];
       const src = hdrAvifSource(source.facts, supplementary);
+      // Tone mapping changes the picture at any size, so the Source's own geometry runs too.
       if (
         !spec ||
         !src ||

@@ -328,13 +328,25 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
       ])
     );
 
-    const tight = { maxAnimationFrames: 1, maxAnimationPixels: 50000000 };
-    const staticOnly = processingSupport(true, tight).outputs(
-      animatedPqSource.facts,
-      sup,
-      initialRenditionLimits
-    );
-    expect(staticOnly.every((output) => output.motion === 'static')).toBe(true);
+    const tightFrames = { maxAnimationFrames: 1, maxAnimationPixels: 50000000 };
+    const tightPixels = { maxAnimationFrames: 100, maxAnimationPixels: 512 * 512 };
+    for (const clamped of [
+      processingSupport(true).outputs(animatedPqSource.facts, sup, tightFrames),
+      processingSupport(true, tightFrames).outputs(
+        animatedPqSource.facts,
+        sup,
+        initialRenditionLimits
+      ),
+      processingSupport(true).outputs(animatedPqSource.facts, sup, tightPixels),
+      processingSupport(true, tightPixels).outputs(
+        animatedPqSource.facts,
+        sup,
+        initialRenditionLimits
+      ),
+    ]) {
+      expect(clamped.length).toBeGreaterThan(0);
+      expect(clamped.every((output) => output.motion === 'static')).toBe(true);
+    }
   });
 
   it('selects animated HDR resize, static extraction, animated SDR AVIF, and animated SDR WebP', async () => {

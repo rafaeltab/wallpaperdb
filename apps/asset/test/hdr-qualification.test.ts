@@ -259,8 +259,10 @@ describe('same-transfer HDR AVIF qualification', capabilityTests, () => {
       height: 512,
       animation: { frames: 2, loop: 0, delaysMs: [100, 100] },
     });
-    const tight = { maxAnimationFrames: 1, maxAnimationPixels: 50_000_000 };
-    const tightSupport = processingSupport(true, tight);
+    const tightFrames = { maxAnimationFrames: 1, maxAnimationPixels: 50_000_000 };
+    const tightPixels = { maxAnimationFrames: 100, maxAnimationPixels: 512 * 512 };
+    const tightFrameSupport = processingSupport(true, tightFrames);
+    const tightPixelSupport = processingSupport(true, tightPixels);
     const wideLimits = { maxAnimationFrames: 100, maxAnimationPixels: 50_000_000 };
 
     const animatedResize = support.qualify({
@@ -328,15 +330,47 @@ describe('same-transfer HDR AVIF qualification', capabilityTests, () => {
       kind: 'hdr-avif',
       output: { format: 'webp', bits: 8, mimeType: 'image/webp' },
     });
-    expect(
-      tightSupport.outputs(animated.facts, pq10, wideLimits).every((o) => o.motion === 'static')
-    ).toBe(true);
-    expect(tightSupport.classifyJob(resizeJob)).toBeUndefined();
-    expect(tightSupport.classifyJob(webpJob)).toBeUndefined();
-    expect(tightSupport.classifyJob(extractJob)).toEqual({
-      kind: 'hdr-avif',
-      output: { format: 'avif', bits: 10, toSdr: false },
+    for (const constrained of [tightFrameSupport, tightPixelSupport]) {
+      const clamped = constrained.outputs(animated.facts, pq10, wideLimits);
+      expect(clamped.length).toBeGreaterThan(0);
+      expect(clamped.every((o) => o.motion === 'static')).toBe(true);
+      expect(constrained.classifyJob(resizeJob)).toBeUndefined();
+      expect(constrained.classifyJob(webpJob)).toBeUndefined();
+      expect(constrained.classifyJob(extractJob)).toEqual({
+        kind: 'hdr-avif',
+        output: { format: 'avif', bits: 10, toSdr: false },
+      });
+    }
+
+    // Default processingSupport(true) also clamps outputs() to the default 95-frame ceiling
+    // even when per-call limits advertise a higher hdrAnimation ceiling.
+    const frames96 = source({
+      model: 'animated-hdr-pq-avif',
+      width: 512,
+      height: 512,
+      animation: { frames: 96, loop: 0, delaysMs: Array(96).fill(100) },
     });
+    const widerCallLimits = {
+      maxAnimationFrames: 500,
+      maxAnimationPixels: 100_000_000,
+      hdrAnimation: { maxAnimationFrames: 200, maxAnimationPixels: 100_000_000 },
+    };
+    const defaultClamped = support.outputs(frames96.facts, pq10, widerCallLimits);
+    expect(defaultClamped.length).toBeGreaterThan(0);
+    expect(defaultClamped.every((o) => o.motion === 'static')).toBe(true);
+    expect(
+      support.qualify({
+        source: frames96,
+        supplementary: pq10,
+        target: target({
+          width: 256,
+          height: 256,
+          contentWidth: 256,
+          contentHeight: 256,
+          motion: 'animated',
+        }),
+      })
+    ).toBeUndefined();
   });
 
   it('agrees across outputs, qualify, mayQualify, and job classification for SDR sources', () => {
@@ -362,7 +396,20 @@ describe('same-transfer HDR AVIF qualification', capabilityTests, () => {
       gif: 'image/gif',
     } as const;
     const declared = withoutHdr.outputs(pngSource.facts, sdr16, limits);
-    expect(declared.length).toBeGreaterThan(0);
+    const p3Static = { motion: 'static', range: 'sdr', gamut: 'p3' } as const;
+    const d8 = { kind: 'single', bits: 8 } as const;
+    const d16 = { kind: 'single', bits: 16 } as const;
+    expect(declared).toEqual([
+      { ...p3Static, format: 'jpg', depth: d8, alpha: 'opaque' },
+      { ...p3Static, format: 'png', depth: d8, alpha: 'fractional' },
+      { ...p3Static, format: 'png', depth: d8, alpha: 'opaque' },
+      { ...p3Static, format: 'png', depth: d16, alpha: 'fractional' },
+      { ...p3Static, format: 'png', depth: d16, alpha: 'opaque' },
+      { ...p3Static, format: 'webp', depth: d8, alpha: 'fractional' },
+      { ...p3Static, format: 'webp', depth: d8, alpha: 'opaque' },
+      { ...p3Static, format: 'avif', depth: d8, alpha: 'fractional' },
+      { ...p3Static, format: 'avif', depth: d8, alpha: 'opaque' },
+    ]);
     for (const output of declared) {
       const transparency =
         output.format === 'jpg' || output.format === 'gif'

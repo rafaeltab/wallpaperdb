@@ -9,11 +9,8 @@ import type {
 } from './contract.js';
 import { hdrAvifPaths } from './hdr-processing-paths.js';
 import {
-  hdrAnimationCeiling,
-  hdrCropAnimationLimits,
   keepsAlpha,
   keptTransparency,
-  maxHdrSourcePixels,
   mayMapToSdr,
   requestedGamut,
   wholeFrameFits,
@@ -24,10 +21,6 @@ import {
 import { animated, requestedFormat } from './proportional-geometry.js';
 import { motionOf, requestedMotion } from './rendition-motion.js';
 import { sdrProcessingPath } from './sdr-processing-path.js';
-
-export { hdrAnimationCeiling, hdrCropAnimationLimits, maxHdrSourcePixels };
-
-// ── Authored SDR base (gain-map JPEG) ────────────────────────────────────────
 
 const staticJpeg = (facts: SourceFacts) => facts.mimeType === 'image/jpeg' && !animated(facts);
 
@@ -86,6 +79,8 @@ const validGainMapBaseOutput = (job: RenditionProcessingJob) =>
 const gainMapBasePath: ProcessingSupport = {
   qualify: ({ source, supplementary, target }) => {
     const gamut = gainMapBaseGamut(source.facts, supplementary);
+    // Leaving the gain map out changes the picture at any size, so the Source's own geometry
+    // runs too.
     if (!gamut || !wholeFrameFramings.has(target.framing)) return undefined;
     if (
       target.format !== gainMapBaseOutput.format ||
@@ -120,8 +115,6 @@ const gainMapBasePath: ProcessingSupport = {
       : undefined,
 };
 
-/** Cohesive processing support for a process's active native tools and animation limits.
- * Drives capability snapshots, rendition planning, and processor job classification together. */
 export function processingSupport(
   hdrTools: boolean,
   limits?: ConfiguredAnimationLimits

@@ -22,6 +22,7 @@ export {
   type QualifiedRenditionPath,
   type RenditionQualification,
   type ProcessingSupport,
+  type QualifiedJobTarget,
   type HdrJobOutput,
   type QualifiedOutput,
   type RenditionProcessingJob,
@@ -72,11 +73,8 @@ export { decideMaterialization } from './materialization-planning.js';
 export { materializationProfiles, storedInputPlan, storedProfileFor } from './rendition-reuse.js';
 export { processingFactsMatch } from './processing-facts.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
-export {
-  processingSupport,
-  hdrAnimationCeiling,
-  maxHdrSourcePixels,
-} from './processing-support.js';
+export { processingSupport } from './processing-support.js';
+export { hdrAnimationCeiling, maxHdrSourcePixels } from './processing-rules.js';
 export {
   initialInspectionTimeoutMs,
   initialRenditionLimits,

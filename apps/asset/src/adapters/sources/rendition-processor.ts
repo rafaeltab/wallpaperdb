@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { Cause, Clock, Effect, Exit, Layer, Semaphore } from 'effect';
 import {
   type ConfiguredAnimationLimits,
-  type HdrJobOutput,
   MaterializedBytes,
   processingSupport,
+  type QualifiedJobTarget,
   type RenditionProcessingJob,
   type RenditionProcessingResult,
   RenditionProcessor,
@@ -72,13 +72,10 @@ interface Options {
 
 /** The native path a job runs on, with the coded depth it writes. */
 type JobPath =
-  | { readonly kind: 'sdr'; readonly depthBits: 8 | 16 }
-  | { readonly kind: 'gain-map-base' }
-  | {
-      readonly kind: 'hdr-avif';
-      readonly output: HdrJobOutput;
+  | Exclude<QualifiedJobTarget, { readonly kind: 'hdr-avif' }>
+  | (Extract<QualifiedJobTarget, { readonly kind: 'hdr-avif' }> & {
       readonly toolchain: HdrToolchain;
-    };
+    });
 
 const sourceFormats: Readonly<Record<string, 'jpg' | 'png' | 'webp' | 'avif' | 'gif'>> = {
   'image/jpeg': 'jpg',

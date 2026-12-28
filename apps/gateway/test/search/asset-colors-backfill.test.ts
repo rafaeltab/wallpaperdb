@@ -7,8 +7,11 @@ import {
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gatewayDsl } from '../dsl/index.js';
-import { serveEmptyOwners, startColorExtractor } from '../dsl/protocols/owner-applications.js';
-import { slowNetwork } from '../dsl/protocols/slow-network.js';
+import {
+  serveEmptyOwners,
+  slowNetwork,
+  startColorExtractor,
+} from '../dsl/protocols/owner-applications.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';

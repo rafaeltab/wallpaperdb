@@ -11,6 +11,7 @@ import type {
   ProjectionOutcome,
 } from '../../src/capabilities/projection/index.js';
 import { type AliasScope, createAliasScope } from './domain/aliases.js';
+import { expectMatch, type MatchOptions } from './expectations.js';
 import {
   acquireScopedOpenSearch,
   LiveOpenSearchProtocol,
@@ -50,18 +51,12 @@ export class LiveOpenSearchDsl extends LiveOpenSearchProtocol {
   async expectWallpaperVisible(
     id: string,
     expected?: Record<string, unknown> | Wallpaper,
-    options?: { readonly exact?: boolean }
+    options?: MatchOptions
   ): Promise<Wallpaper> {
     const wallpaper = await this.readWallpaper(id);
     expect(wallpaper).not.toBeNull();
     if (wallpaper === null) throw new Error(`Expected wallpaper ${id} to be visible`);
-    if (expected !== undefined) {
-      if (options?.exact) {
-        expect(wallpaper).toEqual(expected);
-      } else {
-        expect(wallpaper).toMatchObject(expected);
-      }
-    }
+    if (expected !== undefined) expectMatch(wallpaper, expected, options);
     return wallpaper;
   }
 
@@ -134,18 +129,12 @@ export class LiveOpenSearchDsl extends LiveOpenSearchProtocol {
   async expectProfileVisible(
     id: string,
     expected?: Profile | Record<string, unknown>,
-    options?: { readonly exact?: boolean }
+    options?: MatchOptions
   ): Promise<Profile> {
     const profile = await this.readProfile(id);
     expect(profile).not.toBeNull();
     if (profile === null) throw new Error(`Expected profile ${id} to be visible`);
-    if (expected !== undefined) {
-      if (options?.exact) {
-        expect(profile).toEqual(expected);
-      } else {
-        expect(profile).toMatchObject(expected);
-      }
-    }
+    if (expected !== undefined) expectMatch(profile, expected, options);
     return profile;
   }
 

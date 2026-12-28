@@ -10,9 +10,9 @@ import type { GatewayInstanceDsl } from '../dsl/gateway-instance-dsl.js';
 import { gatewayDsl } from '../dsl/index.js';
 import {
   serveEmptyOwners,
+  slowNetwork,
   startWallpaperApplication,
 } from '../dsl/protocols/owner-applications.js';
-import { slowNetwork } from '../dsl/protocols/slow-network.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';

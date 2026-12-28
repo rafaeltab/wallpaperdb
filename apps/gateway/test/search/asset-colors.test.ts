@@ -8,7 +8,7 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { gatewayDsl } from '../dsl/index.js';
-import { holdFirstWrite } from '../dsl/protocols/held-writes.js';
+import { holdFirstWrite } from '../dsl/protocols/search-fault-proxies.js';
 import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 

@@ -73,14 +73,7 @@ describe('AliasScope', functionalDetailTests, () => {
 
   it('emits valid profile handles that preserve prefix relationships and handle constraints', () => {
     const ids = createAliasScope();
-    const cases = [
-      'artist',
-      'aurora',
-      'aurora-ridge',
-      '  My_Handle--1! ',
-      'Café Artist',
-      'UPPERCASE',
-    ];
+    const cases = ['artist', 'aurora', 'aurora-ridge', '1st-artist', 'a'.repeat(MAX_HANDLE_LENGTH)];
 
     for (const input of cases) {
       const handle = ids.handle(input);
@@ -91,6 +84,29 @@ describe('AliasScope', functionalDetailTests, () => {
     expect(ids.handle('aurora-ridge').startsWith(ids.handle('aurora'))).toBe(true);
     expect(ids.handle('a') < ids.handle('b')).toBe(true);
     expect(ids.handle('constellation-01') < ids.handle('constellation-02')).toBe(true);
+  });
+
+  it.each([
+    '',
+    '---',
+    '  My_Handle--1! ',
+    'Café Artist',
+    'UPPERCASE',
+    'artist_1',
+    '@artist',
+    '-artist',
+    'artist-',
+    'artist--1',
+    'a'.repeat(MAX_HANDLE_LENGTH + 1),
+  ])('rejects the logical handle %j instead of rewriting it', (invalid) => {
+    expect(() => createAliasScope().handle(invalid)).toThrow('Invalid logical handle');
+  });
+
+  it('looks up a query that is too long for a handle without mistaking it for one', () => {
+    const ids = createAliasScope();
+    const tooLong = 'a'.repeat(MAX_HANDLE_LENGTH + 1);
+
+    expect(ids.handleQuery(tooLong)).toBe(`${ids.prefix}-${tooLong}`);
   });
 
   it('compacts oversized handles within the maximum handle length and restores the logical handle on unalias', () => {
@@ -152,7 +168,6 @@ describe('AliasScope', functionalDetailTests, () => {
     expect(() => ids.id('')).toThrow();
     expect(() => ids.wallpaper('')).toThrow();
     expect(() => ids.profile('')).toThrow();
-    expect(() => ids.handle('---')).toThrow();
     expect(() => ids.index('!!!')).toThrow();
     expect(() => ids.token('---')).toThrow();
   });

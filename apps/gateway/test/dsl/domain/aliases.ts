@@ -5,7 +5,7 @@ export const MAX_HANDLE_LENGTH = 64;
 const BASE36_FOUR_DIGITS = 36 ** 4;
 const VALID_SCOPE_PREFIX = /^[a-z][a-z0-9]+$/;
 const VALID_HANDLE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const VALID_LOGICAL_HANDLE_QUERY = /^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$/;
+const VALID_LOGICAL_HANDLE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HASH_SUFFIX_LENGTH = 8;
 
 let nextScopeCounter = 0;
@@ -24,17 +24,8 @@ function assertNonEmptyLogical(logical: string, kind: string): void {
   }
 }
 
-function slugifyHandle(logical: string): string {
-  const slug = logical
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  if (slug.length === 0) {
-    throw new Error(`Invalid logical handle: ${JSON.stringify(logical)}`);
-  }
-  return slug;
+function isLogicalHandle(value: string): boolean {
+  return VALID_LOGICAL_HANDLE.test(value) && value.length <= MAX_HANDLE_LENGTH;
 }
 
 function shortHash(value: string): string {
@@ -108,30 +99,29 @@ export class AliasScope {
   }
 
   handle(logical: string): string {
-    const slug = slugifyHandle(logical);
-    const direct = `${this.prefix}-${slug}`;
+    if (!isLogicalHandle(logical)) {
+      throw new Error(`Invalid logical handle: ${JSON.stringify(logical)}`);
+    }
+    const direct = `${this.prefix}-${logical}`;
     if (direct.length <= MAX_HANDLE_LENGTH) {
       return direct;
     }
     const maxStemLength = MAX_HANDLE_LENGTH - this.prefix.length - 1 - HASH_SUFFIX_LENGTH - 1;
-    const stem = slug.slice(0, maxStemLength).replace(/-+$/g, '');
-    const compacted =
-      stem.length > 0
-        ? `${this.prefix}-${stem}-${shortHash(slug)}`
-        : `${this.prefix}-${shortHash(slug)}`;
+    const stem = logical.slice(0, maxStemLength).replace(/-+$/g, '');
+    const compacted = `${this.prefix}-${stem}-${shortHash(logical)}`;
     if (!VALID_HANDLE.test(compacted) || compacted.length > MAX_HANDLE_LENGTH) {
       throw new Error(`Generated invalid handle: ${compacted}`);
     }
-    this.compactedHandles.set(compacted, slug);
+    this.compactedHandles.set(compacted, logical);
     return compacted;
   }
 
   handleQuery(logical: string): string {
     if (logical === '' || logical.toLowerCase().startsWith(this.prefix)) return logical;
-    if (!VALID_LOGICAL_HANDLE_QUERY.test(logical)) {
+    if (!isLogicalHandle(logical.toLowerCase())) {
       return `${this.prefix}-${logical}`;
     }
-    const canonical = this.handle(logical);
+    const canonical = this.handle(logical.toLowerCase());
     const hasUpper = /[A-Z]/.test(logical);
     if (!hasUpper) return canonical;
     const hasLower = /[a-z]/.test(logical);

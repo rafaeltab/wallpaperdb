@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
+	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -18,8 +19,16 @@ import { commandTests } from "./test-tags.ts";
 
 const script = new URL("./boat.ts", import.meta.url).pathname;
 const makefile = new URL("../Makefile", import.meta.url).pathname;
+const projectMise = new URL("./project-mise.sh", import.meta.url).pathname;
+
+const projectConfig = `[env]
+PROJECT_SETTING = "from mise.toml"
+x = "echo from x"
+_.path = ["{{ config_root }}/pinned"]
+`;
 
 // A stand-in boat CLI: `ssh` runs in a local directory that plays the sandbox home.
+// `exec` runs boat-run commands there too, but only records what boat-start would install.
 const fakeBoat = `#!/usr/bin/env node
 const { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
@@ -76,11 +85,23 @@ if (command === "new") {
 } else if (command === "forward") {
 	process.exit(0);
 } else if (command === "exec") {
-	appendFileSync(join(state, "scripts"), rest[rest.length - 1] + "\\n");
-	const body = rest[rest.length - 1].trim().split("\\n");
 	print({ type: "attached" });
-	print({ data: "ran " + body[body.length - 1] + "\\n" });
-	print({ type: "exit", exitCode: Number(process.env.FAKE_BOAT_EXIT || "0") });
+	if (process.env.FAKE_BOAT_EXECUTES) {
+		const [program, ...args] = rest.slice(rest.indexOf("--") + 1);
+		const result = spawnSync(program, args, {
+			cwd: join(home, rest[rest.indexOf("--cwd") + 1]),
+			encoding: "utf8",
+			env: { PATH: process.env.PATH, HOME: home, MISE_TRUSTED_CONFIG_PATHS: home, MISE_OFFLINE: "1" },
+			stdio: ["ignore", "pipe", "inherit"],
+		});
+		print({ data: result.stdout });
+		print({ type: "exit", exitCode: result.status });
+	} else {
+		const script = rest[rest.indexOf("-lc") + 1];
+		appendFileSync(join(state, "scripts"), script + "\\n");
+		print({ data: "ran " + script.trim().split("\\n").pop() + "\\n" });
+		print({ type: "exit", exitCode: 0 });
+	}
 }
 `;
 
@@ -102,6 +123,12 @@ function fixture(t: TestContext) {
 	git("init", "-q", "-b", "main");
 	writeFileSync(join(checkout, ".gitignore"), "*.log\n.boat/\n.worktree\n");
 	writeFileSync(join(checkout, "tracked.txt"), "committed\n");
+	mkdirSync(join(checkout, "scripts"));
+	copyFileSync(projectMise, join(checkout, "scripts", "project-mise.sh"));
+	writeFileSync(join(checkout, "mise.toml"), projectConfig);
+	mkdirSync(join(checkout, "pinned"));
+	writeFileSync(join(checkout, "pinned", "pnpm"), "#!/bin/sh\necho pinned\n");
+	chmodSync(join(checkout, "pinned", "pnpm"), 0o755);
 	git("add", "-A");
 	git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
 
@@ -121,18 +148,19 @@ function fixture(t: TestContext) {
 				...process.env,
 				...boatEnv,
 				BOAT_NAME: "",
+				FAKE_BOAT_EXECUTES: command === "run" ? "1" : "",
 				...env,
 			},
 		});
 	const makeBoatRun = (args: string) => {
-		symlinkSync(import.meta.dirname, join(checkout, "scripts"));
+		symlinkSync(script, join(checkout, "scripts", "boat.ts"));
 		return spawnSync(
 			"make",
 			["-f", makefile, "SHELL=/bin/sh", "boat-run", `ARGS=${args}`],
 			{
 				cwd: checkout,
 				encoding: "utf8",
-				env: { ...makeEnv, ...boatEnv, BOAT: "" },
+				env: { ...makeEnv, ...boatEnv, BOAT: "", FAKE_BOAT_EXECUTES: "1" },
 			},
 		);
 	};
@@ -237,60 +265,78 @@ describe("boat sandbox", commandTests, () => {
 		);
 
 		const result = f.boat("run", {
-			ARGS: "make ci",
-			FAKE_BOAT_EXIT: "3",
+			ARGS: "cat tracked.txt; exit 3",
 		});
 
 		expect(result.status).toBe(3);
-		expect(result.stdout).toBe("ran make ci\n");
+		expect(result.stdout).toBe("second commit\n");
 		expect(
 			readFileSync(join(f.sandbox, "wallpaperdb", "tracked.txt"), "utf8"),
 		).toBe("second commit\n");
 		expect(f.remoteStatus()).toBe("");
 	});
 
-	test("make boat-run passes shell variables and substitutions to the sandbox unchanged", (t) => {
+	test("run gives commands the tools and environment pinned in mise.toml", (t) => {
 		const f = fixture(t);
 		expect(f.boat("start").status).toBe(0);
-		const command = `for f in a b; do echo "$f $HOME \${f} $(pwd) $$"; done`;
 
-		const result = f.makeBoatRun(command);
+		const result = f.boat("run", {
+			ARGS: 'pnpm --version; echo "$PROJECT_SETTING"',
+		});
 
 		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toBe(`ran ${command}\n`);
+		expect(result.stdout).toBe("pinned\nfrom mise.toml\n");
 	});
+
+	test.for([
+		{
+			syntax: "shell variables and substitutions",
+			command: `for f in a b; do echo "$f \${f} $(basename "$HOME") $(basename "$(pwd)") $(($$ > 0))"; done`,
+			output: "a a home wallpaperdb 1\nb b home wallpaperdb 1\n",
+		},
+		{
+			syntax: "quotes and backslashes",
+			command: String.raw`printf '%s\n' 'a  "b" $HOME' "it's \$5" c\ d`,
+			output: `a  "b" $HOME\nit's $5\nc d\n`,
+		},
+		{
+			syntax: "a substitution that is an invalid Make function call",
+			command: `printf 'k:1' >a; printf 'k:2' >b; echo "$(join -t: a b)"`,
+			output: "k:1:2\n",
+		},
+		{
+			syntax: "a command that is only a shell variable",
+			command: "$x",
+			output: "from x\n",
+		},
+		{
+			syntax: "several lines with a pipe",
+			command: "printf 'b\\na\\n' |\n\tsort\necho done",
+			output: "a\nb\ndone\n",
+		},
+	])(
+		"make boat-run passes $syntax to the sandbox unchanged",
+		({ command, output }, t) => {
+			const f = fixture(t);
+			expect(f.boat("start").status).toBe(0);
+
+			const result = f.makeBoatRun(command);
+
+			expect(result.status, result.stderr).toBe(0);
+			expect(result.stdout).toBe(output);
+		},
+	);
 
 	test("make boat-run does not run Make's shell function on the host", (t) => {
 		const f = fixture(t);
 		expect(f.boat("start").status).toBe(0);
 		const hostFile = join(f.root, "ran-on-host");
-		const command = `echo $(shell touch ${hostFile})`;
 
-		const result = f.makeBoatRun(command);
+		const result = f.makeBoatRun(`echo sandbox $(shell touch ${hostFile})`);
 
 		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toBe(`ran ${command}\n`);
+		expect(result.stdout).toBe("sandbox\n");
 		expect(existsSync(hostFile)).toBe(false);
-	});
-
-	test("make boat-run passes a substitution that is an invalid Make function call", (t) => {
-		const f = fixture(t);
-		expect(f.boat("start").status).toBe(0);
-
-		const result = f.makeBoatRun("out=$(join -t: a b)");
-
-		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toBe("ran out=$(join -t: a b)\n");
-	});
-
-	test("make boat-run accepts a command that is only a shell variable", (t) => {
-		const f = fixture(t);
-		expect(f.boat("start").status).toBe(0);
-
-		const result = f.makeBoatRun("$x");
-
-		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toBe("ran $x\n");
 	});
 
 	test("make boat-run rejects a blank command", (t) => {
@@ -317,7 +363,7 @@ describe("boat sandbox", commandTests, () => {
 			"second",
 		);
 
-		const result = f.boat("run", { ARGS: "make ci" });
+		const result = f.boat("run", { ARGS: "true" });
 
 		expect(result.status, result.stderr).toBe(0);
 		expect(f.remoteStatus()).toBe("");
@@ -470,12 +516,10 @@ describe("boat sandbox", commandTests, () => {
 		);
 
 		expect(f.boat("start").status).toBe(0);
-		expect(f.boat("run", { ARGS: "make ci" }).status).toBe(0);
+		const result = f.boat("run", { ARGS: "echo $WALLPAPERDB_WORKTREE_SLOT" });
 
-		const scripts = f.scripts().split("export PATH=").slice(1);
-		expect(scripts).toHaveLength(2);
-		for (const body of scripts)
-			expect(body).toContain("WALLPAPERDB_WORKTREE_SLOT=7");
+		expect(f.scripts()).toContain("WALLPAPERDB_WORKTREE_SLOT=7");
+		expect(result.stdout).toBe("7\n");
 	});
 
 	test("forward uses this worktree's ingress port and refuses a sandbox on another", (t) => {

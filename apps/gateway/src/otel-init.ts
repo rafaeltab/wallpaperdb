@@ -4,6 +4,7 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import {
   incomingRequestAttributes,
   InstrumentationErrorPrivacy,
+  shutdownTelemetry,
   TelemetryExportTransport,
   telemetryBatchOptions,
   telemetryExportTimeoutMillis,
@@ -28,18 +29,6 @@ class OtelInitializationError extends Schema.TaggedError<OtelInitializationError
 ) {}
 const exportTimeoutMillis = telemetryExportTimeoutMillis;
 
-const shutdownSdk = Effect.fn('gateway.telemetry.shutdown')(function* (
-  sdk: NodeSDK,
-  transports: TelemetryExportTransport
-) {
-  yield* Effect.tryPromise(() => sdk.shutdown()).pipe(
-    Effect.interruptible,
-    Effect.timeout('4 seconds'),
-    Effect.catch(() => Effect.logWarning('Gateway telemetry shutdown failed')),
-    Effect.ensuring(Effect.promise(() => transports.close()))
-  );
-});
-
 /** Without field spans, the operation span records why fields failed. A batch shares one failure. */
 function recordFieldFailures(span: Span, { errors }: ExecutionResult): void {
   if (!errors?.[0]) return;
@@ -59,71 +48,75 @@ export const initializeOtel = Effect.fn('gateway.telemetry.initialize')(function
     Effect.sync(() => new TelemetryExportTransport()),
     (transports) => Effect.promise(() => transports.close())
   );
-  const acquire = Effect.gen(function* () {
-    const sdk = yield* Effect.try({
+  const initialize = Effect.gen(function* () {
+    const traceExporter = yield* Effect.try({
       try: () =>
-        new NodeSDK({
-          serviceName: config.otelServiceName,
-          resource: resourceFromAttributes({ 'service.instance.id': randomUUID() }),
-          logRecordProcessors: [
-            new sdkLogs.BatchLogRecordProcessor({
-              exporter: transports.monitor(
-                new OTLPLogExporter({
-                  url: `${endpoint}/v1/logs`,
-                  ...transports.options,
-                })
-              ),
-              ...telemetryBatchOptions,
-            }),
-          ],
-          spanProcessors: [
-            new InstrumentationErrorPrivacy(),
-            new BatchSpanProcessor(
-              transports.monitor(
-                new OTLPTraceExporter({
-                  url: `${endpoint}/v1/traces`,
-                  ...transports.options,
-                })
-              ),
-              telemetryBatchOptions
-            ),
-          ],
-          metricReaders: [
-            new PeriodicExportingMetricReader({
-              exporter: transports.monitor(
-                new OTLPMetricExporter({
-                  url: `${endpoint}/v1/metrics`,
-                  ...transports.options,
-                })
-              ),
-              exportIntervalMillis: 10000,
-              exportTimeoutMillis,
-            }),
-          ],
-          instrumentations: [
-            getNodeAutoInstrumentations({
-              // One gallery page resolves hundreds of fields, enough to overflow the export queue.
-              '@opentelemetry/instrumentation-graphql': {
-                ignoreResolveSpans: true,
-                responseHook: recordFieldFailures,
-              },
-              '@opentelemetry/instrumentation-fs': { enabled: false },
-              '@opentelemetry/instrumentation-http': {
-                startIncomingSpanHook: incomingRequestAttributes,
-              },
-            }),
-          ],
-        }),
+        transports.monitor(
+          new OTLPTraceExporter({ url: `${endpoint}/v1/traces`, ...transports.options })
+        ),
       catch: (cause) => new OtelInitializationError({ cause }),
     });
-    yield* Effect.try({
-      try: () => sdk.start(),
-      catch: (cause) => new OtelInitializationError({ cause }),
-    }).pipe(Effect.onError(() => shutdownSdk(sdk, transports)));
-    return sdk;
+    const shutdownSdk = (sdk: NodeSDK) =>
+      shutdownTelemetry({ service: 'Gateway', endpoint, sdk, traceExporter, transports });
+    const acquire = Effect.gen(function* () {
+      const sdk = yield* Effect.try({
+        try: () =>
+          new NodeSDK({
+            serviceName: config.otelServiceName,
+            resource: resourceFromAttributes({ 'service.instance.id': randomUUID() }),
+            logRecordProcessors: [
+              new sdkLogs.BatchLogRecordProcessor({
+                exporter: transports.monitor(
+                  new OTLPLogExporter({
+                    url: `${endpoint}/v1/logs`,
+                    ...transports.options,
+                  })
+                ),
+                ...telemetryBatchOptions,
+              }),
+            ],
+            spanProcessors: [
+              new InstrumentationErrorPrivacy(),
+              new BatchSpanProcessor(traceExporter, telemetryBatchOptions),
+            ],
+            metricReaders: [
+              new PeriodicExportingMetricReader({
+                exporter: transports.monitor(
+                  new OTLPMetricExporter({
+                    url: `${endpoint}/v1/metrics`,
+                    ...transports.options,
+                  })
+                ),
+                exportIntervalMillis: 10000,
+                exportTimeoutMillis,
+              }),
+            ],
+            instrumentations: [
+              getNodeAutoInstrumentations({
+                // One gallery page resolves hundreds of fields, enough to overflow the export queue.
+                '@opentelemetry/instrumentation-graphql': {
+                  ignoreResolveSpans: true,
+                  responseHook: recordFieldFailures,
+                },
+                '@opentelemetry/instrumentation-fs': { enabled: false },
+                '@opentelemetry/instrumentation-http': {
+                  startIncomingSpanHook: incomingRequestAttributes,
+                },
+              }),
+            ],
+          }),
+        catch: (cause) => new OtelInitializationError({ cause }),
+      });
+      yield* Effect.try({
+        try: () => sdk.start(),
+        catch: (cause) => new OtelInitializationError({ cause }),
+      }).pipe(Effect.onError(() => shutdownSdk(sdk)));
+      return sdk;
+    });
+    yield* Effect.acquireRelease(acquire, shutdownSdk);
+    return { _tag: 'Started' } as const;
   });
-  return yield* Effect.acquireRelease(acquire, (sdk) => shutdownSdk(sdk, transports)).pipe(
-    Effect.as<OtelStatus>({ _tag: 'Started' }),
+  return yield* initialize.pipe(
     Effect.catchTag('OtelInitializationError', () =>
       Effect.logWarning('Gateway telemetry initialization failed').pipe(
         Effect.as<OtelStatus>({ _tag: 'Unavailable' })

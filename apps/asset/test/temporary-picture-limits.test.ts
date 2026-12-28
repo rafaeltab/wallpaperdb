@@ -197,4 +197,83 @@ describe('temporary picture HDR limits', capabilityTests, () => {
         expect(f.crops).toEqual([]);
       }
     ));
+
+  it('rejects a previously uploaded animated HDR candidate as unsupported-source-model when limits are lowered before crop', async () => {
+    const facts = animatedFacts(64, 120);
+    const store = controlledSources({
+      asset: { id: 'asset_1', applicationId: 'user', assetType: 'picture', owner },
+      sourceSetRevision: '0',
+      deliveryRevision: '0',
+      sources: [],
+      candidates: [],
+      nonterminalCandidateCount: 0,
+      defaultSourceId: null,
+      initialAnalysisSourceId: null,
+    });
+    const bytes = controlledBytes();
+    const crops: PictureCropJob[] = [];
+    const digests = new Map<string, { digest: string; byteLength: number }>();
+    const makeRuntime = (animationLimits?: ConfiguredAnimationLimits) =>
+      ManagedRuntime.make(
+        sourcesLayer({
+          revision: 'revision-1',
+          types: { picture: initialSourcePolicies.picture },
+          ...(animationLimits ? { renditionLimits: animationLimits } : {}),
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(SourceStore, store.port),
+              Layer.succeed(SourceBytes, {
+                ...bytes,
+                put: (id, content, digest, part) => {
+                  if (part !== 'crop') digests.set(id, { digest, byteLength: content.byteLength });
+                  return bytes.put(id, content, digest, part);
+                },
+              }),
+              Layer.succeed(MandatoryInspection, {
+                inspect: (id) =>
+                  Effect.sync(() => ({
+                    kind: 'verified' as const,
+                    facts: { ...facts, ...(digests.get(id) ?? { digest: '', byteLength: 0 }) },
+                  })),
+              }),
+              Layer.succeed(PictureCrop, {
+                supports: () => true,
+                crop: (job) =>
+                  Effect.sync(() => {
+                    crops.push(job);
+                    return cropped(facts);
+                  }),
+              }),
+              unusedRenditionProcessorLayer,
+              unusedMaterializedBytesLayer
+            )
+          )
+        )
+      );
+    const higher = makeRuntime({
+      maxAnimationFrames: 10000,
+      maxAnimationPixels: 50000000,
+      hdrAnimation: { maxAnimationFrames: 190, maxAnimationPixels: 50000000 },
+    });
+    const lower = makeRuntime();
+    try {
+      const proposed = await higher.runPromise(
+        Sources.use((s) => s.create(owner, 'asset_1', { ...intent, idempotencyKey: 'lowered' }))
+      );
+      if (proposed.kind !== 'candidate') throw new Error(`Refused: ${JSON.stringify(proposed)}`);
+      const id = proposed.candidate.candidateId;
+      expect(
+        await higher.runPromise(
+          Sources.use((s) => s.uploadTemporary(owner, 'asset_1', id, upload(text('original'))))
+        )
+      ).toMatchObject({ candidate: { status: 'awaiting-crop' } });
+      expect(
+        await lower.runPromise(Sources.use((s) => s.crop(owner, 'asset_1', id, fullSquare)))
+      ).toMatchObject({ candidate: { status: 'rejected', reason: 'unsupported-source-model' } });
+      expect(crops).toEqual([]);
+    } finally {
+      await Promise.all([higher.dispose(), lower.dispose()]);
+    }
+  });
 });

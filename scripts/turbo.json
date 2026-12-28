@@ -25,7 +25,11 @@
 		},
 		"test:integration": {
 			"extends": false,
-			"dependsOn": ["^build", "build"],
+			"dependsOn": [
+				"^build",
+				"build",
+				"@wallpaperdb/coverage-tools#build:tools"
+			],
 			"cache": false
 		},
 		"check-types": {

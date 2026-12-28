@@ -45,9 +45,9 @@ VITEST_COMPACT_ENV = $(if $(COMPACT),AI_AGENT="$${AI_AGENT:-make}")
 ifneq ($(COMPACT),)
 export TURBO_NO_UPDATE_NOTIFIER := 1
 endif
-# Repository-wide file-size, Markdown and dead-code checks run beside lint, not as its
+# Repository-wide file-size, Markdown, complexity and dead-code checks run beside lint, not as its
 # dependencies, so their whole-checkout inputs never invalidate workspace lint caches.
-REPOSITORY_LINT_TASKS := //\#lint:file-size //\#lint:markdown //\#lint:dead-code
+REPOSITORY_LINT_TASKS := //\#lint:file-size //\#lint:markdown //\#lint:complexity //\#lint:dead-code
 # Knip loads the whole repository, so lint and check skip it for a single workspace.
 # make ci covers every workspace even with PACKAGE, so it keeps REPOSITORY_LINT_TASKS.
 SELECTED_REPOSITORY_LINT_TASKS = $(filter-out $(if $(filter-out root,$(PACKAGE)),%lint:dead-code),$(REPOSITORY_LINT_TASKS))

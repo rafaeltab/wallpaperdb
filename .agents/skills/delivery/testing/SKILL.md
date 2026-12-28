@@ -48,7 +48,7 @@ The [testing glossary](../../../../TESTING_GLOSSARY.md) defines the scopes, boun
 To repair a tracked flaky test:
 
 1. Reproduce the failure before you change anything. If it never fails, check whether another change already fixed it.
-   - **Vitest test:** Run `make test-repeat`, with `BURNERS` if it doesn't fail without load. If the test is quarantined, add `--tags-filter=status/quarantined` to `ARGS`.
+   - **Vitest test:** Run `make test-repeat PACKAGE=<workspace> RUNS=<n> ARGS='<file or filter>'`. Add `BURNERS=<n>` if it doesn't fail without load. If the test is quarantined, add `--tags-filter=status/quarantined` to `ARGS`.
    - **Browser journey:** Run `make test-e2e PACKAGE=web-e2e ARGS='<spec> --repeat-each=<n>'`.
 2. Fix the cause, and check sibling tests for the same cause.
 3. If you rewrote the test, temporarily put back the defect it was written to catch, and check that the test fails.

@@ -301,7 +301,7 @@ describe('Catalogue capability', capabilityTests, () => {
     await catalogue.expectHandleResolvesTo(
       'ARTIST',
       {
-        profile: artist as unknown as Record<string, unknown>,
+        profile: artist,
         requestedHandle: 'ARTIST',
         isAlias: false,
         canonicalHandle: 'artist',
@@ -343,7 +343,7 @@ describe('Profile discovery capability', capabilityTests, () => {
     await catalogue.expectHandleResolvesTo(
       'FoRmEr',
       {
-        profile: current as unknown as Record<string, unknown>,
+        profile: current,
         requestedHandle: 'FoRmEr',
         isAlias: true,
         canonicalHandle: 'current',

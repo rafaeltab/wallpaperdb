@@ -37,7 +37,7 @@ export interface ExpectedHandleResolution {
   readonly canonicalHandle?: string;
   readonly isAlias?: boolean;
   readonly requestedHandle?: string;
-  readonly profile?: Record<string, unknown>;
+  readonly profile?: Profile | Record<string, unknown>;
 }
 
 export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomainDriver> {

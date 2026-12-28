@@ -51,9 +51,8 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
           handle: scope.aliases.handle(snapshot.handle),
         });
         upgraded = await acquireSearchFixture(existing.options);
-        expect(await Effect.runPromise(scope.through(upgraded).read.profile(snapshot.id))).toEqual(
-          snapshot
-        );
+        const reopened = scope.through(upgraded);
+        expect(await reopened.readProfile(snapshot.id)).toEqual(snapshot);
         const withAlias = {
           ...snapshot,
           version: 2,
@@ -66,14 +65,8 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
             },
           ],
         };
-        await Effect.runPromise(
-          scope.through(upgraded).project.record(buildProfilePublished(withAlias))
-        );
-        expect(
-          await Effect.runPromise(
-            scope.through(upgraded).read.profileByHandle(withAlias.aliases[0].handle)
-          )
-        ).toEqual(withAlias);
+        await reopened.record(buildProfilePublished(withAlias));
+        expect(await reopened.readProfileByHandle(withAlias.aliases[0].handle)).toEqual(withAlias);
         const mapping = await store.getIndexMapping(existing.index('profiles'));
         expect(mapping.properties.aliases).toMatchObject({
           type: 'nested',
@@ -315,9 +308,9 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
       handle: scope.aliases.handle('malformed'),
       claimGeneration: 1,
     });
-    await scope.expectCatalogueUnavailable(scope.read.profile('malformed'));
-    await scope.expectCatalogueUnavailable(scope.read.profileByHandle('malformed'));
-    await scope.expectCatalogueUnavailable(scope.read.profiles(['malformed']));
+    await scope.expectCatalogueUnavailable(scope.readProfile('malformed'));
+    await scope.expectCatalogueUnavailable(scope.readProfileByHandle('malformed'));
+    await scope.expectCatalogueUnavailable(scope.readProfiles(['malformed']));
   });
 
   it('attaches compact qualified HDR facts from asset.capabilities across all Profile reads', async () => {

@@ -1,9 +1,8 @@
 import { once } from 'node:events';
 import { createServer as createHttpServer, request as forwardHttpRequest } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
-import { Cause, ConfigProvider, Effect, Exit, Fiber, Layer, Scope } from 'effect';
+import { Cause, ConfigProvider, Effect, Exit, Fiber, Scope } from 'effect';
 import { headers } from 'nats';
-import { openSearchLayer } from '../../src/adapters/opensearch/index.js';
 import { gatewayProgram } from '../../src/bootstrap.js';
 import { loadConfig } from '../../src/config.js';
 import { startGateway } from '../../src/server.js';
@@ -18,6 +17,7 @@ import {
   waitUntilOriginReady,
 } from '../dsl/protocols/process-protocol.js';
 import { gatewayDsl } from '../dsl/index.js';
+import { acquireSearchFixture } from '../search-fixture.js';
 import { serviceCompositionTests } from '../tags.js';
 
 describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, () => {
@@ -86,14 +86,11 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
       const password = 'startup-private-http-password';
       let inspections = 0;
       if (operation === 'update-index-mapping') {
-        await Effect.runPromise(
-          Layer.build(
-            openSearchLayer({
-              ...stack.search.options,
-              wallpaperIndex: environment().OPENSEARCH_INDEX,
-            })
-          ).pipe(Effect.scoped)
-        );
+        const existing = await acquireSearchFixture({
+          ...stack.search.options,
+          wallpaperIndex: environment().OPENSEARCH_INDEX,
+        });
+        await existing.dispose();
       }
       const dependency = createHttpServer((request, response) => {
         if (
@@ -292,45 +289,50 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
     })
   );
 
-  it('cancels blocked dependency initialization and closes its transport before startup exits', async () => {
-    const requests = new Tally('dependency requests');
-    const connections = new Tally('open connections');
-    const dependency = createHttpServer(() => {
-      requests.add();
-    });
-    dependency.on('connection', (socket) => {
-      connections.add();
-      socket.once('close', () => {
-        connections.add(-1);
-      });
-    });
-    dependency.listen(0, '127.0.0.1');
-    await once(dependency, 'listening');
-    const address = dependency.address();
-    if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
-    const pending = Effect.runFork(
-      startGateway({
-        ...loadConfig(environment()),
-        opensearchUrl: `http://127.0.0.1:${address.port}`,
-        port: 0,
-      }).pipe(Effect.scoped)
-    );
-    try {
-      await requests.waitFor(1);
-      pending.interruptUnsafe();
-      await connections.waitFor(0);
-      const result = await Effect.runPromise(
-        Fiber.await(pending).pipe(Effect.timeout('2 seconds'))
-      );
-      if (!Exit.isFailure(result)) throw new Error('Cancelled startup should be interrupted');
-      expect(Cause.hasInterruptsOnly(result.cause)).toBe(true);
-      expect(requests.value).toBe(1);
-    } finally {
-      dependency.closeAllConnections();
-      await closeHttpServer(dependency);
-      await Effect.runPromise(Fiber.interrupt(pending));
-    }
-  });
+  it.live(
+    'cancels blocked dependency initialization and closes its transport before startup exits',
+    () =>
+      Effect.gen(function* () {
+        const requests = new Tally('dependency requests');
+        const connections = new Tally('open connections');
+        const dependency = createHttpServer(() => {
+          requests.add();
+        });
+        dependency.on('connection', (socket) => {
+          connections.add();
+          socket.once('close', () => {
+            connections.add(-1);
+          });
+        });
+        yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            dependency.listen(0, '127.0.0.1');
+            await once(dependency, 'listening');
+          }),
+          () =>
+            Effect.promise(async () => {
+              dependency.closeAllConnections();
+              await closeHttpServer(dependency);
+            })
+        );
+        const address = dependency.address();
+        if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
+        const pending = yield* Effect.forkScoped(
+          startGateway({
+            ...loadConfig(environment()),
+            opensearchUrl: `http://127.0.0.1:${address.port}`,
+            port: 0,
+          }).pipe(Effect.scoped)
+        );
+        yield* Effect.promise(() => requests.waitFor(1));
+        pending.interruptUnsafe();
+        yield* Effect.promise(() => connections.waitFor(0));
+        const result = yield* Fiber.await(pending).pipe(Effect.timeout('2 seconds'));
+        if (!Exit.isFailure(result)) throw new Error('Cancelled startup should be interrupted');
+        expect(Cause.hasInterruptsOnly(result.cause)).toBe(true);
+        expect(requests.value).toBe(1);
+      })
+  );
 
   it.live(
     'releases a failed listener startup without disturbing the process that owns the port',

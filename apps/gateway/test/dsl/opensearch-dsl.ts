@@ -1,26 +1,28 @@
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import { expect } from 'vitest';
-import type {
-  Profile,
-  ProfileSearchSelection,
-  SearchSelection,
-  Wallpaper,
+import {
+  Catalogue,
+  CatalogueRead,
+  catalogueLayer,
+  type Profile,
+  type ProfileSearchSelection,
+  type SearchSelection,
+  type SearchWallpapers,
+  type Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
 import type {
   ProjectionChange,
   ProjectionOutcome,
 } from '../../src/capabilities/projection/index.js';
 import { type AliasScope, createAliasScope } from './domain/aliases.js';
-import {
-  type AliasedSearchStore,
-  aliasSearchStore,
-  type SearchStore,
-} from './drivers/aliased-search-store.js';
+import { aliasSearchStore, type SearchStore } from './drivers/aliased-search-store.js';
 import { expectVisible, type MatchOptions } from './expectations.js';
+import { signedCursorAdapter } from './protocols/cursor-protocol.js';
 import {
   acquireScopedOpenSearch,
   LiveOpenSearchProtocol,
 } from './protocols/opensearch-protocol.js';
+import { ProjectedStoreClient } from './protocols/search-client.js';
 
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/;
 
@@ -28,67 +30,47 @@ const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/;
  * One test's view of a live store that other tests write to as well. IDs and Handles are logical
  * names; stored documents are physical, so name their IDs through `aliases`.
  */
-export class AliasedOpenSearchDsl {
+export class AliasedOpenSearchDsl extends ProjectedStoreClient {
   constructor(
-    private readonly store: LiveOpenSearchProtocol,
+    private readonly live: LiveOpenSearchProtocol,
     readonly aliases: AliasScope
-  ) {}
-
-  through(store: SearchStore): AliasedSearchStore {
-    return aliasSearchStore(store, this.aliases);
+  ) {
+    super(() => aliasSearchStore(live.fixture, aliases));
   }
 
-  get read() {
-    return this.through(this.store.fixture).read;
+  /** The same scope, read and written through another connection to the store. */
+  through(store: SearchStore) {
+    return new ProjectedStoreClient(() => aliasSearchStore(store, this.aliases));
   }
 
-  get project() {
-    return this.through(this.store.fixture).project;
+  /** Searches through the Catalogue capability, which issues the page cursors. */
+  browseCatalogue(query: SearchWallpapers) {
+    return Effect.runPromise(
+      Catalogue.use((catalogue) => catalogue.search(query)).pipe(
+        Effect.provide(
+          catalogueLayer().pipe(
+            Layer.provide([Layer.succeed(CatalogueRead, this.read), signedCursorAdapter()])
+          )
+        )
+      )
+    );
   }
 
   index(name: string) {
-    return this.store.search.index(this.aliases.index(name));
-  }
-
-  record(change: ProjectionChange) {
-    return Effect.runPromise(this.project.record(change));
+    return this.live.search.index(this.aliases.index(name));
   }
 
   async recordAll(changes: readonly ProjectionChange[]) {
     for (const change of changes) await this.record(change);
   }
 
-  readWallpaper(id: string) {
-    return Effect.runPromise(this.read.wallpaper(id));
-  }
-
-  searchWallpapers(selection: Partial<SearchSelection> = {}) {
-    return Effect.runPromise(this.read.search({ size: 10, sortOrder: 'asc', ...selection }));
-  }
-
-  readProfile(id: string) {
-    return Effect.runPromise(this.read.profile(id));
-  }
-
-  readProfileByHandle(handle: string) {
-    return Effect.runPromise(this.read.profileByHandle(handle));
-  }
-
-  readProfiles(ids: string[]) {
-    return Effect.runPromise(this.read.profiles(ids));
-  }
-
-  searchProfiles(query: string, selection: Partial<ProfileSearchSelection> = {}) {
-    return Effect.runPromise(this.read.searchProfiles({ query, size: 50, ...selection }));
-  }
-
-  readWallpaperSource(id: string, index = this.store.options.wallpaperIndex) {
-    return this.store.readSource(index, this.aliases.wallpaper(id));
+  readWallpaperSource(id: string, index = this.live.options.wallpaperIndex) {
+    return this.live.readSource(index, this.aliases.wallpaper(id));
   }
 
   readAssetSource(assetId: string) {
-    return this.store.readSource(
-      this.store.options.assetCapabilitiesIndex,
+    return this.live.readSource(
+      this.live.options.assetCapabilitiesIndex,
       this.aliases.asset(assetId)
     );
   }
@@ -98,23 +80,23 @@ export class AliasedOpenSearchDsl {
     body: Record<string, unknown>,
     options: { readonly index?: string; readonly refresh?: boolean } = {}
   ) {
-    const { index = this.store.options.wallpaperIndex, refresh } = options;
-    return this.store.indexDocument(index, this.aliases.wallpaper(id), body, { refresh });
+    const { index = this.live.options.wallpaperIndex, refresh } = options;
+    return this.live.indexDocument(index, this.aliases.wallpaper(id), body, { refresh });
   }
 
   deleteWallpaperDocument(id: string) {
-    return this.store.deleteDocument(this.store.options.wallpaperIndex, this.aliases.wallpaper(id));
+    return this.live.deleteDocument(this.live.options.wallpaperIndex, this.aliases.wallpaper(id));
   }
 
   readColorUtilityBank(wallpaperId: string) {
-    return this.store.readColorUtilityBank(this.aliases.wallpaper(wallpaperId));
+    return this.live.readColorUtilityBank(this.aliases.wallpaper(wallpaperId));
   }
 
   async executeReferenceColorRanking(
     body: Record<string, unknown>,
     options: Parameters<LiveOpenSearchProtocol['executeReferenceColorRanking']>[1]
   ) {
-    const ranking = await this.store.executeReferenceColorRanking(body, {
+    const ranking = await this.live.executeReferenceColorRanking(body, {
       ...options,
       profileId: this.aliases.profile(options.profileId),
     });
@@ -206,7 +188,7 @@ export class AliasedOpenSearchDsl {
       );
     }
     if (options?.checkNoIndexedFields) {
-      expect(await this.store.hasIndexedFieldsOnDeletedWallpaper(this.aliases.wallpaper(id))).toBe(
+      expect(await this.live.hasIndexedFieldsOnDeletedWallpaper(this.aliases.wallpaper(id))).toBe(
         false
       );
     }
@@ -218,7 +200,7 @@ export class AliasedOpenSearchDsl {
   }
 
   async expectColorRecordCount(assetId: string, expectedCount: number) {
-    expect(await this.store.countColorRecords(this.aliases.asset(assetId))).toBe(expectedCount);
+    expect(await this.live.countColorRecords(this.aliases.asset(assetId))).toBe(expectedCount);
   }
 
   async expectProfileVisible(
@@ -251,16 +233,12 @@ export class AliasedOpenSearchDsl {
     return batch;
   }
 
-  async expectCatalogueUnavailable(effect: Effect.Effect<unknown, unknown>) {
-    expect(await Effect.runPromise(Effect.flip(effect))).toMatchObject({
-      _tag: 'CatalogueUnavailable',
-    });
+  async expectCatalogueUnavailable(read: Promise<unknown>) {
+    await expect(read).rejects.toMatchObject({ _tag: 'CatalogueUnavailable' });
   }
 
-  async expectProjectionUnavailable(effect: Effect.Effect<unknown, unknown>) {
-    expect(await Effect.runPromise(Effect.flip(effect))).toMatchObject({
-      _tag: 'ProjectionUnavailable',
-    });
+  async expectProjectionUnavailable(write: Promise<unknown>) {
+    await expect(write).rejects.toMatchObject({ _tag: 'ProjectionUnavailable' });
   }
 }
 

@@ -1,26 +1,23 @@
 import { metrics, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
-import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { initializeOtel } from '../../src/otel-init.js';
 import { gatewayDsl } from '../dsl/index.js';
 import { functionalDetailTests, serviceCompositionTests } from '../tags.js';
 
 describe('Gateway telemetry configuration', functionalDetailTests, () => {
   it('keeps telemetry disabled when no collector is configured', async () => {
-    expect(
-      await Effect.runPromise(initializeOtel({ otelServiceName: 'gateway' }).pipe(Effect.scoped))
-    ).toEqual({ _tag: 'Disabled' });
+    await gatewayDsl.otel.withTelemetry({ otelServiceName: 'gateway' }, (status) => {
+      expect(status).toEqual({ _tag: 'Disabled' });
+    });
   });
 
   it('reports invalid exporter configuration as unavailable', async () => {
-    expect(
-      await Effect.runPromise(
-        initializeOtel({ otelServiceName: 'gateway', otelEndpoint: 'not a URL' }).pipe(
-          Effect.scoped
-        )
-      )
-    ).toEqual({ _tag: 'Unavailable' });
+    await gatewayDsl.otel.withTelemetry(
+      { otelServiceName: 'gateway', otelEndpoint: 'not a URL' },
+      (status) => {
+        expect(status).toEqual({ _tag: 'Unavailable' });
+      }
+    );
   });
 });
 
@@ -31,18 +28,14 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
     vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_PROTOCOL', 'grpc');
     vi.stubEnv('OTEL_EXPORTER_OTLP_LOGS_ENDPOINT', 'not a URL');
     try {
-      const status = await Effect.runPromise(
-        Effect.gen(function* () {
-          const started = yield* initializeOtel({
-            otelServiceName: 'gateway-contract',
-            otelEndpoint: collector.endpoint,
-          });
+      await gatewayDsl.otel.withTelemetry(
+        { otelServiceName: 'gateway-contract', otelEndpoint: collector.endpoint },
+        (status) => {
+          expect(status).toEqual({ _tag: 'Started' });
           logs.getLogger('gateway-contract').emit({ body: 'collector ownership contract' });
-          return started;
-        }).pipe(Effect.scoped)
+        }
       );
 
-      expect(status).toEqual({ _tag: 'Started' });
       expect(collector.requests).toContain('/v1/logs');
       expect(collector.rawPayloadText).toContain('service.instance.id');
     } finally {
@@ -60,26 +53,21 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
       });
       try {
         const startedAt = performance.now();
-        const finished = await Effect.runPromiseExit(
-          Effect.scoped(
-            Effect.gen(function* () {
-              const status = yield* initializeOtel({
-                otelServiceName: 'gateway-contract',
-                otelEndpoint: collector.endpoint,
-              });
+        const [finished] = await Promise.allSettled([
+          gatewayDsl.otel.withTelemetry(
+            { otelServiceName: 'gateway-contract', otelEndpoint: collector.endpoint },
+            (status) => {
               expect(status).toEqual({ _tag: 'Started' });
               trace.getTracer('gateway-contract').startSpan('shutdown.contract').end();
               metrics.getMeter('gateway-contract').createCounter('shutdown.contract').add(1);
               logs.getLogger('gateway-contract').emit({ body: 'shutdown contract' });
-              if (outcome === 'startup-failure') {
-                return yield* Effect.fail('controlled startup failure');
-              }
-            })
-          )
-        );
+              if (outcome === 'startup-failure') throw new Error('controlled startup failure');
+            }
+          ),
+        ]);
 
         expect(performance.now() - startedAt).toBeLessThan(6000);
-        expect(finished._tag).toBe(outcome === 'startup-failure' ? 'Failure' : 'Success');
+        expect(finished.status).toBe(outcome === 'startup-failure' ? 'rejected' : 'fulfilled');
         expect(new Set(collector.requests)).toEqual(
           new Set(['/v1/traces', '/v1/metrics', '/v1/logs'])
         );
@@ -99,28 +87,25 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
         mode: outcome === 'collector-unavailable' ? 'unavailable' : 'ok',
       });
       try {
-        const finished = await Effect.runPromiseExit(
-          Effect.scoped(
-            Effect.gen(function* () {
-              const status = yield* initializeOtel({
-                otelServiceName: 'gateway-contract',
-                otelEndpoint: `${collector.endpoint}/`,
-              });
+        const [finished] = await Promise.allSettled([
+          gatewayDsl.otel.withTelemetry(
+            { otelServiceName: 'gateway-contract', otelEndpoint: `${collector.endpoint}/` },
+            async (status) => {
               expect(status).toEqual({ _tag: 'Started' });
               trace.getTracer('gateway-contract').startSpan('gateway.bootstrap.contract').end();
-              if (outcome === 'cleanup-failure') {
-                yield* Effect.addFinalizer(() => Effect.die('controlled cleanup failure'));
-              }
               if (outcome === 'import-failure') {
                 const missingAdapter = new URL('../missing-adapter.mjs', import.meta.url).href;
-                yield* Effect.tryPromise(() => import(missingAdapter));
+                await import(missingAdapter);
               }
-            })
-          )
-        );
+            },
+            outcome === 'cleanup-failure'
+              ? { cleanupFailure: new Error('controlled cleanup failure') }
+              : {}
+          ),
+        ]);
 
-        expect(finished._tag).toBe(
-          outcome === 'success' || outcome === 'collector-unavailable' ? 'Success' : 'Failure'
+        expect(finished.status).toBe(
+          outcome === 'success' || outcome === 'collector-unavailable' ? 'fulfilled' : 'rejected'
         );
         expect(collector.requests).toContain('/v1/traces');
       } finally {

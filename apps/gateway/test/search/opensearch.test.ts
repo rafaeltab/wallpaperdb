@@ -1,7 +1,5 @@
 import { metrics } from '@opentelemetry/api';
-import { Effect, Fiber, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openSearchLayer } from '../../src/adapters/opensearch/index.js';
 import {
   COLOR_UTILITY_VERSION,
   type ColorDescriptor,
@@ -59,7 +57,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   it('accepts an existing complete wallpaper mapping with implicit native defaults', async () => {
     const existing = await acquireSearchFixture(store.options);
     try {
-      expect(await Effect.runPromise(existing.adapter.check())).toBe(true);
+      expect(await existing.client.isHealthy()).toBe(true);
     } finally {
       await existing.dispose();
     }
@@ -88,14 +86,12 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       );
       const compatible = await acquireSearchFixture({ ...store.options, wallpaperIndex: index });
       try {
-        await Effect.runPromise(
-          scope.through(compatible).project.record(
-            buildWallpaperPublished('projected', {
-              profileId: 'owner',
-              source: 'wallpaperdb/test',
-              eventId: 'upload',
-            })
-          )
+        await scope.through(compatible).record(
+          buildWallpaperPublished('projected', {
+            profileId: 'owner',
+            source: 'wallpaperdb/test',
+            eventId: 'upload',
+          })
         );
         expect(await scope.readWallpaperSource('projected', index)).toMatchObject({
           uploadedAt: DEFAULT_TIMESTAMP,
@@ -132,20 +128,15 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
           meta: { body: { error: { type: 'mapper_parsing_exception' } } },
         });
 
-        const result = await Effect.runPromise(
-          Layer.build(openSearchLayer({ ...store.options, wallpaperIndex: index })).pipe(
-            Effect.scoped,
-            Effect.result
-          )
-        );
-        expect(result._tag).toBe('Failure');
-        if (result._tag === 'Failure') {
-          expect(result.failure.diagnostic).toMatchObject({
-            dependency: 'opensearch',
-            operation: 'inspect-index',
-            index,
-          });
-        }
+        const failure = await gatewayDsl.openSearch.startupFailure({
+          ...store.options,
+          wallpaperIndex: index,
+        });
+        expect(failure.diagnostic).toMatchObject({
+          dependency: 'opensearch',
+          operation: 'inspect-index',
+          index,
+        });
       } finally {
         await store.deleteIndex(index);
       }
@@ -277,7 +268,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       mode
     );
     try {
-      await scope.expectProjectionUnavailable(scope.through(fault).project.record(measured(id)));
+      await scope.expectProjectionUnavailable(scope.through(fault).record(measured(id)));
       expect(fault.writes.value).toBe(attempts);
       const stored = await scope.readWallpaperSource(id);
       expect(stored?.colorReady).toBeUndefined();
@@ -299,11 +290,9 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       'ambiguous'
     );
     try {
-      await scope.expectProjectionUnavailable(scope.through(fault).project.record(measured(id)));
+      await scope.expectProjectionUnavailable(scope.through(fault).record(measured(id)));
       expect(await scope.readColorUtilityBank(id)).toEqual(colorFixture.utilities);
-      scope.expectIgnored(
-        await Effect.runPromise(scope.through(fault).project.record(measured(id)))
-      );
+      scope.expectIgnored(await scope.through(fault).record(measured(id)));
       expect(fault.writes.value).toBe(1);
     } finally {
       await fault.dispose();
@@ -320,10 +309,11 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       'stall'
     );
     try {
-      const write = Effect.runFork(scope.through(fault).project.record(measured(id)));
+      const delivery = new AbortController();
+      const write = scope.through(fault).record(measured(id), { signal: delivery.signal });
       await fault.writes.waitFor(1);
-      await Effect.runPromise(Fiber.interrupt(write));
-      expect(write.pollUnsafe()?._tag).toBe('Failure');
+      delivery.abort();
+      await expect(write).rejects.toThrow('interrupted');
       expect((await scope.readWallpaperSource(id))?.colorReady).toBeUndefined();
       await addColors(scope, id);
       expect(await scope.readColorUtilityBank(id)).toEqual(colorFixture.utilities);
@@ -402,14 +392,12 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     await store.createIndex(strictIndex, { mappings: { dynamic: 'strict', properties: {} } });
     try {
       scope.expectRejected(
-        await Effect.runPromise(
-          scope.through(strict).project.record(
-            buildWallpaperPublished('rejected', {
-              profileId: 'owner',
-              source: 'wallpaperdb/test',
-              eventId: 'rejected',
-            })
-          )
+        await scope.through(strict).record(
+          buildWallpaperPublished('rejected', {
+            profileId: 'owner',
+            source: 'wallpaperdb/test',
+            eventId: 'rejected',
+          })
         ),
         'invalid-projection'
       );
@@ -426,7 +414,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     await store.closeIndex(closedIndex);
     try {
       await scope.expectProjectionUnavailable(
-        scope.through(missing).project.record(
+        scope.through(missing).record(
           buildWallpaperPublished(id, {
             profileId: 'owner',
             source: 'wallpaperdb/test',
@@ -434,7 +422,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
           })
         )
       );
-      await scope.expectCatalogueUnavailable(scope.through(missing).read.wallpaper(id));
+      await scope.expectCatalogueUnavailable(scope.through(missing).readWallpaper(id));
     } finally {
       await missing.dispose();
     }
@@ -451,8 +439,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     });
     await store.deleteIndex([absentWallpapers, absentProfiles]);
     try {
-      await scope.expectCatalogueUnavailable(scope.through(missing).read.wallpaper('missing'));
-      await scope.expectCatalogueUnavailable(scope.through(missing).read.profile('missing'));
+      await scope.expectCatalogueUnavailable(scope.through(missing).readWallpaper('missing'));
+      await scope.expectCatalogueUnavailable(scope.through(missing).readProfile('missing'));
     } finally {
       await missing.dispose();
     }

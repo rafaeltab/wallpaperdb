@@ -1,6 +1,4 @@
-import { Deferred, Effect } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { ProjectionOutcome } from '../src/capabilities/projection/index.js';
 import { buildAssetColorsMeasured, buildCloudEvent } from './dsl/domain/events.js';
 import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterIntegrationTests } from './tags.js';
@@ -66,8 +64,7 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
   it('bounds the deliveries a blocked replica holds and leaves the rest to other replicas', async () => {
     const blocked = gatewayDsl.nats.controlledProjection();
     const project = gatewayDsl.nats.controlledProjection();
-    const release = Effect.runSync(Deferred.make<ProjectionOutcome>());
-    blocked.respond = () => Deferred.await(release);
+    const release = blocked.holdAll();
     const ids = Array.from({ length: 200 }, (_, index) => `evt_parallel_${index}`);
     try {
       await broker.startConsumer(blocked);
@@ -85,7 +82,7 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
       expect((await pending()).unacknowledged).toBeLessThanOrEqual(concurrency + 2);
       expect(blocked.changes).toHaveLength(concurrency);
     } finally {
-      await Effect.runPromise(Deferred.succeed(release, { _tag: 'Completed' }));
+      release();
     }
     await acknowledged();
     const completed = [...blocked.changes, ...project.changes].map(
@@ -96,15 +93,14 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
 
   it('keeps renewing the acknowledgement deadline of a delivery until it completes', async () => {
     const project = gatewayDsl.nats.controlledProjection();
-    const release = Effect.runSync(Deferred.make<ProjectionOutcome>());
-    project.respond = () => Deferred.await(release);
+    const release = project.holdAll();
     try {
       await broker.startConsumer(project, { inProgressIntervalMs: 20 });
       await publish(publishedEvent('evt_slow'));
       await broker.signals.waitForCount('Renewed', 'WALLPAPER', publishedConsumer, 3);
       expect(project.changes).toHaveLength(1);
     } finally {
-      await Effect.runPromise(Deferred.succeed(release, { _tag: 'Completed' }));
+      release();
     }
     await acknowledged();
     await (await broker.connection()).flush();
@@ -115,16 +111,15 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
 
   it('starts no waiting deliveries once a graceful shutdown begins', async () => {
     const blocked = gatewayDsl.nats.controlledProjection();
-    const release = Effect.runSync(Deferred.make<ProjectionOutcome>());
-    blocked.respond = () => Deferred.await(release);
-    const { runtime, adapter } = await broker.startConsumer(blocked);
+    const release = blocked.holdAll();
+    const { runtime, isHealthy } = await broker.startConsumer(blocked);
     await Promise.all(
       Array.from({ length: concurrency + 2 }, (_, index) => publish(publishedEvent(`evt_${index}`)))
     );
     await blocked.waitForChanges(concurrency);
     const stopped = runtime.dispose();
-    expect(await Effect.runPromise(adapter.check())).toBe(false);
-    await Effect.runPromise(Deferred.succeed(release, { _tag: 'Completed' }));
+    expect(await isHealthy()).toBe(false);
+    release();
     await stopped;
     expect(blocked.changes).toHaveLength(concurrency);
     const project = gatewayDsl.nats.controlledProjection();
@@ -136,7 +131,7 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
 
   it('stops promptly while deliveries are stuck, and returns them to the broker', async () => {
     const blocked = gatewayDsl.nats.controlledProjection();
-    blocked.respond = () => Effect.never;
+    blocked.holdAll();
     const { runtime } = await broker.startConsumer(blocked);
     await Promise.all(
       Array.from({ length: concurrency }, (_, index) => publish(publishedEvent(`evt_${index}`)))
@@ -155,8 +150,7 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
   it('handles eight deletions at the same time and leaves the rest to other replicas', async () => {
     const blocked = gatewayDsl.nats.controlledProjection();
     const project = gatewayDsl.nats.controlledProjection();
-    const release = Effect.runSync(Deferred.make<ProjectionOutcome>());
-    blocked.respond = () => Deferred.await(release);
+    const release = blocked.holdAll();
     const ids = Array.from({ length: 16 }, (_, index) => `deletion-${index}`);
     try {
       await broker.startConsumer(blocked);
@@ -166,7 +160,7 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
       await project.waitForChanges(1);
       expect(blocked.changes).toHaveLength(8);
     } finally {
-      await Effect.runPromise(Deferred.succeed(release, { _tag: 'Completed' }));
+      release();
     }
     await broker.signals.waitForCount(
       'Acknowledged',
@@ -180,9 +174,8 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
 
   it('bounds color deliveries held across graceful shutdown so a backlog drains promptly', async () => {
     const blocked = gatewayDsl.nats.controlledProjection();
-    const release = Effect.runSync(Deferred.make<ProjectionOutcome>());
-    blocked.respond = () => Deferred.await(release);
-    const { runtime, adapter } = await broker.startConsumer(blocked);
+    const release = blocked.holdAll();
+    const { runtime, isHealthy } = await broker.startConsumer(blocked);
     const colorPending = () =>
       broker.consumerPending('WALLPAPER', 'gateway-wallpaper-colors-extracted-v1');
     const ids = Array.from({ length: 16 }, (_, index) => `color-${index}`);
@@ -192,8 +185,8 @@ describe('Concurrent NATS deliveries', drivingAdapterIntegrationTests, () => {
     await blocked.waitForChanges(2);
     expect((await colorPending()).unacknowledged).toBeLessThanOrEqual(3);
     const stopped = runtime.dispose();
-    expect(await Effect.runPromise(adapter.check())).toBe(false);
-    await Effect.runPromise(Deferred.succeed(release, { _tag: 'Completed' }));
+    expect(await isHealthy()).toBe(false);
+    release();
     await stopped;
     expect(blocked.changes).toHaveLength(2);
     const project = gatewayDsl.nats.controlledProjection();

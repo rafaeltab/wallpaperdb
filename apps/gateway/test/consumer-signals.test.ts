@@ -1,6 +1,4 @@
-import { Deferred, Effect } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { ProjectionOutcome } from '../src/capabilities/projection/index.js';
 import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterIntegrationTests } from './tags.js';
 
@@ -24,8 +22,7 @@ describe('Waiting for a published event', drivingAdapterIntegrationTests, () => 
 
   it('ends once the consumer has projected and acknowledged the event', async () => {
     const project = gatewayDsl.nats.controlledProjection();
-    const release = Deferred.makeUnsafe<ProjectionOutcome>();
-    project.respond = () => Deferred.await(release);
+    const release = project.holdAll();
     await broker.startConsumer(project);
     let ended = false;
     const waiting = broker.signals
@@ -40,7 +37,7 @@ describe('Waiting for a published event', drivingAdapterIntegrationTests, () => 
       unacknowledged: 1,
     });
     expect(ended).toBe(false);
-    await Effect.runPromise(Deferred.succeed(release, { _tag: 'Completed' }));
+    release();
     await waiting;
     expect(await broker.consumerPending('WALLPAPER', consumer)).toEqual({
       waiting: 0,
@@ -61,7 +58,7 @@ describe('Waiting for a published event', drivingAdapterIntegrationTests, () => 
 
   it('names the consumer that did not acknowledge the event in time', async () => {
     const project = gatewayDsl.nats.controlledProjection();
-    project.respond = () => Effect.never;
+    project.holdAll();
     await broker.startConsumer(project, { shutdownTimeoutMs: 30 });
     await expect(
       broker.signals.publishProjected('wallpaper.published', published, [consumer], 50)

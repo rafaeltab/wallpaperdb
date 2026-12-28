@@ -1,4 +1,3 @@
-import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import prototype from '../dsl/domain/color-reference.js';
 import {
@@ -197,7 +196,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     const proxy = await holdFirstWrite(store.options.url, store.options.assetColorsIndex);
     const slow = await acquireSearchFixture({ ...store.options, url: proxy.url });
     try {
-      const writing = Effect.runPromise(scope.through(slow).project.record(change(id)));
+      const writing = scope.through(slow).record(change(id));
       await proxy.held;
       await scope.record(end(id));
       proxy.release();

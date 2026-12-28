@@ -1,4 +1,3 @@
-import { Effect, Fiber } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../src/capabilities/projection/index.js';
 import {
@@ -113,7 +112,7 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       openSearch.expectApplied(await deletion);
       releaseOther();
       openSearch.expectApplied(await other);
-      expect(await Effect.runPromise(gateway.read.wallpaper(id))).toBeNull();
+      expect(await gateway.readWallpaper(id)).toBeNull();
     });
   });
 
@@ -157,11 +156,13 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       const release = server.hold('write-refresh wallpapers/active');
       const active = openSearch.apply(gateway, colors('active'));
       await server.waitFor('write-refresh', writes + 1);
-      const waiting = Effect.runFork(gateway.projectionStore.apply(colors('waiting')));
+      const delivery = new AbortController();
+      const waiting = openSearch.apply(gateway, colors('waiting'), { signal: delivery.signal });
       await server.waitFor('read wallpapers/waiting', reads + 1);
       // By the end of a whole publication, `waiting` has its answer and queues for the bank.
       openSearch.expectApplied(await openSearch.apply(gateway, buildWallpaperPublished('plain')));
-      await Effect.runPromise(Fiber.interrupt(waiting));
+      delivery.abort();
+      await expect(waiting).rejects.toThrow('interrupted');
       release();
       openSearch.expectApplied(await active);
       openSearch.expectApplied(await openSearch.apply(gateway, colors('later')));
@@ -177,7 +178,7 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
         openSearch.apply(gateway, colors('joined')),
       ]);
       for (const outcome of outcomes) openSearch.expectSucceeded(outcome);
-      expect(await Effect.runPromise(gateway.read.wallpaper('joined'))).toMatchObject({
+      expect(await gateway.readWallpaper('joined')).toMatchObject({
         profileId: 'owner-joined',
         asset: { id: 'asset-joined' },
       });

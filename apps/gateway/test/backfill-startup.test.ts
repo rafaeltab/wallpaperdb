@@ -1,9 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { Context, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { openSearchLayer } from '../src/adapters/opensearch/index.js';
-import { BackfillStore } from '../src/capabilities/backfill/index.js';
 import { gatewayDsl } from './dsl/index.js';
+import type { BackfillRecords } from './dsl/protocols/controlled-search.js';
 import { drivenAdapterIntegrationTests } from './tags.js';
 
 const mapping = {
@@ -20,7 +18,7 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
   /** Serves a deployment that restarts on an index that caught up before. */
   const withStore = <T>(
     handle: (request: IncomingMessage, response: ServerResponse) => void,
-    use: (store: BackfillStore) => Effect.Effect<T, unknown>
+    use: (records: BackfillRecords) => Promise<T> | T
   ) =>
     gatewayDsl.openSearch.withControlledEndpoint(
       (request, response) => {
@@ -35,14 +33,7 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
           handle(request, response);
         }
       },
-      (options) =>
-        Effect.runPromise(
-          Effect.scoped(
-            Layer.build(openSearchLayer(options)).pipe(
-              Effect.flatMap((services) => use(Context.get(services, BackfillStore)))
-            )
-          )
-        ),
+      (options) => gatewayDsl.openSearch.withBackfillRecords(options, use),
       mapping
     );
 
@@ -57,34 +48,26 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
           gatewayDsl.openSearch.json(response, caughtUp);
         }
       },
-      (options) =>
-        Effect.runPromise(
-          Effect.scoped(Layer.build(openSearchLayer(options))).pipe(
-            Effect.map((services) => Context.get(services, BackfillStore).caughtUp),
-            Effect.result
-          )
-        ),
+      (options) => gatewayDsl.openSearch.withBackfillRecords(options, ({ caughtUp }) => caughtUp),
       mapping
     );
 
   it('opens while OpenSearch refuses new indices', async () => {
     const opened = await withStore(
       (_request, response) => gatewayDsl.openSearch.json(response, caughtUp),
-      (store) => Effect.succeed(store.caughtUp)
+      (records) => records.caughtUp
     );
     expect(opened).toBe(true);
   });
 
   it('opens when another replica creates the records first', async () => {
     const opened = await withoutRecords('resource_already_exists_exception', 400);
-    expect(opened).toMatchObject({ _tag: 'Success', success: true });
+    expect(opened).toBe(true);
   });
 
   it('does not start when the records cannot be created', async () => {
-    const opened = await withoutRecords('cluster_block_exception', 403);
-    expect(opened).toMatchObject({
-      _tag: 'Failure',
-      failure: { diagnostic: { operation: 'create-index', statusCode: 403 } },
+    await expect(withoutRecords('cluster_block_exception', 403)).rejects.toMatchObject({
+      diagnostic: { operation: 'create-index', statusCode: 403 },
     });
   });
 
@@ -93,7 +76,7 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
     const opened = await withStore(
       (_request, response) =>
         gatewayDsl.openSearch.json(response, ++reads < 3 ? unreadable : caughtUp),
-      (store) => Effect.succeed(store.caughtUp)
+      (records) => records.caughtUp
     );
     expect(opened).toBe(true);
   });
@@ -101,7 +84,7 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
   it('opens as not caught up when the records stay unreadable', async () => {
     const opened = await withStore(
       (_request, response) => gatewayDsl.openSearch.json(response, unreadable),
-      (store) => Effect.succeed(store.caughtUp)
+      (records) => records.caughtUp
     );
     expect(opened).toBe(false);
   });
@@ -116,8 +99,8 @@ describe('Backfill records of an existing index', drivenAdapterIntegrationTests,
               404
             )
           : gatewayDsl.openSearch.json(response, caughtUp),
-      (store) =>
-        store.report('profiles', { id: 'a', now: '2026-01-01T00:00:00.000Z', pages: 1, facts: 1 })
+      (records) =>
+        records.report('profiles', { id: 'a', now: '2026-01-01T00:00:00.000Z', pages: 1, facts: 1 })
     );
     expect(current).toBe(false);
   });

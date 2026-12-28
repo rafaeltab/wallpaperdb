@@ -1,22 +1,17 @@
 import { inspect } from 'node:util';
-import { it as effectIt } from '@effect/vitest';
-import { Cause, Effect, Layer, Logger } from 'effect';
+import { Cause } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { openSearchLayer } from '../src/adapters/opensearch/index.js';
-import { TombstoneStore } from '../src/capabilities/tombstones/index.js';
 import { originalOnlyDelivery } from './dsl/domain/assets.js';
 import { buildWallpaperPublished } from './dsl/domain/events.js';
 import { gatewayDsl } from './dsl/index.js';
-import { Tally } from './dsl/protocols/change-signal.js';
+import { Tally, within } from './dsl/protocols/change-signal.js';
 import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './tags.js';
 
 describe('OpenSearch startup configuration', drivenAdapterUnitTests, () => {
-  effectIt.live('reports invalid connection configuration as a startup failure', () =>
-    Effect.gen(function* () {
-      const error = yield* Layer.build(openSearchLayer({ url: 'not-a-url' })).pipe(Effect.flip);
-      expect(error._tag).toBe('OpenSearchStartupError');
-    })
-  );
+  it('reports invalid connection configuration as a startup failure', async () => {
+    const failure = await gatewayDsl.openSearch.startupFailure({ url: 'not-a-url' });
+    expect(failure._tag).toBe('OpenSearchStartupError');
+  });
 });
 
 describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, () => {
@@ -76,21 +71,16 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
         (_request, response) =>
           gatewayDsl.openSearch.json(response, { error: 'Unexpected request' }, 500),
         async (options) => {
-          const result = await Effect.runPromise(
-            Layer.build(openSearchLayer(options)).pipe(Effect.scoped, Effect.result)
-          );
-          expect(result._tag).toBe('Failure');
-          if (result._tag === 'Failure') {
-            expect(result.failure.diagnostic).toEqual({
-              dependency: 'opensearch',
-              operation: 'inspect-index',
-              code: 'IncompatibleWallpaperMapping',
-              index: 'wallpapers',
-              remediation:
-                'Use a fresh OPENSEARCH_INDEX with the current wallpaper mapping. Preserve the old index and review the service upgrade guide before rebuilding catalogue data.',
-            });
-            expect(result.failure.cause).toBeInstanceOf(Error);
-          }
+          const failure = await gatewayDsl.openSearch.startupFailure(options);
+          expect(failure.diagnostic).toEqual({
+            dependency: 'opensearch',
+            operation: 'inspect-index',
+            code: 'IncompatibleWallpaperMapping',
+            index: 'wallpapers',
+            remediation:
+              'Use a fresh OPENSEARCH_INDEX with the current wallpaper mapping. Preserve the old index and review the service upgrade guide before rebuilding catalogue data.',
+          });
+          expect(failure.cause).toBeInstanceOf(Error);
         },
         supplied
       );
@@ -138,14 +128,11 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
             : { _source: source }
         ),
       async (adapter) => {
-        expect(
-          await Effect.runPromise(Effect.flip(adapter.read.wallpaper('malformed')))
-        ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
-        expect(
-          await Effect.runPromise(
-            Effect.flip(adapter.read.search({ profileId: 'malformed', size: 10, sortOrder: 'asc' }))
-          )
-        ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
+        const unavailable = { _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } };
+        await expect(adapter.readWallpaper('malformed')).rejects.toMatchObject(unavailable);
+        await expect(adapter.searchWallpapers({ profileId: 'malformed' })).rejects.toMatchObject(
+          unavailable
+        );
 
         source = {
           ...source,
@@ -153,11 +140,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           uploadedAt: '2026-01-01T00:00:00.000Z',
           updatedAt: '2026-01-01T00:00:00.000Z',
         };
-        expect(
-          await Effect.runPromise(
-            adapter.read.search({ profileId: 'malformed', size: 10, sortOrder: 'asc' })
-          )
-        ).toMatchObject({
+        expect(await adapter.searchWallpapers({ profileId: 'malformed' })).toMatchObject({
           total: 1,
           entries: [
             {
@@ -203,9 +186,10 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           '1900-02-29T00:00:00Z',
           '2026-04-31T00:00:00Z',
         ]) {
-          expect(
-            await Effect.runPromise(Effect.flip(adapter.read.wallpaper('invalid-calendar')))
-          ).toMatchObject({ _tag: 'CatalogueUnavailable', cause: { _tag: 'SchemaError' } });
+          await expect(adapter.readWallpaper('invalid-calendar')).rejects.toMatchObject({
+            _tag: 'CatalogueUnavailable',
+            cause: { _tag: 'SchemaError' },
+          });
         }
       }
     );
@@ -232,34 +216,28 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
         }
       },
       async (adapter, dispose) => {
-        expect(await Effect.runPromise(adapter.check())).toBe(true);
+        expect(await adapter.isHealthy()).toBe(true);
         unavailable = true;
-        expect(await Effect.runPromise(adapter.check())).toBe(false);
+        expect(await adapter.isHealthy()).toBe(false);
         unavailable = false;
-        expect(await Effect.runPromise(adapter.check())).toBe(true);
+        expect(await adapter.isHealthy()).toBe(true);
 
-        const aborted = Effect.runPromise(
-          adapter.read
-            .wallpaper('stalled-timeout')
-            .pipe(Effect.timeout('200 millis'), Effect.result)
-        );
+        const reader = new AbortController();
+        const aborted = adapter.readWallpaper('stalled-abort', { signal: reader.signal });
         await stalled.waitFor(1);
-        expect((await aborted)._tag).toBe('Failure');
+        reader.abort();
+        await expect(aborted).rejects.toThrow('interrupted');
         await active.waitFor(0);
 
-        const closing = Effect.runPromise(
-          adapter.read.wallpaper('stalled-shutdown').pipe(Effect.result)
-        );
+        const closing = adapter.readWallpaper('stalled-shutdown');
         await stalled.waitFor(2);
-        await Effect.runPromise(Effect.tryPromise(dispose).pipe(Effect.timeout('2 seconds')));
-        const result = await closing;
-        expect(result._tag).toBe('Failure');
-        if (result._tag === 'Failure') {
-          expect(result.failure).toMatchObject({
+        await Promise.all([
+          within(2000, dispose()),
+          expect(closing).rejects.toMatchObject({
             _tag: 'CatalogueUnavailable',
             cause: { _tag: 'SearchRequestError', cause: { name: 'RequestAbortedError' } },
-          });
-        }
+          }),
+        ]);
         await active.waitFor(0);
       }
     );
@@ -279,22 +257,19 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
             meta: { statusCode: 503, body: { error: { type: 'unavailable' } } },
           },
         };
-        expect(await Effect.runPromise(Effect.flip(adapter.read.wallpaper('retry')))).toMatchObject(
-          { _tag: 'CatalogueUnavailable', cause: underlying }
-        );
-        expect(
-          await Effect.runPromise(
-            Effect.flip(
-              adapter.projectionStore.apply(
-                buildWallpaperPublished('retry', {
-                  profileId: 'profile',
-                  source: 'wallpaperdb/test',
-                  eventId: 'retry',
-                })
-              )
-            )
+        await expect(adapter.readWallpaper('retry')).rejects.toMatchObject({
+          _tag: 'CatalogueUnavailable',
+          cause: underlying,
+        });
+        await expect(
+          adapter.apply(
+            buildWallpaperPublished('retry', {
+              profileId: 'profile',
+              source: 'wallpaperdb/test',
+              eventId: 'retry',
+            })
           )
-        ).toMatchObject({ _tag: 'ProjectionUnavailable', cause: underlying });
+        ).rejects.toMatchObject({ _tag: 'ProjectionUnavailable', cause: underlying });
       }
     );
   });
@@ -307,7 +282,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           ? gatewayDsl.openSearch.json(response, { error: { type: 'rejected' }, status }, status)
           : gatewayDsl.openSearch.json(response, { found: false }, 404),
       async (adapter) => {
-        expect(await Effect.runPromise(adapter.read.wallpaper('missing'))).toBeNull();
+        expect(await adapter.readWallpaper('missing')).toBeNull();
         expect(requests).toBe(4);
       }
     );
@@ -328,15 +303,13 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
         gatewayDsl.openSearch.json(response, { error: { type: 'rejected' }, status }, status);
       },
       async (adapter) => {
-        expect(await Effect.runPromise(Effect.flip(adapter.read.profile('profile')))).toMatchObject(
-          {
-            _tag: 'CatalogueUnavailable',
-            cause: {
-              _tag: 'SearchRequestError',
-              cause: { name: 'ResponseError', statusCode: status, errorType: 'rejected' },
-            },
-          }
-        );
+        await expect(adapter.readProfile('profile')).rejects.toMatchObject({
+          _tag: 'CatalogueUnavailable',
+          cause: {
+            _tag: 'SearchRequestError',
+            cause: { name: 'ResponseError', statusCode: status, errorType: 'rejected' },
+          },
+        });
         expect(requests).toBe(attempts);
       }
     );
@@ -350,7 +323,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
         gatewayDsl.openSearch.json(response, { error: { type: 'rejected' }, status }, status);
       },
       async (adapter) => {
-        const deletion = adapter.projectionStore.apply({
+        const deletion = adapter.apply({
           _tag: 'ProfileDeleted',
           occurrence: {
             source: 'wallpaperdb/test',
@@ -360,9 +333,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           profileId: 'profile',
           version: 2,
         });
-        expect(await Effect.runPromise(Effect.flip(deletion))).toMatchObject({
-          _tag: 'ProjectionUnavailable',
-        });
+        await expect(deletion).rejects.toMatchObject({ _tag: 'ProjectionUnavailable' });
         expect(requests).toBe(1);
       }
     );
@@ -380,24 +351,22 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           404
         ),
       async (adapter) => {
-        expect(await Effect.runPromise(adapter.read.wallpaper('missing'))).toBeNull();
-        expect(await Effect.runPromise(adapter.read.profile('missing'))).toBeNull();
+        expect(await adapter.readWallpaper('missing')).toBeNull();
+        expect(await adapter.readProfile('missing')).toBeNull();
         missingIndex = true;
-        const failures = await Promise.all([
-          Effect.runPromise(Effect.flip(adapter.read.wallpaper('missing'))),
-          Effect.runPromise(Effect.flip(adapter.read.profile('missing'))),
-        ]);
-        for (const failure of failures) {
-          expect(failure).toMatchObject({
-            _tag: 'CatalogueUnavailable',
+        const indexMissing = {
+          _tag: 'CatalogueUnavailable',
+          cause: {
+            _tag: 'SearchRequestError',
             cause: {
-              _tag: 'SearchRequestError',
-              cause: {
-                meta: { statusCode: 404, body: { error: { type: 'index_not_found_exception' } } },
-              },
+              meta: { statusCode: 404, body: { error: { type: 'index_not_found_exception' } } },
             },
-          });
-        }
+          },
+        };
+        await Promise.all([
+          expect(adapter.readWallpaper('missing')).rejects.toMatchObject(indexMissing),
+          expect(adapter.readProfile('missing')).rejects.toMatchObject(indexMissing),
+        ]);
       }
     );
   });
@@ -416,11 +385,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
     await gatewayDsl.openSearch.withControlledEndpoint(
       (_request, response) => gatewayDsl.openSearch.json(response, result),
       async (options) => {
-        const failure = await Effect.runPromise(
-          TombstoneStore.use((store) => store.removeStoredUntil('2026-01-01T00:00:00.000Z')).pipe(
-            Effect.flip,
-            Effect.provide(openSearchLayer(options))
-          )
+        const { failure } = await gatewayDsl.openSearch.tombstoneSweepFailure(
+          options,
+          '2026-01-01T00:00:00.000Z'
         );
         expect(failure).toMatchObject({ _tag: 'TombstonesUnavailable' });
         expect(Cause.pretty(Cause.fail(failure))).not.toContain('private-profile-id');
@@ -429,7 +396,6 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
     );
   });
   it('logs HTTP status and error type without response reasons when a tombstone sweep fails', async () => {
-    const logged: string[] = [];
     await gatewayDsl.openSearch.withControlledEndpoint(
       (_request, response) =>
         gatewayDsl.openSearch.json(
@@ -444,16 +410,9 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           429
         ),
       async (options) => {
-        const failure = await Effect.runPromise(
-          TombstoneStore.use((store) => store.removeStoredUntil('2026-01-01T00:00:00.000Z')).pipe(
-            Effect.flip,
-            Effect.provide(
-              Layer.merge(
-                openSearchLayer(options),
-                Logger.layer([Logger.map(Logger.formatJson, (line) => logged.push(line))])
-              )
-            )
-          )
+        const { failure, logged } = await gatewayDsl.openSearch.tombstoneSweepFailure(
+          options,
+          '2026-01-01T00:00:00.000Z'
         );
         expect(failure).toMatchObject({ _tag: 'TombstonesUnavailable' });
         expect(logged.some((line) => line.includes('"statusCode":429'))).toBe(true);
@@ -476,14 +435,12 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           ),
         async (adapter) => {
           expect(
-            await Effect.runPromise(
-              adapter.projectionStore.apply(
-                buildWallpaperPublished('rejected', {
-                  profileId: 'profile',
-                  source: 'wallpaperdb/test',
-                  eventId: 'rejected',
-                })
-              )
+            await adapter.apply(
+              buildWallpaperPublished('rejected', {
+                profileId: 'profile',
+                source: 'wallpaperdb/test',
+                eventId: 'rejected',
+              })
             )
           ).toEqual({ _tag: 'Rejected' });
         }

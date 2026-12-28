@@ -21,15 +21,15 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
       };
     });
 
-    const { name, read } = owner.createProfileSource(`${origin}/`);
-    expect(name).toBe('profiles');
+    const source = owner.createProfileSource(`${origin}/`);
+    expect(source.name).toBe('profiles');
 
-    const first = await Effect.runPromise(read(undefined));
+    const first = await gatewayDsl.backfills.readPage(source);
     expect(first.changes).toHaveLength(100);
     expect(first.changes[0]).toEqual(published(profile('user-000', 7)));
     expect(first.next).toBeDefined();
 
-    const last = await Effect.runPromise(read(first.next));
+    const last = await gatewayDsl.backfills.readPage(source, first.next);
     expect(last).toEqual({ changes: [published(profile('user-100', 7))] });
   });
 
@@ -48,7 +48,7 @@ describe('Owning service as a backfill source', drivenAdapterUnitTests, () => {
       undefined
     );
 
-    const error = await Effect.runPromise(adapter.read(undefined).pipe(Effect.flip));
+    const error = await gatewayDsl.backfills.readFailure(adapter);
     expect(error.cause).toEqual({ category: 'configuration' });
   });
 

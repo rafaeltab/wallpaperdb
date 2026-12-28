@@ -1,4 +1,3 @@
-import { Deferred, Effect, Fiber } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { gatewayDsl } from './dsl/index.js';
@@ -13,23 +12,14 @@ describe('Live projection catch-up', drivingAdapterIntegrationTests, () => {
 
   /** Handles a deletion only once the test releases its Profile. */
   function consume(projectionVersion: number) {
-    const releases = new Map<string, Deferred.Deferred<void>>();
     const project = gatewayDsl.nats.controlledProjection();
-    const released = (id: string) => {
-      const release = releases.get(id) ?? Deferred.makeUnsafe<void>();
-      releases.set(id, release);
-      return release;
-    };
-    project.respond = (change) =>
-      change._tag === 'ProfileDeleted'
-        ? Deferred.await(released(change.profileId)).pipe(Effect.as({ _tag: 'Completed' }))
-        : Effect.succeed({ _tag: 'Ignored' });
+    const release = project.holdProfileDeletions();
     const live = broker.startLiveProjection(project, { projectionVersion });
     return {
       started: () =>
         project.changes.map((change) => change._tag === 'ProfileDeleted' && change.profileId),
       waitUntilStarted: (count: number) => project.waitForChanges(count),
-      release: (id: string) => Effect.runSync(Deferred.succeed(released(id), undefined)),
+      release,
       catchUp: live.catchUp,
       ready: live.ready,
     };
@@ -58,16 +48,19 @@ describe('Live projection catch-up', drivingAdapterIntegrationTests, () => {
     });
     await connection.flush();
 
-    const catchingUp = live.catchUp();
+    let caughtUp = false;
+    const catchingUp = live.catchUp().finally(() => {
+      caughtUp = true;
+    });
     // A third inspection means that the first two found the event unfinished.
     await inspections.waitFor(3);
-    expect(catchingUp.pollUnsafe()).toBeUndefined();
+    expect(caughtUp).toBe(false);
 
     await publishDeletion('later');
     live.release('earlier');
     await live.waitUntilStarted(2);
     expect(live.started()).toEqual(['earlier', 'later']);
-    await Effect.runPromise(Fiber.join(catchingUp));
+    await catchingUp;
     live.release('later');
   });
 
@@ -75,7 +68,7 @@ describe('Live projection catch-up', drivingAdapterIntegrationTests, () => {
     const live = consume(12);
     await live.ready();
     await broker.publish('wallpaper.unrelated', '{}');
-    await expect(Effect.runPromise(Fiber.join(live.catchUp()))).resolves.toBeUndefined();
+    await expect(live.catchUp()).resolves.toBeUndefined();
     expect(live.started()).toEqual([]);
   });
 
@@ -84,7 +77,7 @@ describe('Live projection catch-up', drivingAdapterIntegrationTests, () => {
     const live = consume(13);
     await live.ready();
     live.release('retained');
-    await Effect.runPromise(Fiber.join(live.catchUp()));
+    await live.catchUp();
     expect(live.started()).toEqual(['retained']);
   });
 });

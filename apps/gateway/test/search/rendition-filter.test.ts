@@ -1,14 +1,9 @@
-import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  Catalogue,
-  CatalogueRead,
-  catalogueLayer,
-  type RenditionFilter,
-  type RenditionSelection,
-  type SearchWallpapers,
+import type {
+  RenditionFilter,
+  RenditionSelection,
+  SearchWallpapers,
 } from '../../src/capabilities/catalogue/index.js';
-import { signedCursorsLayer } from '../../src/cursors/index.js';
 import {
   type AssetDeliveryCapabilities,
   originalOnlyDelivery,
@@ -82,20 +77,8 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     ]);
   }
 
-  const catalogueOver = (scope: AliasedOpenSearchDsl) =>
-    catalogueLayer().pipe(
-      Layer.provide([
-        Layer.succeed(CatalogueRead, scope.read),
-        signedCursorsLayer({ secret: 'rendition-filter', expirationMs: 60_000 }),
-      ])
-    );
-
   async function page(scope: AliasedOpenSearchDsl, query: SearchWallpapers) {
-    const outcome = await Effect.runPromise(
-      Catalogue.use((catalogue) => catalogue.search(query)).pipe(
-        Effect.provide(catalogueOver(scope))
-      )
-    );
+    const outcome = await scope.browseCatalogue(query);
     if (outcome._tag !== 'Found') throw new Error(`Search was ${outcome._tag}`);
     return {
       ids: outcome.value.wallpapers.map(({ wallpaperId }) => wallpaperId),
@@ -383,16 +366,14 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     try {
       const added = await store.getIndexMapping(earlierIndex);
       expect(added.properties.asset.properties.outputs).toEqual(outputs);
-      const { read, project } = scope.through(upgraded);
+      const reopened = scope.through(upgraded);
       const found = async (rendition?: RenditionSelection) =>
-        (
-          await Effect.runPromise(read.search({ size: 10, sortOrder: 'asc', rendition }))
-        ).entries.map(({ wallpaper }) => wallpaper.wallpaperId);
+        (await reopened.searchWallpapers({ rendition })).entries.map(
+          ({ wallpaper }) => wallpaper.wallpaperId
+        );
       expect(await found()).toEqual([id]);
       expect(await found({ format: 'webp' })).toEqual([]);
-      await Effect.runPromise(
-        project.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', qualifiedDelivery))
-      );
+      await reopened.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', qualifiedDelivery));
       expect(await found({ format: 'webp' })).toEqual([id]);
     } finally {
       await upgraded.dispose();

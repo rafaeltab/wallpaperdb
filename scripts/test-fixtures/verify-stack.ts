@@ -10,11 +10,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
-import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type TestContext } from "vitest";
 import { stackInputs } from "../lib/stack-inputs.ts";
+import { freePorts } from "../test-ports.ts";
 
 const script = new URL("../verify.ts", import.meta.url).pathname;
 
@@ -124,26 +124,6 @@ globalThis.fetch = (url, options) => String(url).startsWith("https://api.clerk.c
 	? Promise.resolve(Response.json([{ id: "user_1", bypass_client_trust: true, email_addresses: [{ email_address: "ada@example.com" }] }]))
 	: real(url, options);
 `;
-
-async function freePorts(count: number) {
-	const servers: Server[] = [];
-	const ports: number[] = [];
-	for (let index = 0; index < count; index += 1) {
-		const server = createServer();
-		await new Promise<void>((done) => server.listen(0, "0.0.0.0", done));
-		const address = server.address();
-		if (!address || typeof address === "string")
-			throw new Error("Expected TCP port.");
-		ports.push(address.port);
-		servers.push(server);
-	}
-	await Promise.all(
-		servers.map(
-			(server) => new Promise<void>((done) => server.close(() => done())),
-		),
-	);
-	return ports;
-}
 
 export async function startReadyServer(
 	t: TestContext,

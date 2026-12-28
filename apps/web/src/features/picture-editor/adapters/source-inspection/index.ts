@@ -62,11 +62,18 @@ export async function inspectPictureSource(
   onLocalDecode?: () => void
 ): Promise<SourceInspection> {
   const bytes = pictureBytes(file, signal);
+  let localDecodeStarted = false;
+  const notifyLocalDecode = () => {
+    localDecodeStarted = true;
+    onLocalDecode?.();
+  };
   try {
-    return await dispatchInspection(bytes, file, policy, signal, onLocalDecode);
+    return await dispatchInspection(bytes, file, policy, signal, notifyLocalDecode);
   } catch (cause) {
     if (cause instanceof ReadFailure)
-      return refused('Unable to read this picture. Choose it again.');
+      return localDecodeStarted
+        ? invalidLocal('Unable to read this picture. Choose it again.')
+        : refused('Unable to read this picture. Choose it again.');
     if (cause instanceof DamagedPicture || cause instanceof UnclearRange) return unclearHdr;
     throw cause;
   }

@@ -271,6 +271,27 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     });
   });
 
+  it('prefers structural RIFF or malformed-chunk errors over later WebP dimension-limit errors', async () => {
+    const badRiff = webpContainer([webpLosslessChunk(10001, 10000)]);
+    badRiff.writeUInt32LE(badRiff.length, 4);
+    expect(await open(badRiff, 'image/webp')).toMatchObject({
+      ok: false,
+      error: 'Choose a picture with valid dimensions.',
+      retryable: true,
+    });
+
+    const badVp8x = Buffer.alloc(16);
+    badVp8x.write('VP8X');
+    badVp8x.writeUInt32LE(8, 4);
+    expect(
+      await open(webpContainer([badVp8x, webpLosslessChunk(10001, 10000)]), 'image/webp')
+    ).toMatchObject({
+      ok: false,
+      error: 'Choose a picture with valid dimensions.',
+      retryable: true,
+    });
+  });
+
   it('refuses a WebP with trailing unparsed bytes inside the RIFF size', async () => {
     const trailing = webpContainer([webpLosslessChunk(64, 64)], Buffer.from([1, 2, 3]));
     expect(await open(trailing, 'image/webp')).toMatchObject({
@@ -295,16 +316,16 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     expect(decode).not.toHaveBeenCalled();
   });
 
-  it('stops at the VP8X animation flag without scanning large animated WebP frames', async () => {
+  it('stops at the VP8X animation flag without scanning multiple large animated WebP frames', async () => {
     const header = Buffer.alloc(30);
     header.write('RIFF', 0);
     header.write('WEBPVP8X', 8);
     header.writeUInt32LE(10, 16);
     header[20] = 2;
-    const hugeAnmf = Buffer.alloc(4 * 1024 * 1024, 1);
-    hugeAnmf.write('ANMF', 0);
-    hugeAnmf.writeUInt32LE(hugeAnmf.length - 8, 4);
-    const file = new CountedBlob([header, hugeAnmf], { type: 'image/webp' });
+    const frame = Buffer.alloc(128 * 1024, 1);
+    frame.write('ANMF', 0);
+    frame.writeUInt32LE(frame.length - 8, 4);
+    const file = new CountedBlob([header, frame, frame], { type: 'image/webp' });
     expect(
       await openPicture(file, picturePolicy, limits, new AbortController().signal)
     ).toMatchObject({
@@ -349,5 +370,40 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
       expect(avifResult.ok && 'original' in avifResult.source).toBe(true);
       expect(avifFile.bytesRead).toBeLessThanOrEqual(65536);
     }
+  });
+
+  it('refuses a policy-admitted gain-map JPEG exceeding temporaryInput.maxPixels', async () => {
+    const gainMap = new Blob([await fixture('profile-hdr/android-xmp.jpg')], {
+      type: 'image/jpeg',
+    });
+    const tightPixels = {
+      ...picturePolicy,
+      temporaryInput: {
+        ...picturePolicy.temporaryInput,
+        models: ['android-gain-map-jpeg'] as const,
+        maxPixels: 1,
+      },
+    };
+    expect(await openPicture(gainMap, tightPixels, limits, new AbortController().signal)).toEqual({
+      ok: false,
+      refusal: expect.stringContaining('more than 0 million pixels'),
+    });
+  });
+
+  it('refuses an HDR AVIF with missing or truncated ispe with the open-failure message', async () => {
+    const noIspe = new Blob([avif([nclx(16)])], { type: 'image/avif' });
+    expect(await openPicture(noIspe, picturePolicy, limits, new AbortController().signal)).toEqual({
+      ok: false,
+      refusal: 'Unable to open this picture. Choose it again.',
+    });
+    const shortIspe = new Blob([avif([box('ispe', Buffer.alloc(4)), nclx(16)])], {
+      type: 'image/avif',
+    });
+    expect(
+      await openPicture(shortIspe, picturePolicy, limits, new AbortController().signal)
+    ).toEqual({
+      ok: false,
+      refusal: 'Unable to open this picture. Choose it again.',
+    });
   });
 });

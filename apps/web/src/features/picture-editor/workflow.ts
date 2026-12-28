@@ -327,6 +327,10 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
   ) {
     const controller = startOpening(framed);
     let localPending: PictureSelection<Input, Bytes> | null = null;
+    const stale = () =>
+      controller.signal.aborted ||
+      !current(originatingSession) ||
+      Boolean(localPending && state.selection !== localPending);
     let result: PictureOpenResult<Bytes>;
     try {
       result = await dependencies.openPicture(file, policy, profile.limits, controller.signal, () =>
@@ -342,12 +346,12 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
         )
       );
     } catch (cause) {
-      if (controller.signal.aborted || !current(originatingSession)) return;
+      if (stale()) return;
       finishOpening(controller);
       reportOpenFailure(cause, framed, localPending, file);
       return;
     }
-    if (controller.signal.aborted || !current(originatingSession)) {
+    if (stale()) {
       if (result.ok) result.source.dispose();
       return;
     }

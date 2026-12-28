@@ -85,8 +85,7 @@ async function readSegmentPayload(
 ) {
   if (marker === 0xe1 || marker === 0xe2) {
     readMetadata(header, marker, await bytes.read(offset + 4, length - 2), offset + 4);
-  } else if (extractDimensions && !header.dimensions && sofMarkers.has(marker)) {
-    if (length < 8) throw new DamagedPicture();
+  } else if (extractDimensions && !header.dimensions && sofMarkers.has(marker) && length >= 8) {
     const frame = await bytes.read(offset + 4, 5);
     header.dimensions = { width: frame.getUint16(3), height: frame.getUint16(1) };
   }
@@ -114,6 +113,8 @@ async function readHeader(bytes: PictureBytes, position: number, extractDimensio
       const next = await nextHeaderMarker(bytes, offset);
       offset = next.offset;
       if (next.marker === 0xd9) return { ...header, stop: 'eoi' as const, stopOffset: offset + 2 };
+      if (next.marker === 0xda && !extractDimensions)
+        return { ...header, stop: 'sos' as const, stopOffset: 0 };
       if (isStandaloneMarker(next.marker, false)) {
         offset += 2;
         continue;

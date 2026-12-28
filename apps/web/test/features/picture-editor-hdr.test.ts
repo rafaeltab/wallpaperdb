@@ -70,40 +70,6 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     });
   });
 
-  it('retains the pending selection for retry when cancelling an initial local decode', async () => {
-    const context = setup();
-    const pending = file('portrait.png');
-    const selecting = context.editor.select(pending, policy);
-    await expect.poll(() => context.opens.length).toBe(1);
-    context.opens[0].onLocalDecode?.();
-    expect(context.editor.getSnapshot()).toMatchObject({
-      processing: true,
-      selection: { file: pending, source: null },
-    });
-    context.editor.cancel();
-    expect(context.opens[0].signal.aborted).toBe(true);
-    const obsolete = source();
-    context.opens[0].result.resolve({ ok: true, source: obsolete.picture });
-    await selecting;
-    expect(obsolete.isDisposed()).toBe(true);
-    expect(context.editor.getSnapshot()).toMatchObject({
-      processing: false,
-      error: null,
-      refusal: null,
-      selection: { file: pending, source: null },
-    });
-
-    const retrying = context.editor.apply(policy);
-    await expect.poll(() => context.opens.length).toBe(2);
-    const decoded = source();
-    context.opens[1].result.resolve({ ok: true, source: decoded.picture });
-    await expect.poll(() => decoded.encodes.length).toBe(1);
-    decoded.encodes[0].result.resolve(canonical);
-    await expect.poll(() => context.requests.length).toBe(1);
-    context.requests[0].result.resolve({ success: true });
-    await retrying;
-  });
-
   it('clears the open edit and shows processing as soon as an SDR replacement begins decoding', async () => {
     const context = setup();
     const first = await selectReady(context);

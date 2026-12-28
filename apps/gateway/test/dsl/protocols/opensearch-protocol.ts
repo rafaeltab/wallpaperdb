@@ -86,7 +86,6 @@ export class LiveOpenSearchProtocol {
     await this.search.destroy();
   }
 
-  /** Removes every document and keeps the indices. */
   async empty(): Promise<void> {
     const { wallpaperIndex, profileIndex, assetColorsIndex, assetCapabilitiesIndex } = this.options;
     const index = [wallpaperIndex, profileIndex, assetColorsIndex, assetCapabilitiesIndex];

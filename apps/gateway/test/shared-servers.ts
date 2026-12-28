@@ -27,7 +27,6 @@ export async function connectSharedServer<T>(path: string): Promise<T> {
   }
 }
 
-/** The URL of a new, empty database on the shared PostgreSQL server. */
 export async function createDatabase(): Promise<string> {
   const name = `owner_${crypto.randomUUID().replaceAll('-', '')}`;
   return (await connectSharedServer<{ url: string }>(`/postgres?name=${name}`)).url;

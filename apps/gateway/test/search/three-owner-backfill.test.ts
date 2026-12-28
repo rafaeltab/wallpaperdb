@@ -29,12 +29,22 @@ describe.each(orders)(
     let colors: Awaited<ReturnType<typeof startColorExtractor>>;
 
     beforeAll(async () => {
-      const [forWallpapers, forAssets, forColors] = await Promise.all([
+      const unwrap = <T>(result: PromiseSettledResult<T>): T => {
+        if (result.status === 'rejected') throw result.reason;
+        return result.value;
+      };
+      const setup = await Promise.allSettled([
         gatewayDsl.createDatabase(),
         gatewayDsl.createDatabase(),
         gatewayDsl.createDatabase(),
         stack.setup(),
       ]);
+      for (const result of setup) if (result.status === 'rejected') throw result.reason;
+      const [forWallpapers, forAssets, forColors] = [
+        unwrap(setup[0]),
+        unwrap(setup[1]),
+        unwrap(setup[2]),
+      ];
       const natsUrl = stack.nats.config.endpoints.fromHost;
       const token = gatewayDsl.backfillToken;
       const closedLater = async <T extends { stop(): Promise<unknown> }>(starting: Promise<T>) => {
@@ -42,16 +52,31 @@ describe.each(orders)(
         closing.push(owner.stop);
         return owner;
       };
-      [wallpapers, assets, colors] = await Promise.all([
+      const started = await Promise.allSettled([
         closedLater(startWallpaperApplication({ databaseUrl: forWallpapers, natsUrl, token })),
         closedLater(startAssetApplication({ databaseUrl: forAssets, natsUrl, token })),
         closedLater(startColorExtractor({ databaseUrl: forColors, natsUrl, token })),
       ]);
+      for (const result of started) if (result.status === 'rejected') throw result.reason;
+      [wallpapers, assets, colors] = [unwrap(started[0]), unwrap(started[1]), unwrap(started[2])];
     }, gatewayDsl.openSearch.setupTimeout);
 
     afterAll(async () => {
-      for (const close of closing.reverse()) await close();
-      await stack.destroy();
+      const errors: unknown[] = [];
+      for (const close of closing.reverse()) {
+        try {
+          await close();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      try {
+        await stack.destroy();
+      } catch (error) {
+        errors.push(error);
+      }
+      if (errors.length > 0)
+        throw new AggregateError(errors, 'Failed to tear down three-owner backfill stack');
     });
 
     /**

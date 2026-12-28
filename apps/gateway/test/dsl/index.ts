@@ -194,7 +194,6 @@ export const gatewayDsl = {
 
   backfillToken: defaultBackfillSourceToken,
   operatorToken: defaultGatewayOperatorToken,
-  /** An owning service's own database. */
   createDatabase,
   withRealStack(options?: { app?: boolean; configOverrides?: Partial<Config> }) {
     return new GatewayStackProtocol(options);

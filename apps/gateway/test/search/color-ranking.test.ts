@@ -99,8 +99,17 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
           })
         ).toBe(false);
       };
+      const cases = references.filter((reference) => reference.quality === quality);
+      // Cap in-flight queries so 372 cases don't flood the shared single-node OpenSearch container.
+      const concurrency = 16;
+      let next = 0;
       await Promise.all(
-        references.filter((reference) => reference.quality === quality).map(matches)
+        Array.from({ length: Math.min(concurrency, cases.length) }, async () => {
+          while (next < cases.length) {
+            const entry = cases[next++];
+            if (entry) await matches(entry);
+          }
+        })
       );
     }
   );

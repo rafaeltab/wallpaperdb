@@ -57,35 +57,55 @@ export class SearchServer {
     if (operation === '_mget') {
       const { ids } = JSON.parse(body) as { ids: string[] };
       return this.reply(`read-many ${index}`, () => ({
-        docs: ids.map((id) => ({ _source: this.documents.get(`${index}/${id}`)?.source })),
+        docs: ids.map((id) => {
+          const source = this.documents.get(`${index}/${id}`)?.source;
+          return source ? { found: true, _source: source } : { found: false };
+        }),
       }));
     }
     const id = decodeURIComponent(encoded);
-    const key = `${index}/${id}`;
-    if (request.method === 'GET') {
-      const stored = this.documents.get(key);
-      return this.reply(
-        `read ${key}`,
-        () => ({
-          _index: index,
-          _id: id,
-          _seq_no: stored?.seqNo,
-          _primary_term: 1,
-          _source: stored?.source,
-        }),
-        stored ? 200 : 404
-      );
-    }
-    if (request.method === 'DELETE')
-      return this.reply(
-        `delete ${key}`,
-        () => ({ result: 'deleted' }),
-        this.documents.delete(key) ? 200 : 404
-      );
-    return this.write(index, id, body, searchParams);
+    if (request.method === 'GET' && operation === '_doc') return this.readOne(index, id);
+    if (request.method === 'DELETE' && operation === '_doc') return this.removeOne(index, id);
+    if (operation === '_doc' || operation === '_create')
+      return this.write(index, id, body, searchParams, operation === '_create');
+    return [
+      {
+        error: {
+          type: 'unsupported_operation',
+          reason: `Controlled search server does not support ${request.method} ${pathname}`,
+        },
+        status: 501,
+      },
+      501,
+    ];
   }
 
-  /** Only what a refresh made searchable is found by a query. */
+  private async readOne(index: string, id: string): Promise<[object, number]> {
+    const key = `${index}/${id}`;
+    const [response, status] = await this.reply(`read ${key}`, () => ({}));
+    if (status !== 200) return [response, status];
+    const stored = this.documents.get(key);
+    if (!stored) return [{ found: false }, 404];
+    return [
+      {
+        _index: index,
+        _id: id,
+        _seq_no: stored.seqNo,
+        _primary_term: 1,
+        _source: stored.source,
+      },
+      200,
+    ];
+  }
+
+  private async removeOne(index: string, id: string): Promise<[object, number]> {
+    const key = `${index}/${id}`;
+    const [response, status] = await this.reply(`delete ${key}`, () => ({ result: 'deleted' }));
+    if (status !== 200) return [response, status];
+    if (!this.documents.delete(key)) return [{ found: false }, 404];
+    return [response, status];
+  }
+
   private found(index: string, body: string): string[] {
     const { query } = JSON.parse(body) as { query: { term?: Record<string, unknown> } };
     const [[field, value], ...others] = Object.entries(query.term ?? {});
@@ -128,7 +148,8 @@ export class SearchServer {
     index: string,
     id: string,
     body: string,
-    options: URLSearchParams
+    options: URLSearchParams,
+    createOnly = false
   ): Promise<[object, number]> {
     const key = `${index}/${id}`;
     const refreshes = options.get('refresh') === 'true';
@@ -141,7 +162,7 @@ export class SearchServer {
     const stored = this.documents.get(key);
     const conflicts =
       expected === null
-        ? options.get('op_type') === 'create' && stored !== undefined
+        ? (createOnly || options.get('op_type') === 'create') && stored !== undefined
         : stored?.seqNo !== Number(expected);
     if (conflicts)
       return [{ error: { type: 'version_conflict_engine_exception' }, status: 409 }, 409];

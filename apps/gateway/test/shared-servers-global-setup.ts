@@ -19,7 +19,6 @@ import type { TestProject } from 'vitest/node';
 const avoidHumongousBuffers = '-XX:G1HeapRegionSize=4m';
 
 interface SharedServer {
-  /** What a worker needs to use the server, which starts on the first call. */
   answer(options: URLSearchParams): Promise<object>;
   stop(): Promise<unknown>;
 }
@@ -70,7 +69,6 @@ const PostgresTester = createDefaultTesterBuilder()
   .with(PostgresTesterBuilder)
   .build();
 
-/** Every request with a new name gets a new database on the one server. */
 const postgres = () => {
   const created = new Map<string, Promise<object>>();
   // PostgreSQL rejects concurrent CREATE DATABASE calls cloning template1.
@@ -130,11 +128,6 @@ async function respond(answer: Promise<object>, response: ServerResponse) {
   }
 }
 
-/**
- * Own the physical servers that this invocation's workers share, each started on the first request
- * from a selected test. Workers own their indices, databases and clients. Tag-filtered runs that
- * select no tests of a server don't start it.
- */
 export default async function setup(project: TestProject) {
   const servers: Record<string, SharedServer> = {
     '/opensearch': openSearch(),
@@ -148,6 +141,12 @@ export default async function setup(project: TestProject) {
       response.end();
       return;
     }
+    if (searchParams.has('warm')) {
+      shared.answer(searchParams).catch(() => {});
+      response.statusCode = 204;
+      response.end();
+      return;
+    }
     void respond(shared.answer(searchParams), response);
   });
   server.listen(0, '127.0.0.1');
@@ -155,14 +154,15 @@ export default async function setup(project: TestProject) {
   const { port } = server.address() as AddressInfo;
   project.provide('gatewaySharedServers', `http://127.0.0.1:${port}`);
 
-  // The integration suite certainly needs OpenSearch, which starts while the other tests run.
-  const { tagsFilter } = project.vitest.config;
-  if (tagsFilter?.length === 1 && tagsFilter[0] === 'boundary/integration')
-    servers['/opensearch'].answer(new URLSearchParams()).catch(() => {});
-
   return async () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    await Promise.all(Object.values(servers).map((shared) => shared.stop()));
+    const stopped = await Promise.allSettled(Object.values(servers).map((shared) => shared.stop()));
+    const failed = stopped.filter((result) => result.status === 'rejected');
+    if (failed.length > 0)
+      throw new AggregateError(
+        failed.map((result) => result.reason),
+        'Failed to stop shared test servers'
+      );
   };
 }

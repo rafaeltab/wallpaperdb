@@ -9,5 +9,5 @@ export default defineConfig({
   schema: './src/db/schema.ts',
   out: './drizzle',
   dialect: 'postgresql',
-  ...(url === undefined ? {} : { dbCredentials: { url } }),
+  dbCredentials: url === undefined ? undefined : { url },
 });

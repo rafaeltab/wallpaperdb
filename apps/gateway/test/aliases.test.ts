@@ -305,6 +305,30 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     expect(exhausted.pageInfo.endCursor).toBeNull();
   });
 
+  it('pages queries that already name the scope with the catalogue cursors', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const dsl = raw.scoped();
+    const token = dsl.aliases.token('casematch');
+
+    await dsl.publishProfile(buildProfile('a-profile', 'lower', { displayName: token }));
+    await dsl.publishProfile(buildProfile('B-profile', 'upper', { displayName: token }));
+
+    const firstPage = dsl.expectFoundProfiles(await dsl.searchProfiles({ query: token, first: 1 }));
+    const secondPage = dsl.expectFoundProfiles(
+      await dsl.searchProfiles({
+        query: token,
+        first: 1,
+        after: firstPage.pageInfo.endCursor ?? undefined,
+      })
+    );
+
+    expect(secondPage.profiles.map((profile) => profile.id)).toEqual(['a-profile']);
+    expect(raw.driver.profileSelections.at(-1)).toMatchObject({
+      query: token,
+      searchAfter: [expect.any(Number), dsl.aliases.profile('B-profile')],
+    });
+  });
+
   it('round-trips a 60-64 character logical handle through publish, lookup, and search', async () => {
     const raw = await gatewayDsl.catalogue.inProcess();
     const dsl = raw.scoped();

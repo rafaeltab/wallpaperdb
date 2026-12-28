@@ -14,17 +14,6 @@ const SCAN_PAGE_SIZE = 50;
 const DEFAULT_PAGE_SIZE = 10;
 const invalidCursor = { _tag: 'Ok', value: { _tag: 'InvalidCursor' } } as const;
 
-/**
- * The scope's handles carry its prefix, so a logical query can only match them once it carries
- * the prefix too. Display names stay as published, so the query is also searched as written.
- */
-function physicalQueries(aliases: AliasScope, query: string): string[] {
-  const [, leading = '', written = '', trailing = ''] = QUERY_PARTS.exec(query) ?? [];
-  const fragment = written.toLowerCase();
-  if (fragment.startsWith(aliases.prefix) || !HANDLE_FRAGMENT.test(fragment)) return [query];
-  return [`${leading}${aliases.handleQuery(fragment)}${trailing}`, query];
-}
-
 async function scanOwnedProfiles(
   search: SearchProfilesIn,
   aliases: AliasScope,
@@ -66,21 +55,30 @@ function decodeCursor(aliases: AliasScope, cursor: string | undefined) {
 
 /**
  * Searches a catalogue that other scopes write to as if it held only this scope's profiles.
- * The catalogue still validates the search; the pages are cut here, because its own pages
- * count other scopes' profiles.
+ * A query that names the scope matches nothing else, so the catalogue pages it. Any other query
+ * is validated by the catalogue and paged here, because its pages count other scopes' profiles.
  */
 export async function searchScopedProfiles(
   search: SearchProfilesIn,
   aliases: AliasScope,
   query: SearchProfiles
 ): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
+  const [, leading = '', written = '', trailing = ''] = QUERY_PARTS.exec(query.query) ?? [];
+  const fragment = written.toLowerCase();
+  if (fragment.startsWith(aliases.prefix)) return search(query);
+
   const resumed = decodeCursor(aliases, query.after);
   const validated = await search({ ...query, after: resumed ? undefined : query.after });
   if (validated._tag !== 'Ok' || validated.value._tag !== 'Found') return validated;
   if (query.after !== undefined && resumed?.query !== query.query) return invalidCursor;
 
+  // Handles carry the scope prefix and display names do not, so a handle-shaped query is
+  // searched both ways.
+  const physicalQueries = HANDLE_FRAGMENT.test(fragment)
+    ? [`${leading}${aliases.handleQuery(fragment)}${trailing}`, query.query]
+    : [query.query];
   const owned = new Map<string, Profile>();
-  for (const physical of physicalQueries(aliases, query.query)) {
+  for (const physical of physicalQueries) {
     const scanned = await scanOwnedProfiles(search, aliases, physical, owned);
     if (scanned._tag !== 'Ok') return scanned;
   }

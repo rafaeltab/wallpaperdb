@@ -4,7 +4,6 @@ import { dirname, resolve } from "node:path";
 import { glob, readFile } from "node:fs/promises";
 import yaml from "yaml";
 
-/** Non-root workspaces whose package.json has the given script, like a Turbo run of that task. */
 export async function workspacesWithScript(root: string, script: string) {
 	const { packages } = z
 		.object({ packages: z.array(z.string()) })

@@ -629,7 +629,46 @@ test(
 	},
 );
 
-/** One line of source holding a function of the given cyclomatic complexity. */
+test(
+	"the complexity check scores the same functions of real source files as the CRAP report",
+	commandTests,
+	(t) => {
+		const project = fixture(t);
+		fs.writeFileSync(
+			path.join(project.workspace, "../../pnpm-workspace.yaml"),
+			"packages: [apps/*]\n",
+		);
+		fs.writeFileSync(
+			path.join(project.workspace, "package.json"),
+			JSON.stringify({
+				name: "wallpaper",
+				scripts: { "check-crap": "wallpaperdb-crap check" },
+			}),
+		);
+		fs.cpSync(
+			path.join(repository, "src"),
+			path.join(project.workspace, "src"),
+			{ recursive: true },
+		);
+		const functions = (output: string, columns: number[]) =>
+			output
+				.trim()
+				.split("\n")
+				.slice(1)
+				.map((row) => columns.map((column) => row.split("\t")[column]))
+				.sort();
+
+		const report = project.run("report");
+		expect(report.status, report.stderr).toBe(0);
+		const complexity = project.run("complexity", 0);
+		expect(complexity.status, complexity.stderr).toBe(1);
+		expect(complexity.stdout).toContain("src/crap.mts");
+		expect(functions(complexity.stdout, [0, 1, 2])).toEqual(
+			functions(report.stdout, [1, 3, 4]),
+		);
+	},
+);
+
 function branchy(name: string, complexity: number) {
 	const decisions = Array.from(
 		{ length: complexity - 1 },
@@ -638,7 +677,6 @@ function branchy(name: string, complexity: number) {
 	return `export function ${name}(value: number) { ${decisions.join(" ")} return -1; }`;
 }
 
-/** Two workspaces without any coverage report; only apps/scored has a check-crap script. */
 function complexityFixture(t: TestContext & object) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "crap-complexity-"));
 	t.onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));

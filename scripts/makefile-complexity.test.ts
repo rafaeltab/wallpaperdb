@@ -5,7 +5,6 @@ import { commandTests } from "./test-tags.ts";
 
 type PlannedCheck = { task: string; command: string; directory: string };
 
-/** Directories of the workspaces whose functions make check-crap scores. */
 function crapWorkspaces() {
 	return turboPlan(["check-crap", "TURBO_FLAGS=--dry=json"])
 		.filter(

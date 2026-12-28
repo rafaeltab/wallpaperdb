@@ -1,5 +1,11 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.2/schema.json",
+  "plugins": [
+    {
+      "path": "../../packages/biome-test-rules/src/no-raw-test-pool.grit",
+      "includes": ["test/**"]
+    }
+  ],
   "assist": {
     "actions": {
       "source": {

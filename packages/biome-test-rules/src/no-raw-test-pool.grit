@@ -1,0 +1,20 @@
+engine biome(1.0)
+language js(typescript)
+
+or {
+  JsImport() as $import where {
+    $import <: not r"(?s)import\s+type\b.*",
+    $import <: r"(?s).*\bfrom\s*[\"']pg[\"'].*",
+    $import <: contains or {
+      JsShorthandNamedImportSpecifier() as $pool where { $pool <: r"Pool" },
+      JsNamedImportSpecifier() as $pool where { $pool <: r"(?s)Pool\s+as\s.*" }
+    }
+  },
+  `new $module.Pool($...)` as $pool
+} where {
+  register_diagnostic(
+    span = $pool,
+    message = "noRawTestPool: Pool.end() resolves while connections are still closing, so stopping the PostgreSQL container right after it can fail them with 57P01. Open the pool with openPool from @wallpaperdb/test-utils/postgres and await its close before the container stops. Type-only imports of Pool are allowed. In a child-process fixture, add `// biome-ignore lint/plugin/no-raw-test-pool: <reason>`.",
+    severity = "error"
+  )
+}

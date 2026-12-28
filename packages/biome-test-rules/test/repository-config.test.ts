@@ -18,6 +18,7 @@ const probeLines = [
 	"  Effect: { runPromise: (x: unknown) => unknown; logError: (...a: unknown[]) => unknown },",
 	"  eff: unknown,",
 	"  pool: { connect: () => unknown },",
+	"  pg: { Pool: new () => unknown },",
 	") {",
 	"  const size = value!.length;",
 	"  const key = process.env.API_KEY;",
@@ -27,8 +28,9 @@ const probeLines = [
 	"  const pause = new Promise((resolve) => setTimeout(resolve, 50));",
 	'  const type = "about:blank";',
 	"  const checkout = pool.connect();",
+	"  const testPool = new pg.Pool();",
 	'  if (size) throw new Error("boom");',
-	"  return { key, parsed, run, logged, pause, type, checkout };",
+	"  return { key, parsed, run, logged, pause, type, checkout, testPool };",
 	"}",
 	"",
 ];
@@ -44,6 +46,7 @@ const rules = {
 	noAboutBlankProblemType: { native: false, marker: '"about:blank"' },
 	noPlainError: { native: false, marker: "new Error" },
 	noRawPostgresPool: { native: false, marker: "pool.connect()" },
+	noRawTestPool: { native: false, marker: "new pg.Pool()" },
 } as const;
 type Rule = keyof typeof rules;
 
@@ -290,6 +293,11 @@ const enforced: Record<Rule, Scope> = {
 	],
 	noRawPostgresPool: [
 		["Asset adapter", "apps/asset", "src/adapters/example/store.ts"],
+	],
+	noRawTestPool: [
+		["Tags test", "apps/tags", "test/example.test.ts"],
+		["User test helper", "apps/user", "test/helpers/example.ts"],
+		["Wallpaper test fixture", "apps/wallpaper", "test/fixtures/example.ts"],
 	],
 };
 
@@ -571,6 +579,11 @@ const exempt: Record<Rule, Scope> = {
 		["Asset pool owner", "apps/asset", "src/adapters/database/index.ts"],
 		["Asset test", "apps/asset", "test/example.test.ts"],
 		["another service's adapter", "apps/gateway", "src/adapters/example.ts"],
+	],
+	noRawTestPool: [
+		["User source", "apps/user", "src/adapters/database/example.ts"],
+		["Wallpaper script", "apps/wallpaper", "scripts/example.ts"],
+		["another service's test", "apps/asset", "test/example.test.ts"],
 	],
 };
 

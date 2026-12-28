@@ -7,7 +7,6 @@ Shared OpenTelemetry helpers and bounded OTLP export transport for WallpaperDB b
 - Defines standard OpenTelemetry attribute keys shared across services.
 - Wraps active-span propagation, events, attributes, and error recording for synchronous and asynchronous work.
 - Provides counter and histogram recording helpers backed by the global OpenTelemetry meter.
-- Shuts down a service's SDK within a fixed time and logs a redacted cause when that fails.
 - Isolates OTLP HTTP/HTTPS export DNS resolution, socket lifetimes, batch limits, and rate-limited stderr diagnostics from application networking and shutdown paths.
 
 ## Ownership boundaries

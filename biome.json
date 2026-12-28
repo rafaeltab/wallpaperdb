@@ -15,7 +15,11 @@
       }
     },
     {
-      "includes": ["**/src/**/*.ts"],
+      "includes": [
+        "**/src/**/*.ts",
+        "!**/*.{test,spec}.ts",
+        "!**/{test,tests,specs}/**"
+      ],
       "linter": {
         "rules": {
           "nursery": {

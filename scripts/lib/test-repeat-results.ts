@@ -148,6 +148,6 @@ export function verdict(current: Side, base?: Side) {
 	const proven = current.runs >= needed(base);
 	return {
 		result: proven ? "PROVEN" : "NOT PROVEN",
-		reason: `${current.runs} of the ${needed(base)} clean runs the base's failure rate asks for`,
+		reason: `${current.runs} clean runs; the base's failure rate asks for ${needed(base)}`,
 	};
 }

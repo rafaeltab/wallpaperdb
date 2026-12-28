@@ -321,7 +321,8 @@ export class GatewayStackProtocol {
     await this.publishCloudEvent(
       'wallpaper',
       'wallpaper.deleted',
-      options.eventId ?? `deleted-${options.wallpaperId}-${version}`,
+      options.eventId ??
+        `deleted-${options.wallpaperId}-${version}-${options.time ?? DEFAULT_TIMESTAMP}`,
       {
         wallpaperId: options.wallpaperId,
         assetId: options.assetId ?? `asset_${options.wallpaperId}`,

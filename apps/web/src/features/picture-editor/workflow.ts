@@ -281,6 +281,18 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       update({ selection: pending, processing: true, error: null, refusal: null });
     } else update({ selection: pending });
   }
+  function settleLocalError(
+    result: Extract<PictureOpenResult<Bytes>, { readonly error: string }>,
+    file: Input,
+    localPending: PictureSelection<Input, Bytes> | null
+  ) {
+    if (!localPending) clear();
+    update({
+      selection: result.retryable ? (localPending ?? selection(file)) : null,
+      error: result.error,
+      refusal: null,
+    });
+  }
   function settleOpen(
     result: PictureOpenResult<Bytes>,
     framed: boolean,
@@ -300,12 +312,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       return;
     }
     if (!result.ok) {
-      if (!localPending) clear();
-      update({
-        selection: result.retryable ? (localPending ?? selection(file)) : null,
-        error: result.error,
-        refusal: null,
-      });
+      settleLocalError(result, file, localPending);
       return;
     }
     if (!localPending) clear();

@@ -39,6 +39,8 @@ describe('Aliased search store', functionalDetailTests, () => {
     expect(found.entries).toMatchObject([{ wallpaper }]);
     expect(await first.readWallpaper('kept')).toMatchObject(wallpaper);
     expect(await first.readProfileByHandle('owner')).toEqual(profile);
+    // Only the Catalogue normalizes Handles, so the controlled store must miss one it did not.
+    expect(await first.readProfileByHandle('OWNER')).toBeNull();
     expect(await first.readProfiles(['missing', 'owner'])).toEqual([null, profile]);
 
     expect((await second.searchWallpapers(selection)).entries).toEqual([]);

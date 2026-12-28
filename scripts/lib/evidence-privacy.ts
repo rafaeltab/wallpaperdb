@@ -8,14 +8,23 @@ const uuid = "[\\da-f]{8}(?:-[\\da-f]{4}){3}-[\\da-f]{12}";
 const driveTime = "\\d{4}-\\d\\d-\\d\\dT\\d\\d-\\d\\d-\\d\\d-\\d{3}Z";
 const name = `(?:${uuid}|[A-Z]?[a-z]{1,14}|\\d{1,4})`;
 const names = `${name}(?:[-_]${name})*`;
-// A commit, UUID, drive name or test ID.
-const publicWord = new RegExp(`^(?:[\\da-f]{40}|(?:${driveTime}-)?${names})$`);
+// The one digit or short number of a name such as uploadV2 or createS3Client.
+const camelCase =
+	"[A-Za-z]?[a-z]{2,14}(?:[A-Z][a-z]{2,14}\\d{0,2}|[A-Z]\\d{1,2})+";
+const constant = "[A-Z]{1,14}\\d{0,2}(?:_(?:[A-Z]{1,14}\\d{0,2}|\\d{1,4}))+";
+// A commit, UUID, drive name, test ID or the name of a function or constant.
+const publicWord = new RegExp(
+	`^(?:[\\da-f]{40}|(?:${driveTime}-)?${names}|${camelCase}|${constant})$`,
+);
+const longWord = /(?<![\w-])[\w-]{24,}(?![\w-]|\.(?:[cm]?[jt]s|[jt]sx|css)\b)/g;
+const word = "(?:[A-Z]?[a-z]{1,14}|e2e|ipv4|s3|t3)";
+const sourceFile = "(?:[cm]?[jt]s|[jt]sx|css)";
 const publicSegments = [
 	new RegExp(`^(?:wlp|asset|source|candidate)_${uuid}$`),
 	new RegExp(`^${driveTime}-${names}$`),
-	/^@?[A-Z]?[a-z]{1,14}(?:[-_.][A-Z]?[a-z]{1,14})*$/, // A route word or a plain handle.
+	new RegExp(`^@?${word}(?:[-_.+]${word})*$`), // A route word or a plain handle.
 	/^v?\d{1,3}$/,
-	/^[\w-]{1,80}\.(?:jsx?|tsx?|css)(?::\d+){0,2}$/,
+	new RegExp(`^[\\w-]{1,80}\\.${sourceFile}(?::\\d+){0,2}$`),
 	/^<redacted>$/, // Cleaned before.
 ];
 
@@ -40,14 +49,16 @@ export function evidenceUrl(address: string) {
 	if (address.startsWith("/")) return evidencePath(address.split(/[?#]/)[0]);
 	if (!URL.canParse(address)) return redacted;
 	const url = new URL(address);
-	return url.host
+	return url.host || url.protocol === "file:"
 		? `${url.protocol}//${url.host}${evidencePath(url.pathname)}`
 		: `${url.protocol}${redacted}`;
 }
 
 const quotes = String.raw`(?:[\\"'\]]|%(?:25)*2[27])*`;
 const separator = String.raw`${quotes}\s*(?:[:=]|%(?:25)*3[ad])\s*`;
-const secretKey = String.raw`(?:(?:password|passwd|pwd|secret|token|api[-_]?key|credentials?|signature|session|jwt)|(?<![a-z])(?:pass|otp)(?![a-z]))[\w-]*`;
+// "Invalid credentials: user not found" is a message, not a secret.
+const message = String.raw`(?<=\b(?:invalid|incorrect|wrong|bad|missing) )credentials?: [a-z' ]+[.!]?(?:\n|$)`;
+const secretKey = String.raw`(?!${message})(?:(?:password|passwd|pwd|secret|token|api[-_]?key|credentials?|signature|session|jwt)|(?<![a-z])(?:pass|otp)(?![a-z]))[\w-]*`;
 // A quoted value ends at a quote with as many backslashes as the first. If more
 // text follows, that quote can be part of the value, so the rest of the line
 // goes too. Without quotes, a value can hold spaces.
@@ -63,12 +74,12 @@ const secrets: [RegExp, string][] = [
 		),
 		"$1$2",
 	],
-	[/\b(bearer(?:[ \t]|%20)+)(?!tokens?\b)[^\s"',;]+/gi, "$1"],
-	[/\b([Bb][Aa][Ss][Ii][Cc](?:[ \t]|%20)+)(?=\S*[\dA-Z=])[\w+/=]{8,}/g, "$1"],
+	[/\b(bearer(?:[ \t]|%20)+)(?!tokens?(?![.~+/-]*\w))[^\s"',;]+/gi, "$1"],
 	[new RegExp(`(${secretKey}${separator})${secretValue}`, "gi"), "$1"],
 	[
 		new RegExp(
-			String.raw`((?<!(?:status|exit|error|closed?)[-_ ,]{0,2})code${separator}["'\\]*)\d{4,8}\b`,
+			// Five digits are a PostgreSQL error code.
+			String.raw`((?<!(?:status|exit|error|closed?)[-_ ,]{0,2})code${separator}["'\\]*)(?:\d{4}|\d{6,8})\b`,
 			"gi",
 		),
 		"$1",
@@ -76,11 +87,23 @@ const secrets: [RegExp, string][] = [
 	[/\beyJ[\w-]+(?:\.[\w-]+)+/g, ""],
 	// Playwright's call log repeats what a journey typed.
 	[
-		/\b(fill|type|pressSequentially|insertText)\((?:(["'`])[\s\S]*?\2\)(?=[ \t]*(?:\n|$))|(["'`]).*\3.*\)|[^"'`\n].*\)|["'`][\s\S]*)/g,
+		/\b(fill|type|pressSequentially|insertText)\((?:(["'`])[\s\S]*?\2\)(?=[ \t]*(?:\n|$))|(["'`]).*\3.*\)|[^"'`\n)]+["'`].*\)|["'`][\s\S]*)/g,
 		"$1(",
 	],
-	[/([\\/](?:home|users)[\\/]+)[^\\/\s"'<>]+/gi, "$1"],
+	// A user name in a local path. The path of a web address can start with /home.
+	[
+		/((?:(?<!:\/\/[^\s"/]+)\/(?:home|Users)|\\(?:home|[Uu]sers)|\b[A-Za-z]:\/+users)[\\/]+)[^\\/\s"'<>]+/g,
+		"$1",
+	],
 ];
+
+function isBasicCredential(value: string) {
+	return (
+		value.includes("%") ||
+		(value.length >= 8 && /[\d=]|.[A-Z]/.test(value)) ||
+		Buffer.from(value, "base64").includes(":")
+	);
+}
 
 function withoutSecrets(text: string) {
 	return secrets
@@ -92,7 +115,12 @@ function withoutSecrets(text: string) {
 				),
 			text,
 		)
-		.replace(/(?<![\w-])[\w-]{24,}(?![\w-]|\.(?:jsx?|tsx?|css)\b)/g, (word) =>
+		.replace(
+			/\b(basic(?:[ \t]|%20)+)((?:[\w+/=-]|%[\da-f]{2})+)/gi,
+			(shown, label, value) =>
+				isBasicCredential(value) ? `${label}${redacted}` : shown,
+		)
+		.replace(longWord, (word) =>
 			/\d/.test(word) && /[a-z]/i.test(word) && !publicWord.test(word)
 				? redacted
 				: word,
@@ -143,7 +171,7 @@ export function evidenceText(
 					isLabel(address, whole[offset - 1]) ? address : evidenceUrl(address),
 			)
 			.replace(
-				/[^\s"'`<>()/:=,;&@][^\s"`<>()/:=,;&@]{0,63}(?:@|%(?:25)*40)(?:[\p{L}\p{N}.-]{1,255}\.\p{L}{2,}|[\p{L}\p{N}.-]{0,255}…)/giu,
+				/[^\s"'`<>()/:=,;&@][^\s"`<>()/:=,;&@]{0,63}(?:@(?!\dx\.(?:png|jpe?g|webp|avif|gif|svg)\b)|%(?:25)*40)(?:[\p{L}\p{N}.-]{1,255}\.\p{L}{2,}|[\p{L}\p{N}.-]{0,255}…)/giu,
 				"<email>",
 			),
 	);

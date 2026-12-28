@@ -56,7 +56,10 @@ describe("verification evidence", commandTests, () => {
 		const oldSession = join(f.stateFile, "../auth.json");
 		writeFileSync(oldSession, "left by an older version");
 
-		const run = await f.verify(["drive", "journey.mjs"], env);
+		const run = await f.verify(["drive", "journey.mjs"], {
+			...env,
+			FAKE_REFUSE_SESSION: "1",
+		});
 
 		expect(run.status).toBe(1);
 		expect(run.stderr).toContain("Refused signed-in-session");
@@ -87,6 +90,72 @@ describe("verification evidence", commandTests, () => {
 		expect(log).toContain(` FAIL ${cleaned}\n`);
 		expect(result.error).toBe(cleaned);
 		expect(result.journey).toBe("journey.mjs");
+	});
+
+	test("a failed sign-in prints no credentials, closes the browser and leaves no folder", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installFakePlaywright();
+		const env = f.installFakeSignIn();
+		await startReadyServer(t, f.ports[0]);
+
+		for (const value of ["ada@example.com", "hunter2"]) {
+			const run = await f.verify(["drive", "journey.mjs"], {
+				...env,
+				FAKE_REFUSE_INPUT: value,
+			});
+
+			expect(run.status).toBe(1);
+			expect(run.stderr).toContain("Can't type <redacted> here");
+			expect(run.stdout + run.stderr).not.toContain(value);
+			expect(run.stdout).toContain("browser closed");
+			expect(existsSync(f.evidence)).toBe(false);
+		}
+	});
+
+	test("a drive refused before it starts still removes an old session", async (t) => {
+		const f = await fixture(t);
+		const oldSession = join(f.stateFile, "../auth.json");
+		mkdirSync(join(oldSession, ".."), { recursive: true });
+		writeFileSync(oldSession, "left by an older version");
+
+		const run = await f.verify(["drive", "journey.mjs"]);
+
+		expect(run.stderr).toContain("No verification stack recorded");
+		expect(existsSync(oldSession)).toBe(false);
+	});
+
+	test.for(["null", '{ path: async () => { throw new Error("no video"); } }'])(
+		"a drive without a video still writes its result: %s",
+		async (video, t) => {
+			const { run, result, files } = await driveJourney(
+				t,
+				await fixture(t),
+				`export default async ({ page }) => { page.video = () => (${video}); };`,
+			);
+
+			expect(run.status, run.stderr).toBe(0);
+			expect(run.stdout).toContain("PASSED evidence:");
+			expect(result.status).toBe("passed");
+			expect(files).not.toContain("journey.webm");
+		},
+	);
+
+	test("a journey file named after a private value doesn't name the evidence", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installFakePlaywright();
+		await startReadyServer(t, f.ports[0]);
+
+		const run = await f.verify([
+			"drive",
+			join(f.root, "ada@example.com.mjs"),
+			"--anonymous",
+		]);
+
+		expect(run.stdout).toContain("FAILED evidence:");
+		expect(run.stdout + run.stderr).not.toContain("ada@");
+		expect(readdirSync(f.evidence)[0]).toMatch(/Z-journey$/);
 	});
 
 	test("drive --anonymous runs a passing journey and records evidence", async (t) => {
@@ -121,7 +190,7 @@ describe("verification evidence", commandTests, () => {
 			t,
 			f,
 			"export default async () => {};",
-			["--trace"],
+			["--anonymous", "--trace"],
 			{ VERIFY_HOME: `${f.home}/` },
 		);
 
@@ -165,6 +234,74 @@ describe("private data in a real browser", {
 	...commandTests,
 	timeout: 60_000,
 }, () => {
+	test("a signed-in journey starts with the session, and its log hides the credentials", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installRealPlaywright();
+		const env = f.installFakeSignIn();
+		await startReadyServer(
+			t,
+			f.ports[0],
+			`<!doctype html><input data-testid="sign-in-email-input">
+			<input data-testid="sign-in-password-input">
+			<button data-testid="sign-in-submit-button">Sign in</button>
+			<script>document.querySelector("button").onclick = () => {
+				document.cookie = "session=" + [...document.querySelectorAll("input")].map((input) => input.value.length).join("-") + ";path=/";
+				localStorage.setItem("signed", "in");
+				location.href = "/web/";
+			};</script>`,
+		);
+
+		const { result, log, run } = await runJourney(
+			f,
+			`export default async ({ page, expect, step }) => {
+				await page.goto("/web/");
+				expect(await page.evaluate(() => document.cookie + localStorage.getItem("signed"))).toBe("session=15-7in");
+				await step("account ada@example.com with hunter2", async () => {});
+			};`,
+			[],
+			env,
+		);
+
+		expect(result.status, result.error).toBe("passed");
+		expect(result.anonymous).toBe(false);
+		expect(log).toContain(" step account <redacted> with <redacted>\n");
+		expect(run.stdout + run.stderr).not.toMatch(/hunter2|ada@/);
+	});
+
+	test("a journey that can't be loaded still has a result", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0], privatePage);
+
+		const { run, result } = await runJourney(f, 'import "./missing.mjs";');
+
+		expect(run.status).toBe(1);
+		expect(run.stdout).toContain("FAILED evidence:");
+		expect(result.status).toBe("failed");
+		expect(result.error).toContain("Cannot find module");
+	});
+
+	test("a journey that closes its page still has a result", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0], privatePage);
+
+		const { run, result, log } = await runJourney(
+			f,
+			`export default async ({ page }) => {
+				await page.goto("/web/");
+				await page.close();
+			};`,
+		);
+
+		expect(run.status, run.stderr).toBe(0);
+		expect(result.status).toBe("passed");
+		expect(log).toContain(" capture failed ");
+	});
+
 	test("screenshots look the same whatever private value the page shows", async (t) => {
 		const f = await fixture(t);
 		await recordStack(f);
@@ -245,7 +382,7 @@ describe("private data in a real browser", {
 				await page.evaluate(() => { open("/web/"); });
 				await (await opened).locator("#email").fill("ada@example.com");
 			};`,
-			[],
+			undefined,
 			{ TMPDIR: videos },
 		);
 

@@ -71,7 +71,7 @@ module.exports = {
 		async launch() {
 			return {
 				async newContext(options) {
-					if (options.storageState) throw new Error("Refused " + options.storageState.session);
+					if (options.storageState && process.env.FAKE_REFUSE_SESSION) throw new Error("Refused " + options.storageState.session);
 					const videoDir = options && options.recordVideo && options.recordVideo.dir;
 					const contextHandlers = {};
 					return {
@@ -96,7 +96,10 @@ module.exports = {
 								emit(event, payload) { if (handlers[event]) handlers[event](payload); },
 								url() { return "http://localhost/web/upload"; },
 								async goto() {},
-								getByTestId() { return { async fill() {}, async click() {} }; },
+								getByTestId() { return {
+									async fill(value) { if (process.env.FAKE_REFUSE_INPUT === value) throw new Error("Can't type " + value + " here"); },
+									async click() {},
+								}; },
 								async waitForURL() {},
 								async screenshot({ path }) { writeFileSync(path, "png"); },
 								locator() { return { async ariaSnapshot() { return "- document: ok\\n"; } }; },
@@ -107,7 +110,7 @@ module.exports = {
 						},
 					};
 				},
-				async close() {},
+				async close() { console.log("browser closed"); },
 			};
 		},
 	},
@@ -246,6 +249,7 @@ export async function fixture(t: TestContext) {
 		installFakeSignIn: () => {
 			const clerk = join(root, "clerk.mjs");
 			writeFileSync(clerk, fakeClerk);
+			mkdirSync(join(checkout, "apps", "web-e2e"), { recursive: true });
 			writeFileSync(
 				join(checkout, "apps", "web-e2e", ".env"),
 				"E2E_BASE_TEST_EMAIL=ada@example.com\nE2E_BASE_TEST_PASSWORD=hunter2\n",
@@ -316,8 +320,8 @@ export async function driveJourney(
 	t: TestContext,
 	f: Awaited<ReturnType<typeof fixture>>,
 	journey: string,
-	options: string[] = [],
-	env: Record<string, string> = {},
+	options?: string[],
+	env?: Record<string, string>,
 ) {
 	await recordStack(f);
 	f.installFakePlaywright();
@@ -328,23 +332,27 @@ export async function driveJourney(
 export async function runJourney(
 	f: Awaited<ReturnType<typeof fixture>>,
 	journey: string,
-	options: string[] = [],
+	options: string[] = ["--anonymous"],
 	env: Record<string, string> = {},
 ) {
 	const file = join(f.root, "journey.mjs");
 	writeFileSync(file, journey);
-	const run = await f.verify(["drive", file, "--anonymous", ...options], env);
+	const run = await f.verify(["drive", file, ...options], env);
 	const runs = readdirSync(f.evidence);
 	expect(runs).toHaveLength(1);
 	const directory = join(f.evidence, runs[0]);
 	const read = (name: string) => readFileSync(join(directory, name), "utf8");
+	const files = readdirSync(directory);
 	const result = JSON.parse(read("result.json"));
 	const last = result.status === "passed" ? "final" : "failure";
 	return {
 		run,
 		directory,
+		files,
 		log: read("steps.log"),
 		result,
-		snapshot: read(`${last}.aria.yml`),
+		snapshot: files.includes(`${last}.aria.yml`)
+			? read(`${last}.aria.yml`)
+			: "",
 	};
 }

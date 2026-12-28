@@ -117,6 +117,18 @@ describe('User erasure', drivenAdapterIntegrationTests, () => {
       });
     });
 
+    it('never restarts a confirmed identity deletion while the fence holds', async () => {
+      const test = await erasures();
+      await test.request('owner');
+      expect(await test.deleteIdentities()).toEqual({ completed: 1, failed: 0 });
+      // Advance past the 60s claim lease so only identityDeleted = true prevents a re-claim.
+      later(60_000);
+      await test.request('owner');
+      expect(await test.deleteIdentities()).toEqual({ completed: 0, failed: 0 });
+      expect(test.deletions).toEqual(['owner']);
+      expect(await test.isErased('owner')).toBe(true);
+    });
+
     it('keeps the fence for 14 days after the identity is gone', async () => {
       const test = await erasures();
       await test.request('owner');

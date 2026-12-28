@@ -1,7 +1,7 @@
 import { defineConfig } from 'drizzle-kit';
 
 const url = process.env.DATABASE_URL;
-// `generate` compares the schema with the snapshots and never connects. Every other command does.
+// `generate` only compares the schema with the snapshots, so it needs no database.
 if (url === undefined && process.argv[2] !== 'generate')
   throw new Error('DATABASE_URL environment variable is required');
 

@@ -1,7 +1,8 @@
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { publishedOutboxLayer } from '../src/adapters/retention/index.js';
@@ -15,17 +16,18 @@ let container: StartedTestContainer;
 const databaseUrl = () =>
   `postgresql://postgres:test@${container.getHost()}:${container.getMappedPort(5432)}/wallpaper`;
 let pool: Pool;
+let closePool: () => Promise<void>;
 beforeAll(async () => {
   container = await new GenericContainer('postgres:16-alpine')
     .withEnvironment({ POSTGRES_PASSWORD: 'test', POSTGRES_DB: 'wallpaper' })
     .withExposedPorts(5432)
     .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
     .start();
-  pool = new Pool({ connectionString: databaseUrl() });
+  ({ pool, close: closePool } = openPool(databaseUrl()));
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
 });
 afterAll(async () => {
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 

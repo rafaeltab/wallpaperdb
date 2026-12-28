@@ -5,12 +5,13 @@ import {
   CONTRIBUTOR_ERASURE_STREAM,
   ERASE_CONTRIBUTOR_SUBJECT,
 } from '@wallpaperdb/events/schemas';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/testcontainers';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Schema } from 'effect';
 import { AckPolicy, connect } from 'nats';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
@@ -20,6 +21,7 @@ import { serviceCompositionTests } from './helpers/tags.js';
 let postgres: StartedTestContainer;
 let nats: StartedNatsContainer;
 let admin: Pool;
+let closeAdmin: () => Promise<void>;
 
 beforeAll(async () => {
   postgres = await new GenericContainer('postgres:16-alpine')
@@ -28,11 +30,11 @@ beforeAll(async () => {
     .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
     .start();
   nats = await createNatsContainer({ enableJetStream: true });
-  admin = new Pool({ connectionString: config(0).databaseUrl });
+  ({ pool: admin, close: closeAdmin } = openPool(config(0).databaseUrl));
 });
 
 afterAll(async () => {
-  await admin?.end();
+  await closeAdmin?.();
   await nats?.stop();
   await postgres?.stop();
 });
@@ -132,11 +134,11 @@ it('releases acquired connections when the listener port is already occupied', {
 
 async function createWorkflowDependencies(database: string) {
   await admin.query(`CREATE DATABASE ${database}`);
-  const pool = new Pool({ connectionString: config(0, database).databaseUrl });
+  const { pool, close } = openPool(config(0, database).databaseUrl);
   try {
     await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
   } finally {
-    await pool.end();
+    await close();
   }
   const broker = await connect({ servers: nats.getConnectionUrl() });
   try {

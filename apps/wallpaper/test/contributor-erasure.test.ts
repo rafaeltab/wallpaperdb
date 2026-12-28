@@ -8,13 +8,13 @@ import {
   ERASE_CONTRIBUTOR_SUBJECT,
 } from '@wallpaperdb/events/schemas';
 import { serviceAuthenticator } from '@wallpaperdb/auth/service';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import Fastify from 'fastify';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { connect, type NatsConnection } from 'nats';
-import { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { contributorErasureLayer } from '../src/adapters/contributor-erasure/index.js';
@@ -104,9 +104,12 @@ describe('contributor erasure', serviceCompositionTests, () => {
         .withWaitStrategy(Wait.forHttp('/healthz', 8222))
         .start(),
     ]);
-    const pool = new Pool({ connectionString: databaseUrl() });
-    await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
-    await pool.end();
+    const { pool, close } = openPool(databaseUrl());
+    try {
+      await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+    } finally {
+      await close();
+    }
     await provisionContributorErasure(natsUrl());
     user = await connect({ servers: natsUrl(), ...contributorErasureOperator });
     runtime = start();

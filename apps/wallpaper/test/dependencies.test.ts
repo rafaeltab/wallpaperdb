@@ -1,7 +1,7 @@
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/testcontainers';
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
-import { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { dependencyProxy } from './fixtures/dependency-proxy.js';
@@ -12,7 +12,7 @@ import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTests, () => {
   let postgres: StartedTestContainer;
   let nats: StartedNatsContainer;
-  let admin: Pool;
+  let admin: ReturnType<typeof openPool>;
   const runtimes: Array<ManagedRuntime.ManagedRuntime<AvailabilityProbe, unknown>> = [];
   const proxies: Array<Awaited<ReturnType<typeof dependencyProxy>>> = [];
   const extraBrokers: StartedNatsContainer[] = [];
@@ -24,24 +24,30 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
       .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
       .start();
     nats = await createNatsContainer({ enableJetStream: false });
-    admin = new Pool({ connectionString: databaseUrl() });
+    admin = openPool(databaseUrl());
   });
 
   afterEach(async () => {
-    const results = await Promise.allSettled([
+    await settleAll([
       ...runtimes.splice(0).map((runtime) => runtime.dispose()),
       ...proxies.splice(0).map((proxy) => proxy.close()),
       ...extraBrokers.splice(0).map((broker) => broker.stop()),
     ]);
-    const failures = results.filter((result) => result.status === 'rejected');
-    if (failures.length) throw new AggregateError(failures.map((result) => result.reason));
   });
 
   afterAll(async () => {
-    const results = await Promise.allSettled([admin?.end(), nats?.stop(), postgres?.stop()]);
+    try {
+      await admin?.close();
+    } finally {
+      await settleAll([nats?.stop(), postgres?.stop()]);
+    }
+  });
+
+  async function settleAll(releases: unknown[]) {
+    const results = await Promise.allSettled(releases);
     const failures = results.filter((result) => result.status === 'rejected');
     if (failures.length) throw new AggregateError(failures.map((result) => result.reason));
-  });
+  }
 
   function databaseUrl(port = postgres.getMappedPort(5432)) {
     return `postgresql://postgres:test@${postgres.getHost()}:${port}/wallpaper`;
@@ -52,7 +58,7 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
   }
 
   async function activeDatabaseConnections() {
-    const { rows } = await admin.query<{ count: number }>(
+    const { rows } = await admin.pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = 'wallpaper' AND pid <> pg_backend_pid()"
     );
     return rows[0]?.count;
@@ -457,7 +463,7 @@ describe('dependency probe with PostgreSQL and NATS', drivenAdapterIntegrationTe
       proxy.block();
       const pending = runtime.runPromise(AvailabilityProbe.use((probe) => probe.inspect()));
       await expect.poll(proxy.hasBlockedTraffic).toBe(true);
-      const sessions = await admin.query<{ count: number }>(
+      const sessions = await admin.pool.query<{ count: number }>(
         'SELECT count(*)::int AS count FROM pg_stat_activity WHERE application_name = $1',
         [serviceName]
       );

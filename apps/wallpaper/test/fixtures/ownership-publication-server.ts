@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, Layer } from 'effect';
 import Fastify from 'fastify';
+// biome-ignore lint/plugin/no-raw-test-pool: This process owns no container, and its parent stops PostgreSQL only after it exits.
 import { Pool } from 'pg';
 import { assetWorkflowLayer } from '../../src/adapters/asset-workflow/index.js';
 import { workflowPostgresLayer } from '../../src/adapters/workflow/index.js';

@@ -1,7 +1,8 @@
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
@@ -11,6 +12,7 @@ import { beginWallpaper } from './helpers/wallpapers.js';
 
 let container: StartedTestContainer;
 let pool: Pool;
+let closePool: () => Promise<void>;
 let runtime: ManagedRuntime.ManagedRuntime<WorkflowStore | WorkflowDelivery, unknown>;
 beforeAll(async () => {
   container = await new GenericContainer('postgres:16-alpine')
@@ -20,7 +22,7 @@ beforeAll(async () => {
     .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
     .start();
   const databaseUrl = `postgresql://postgres:test@${container.getHost()}:${container.getMappedPort(5432)}/wallpaper`;
-  pool = new Pool({ connectionString: databaseUrl });
+  ({ pool, close: closePool } = openPool(databaseUrl));
   await pool.query('CREATE EXTENSION pg_stat_statements');
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
   runtime = ManagedRuntime.make(
@@ -29,7 +31,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await runtime?.dispose();
-  await pool?.end();
+  await closePool?.();
   await container?.stop();
 });
 

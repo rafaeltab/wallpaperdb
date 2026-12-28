@@ -1,8 +1,9 @@
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { createNatsContainer, type StartedNatsContainer } from '@wallpaperdb/testcontainers';
 import { Effect, Schema } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
@@ -14,6 +15,7 @@ const serverTests = { ...serviceCompositionTests, timeout: 10000 };
 let postgres: StartedTestContainer;
 let nats: StartedNatsContainer;
 let admin: Pool;
+let closeAdmin: () => Promise<void>;
 
 beforeAll(async () => {
   postgres = await new GenericContainer('postgres:16-alpine')
@@ -22,11 +24,11 @@ beforeAll(async () => {
     .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
     .start();
   nats = await createNatsContainer({ enableJetStream: false });
-  admin = new Pool({ connectionString: config(0).databaseUrl });
+  ({ pool: admin, close: closeAdmin } = openPool(config(0).databaseUrl));
 });
 
 afterAll(async () => {
-  await admin?.end();
+  await closeAdmin?.();
   await nats?.stop();
   await postgres?.stop();
 });

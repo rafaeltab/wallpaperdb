@@ -1,7 +1,8 @@
+import { openPool } from '@wallpaperdb/test-utils/postgres';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Effect, ManagedRuntime } from 'effect';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { workflowPostgresLayer } from '../src/adapters/workflow/index.js';
@@ -11,6 +12,7 @@ import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 describe('Wallpaper workflow PostgreSQL checkout recovery', drivenAdapterIntegrationTests, () => {
   let container: StartedTestContainer;
   let pool: Pool;
+  let closePool: () => Promise<void>;
   const databaseUrl = () =>
     `postgresql://postgres:test@${container.getHost()}:${container.getMappedPort(5432)}/wallpaper`;
 
@@ -20,12 +22,12 @@ describe('Wallpaper workflow PostgreSQL checkout recovery', drivenAdapterIntegra
       .withExposedPorts(5432)
       .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
       .start();
-    pool = new Pool({ connectionString: databaseUrl() });
+    ({ pool, close: closePool } = openPool(databaseUrl()));
     await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
   });
 
   afterAll(async () => {
-    await pool?.end();
+    await closePool?.();
     await container?.stop();
   });
 

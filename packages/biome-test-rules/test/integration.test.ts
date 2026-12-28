@@ -184,6 +184,13 @@ test.each([
 		true,
 	],
 	["a pool of the module", "new pg.Pool({ connectionString });", true],
+	["a destructured pool", "const { Pool } = pg;", true],
+	[
+		"a renamed pool of a dynamic import",
+		"const { Pool: Database } = await import('pg');",
+		true,
+	],
+	["a destructured client", "const { Client } = pg;", false],
 	["a type-only import", "import type { Pool } from 'pg';", false],
 	["an inline type import", "import { Client, type Pool } from 'pg';", false],
 	["a single client", "import { Client } from 'pg';", false],

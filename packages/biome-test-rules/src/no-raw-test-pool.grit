@@ -10,6 +10,8 @@ or {
       JsNamedImportSpecifier() as $pool where { $pool <: r"(?s)Pool\s+as\s.*" }
     }
   },
+  JsObjectBindingPatternShorthandProperty() as $pool where { $pool <: r"Pool" },
+  JsObjectBindingPatternProperty() as $pool where { $pool <: r"(?s)Pool\s*:.*" },
   `new $module.Pool($...)` as $pool
 } where {
   register_diagnostic(

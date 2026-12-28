@@ -2,14 +2,14 @@ import { once } from 'node:events';
 import { createServer, type Socket } from 'node:net';
 import { expect, it } from 'vitest';
 import { openPool } from '../src/postgres.js';
-import { drivenAdapterIntegrationTests } from './helpers/tags.js';
+import { packageInterfaceIntegrationTests } from './helpers/tags.js';
 
 const authenticated = Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 0]);
 const readyForQuery = Buffer.from([0x5a, 0, 0, 0, 5, 0x49]);
 
 it(
   'closes only after PostgreSQL has closed every connection',
-  drivenAdapterIntegrationTests,
+  packageInterfaceIntegrationTests,
   async () => {
     // Accepts logins but keeps its half of each connection open, like a server slow to disconnect.
     const connections: Socket[] = [];

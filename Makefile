@@ -125,7 +125,6 @@ test: ## Run workspace test scripts (optional PACKAGE)
 	@$(TURBO) run test $(TURBO_FLAGS) $(TURBO_OUTPUT)
 
 # Test files match without their extension because backend suites run compiled .js files.
-# Suffixes are stripped only at the end of a word, so Vitest line filters such as a.test.ts:4 still work.
 FOCUSED_ARGS = $(patsubst %.test.ts,%.test,$(patsubst %.test.tsx,%.test,$(patsubst apps/$(PACKAGE)/%,%,$(patsubst packages/$(PACKAGE)/%,%,$(ARGS)))))
 
 test-focused: ## Build the workspace and run selected tests serially (requires PACKAGE; optional ARGS)

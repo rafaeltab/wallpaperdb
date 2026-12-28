@@ -1,5 +1,5 @@
 import { AckPolicy } from 'nats';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, it } from 'vitest';
 import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
@@ -48,7 +48,7 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
 
     const upgraded = await stack.startGateway(stack.versionConfig(1, 'upgraded'));
     await stack.waitForStreamsDrained();
-    expect(await upgraded.visibleWallpapers()).toEqual([]);
+    await upgraded.expectVisibleWallpapers([]);
 
     await upgraded.close();
     const infos = await Promise.all(
@@ -60,18 +60,10 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
 
     const rebuilt = await stack.startGateway(stack.versionConfig(1, 'rebuilt'));
     await stack.waitForStreamsDrained();
-    expect((await rebuilt.visibleWallpapers()).map(({ wallpaperId }) => wallpaperId)).toEqual([
-      'wlpr_kept',
-    ]);
-    expect(
-      (
-        await rebuilt.visibleWallpapers({
-          rendition: { format: 'png', coverage: { minWidth: 1600 } },
-        })
-      ).map(({ wallpaperId }) => wallpaperId)
-    ).toEqual(['wlpr_kept']);
-    expect(await rebuilt.visibleWallpapers({ rendition: { format: 'png', range: 'sdr' } })).toEqual(
-      []
-    );
+    await rebuilt.expectVisibleWallpapers(['wlpr_kept']);
+    await rebuilt.expectVisibleWallpapers(['wlpr_kept'], {
+      rendition: { format: 'png', coverage: { minWidth: 1600 } },
+    });
+    await rebuilt.expectVisibleWallpapers([], { rendition: { format: 'png', range: 'sdr' } });
   });
 });

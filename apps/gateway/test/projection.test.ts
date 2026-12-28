@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  ProjectionUnavailable,
-  type ProjectionWrite,
-} from '../src/capabilities/projection/index.js';
+import { ProjectionUnavailable } from '../src/capabilities/projection/index.js';
 import { buildProfile } from './dsl/domain/catalogue.js';
 import {
   buildAssetColorsMeasured,
@@ -216,14 +213,8 @@ describe('Catalogue projection', capabilityTests, () => {
     projection.expectUnavailable(result, unavailable);
   });
 
-  it.each([
-    { write: { _tag: 'Unchanged' }, outcome: { _tag: 'Ignored' } },
-    { write: { _tag: 'Rejected' }, outcome: { _tag: 'Rejected', reason: 'invalid-projection' } },
-  ] satisfies Array<{
-    write: ProjectionWrite;
-    outcome: object;
-  }>)('translates persistence result $write._tag', async ({ write, outcome }) => {
-    const projection = gatewayDsl.projection.inProcess(write);
+  it('translates unchanged persistence writes into ignored outcomes', async () => {
+    const projection = gatewayDsl.projection.inProcess({ _tag: 'Unchanged' });
     const published = buildWallpaperPublished('wallpaper', {
       profileId: 'profile',
       assetId: 'asset',
@@ -233,9 +224,21 @@ describe('Catalogue projection', capabilityTests, () => {
       occurredAt: occurrence.occurredAt,
     });
 
-    const result = await projection.record(published);
+    projection.expectIgnored(await projection.record(published));
+  });
 
-    expect(result).toEqual({ _tag: 'Ok', outcome });
+  it('translates rejected persistence writes into invalid-projection rejections', async () => {
+    const projection = gatewayDsl.projection.inProcess({ _tag: 'Rejected' });
+    const published = buildWallpaperPublished('wallpaper', {
+      profileId: 'profile',
+      assetId: 'asset',
+      sourceId: 'source',
+      source: occurrence.source,
+      eventId: occurrence.id,
+      occurredAt: occurrence.occurredAt,
+    });
+
+    projection.expectRejected(await projection.record(published), 'invalid-projection');
   });
 
   it('publishes profile snapshots through the transactional port', async () => {

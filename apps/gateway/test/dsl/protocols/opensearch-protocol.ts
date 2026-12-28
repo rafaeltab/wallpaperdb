@@ -26,13 +26,24 @@ import {
   withSearchEndpoint,
   json as writeJsonResponse,
 } from './controlled-search.js';
-import { applied, apply, unavailable, withSearchServer } from './search-server.js';
+import {
+  apply,
+  expectAllWritesApplied,
+  expectWriteApplied,
+  expectWriteSucceeded,
+  expectWriteUnavailable,
+  expectWriteUnchanged,
+  withSearchServer,
+} from './search-server.js';
 
 export {
-  applied,
   apply,
+  expectAllWritesApplied,
+  expectWriteApplied,
+  expectWriteSucceeded,
+  expectWriteUnavailable,
+  expectWriteUnchanged,
   searchSetupTimeout,
-  unavailable,
   wallpaperMapping,
   withControlledSearch,
   withSearchEndpoint,

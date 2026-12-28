@@ -28,10 +28,10 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
       biographyMarkdown: 'A biography',
       pictureAssetId: 'picture-1',
     });
-    expect(await publish(snapshot)).toEqual({ _tag: 'Completed' });
-    expect(await store.readProfile(snapshot.id)).toEqual(snapshot);
-    expect(await store.readProfileByHandle('PROFILE-READER')).toEqual(snapshot);
-    expect(await store.readProfileByHandle('profile-read')).toBeNull();
+    store.expectCompleted(await publish(snapshot));
+    await store.expectProfileVisible(snapshot.id, snapshot, { exact: true });
+    await store.expectHandleResolvesTo('PROFILE-READER', snapshot);
+    await store.expectHandleUnknown('profile-read');
   });
 
   it.each(['without-aliases', 'without-lifetimes'] as const)(
@@ -95,9 +95,9 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
       updatedAt: '2026-02-01T00:00:00.000Z',
     };
     await publish(current);
-    expect(await store.readProfile(original.id)).toEqual(current);
-    expect(await store.readProfileByHandle(original.handle)).toBeNull();
-    expect(await store.readProfileByHandle(current.handle)).toEqual(current);
+    await store.expectProfileVisible(original.id, current, { exact: true });
+    await store.expectHandleUnknown(original.handle);
+    await store.expectHandleResolvesTo(current.handle, current);
   });
 
   it('retains alias snapshots and their lifetime metadata across every read boundary', async () => {
@@ -116,8 +116,8 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
       ],
     });
     await publish(snapshot);
-    expect(await store.readProfile(snapshot.id)).toEqual(snapshot);
-    expect(await store.readProfileByHandle('LIFETIME-ALIAS')).toEqual(snapshot);
+    await store.expectProfileVisible(snapshot.id, snapshot, { exact: true });
+    await store.expectHandleResolvesTo('LIFETIME-ALIAS', snapshot);
     expect(await store.readProfiles([snapshot.id])).toEqual([snapshot]);
   });
 
@@ -143,8 +143,8 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
     await publish(stale);
     await publish(current);
     await publish(alias);
-    expect(await store.readProfileByHandle('reclaimed-current-alias')).toEqual(current);
-    expect(await store.readProfileByHandle('reclaimed-former-alias')).toEqual(alias);
+    await store.expectHandleResolvesTo('reclaimed-current-alias', current);
+    await store.expectHandleResolvesTo('reclaimed-former-alias', alias);
   });
 
   effectIt.effect('stops resolving only the expired matching alias at its exact deadline', () =>
@@ -186,9 +186,9 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
     await publish(replaced);
     const removed = { ...replaced, biographyMarkdown: '', pictureAssetId: null, version: 3 };
     await publish(removed);
-    expect(await publish(replaced)).toEqual({ _tag: 'Ignored' });
-    expect(await publish(initial)).toEqual({ _tag: 'Ignored' });
-    expect(await store.readProfile(initial.id)).toEqual(removed);
+    store.expectIgnored(await publish(replaced));
+    store.expectIgnored(await publish(initial));
+    await store.expectProfileVisible(initial.id, removed, { exact: true });
   });
 
   effectIt.effect(
@@ -230,8 +230,8 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
           aliases: [{ ...reactivated.aliases[0], claimGeneration: 6 }],
         };
         yield* Effect.promise(() => publish(restored));
-        expect(yield* Effect.promise(() => publish(released))).toEqual({ _tag: 'Ignored' });
-        expect(yield* Effect.promise(() => publish(scheduled))).toEqual({ _tag: 'Ignored' });
+        store.expectIgnored(yield* Effect.promise(() => publish(released)));
+        store.expectIgnored(yield* Effect.promise(() => publish(scheduled)));
         expect(yield* store.fixture.adapter.read.profileByHandle('reactivated-alias')).toEqual(
           restored
         );
@@ -241,13 +241,9 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
   it('ignores stale and duplicate profile versions atomically', async () => {
     const current = profile('profile-version', { version: 3, displayName: 'Current' });
     await publish(current);
-    expect(await publish({ ...current, version: 2, displayName: 'Stale' })).toEqual({
-      _tag: 'Ignored',
-    });
-    expect(await publish({ ...current, displayName: 'Duplicate overwrite' })).toEqual({
-      _tag: 'Ignored',
-    });
-    expect(await store.readProfile(current.id)).toEqual(current);
+    store.expectIgnored(await publish({ ...current, version: 2, displayName: 'Stale' }));
+    store.expectIgnored(await publish({ ...current, displayName: 'Duplicate overwrite' }));
+    await store.expectProfileVisible(current.id, current, { exact: true });
   });
 
   it('converges on the greatest profile version during concurrent writes', async () => {
@@ -257,14 +253,14 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
       publish({ ...original, version: 3 }),
       publish({ ...original, version: 2 }),
     ]);
-    expect((await store.readProfile(original.id))?.version).toBe(3);
+    await store.expectProfileVisible(original.id, { version: 3 });
   });
 
   it('accepts an updated profile before its created event', async () => {
     const latest = profile('updated-before-created', { version: 2 });
     await publish(latest);
     await publish({ ...latest, version: 1 });
-    expect(await store.readProfile(latest.id)).toEqual(latest);
+    await store.expectProfileVisible(latest.id, latest, { exact: true });
   });
 
   it('chooses the latest handle claim when snapshots temporarily share a handle', async () => {
@@ -272,12 +268,12 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
     const current = profile('current-claim', { handle: 'reclaimed-handle', claimGeneration: 2 });
     await publish(current);
     await publish(original);
-    expect(await store.readProfileByHandle('reclaimed-handle')).toEqual(current);
+    await store.expectHandleResolvesTo('reclaimed-handle', current);
   });
 
   it('returns null for missing IDs and handles', async () => {
-    expect(await store.readProfile('missing-id')).toBeNull();
-    expect(await store.readProfileByHandle('missing-handle')).toBeNull();
+    await store.expectProfileAbsent('missing-id');
+    await store.expectHandleUnknown('missing-handle');
   });
 
   it('preserves duplicate IDs, input order and missing slots in batch reads', async () => {
@@ -300,19 +296,13 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
       handle: 'malformed-profile',
       claimGeneration: 1,
     });
-    expect(
-      await Effect.runPromise(Effect.flip(store.fixture.adapter.read.profile('malformed-profile')))
-    ).toMatchObject({ _tag: 'CatalogueUnavailable' });
-    expect(
-      await Effect.runPromise(
-        Effect.flip(store.fixture.adapter.read.profileByHandle('malformed-profile'))
-      )
-    ).toMatchObject({ _tag: 'CatalogueUnavailable' });
-    expect(
-      await Effect.runPromise(
-        Effect.flip(store.fixture.adapter.read.profiles(['malformed-profile']))
-      )
-    ).toMatchObject({ _tag: 'CatalogueUnavailable' });
+    await store.expectCatalogueUnavailable(store.fixture.adapter.read.profile('malformed-profile'));
+    await store.expectCatalogueUnavailable(
+      store.fixture.adapter.read.profileByHandle('malformed-profile')
+    );
+    await store.expectCatalogueUnavailable(
+      store.fixture.adapter.read.profiles(['malformed-profile'])
+    );
   });
 
   it('attaches compact qualified HDR facts from asset.capabilities across all Profile reads', async () => {

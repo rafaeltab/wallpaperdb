@@ -1,7 +1,6 @@
 import { it } from '@effect/vitest';
 import { Effect, type Scope } from 'effect';
 import { TestClock } from 'effect/testing';
-import { expect } from 'vitest';
 import type { ScopedCatalogueDsl } from '../catalogue-dsl.js';
 import { originalOnlyDelivery } from '../domain/assets.js';
 import { DEFAULT_TIMESTAMP } from '../domain/catalogue.js';
@@ -26,31 +25,27 @@ export function wallpaperTombstoneContract(
     Effect.gen(function* () {
       const dsl = yield* acquire;
       yield* publishLiveWallpaper(dsl, 'deleted');
-      expect(yield* dsl.getWallpaper('deleted')).not.toBeNull();
-      expect(yield* dsl.deleteWallpaper('deleted')).toEqual({ _tag: 'Completed' });
-      expect(yield* dsl.getWallpaper('deleted')).toBeNull();
-      expect(yield* dsl.publishWallpaper('deleted', { occurredAt: later })).toEqual({
-        _tag: 'Ignored',
-      });
-      expect(
+      yield* dsl.expectWallpaperVisible('deleted');
+      dsl.expectCompleted(yield* dsl.deleteWallpaper('deleted'));
+      yield* dsl.expectWallpaperAbsent('deleted');
+      dsl.expectIgnored(yield* dsl.publishWallpaper('deleted', { occurredAt: later }));
+      dsl.expectIgnored(
         yield* dsl.measureColors('asset-deleted', 'source-deleted', { occurredAt: later })
-      ).toEqual({ _tag: 'Ignored' });
+      );
       yield* dsl.announceCapabilities('asset-deleted', '2', originalOnlyDelivery);
-      expect(yield* dsl.getWallpaper('deleted')).toBeNull();
+      yield* dsl.expectWallpaperAbsent('deleted');
     })
   );
 
   it.effect('ignores every event of a wallpaper whose deletion arrived first', () =>
     Effect.gen(function* () {
       const dsl = yield* acquire;
-      expect(yield* dsl.deleteWallpaper('unseen')).toEqual({ _tag: 'Completed' });
-      expect(yield* dsl.publishWallpaper('unseen', { occurredAt: later })).toEqual({
-        _tag: 'Ignored',
-      });
-      expect(
+      dsl.expectCompleted(yield* dsl.deleteWallpaper('unseen'));
+      dsl.expectIgnored(yield* dsl.publishWallpaper('unseen', { occurredAt: later }));
+      dsl.expectIgnored(
         yield* dsl.measureColors('asset-unseen', 'source-unseen', { occurredAt: later })
-      ).toEqual({ _tag: 'Ignored' });
-      expect(yield* dsl.getWallpaper('unseen')).toBeNull();
+      );
+      yield* dsl.expectWallpaperAbsent('unseen');
     })
   );
 
@@ -60,17 +55,15 @@ export function wallpaperTombstoneContract(
       yield* publishLiveWallpaper(dsl, 'kept');
       yield* dsl.deleteWallpaper('swept');
       yield* TestClock.adjust('10 days');
-      expect(yield* dsl.deleteWallpaper('swept')).toEqual({ _tag: 'Ignored' });
+      dsl.expectIgnored(yield* dsl.deleteWallpaper('swept'));
       yield* TestClock.adjust('4 days');
       yield* TestClock.adjust(-1);
-      expect(yield* dsl.sweepTombstones()).toBe(0);
-      expect(yield* dsl.publishWallpaper('swept', { occurredAt: later })).toEqual({
-        _tag: 'Ignored',
-      });
+      yield* dsl.expectSweptTombstones(0);
+      dsl.expectIgnored(yield* dsl.publishWallpaper('swept', { occurredAt: later }));
       yield* TestClock.adjust(1);
-      expect(yield* dsl.sweepTombstones()).toBe(1);
-      expect(yield* dsl.sweepTombstones()).toBe(0);
-      expect(yield* dsl.getWallpaper('kept')).not.toBeNull();
+      yield* dsl.expectSweptTombstones(1);
+      yield* dsl.expectSweptTombstones(0);
+      yield* dsl.expectWallpaperVisible('kept');
     })
   );
 
@@ -81,53 +74,43 @@ export function wallpaperTombstoneContract(
         const dsl = yield* acquire;
         yield* dsl.publishWallpaper('term', { assetId: 'asset-term' });
         yield* dsl.announceCapabilities('asset-term', '1');
-        expect(yield* dsl.getWallpaper('term')).not.toBeNull();
+        yield* dsl.expectWallpaperVisible('term');
 
-        expect(yield* dsl.announceCapabilities('asset-term', '2', 'terminal')).toEqual({
-          _tag: 'Completed',
-        });
-        expect(yield* dsl.getWallpaper('term')).toBeNull();
+        dsl.expectCompleted(yield* dsl.announceCapabilities('asset-term', '2', 'terminal'));
+        yield* dsl.expectWallpaperAbsent('term');
 
         yield* TestClock.adjust('14 days');
-        expect(yield* dsl.sweepTombstones()).toBe(1);
-        expect(yield* dsl.deleteWallpaper('term', { assetId: 'asset-term' })).toEqual({
-          _tag: 'Completed',
-        });
+        yield* dsl.expectSweptTombstones(1);
+        dsl.expectCompleted(yield* dsl.deleteWallpaper('term', { assetId: 'asset-term' }));
         yield* TestClock.adjust('14 days');
-        expect(yield* dsl.sweepTombstones()).toBe(2);
+        yield* dsl.expectSweptTombstones(2);
       })
   );
 
   it.effect('ignores duplicate and older Wallpaper publication versions', () =>
     Effect.gen(function* () {
       const dsl = yield* acquire;
-      expect(yield* dsl.publishWallpaper('ver', { version: 2 })).toEqual({ _tag: 'Completed' });
-      expect(yield* dsl.publishWallpaper('ver', { version: 2 })).toEqual({ _tag: 'Ignored' });
-      expect(yield* dsl.publishWallpaper('ver', { version: 1 })).toEqual({ _tag: 'Ignored' });
+      dsl.expectCompleted(yield* dsl.publishWallpaper('ver', { version: 2 }));
+      dsl.expectIgnored(yield* dsl.publishWallpaper('ver', { version: 2 }));
+      dsl.expectIgnored(yield* dsl.publishWallpaper('ver', { version: 1 }));
     })
   );
 
   it.effect('ignores duplicate and older Asset capability revisions', () =>
     Effect.gen(function* () {
       const dsl = yield* acquire;
-      expect(yield* dsl.announceCapabilities('asset-ver', '2')).toEqual({ _tag: 'Completed' });
-      expect(yield* dsl.announceCapabilities('asset-ver', '2')).toEqual({ _tag: 'Ignored' });
-      expect(yield* dsl.announceCapabilities('asset-ver', '1')).toEqual({ _tag: 'Ignored' });
+      dsl.expectCompleted(yield* dsl.announceCapabilities('asset-ver', '2'));
+      dsl.expectIgnored(yield* dsl.announceCapabilities('asset-ver', '2'));
+      dsl.expectIgnored(yield* dsl.announceCapabilities('asset-ver', '1'));
     })
   );
 
   it.effect('ignores duplicate color revisions and applies newer revisions', () =>
     Effect.gen(function* () {
       const dsl = yield* acquire;
-      expect(yield* dsl.measureColors('asset-col', 'source-col', { revision: 1 })).toEqual({
-        _tag: 'Completed',
-      });
-      expect(yield* dsl.measureColors('asset-col', 'source-col', { revision: 1 })).toEqual({
-        _tag: 'Ignored',
-      });
-      expect(yield* dsl.measureColors('asset-col', 'source-col', { revision: 2 })).toEqual({
-        _tag: 'Completed',
-      });
+      dsl.expectCompleted(yield* dsl.measureColors('asset-col', 'source-col', { revision: 1 }));
+      dsl.expectIgnored(yield* dsl.measureColors('asset-col', 'source-col', { revision: 1 }));
+      dsl.expectCompleted(yield* dsl.measureColors('asset-col', 'source-col', { revision: 2 }));
     })
   );
 }

@@ -69,18 +69,18 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
           return [consumer.delivered.consumer_seq, consumer.num_pending, consumer.num_ack_pending];
         }, waiting)
         .toEqual([3, 0, 0]);
-      expect((await gateway.ready()).statusCode).toBe(503);
+      await gateway.expectNotReady();
 
       network.deliver();
       await gateway.expectEventuallyReady(waiting.timeout);
 
       for (const profile of [steady, changed, appeared]) {
-        expect(await gateway.getProfile(profile.id)).toMatchObject(profile);
+        await gateway.expectProfileVisible(profile.id, profile);
       }
-      expect(await gateway.getProfile('user_erased')).toBeNull();
-      expect(await gateway.getProfileByHandle(erased.handle)).toBeNull();
+      await gateway.expectProfileAbsent('user_erased');
+      await gateway.expectHandleUnknown(erased.handle);
 
-      expect(await gateway.getProfileByHandle('name-of-user-steady')).toMatchObject({
+      await gateway.expectHandleResolvesTo('name-of-user-steady', {
         isAlias: true,
         canonicalHandle: 'steady-address',
       });

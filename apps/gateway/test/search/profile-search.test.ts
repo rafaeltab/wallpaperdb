@@ -72,38 +72,32 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
     for (const suffix of ['05', '01', '04', '02', '03']) {
       await publish({ id: `constellation-${suffix}`, handle: `constellation-${suffix}` });
     }
-    const first = await search('constellation', { size: 2 });
-    expect(first.entries.map(({ profile }) => profile.id)).toEqual([
-      'constellation-01',
-      'constellation-02',
-    ]);
+    const first = await store.expectFoundProfileIds(
+      'constellation',
+      ['constellation-01', 'constellation-02'],
+      { size: 2 }
+    );
 
     await publish({
       id: 'constellation-name',
       handle: 'sky-painter',
       displayName: 'Constellation Painter',
     });
-    const second = await search('constellation', {
-      size: 2,
-      searchAfter: first.entries.at(-1)?.cursor,
-    });
-    expect(second.entries.map(({ profile }) => profile.id)).toEqual([
-      'constellation-03',
-      'constellation-04',
-    ]);
+    const second = await store.expectFoundProfileIds(
+      'constellation',
+      ['constellation-03', 'constellation-04'],
+      { size: 2, searchAfter: first.entries.at(-1)?.cursor }
+    );
 
-    const third = await search('constellation', {
+    const third = await store.expectFoundProfileIds(
+      'constellation',
+      ['constellation-05', 'constellation-name'],
+      { size: 2, searchAfter: second.entries.at(-1)?.cursor }
+    );
+    await store.expectFoundProfileIds('constellation', [], {
       size: 2,
-      searchAfter: second.entries.at(-1)?.cursor,
+      searchAfter: third.entries.at(-1)?.cursor,
     });
-    expect(third.entries.map(({ profile }) => profile.id)).toEqual([
-      'constellation-05',
-      'constellation-name',
-    ]);
-    expect(
-      (await search('constellation', { size: 2, searchAfter: third.entries.at(-1)?.cursor }))
-        .entries
-    ).toEqual([]);
   });
 
   effectIt.effect('expires only the matching alias at its exact deadline', () =>
@@ -172,7 +166,7 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
       alias,
       stale,
     ]);
-    expect(await store.readProfileByHandle('reclaimeddiscovery')).toEqual(alias);
+    await store.expectHandleResolvesTo('reclaimeddiscovery', alias);
   });
 
   it('returns canonical snapshots for active alias matches without searching Biography', async () => {
@@ -185,8 +179,8 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
     expect((await search('formerdiscoveryname')).entries.map(({ profile }) => profile)).toEqual([
       snapshot,
     ]);
-    expect((await search('biographyuniqueneedle')).entries).toEqual([]);
-    expect((await search('missing-discovery-query')).entries).toEqual([]);
+    await store.expectFoundProfileIds('biographyuniqueneedle', []);
+    await store.expectFoundProfileIds('missing-discovery-query', []);
   });
 
   it('continues filtering wallpapers by exact immutable Profile ID after a discovered Profile changes Handle', async () => {
@@ -224,12 +218,8 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
       id: 'malformed-discovery',
       handle: 'malformeddiscovery',
     });
-    expect(
-      await Effect.runPromise(
-        Effect.flip(
-          store.fixture.adapter.read.searchProfiles({ query: 'malformeddiscovery', size: 10 })
-        )
-      )
-    ).toMatchObject({ _tag: 'CatalogueUnavailable' });
+    await store.expectCatalogueUnavailable(
+      store.fixture.adapter.read.searchProfiles({ query: 'malformeddiscovery', size: 10 })
+    );
   });
 });

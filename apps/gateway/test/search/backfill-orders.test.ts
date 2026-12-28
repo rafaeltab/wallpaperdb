@@ -73,8 +73,8 @@ describe('The three backfills of a Wallpaper', drivenAdapterIntegrationTests, ()
     for (const [, change] of pages) await store.record(change(id));
     const stored = await store.readWallpaperSource(id);
     if (stored !== undefined) {
-      expect(stored).toEqual({ wallpaperId: id, deleted: true, deletedAt: expect.any(String) });
+      await store.expectTombstonedWallpaper(id);
     }
-    expect(await store.readWallpaper(id)).toBeNull();
+    await store.expectWallpaperAbsent(id);
   });
 });

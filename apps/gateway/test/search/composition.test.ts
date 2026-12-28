@@ -54,16 +54,11 @@ describe('Gateway composition with real adapters', () => {
         eventId: 'evt_gateway_published',
       });
 
-      await expect
-        .poll(() => stack.app.getWallpaper('wlpr_gateway_integration'), {
-          timeout: 10000,
-          interval: 25,
-        })
-        .toMatchObject({
-          wallpaperId: 'wlpr_gateway_integration',
-          profileId: 'user_gateway_integration',
-          asset: { id: 'asset_gateway_integration' },
-        });
+      await stack.app.expectWallpaperEventuallyVisible('wlpr_gateway_integration', {
+        wallpaperId: 'wlpr_gateway_integration',
+        profileId: 'user_gateway_integration',
+        asset: { id: 'asset_gateway_integration' },
+      });
 
       const jsm = await (await stack.nats.getConnection()).jetstreamManager();
       const consumers = await jsm.consumers.list('WALLPAPER').next();
@@ -71,15 +66,8 @@ describe('Gateway composition with real adapters', () => {
         'gateway-wallpaper-variant-available'
       );
 
-      const health = await stack.app.health();
-      expect(health.statusCode).toBe(200);
-      expect(health.json()).toMatchObject({
-        status: 'healthy',
-        checks: { opensearch: true, nats: true, otel: true },
-      });
-      await expect
-        .poll(async () => (await stack.app.ready()).json(), { timeout: 10_000 })
-        .toMatchObject({ ready: true });
+      await stack.app.expectHealthy({ opensearch: true, nats: true, otel: true });
+      await stack.app.expectEventuallyReady(10_000);
     }
   );
 
@@ -331,7 +319,7 @@ describe('Gateway composition with real adapters', () => {
 
       expect(await stack.indexExists(wallpaperIndex)).toBe(true);
       // The already-running gateway remains independently owned and healthy.
-      expect((await stack.app.health()).statusCode).toBe(200);
+      await stack.app.expectHealthy();
     }
   );
 

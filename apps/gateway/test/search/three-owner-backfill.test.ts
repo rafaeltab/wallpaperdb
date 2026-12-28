@@ -119,7 +119,7 @@ describe.each(orders)(
       const operate = async (method: 'GET' | 'POST', path = '') =>
         (await gateway.operateBackfills(method, path)).json();
       return {
-        status: async () => (await gateway.ready()).statusCode,
+        instance: gateway,
         operate,
         run: async (source: string) => {
           const states: Array<{ source: string; state?: string; startedAt?: string }> = (
@@ -199,7 +199,7 @@ describe.each(orders)(
       await fillFirstPages();
       await purge();
       const old = await start(1);
-      await expect.poll(old.status, waiting).toBe(200);
+      await old.instance.expectEventuallyReady(waiting.timeout, waiting.interval);
       const contributed = await contribute(2);
       await assets.inspect();
       // Asset announces these again while the backfills are under way.
@@ -234,9 +234,9 @@ describe.each(orders)(
       );
       expect(expected.listed.map(({ wallpaperId }) => ({ wallpaperId }))).toEqual(expected.colored);
       for (const source of order) {
-        expect(await canary.status(), `before ${source}`).toBe(503);
+        await canary.instance.expectNotReady(undefined, `before ${source}`);
         canary.networks[source].deliver();
-        await expect.poll(() => canary.run(source), waiting).toMatchObject({ state: 'completed' });
+        await canary.instance.expectBackfillEventuallyCompleted(source, waiting);
         const stale = backfillPageSchema.parse(
           JSON.parse(canary.networks[source].late() ?? 'null')
         );
@@ -246,7 +246,7 @@ describe.each(orders)(
         ).toContain(source === 'wallpapers' ? removed.wallpaperId : removed.assetId);
         expect(stale.nextCursor, 'another page follows').toBeDefined();
       }
-      await expect.poll(canary.status, waiting).toBe(200);
+      await canary.instance.expectEventuallyReady(waiting.timeout, waiting.interval);
       expectSame(await canary.catalogue(), expected, 'after the backfills');
 
       // A repeated run reads the owners again, and traffic can go back to the old version.
@@ -257,19 +257,17 @@ describe.each(orders)(
       for (const source of sources) {
         const before = (await canary.run(source))?.startedAt;
         await canary.operate('POST', `/${source}`);
-        await expect
-          .poll(async () => {
-            const run = await canary.run(source);
-            return run?.startedAt !== before && run?.state;
-          }, waiting)
-          .toBe('completed');
+        await canary.instance.expectBackfillEventuallyCompleted(source, {
+          ...waiting,
+          afterStartedAt: before,
+        });
       }
       const after = await old.catalogue();
       expect(after.listed).toEqual(
         expected.listed.filter(({ wallpaperId }) => wallpaperId !== late.wallpaperId)
       );
       expectSame(await canary.catalogue(), after, 'after a repeated run');
-      expect(await old.status()).toBe(200);
+      await old.instance.expectReady();
     }, 180_000);
   }
 );

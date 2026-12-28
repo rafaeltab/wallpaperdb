@@ -18,8 +18,8 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     await v1.expectEventuallyReady();
     await stack.publishLegacyProfileEvent('profile.created', profile('kept', 1));
     await stack.publishLegacyProfileEvent('profile.created', profile('erased', 1));
-    await expect.poll(() => v1.hasProfile('kept'), { timeout: 10_000 }).toBe(true);
-    await expect.poll(() => v1.hasProfile('erased'), { timeout: 10_000 }).toBe(true);
+    await v1.expectProfileEventuallyVisible('kept');
+    await v1.expectProfileEventuallyVisible('erased');
     // The events have expired: only the owning service still knows both Profiles.
     await stack.nats.purgeAllStreams();
 
@@ -38,14 +38,12 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     const v2 = await stack.startGateway(v2Config, { backfills: [owner.collection] });
     await expect.poll(owner.reads, { timeout: 10_000 }).toBe(1);
 
-    const waiting = await v2.ready();
-    expect(waiting.statusCode).toBe(503);
-    expect(waiting.json().reason).toBe('The catalogue backfill has not completed');
-    expect((await v1.ready()).statusCode).toBe(200);
+    await v2.expectNotReady('The catalogue backfill has not completed');
+    await v1.expectReady();
 
     // The owner has read `erased` for its answer; the deletion overtakes that answer.
     await stack.publishLegacyProfileEvent('profile.deleted', { id: 'erased', version: 2 });
-    await expect.poll(() => v1.hasProfile('erased'), { timeout: 10_000 }).toBe(false);
+    await v1.expectProfileEventuallyAbsent('erased');
     const manager = await (await stack.nats.getConnection()).jetstreamManager();
     await expect
       .poll(
@@ -59,9 +57,9 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     answer();
 
     await v2.expectEventuallyReady();
-    expect(await v2.hasProfile('kept')).toBe(true);
-    expect(await v2.hasProfile('erased')).toBe(false);
-    expect((await v2.operateBackfills('GET')).json()).toMatchObject({
+    await v2.expectProfileVisible('kept');
+    await v2.expectProfileAbsent('erased');
+    await v2.expectBackfillStatus({
       projectionVersion: 2,
       catalogue: 'complete',
       backfills: [{ source: 'profiles', required: true, state: 'completed', pages: 1, facts: 2 }],
@@ -70,11 +68,11 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     // Both versions kept receiving events, so traffic can go back to version 1.
     await stack.publishLegacyProfileEvent('profile.created', profile('new', 1));
     for (const gateway of [v1, v2]) {
-      await expect.poll(() => gateway.hasProfile('new'), { timeout: 10_000 }).toBe(true);
+      await gateway.expectProfileEventuallyVisible('new');
     }
-    expect((await v1.ready()).statusCode).toBe(200);
-    expect(await v1.hasProfile('kept')).toBe(true);
-    expect(await v1.hasProfile('erased')).toBe(false);
+    await v1.expectReady();
+    await v1.expectProfileVisible('kept');
+    await v1.expectProfileAbsent('erased');
 
     await v2.close();
     const restarted = await stack.startGateway(v2Config, { backfills: [owner.collection] });
@@ -91,7 +89,7 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
       backfills: [],
     });
     await gateway.expectEventuallyReady(15_000, 10);
-    for (const id of ids.slice(-5)) expect(await gateway.hasProfile(id), id).toBe(true);
+    for (const id of ids.slice(-5)) await gateway.expectProfileVisible(id, undefined, id);
   });
 
   it('opens a fresh first version without an operator', async () => {
@@ -110,12 +108,12 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
 
     const { collection, reads } = await stack.serveProfileBackfillOwner(new Map([['missed', 1]]));
     const gateway = await stack.startGateway(config, { backfills: [collection] });
-    expect((await gateway.ready()).statusCode).toBe(200);
+    await gateway.expectReady();
     expect(reads()).toBe(0);
-    expect(await gateway.hasProfile('missed')).toBe(false);
+    await gateway.expectProfileAbsent('missed');
 
     expect((await gateway.operateBackfills('POST', '/profiles')).statusCode).toBe(202);
-    await expect.poll(() => gateway.hasProfile('missed'), { timeout: 10_000 }).toBe(true);
-    expect((await gateway.ready()).statusCode).toBe(200);
+    await gateway.expectProfileEventuallyVisible('missed');
+    await gateway.expectReady();
   });
 });

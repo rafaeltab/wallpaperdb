@@ -275,12 +275,10 @@ describe('Catalogue capability', capabilityTests, () => {
     const catalogue = await gatewayDsl.catalogue.inProcess();
     catalogue.driver.storeWallpaper(buildWallpaper('wlpr_a'));
 
-    expect(catalogue.expectValue(await catalogue.getWallpaper('wlpr_a'))).toEqual(
-      buildWallpaper('wlpr_a')
-    );
-    expect(catalogue.expectValue(await catalogue.getWallpaper('wlpr_missing'))).toBeNull();
-    expect(catalogue.expectValue(await catalogue.getProfile('p'))).toBeNull();
-    expect(catalogue.expectValue(await catalogue.getProfileByHandle('h'))).toBeNull();
+    await catalogue.expectWallpaperVisible('wlpr_a', buildWallpaper('wlpr_a'), { exact: true });
+    await catalogue.expectWallpaperAbsent('wlpr_missing');
+    await catalogue.expectProfileAbsent('p');
+    await catalogue.expectHandleUnknown('h');
     expect(catalogue.expectValue(await catalogue.getProfiles(['p', 'p']))).toEqual([null, null]);
   });
 
@@ -299,13 +297,17 @@ describe('Catalogue capability', capabilityTests, () => {
     const artist = buildProfile('p', 'artist', { biographyMarkdown: 'Bio', version: 2 });
     catalogue.driver.storeProfile(artist);
 
-    expect(catalogue.expectValue(await catalogue.getProfile('p'))).toEqual(artist);
-    expect(catalogue.expectValue(await catalogue.getProfileByHandle('ARTIST'))).toEqual({
-      profile: artist,
-      requestedHandle: 'ARTIST',
-      isAlias: false,
-      canonicalHandle: 'artist',
-    });
+    await catalogue.expectProfileVisible('p', artist, { exact: true });
+    await catalogue.expectHandleResolvesTo(
+      'ARTIST',
+      {
+        profile: artist as unknown as Record<string, unknown>,
+        requestedHandle: 'ARTIST',
+        isAlias: false,
+        canonicalHandle: 'artist',
+      },
+      { exact: true }
+    );
     expect(catalogue.expectValue(await catalogue.getProfiles(['p', 'missing', 'p']))).toEqual([
       artist,
       null,
@@ -338,12 +340,16 @@ describe('Profile discovery capability', capabilityTests, () => {
     });
     catalogue.driver.storeProfile(current);
 
-    expect(catalogue.expectValue(await catalogue.getProfileByHandle('FoRmEr'))).toEqual({
-      profile: current,
-      requestedHandle: 'FoRmEr',
-      isAlias: true,
-      canonicalHandle: 'current',
-    });
+    await catalogue.expectHandleResolvesTo(
+      'FoRmEr',
+      {
+        profile: current as unknown as Record<string, unknown>,
+        requestedHandle: 'FoRmEr',
+        isAlias: true,
+        canonicalHandle: 'current',
+      },
+      { exact: true }
+    );
   });
 
   it('normalizes displayed Handles and signs only displayed page boundaries', async () => {

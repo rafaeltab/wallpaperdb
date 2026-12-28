@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { describe, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
 import { TestClock } from 'effect/testing';
 import { availabilityContract } from './dsl/contracts/availability-contract.js';
@@ -18,8 +18,7 @@ describe('gateway availability', capabilityTests, () => {
         dependencies: { opensearch: false, nats: false, otel: false },
       });
 
-      expect(yield* availability.health(false)).toMatchObject({
-        status: 'unhealthy',
+      availability.expectUnhealthy(yield* availability.health(false), {
         checks: { opensearch: false, nats: false, otel: false },
       });
     })
@@ -33,12 +32,9 @@ describe('gateway availability', capabilityTests, () => {
           inspect: () => Effect.die('Shutdown must not probe infrastructure'),
         });
 
-        const result = yield* availability.health(true);
-
-        expect(result).toEqual({
-          status: 'shutting_down',
-          checks: {},
+        availability.expectShuttingDown(yield* availability.health(true), {
           timestamp: '1970-01-01T00:00:00.000Z',
+          exact: true,
         });
       })
   );
@@ -52,11 +48,11 @@ describe('gateway availability', capabilityTests, () => {
       yield* TestClock.adjust('250 millis');
       const result = yield* Fiber.join(pending);
 
-      expect(result).toEqual({
-        status: 'healthy',
+      availability.expectHealthy(result, {
         checks: { opensearch: true, nats: true, otel: true },
         timestamp: '1970-01-01T00:00:01.250Z',
         totalDurationMs: 250,
+        exact: true,
       });
     })
   );
@@ -65,16 +61,16 @@ describe('gateway availability', capabilityTests, () => {
     Effect.gen(function* () {
       const availability = yield* gatewayDsl.availability.inProcess();
 
-      expect(yield* availability.health(false)).toMatchObject({ status: 'healthy' });
-      expect(yield* availability.ready(false, true)).toMatchObject({ ready: true });
-      expect(yield* availability.ready(false, false)).toMatchObject({
-        ready: false,
-        reason: 'Service is not yet initialized',
-      });
-      expect(yield* availability.ready(true, true)).toMatchObject({
-        ready: false,
-        reason: 'Service is shutting down',
-      });
+      availability.expectHealthy(yield* availability.health(false));
+      availability.expectReady(yield* availability.ready(false, true));
+      availability.expectNotReady(
+        yield* availability.ready(false, false),
+        'Service is not yet initialized'
+      );
+      availability.expectNotReady(
+        yield* availability.ready(true, true),
+        'Service is shutting down'
+      );
     })
   );
 
@@ -88,8 +84,8 @@ describe('gateway availability', capabilityTests, () => {
         concurrency: 'unbounded',
       });
 
-      expect(results[0]).toMatchObject({ status: 'shutting_down', checks: {} });
-      expect(results[1]).toMatchObject({ status: 'degraded', checks: { opensearch: false } });
+      availability.expectShuttingDown(results[0]);
+      availability.expectDegraded(results[1], { checks: { opensearch: false } });
     })
   );
 
@@ -100,12 +96,11 @@ describe('gateway availability', capabilityTests, () => {
     Effect.gen(function* () {
       const availability = yield* gatewayDsl.availability.inProcess({ catalogue });
 
-      expect(yield* availability.ready(false, true)).toEqual({
-        ready: false,
-        reason,
+      availability.expectNotReady(yield* availability.ready(false, true), reason, {
         timestamp: '1970-01-01T00:00:00.000Z',
+        exact: true,
       });
-      expect(yield* availability.health(false)).toMatchObject({ status: 'healthy' });
+      availability.expectHealthy(yield* availability.health(false));
     })
   );
 });

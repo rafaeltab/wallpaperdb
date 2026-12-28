@@ -19,6 +19,7 @@ import {
   InProcessAdmissionDsl,
   ProjectionDsl,
 } from './adapter-dsls.js';
+import { wrapInProcessAvailability } from './capability-dsls.js';
 import { CatalogueDomainDsl, ScopedCatalogueDsl } from './catalogue-dsl.js';
 import {
   createHttpAdmissionDriver,
@@ -115,14 +116,17 @@ import {
   NatsBrokerProtocol,
   startNatsBrokerProxy,
 } from './protocols/nats-protocol.js';
+import { acquireScopedOpenSearchDsl, LiveOpenSearchDsl } from './opensearch-dsl.js';
 import {
-  acquireScopedOpenSearch,
-  applied,
   apply,
+  expectAllWritesApplied,
+  expectWriteApplied,
+  expectWriteSucceeded,
+  expectWriteUnavailable,
+  expectWriteUnchanged,
   flushOpenSearchIndex,
-  LiveOpenSearchProtocol,
+  type LiveOpenSearchProtocol,
   searchSetupTimeout,
-  unavailable,
   wallpaperMapping,
   withControlledSearch,
   withSearchEndpoint,
@@ -167,7 +171,7 @@ export const gatewayDsl = {
     },
 
     withOpenSearch(
-      live: LiveOpenSearchProtocol = new LiveOpenSearchProtocol()
+      live: LiveOpenSearchProtocol = new LiveOpenSearchDsl()
     ): CatalogueDomainDsl<OpenSearchCatalogueDriver> {
       return new CatalogueDomainDsl(new OpenSearchCatalogueDriver(live));
     },
@@ -215,7 +219,7 @@ export const gatewayDsl = {
 
   availability: {
     inProcess(options: ControlledProbeOptions = {}) {
-      return createInProcessAvailability(options);
+      return wrapInProcessAvailability(createInProcessAvailability(options));
     },
     inProcessDriver(options: ControlledProbeOptions = {}): AvailabilityDriver {
       return createInProcessAvailabilityDriver(options);
@@ -308,8 +312,8 @@ export const gatewayDsl = {
   },
 
   openSearch: {
-    live: () => new LiveOpenSearchProtocol(),
-    scoped: acquireScopedOpenSearch,
+    live: () => new LiveOpenSearchDsl(),
+    scoped: acquireScopedOpenSearchDsl,
     flushIndex: flushOpenSearchIndex,
     setupTimeout: searchSetupTimeout,
     wallpaperMapping,
@@ -317,7 +321,11 @@ export const gatewayDsl = {
     withControlledAdapter: withControlledSearch,
     withSearchServer,
     apply,
-    outcomes: { applied, unavailable },
+    expectApplied: expectWriteApplied,
+    expectAllApplied: expectAllWritesApplied,
+    expectUnchanged: expectWriteUnchanged,
+    expectUnavailable: expectWriteUnavailable,
+    expectSucceeded: expectWriteSucceeded,
     json: writeJsonResponse,
   },
 

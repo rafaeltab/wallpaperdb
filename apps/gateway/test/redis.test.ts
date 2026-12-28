@@ -36,16 +36,11 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
         )
       );
       expect(results.filter((result) => result._tag === 'Allowed')).toHaveLength(3);
-      await Effect.runPromise(b.quota.take('usage-other', 1000, 60000, 20));
-      await Effect.runPromise(a.quota.take('usage-zero', 1000, 60000, 0));
+      await b.take('usage-other', 1000, 60000, 20);
+      await a.take('usage-zero', 1000, 60000, 0);
 
-      const snapshot = await Effect.runPromise(a.usage.read());
-      expect(snapshot).toMatchObject({ _tag: 'Available', points: 320, activeIps: 2 });
-      expect(await Effect.runPromise(b.usage.read())).toMatchObject({
-        _tag: 'Available',
-        points: 320,
-        activeIps: 2,
-      });
+      await a.expectUsageAvailable({ points: 320, activeIps: 2 });
+      await b.expectUsageAvailable({ points: 320, activeIps: 2 });
       expect(await control.pttl('graphql:quota:usage')).toBeGreaterThan(0);
       expect(await control.pttl('graphql:quota:usage:ips')).toBeGreaterThan(0);
     } finally {
@@ -65,17 +60,9 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
       await control.del('graphql:quota:usage:ips');
       await control.pfadd('graphql:quota:usage:ips', 'previous-ip');
 
-      expect(await Effect.runPromise(adapter.usage.read())).toMatchObject({
-        _tag: 'Available',
-        points: 0,
-        activeIps: 0,
-      });
-      await Effect.runPromise(adapter.quota.take('usage-new-minute', 1000, 60000, 25));
-      expect(await Effect.runPromise(adapter.usage.read())).toMatchObject({
-        _tag: 'Available',
-        points: 25,
-        activeIps: 1,
-      });
+      await adapter.expectUsageAvailable({ points: 0, activeIps: 0 });
+      await adapter.take('usage-new-minute', 1000, 60000, 25);
+      await adapter.expectUsageAvailable({ points: 25, activeIps: 1 });
     } finally {
       control.disconnect();
       await adapter.dispose();
@@ -86,14 +73,12 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const adapter = await redis.startReplica();
     const control = redis.controlClient();
     try {
-      await Effect.runPromise(adapter.quota.take('usage-corruption', 1000, 60000000, 100));
+      await adapter.take('usage-corruption', 1000, 60000000, 100);
       await control.del('graphql:quota:usage:ips');
       await control.set('graphql:quota:usage:ips', 'not-a-hyperloglog');
 
-      expect(
-        await Effect.runPromise(adapter.quota.take('usage-corruption', 1000, 60000000, 100))
-      ).toMatchObject({ _tag: 'Allowed', remaining: 800 });
-      expect(await Effect.runPromise(adapter.usage.read())).toEqual({ _tag: 'Unavailable' });
+      await adapter.expectAllowed('usage-corruption', 1000, 60000000, 100, { remaining: 800 });
+      await adapter.expectUsageUnavailable();
       expect(Number(await control.hget('graphql:quota:usage', 'points'))).toBeGreaterThan(0);
     } finally {
       await control.del(
@@ -110,15 +95,11 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const bridge = await redis.startProxy();
     const adapter = await redis.startReplica(bridge.port);
     try {
-      expect(await Effect.runPromise(adapter.usage.read())).toMatchObject({ _tag: 'Available' });
+      await adapter.expectUsageAvailable();
       bridge.disconnect();
-      await expect
-        .poll(() => Effect.runPromise(adapter.usage.read()))
-        .toEqual({ _tag: 'Unavailable' });
+      await adapter.expectUsageEventuallyUnavailable();
       bridge.restore();
-      await expect
-        .poll(() => Effect.runPromise(adapter.usage.read()), { timeout: 5000 })
-        .toMatchObject({ _tag: 'Available' });
+      await adapter.expectUsageEventuallyAvailable({ timeout: 5000 });
     } finally {
       await adapter.dispose();
       await bridge.close();
@@ -129,27 +110,16 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const adapter = await redis.startReplica();
     const control = redis.controlClient();
     try {
-      expect(
-        await Effect.runPromise(adapter.quota.take('weighted-refill', 1000, 100000, 800))
-      ).toMatchObject({ _tag: 'Allowed', remaining: 200 });
-      const denied = await Effect.runPromise(
-        adapter.quota.take('weighted-refill', 1000, 100000, 500)
-      );
-      expect(denied._tag).toBe('Limited');
-      if (denied._tag !== 'Limited') throw new Error('Expected quota denial');
+      await adapter.expectAllowed('weighted-refill', 1000, 100000, 800, { remaining: 200 });
+      const denied = await adapter.expectRateLimited('weighted-refill', 1000, 100000, 500);
       expect(denied.retryAfter).toBeGreaterThan(29000);
       expect(denied.retryAfter).toBeLessThanOrEqual(30000);
-      expect(
-        await Effect.runPromise(adapter.quota.take('weighted-refill', 1000, 100000, 200))
-      ).toMatchObject({ _tag: 'Allowed', remaining: 0 });
+      await adapter.expectAllowed('weighted-refill', 1000, 100000, 200, { remaining: 0 });
 
       const [seconds, micros] = await control.time();
       const now = Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
       await control.hset('graphql:quota:weighted-refill', 'updated', now - 50000, 'tokens', 0);
-      const refilled = await Effect.runPromise(
-        adapter.quota.take('weighted-refill', 1000, 100000, 400)
-      );
-      expect(refilled).toMatchObject({ _tag: 'Allowed', remaining: 100 });
+      await adapter.expectAllowed('weighted-refill', 1000, 100000, 400, { remaining: 100 });
       expect(await control.pttl('graphql:quota:weighted-refill')).toBeGreaterThan(0);
     } finally {
       control.disconnect();
@@ -171,10 +141,7 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
       );
       expect(results.filter((r) => r._tag === 'Allowed')).toHaveLength(3);
       expect(results.filter((r) => r._tag === 'Limited')).toHaveLength(5);
-      expect(await Effect.runPromise(b.quota.take('other', 3, 60000, 1))).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 2,
-      });
+      await b.expectAllowed('other', 3, 60000, 1, { remaining: 2 });
     } finally {
       await a.dispose();
       await b.dispose();
@@ -188,9 +155,7 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
         const adapter = await redis.startReplica(1, enabled);
         try {
           for (let i = 0; i < 3; i++) {
-            expect(
-              await Effect.runPromise(adapter.quota.take('unavailable', 1, 60000, 1))
-            ).toMatchObject({ _tag: 'QuotaUnavailable' });
+            await adapter.expectUnavailable('unavailable', 1, 60000, 1);
           }
         } finally {
           await adapter.dispose();
@@ -229,9 +194,7 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
         )
         .toBeCloseTo(36, 0);
       expect(await control.ping()).toBe('PONG');
-      expect(
-        await Effect.runPromise(adapter.quota.take('healthy-saturation', 100, 60000, 1))
-      ).toMatchObject({ _tag: 'Saturated' });
+      await adapter.expectSaturated('healthy-saturation', 100, 60000, 1);
       expect(Number(await control.hget('graphql:quota:healthy-saturation', 'tokens'))).toBeCloseTo(
         36,
         0
@@ -264,9 +227,7 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const controller = new AbortController();
     let pending: Promise<unknown> | undefined;
     try {
-      expect(
-        await Effect.runPromise(adapter.quota.take('cancel-other', 1, 60000, 1))
-      ).toMatchObject({ _tag: 'Allowed', remaining: 0 });
+      await adapter.expectAllowed('cancel-other', 1, 60000, 1, { remaining: 0 });
       bridge.holdReplies();
       pending = Effect.runPromiseExit(
         Effect.all(
@@ -282,16 +243,12 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
         .toBeCloseTo(36, 0);
       controller.abort();
       expect(await control.ping()).toBe('PONG');
-      expect(
-        await Effect.runPromise(adapter.quota.take('cancel-held', 100, 60000, 1))
-      ).toMatchObject({ _tag: 'Saturated' });
+      await adapter.expectSaturated('cancel-held', 100, 60000, 1);
       expect(await observed.read()).toEqual([{ attributes: { reason: 'saturated' }, value: 1 }]);
       expect(Number(await control.hget('graphql:quota:cancel-held', 'tokens'))).toBeCloseTo(36, 0);
       bridge.releaseReplies();
       expect(await pending).toMatchObject({ _tag: 'Failure' });
-      expect(
-        await Effect.runPromise(adapter.quota.take('cancel-other', 1, 60000, 1))
-      ).toMatchObject({ _tag: 'Limited' });
+      await adapter.expectRateLimited('cancel-other', 1, 60000, 1);
       expect(bridge.connections).toBe(1);
     } finally {
       bridge.releaseReplies();
@@ -309,10 +266,7 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const observed = redis.observeQuotaMetrics();
     try {
       await control.lpush('graphql:quota:wrong-type', 'invalid-quota-storage');
-      expect(await Effect.runPromise(adapter.quota.take('wrong-type', 1, 60000, 1))).toMatchObject({
-        _tag: 'QuotaUnavailable',
-        reason: 'command_failure',
-      });
+      await adapter.expectUnavailable('wrong-type', 1, 60000, 1, 'command_failure');
       expect(await observed.read()).toEqual([
         { attributes: { reason: 'command_failure' }, value: 1 },
       ]);
@@ -331,19 +285,13 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
       // Corrupt stored state must fail admission storage rather than invent a balance.
       await control.set('graphql:quota:missing-expiry', '1');
       expect(await control.pttl('graphql:quota:missing-expiry')).toBe(-1);
-      expect(
-        await Effect.runPromise(adapter.quota.take('missing-expiry', 1, 60000, 1))
-      ).toMatchObject({ _tag: 'QuotaUnavailable', reason: 'command_failure' });
+      await adapter.expectUnavailable('missing-expiry', 1, 60000, 1, 'command_failure');
       expect(await observed.read()).toEqual([
         { attributes: { reason: 'command_failure' }, value: 1 },
       ]);
       await control.del('graphql:quota:missing-expiry');
-      await expect
-        .poll(() => Effect.runPromise(adapter.quota.take('missing-expiry', 1, 60000, 1)))
-        .toMatchObject({ _tag: 'Allowed', remaining: 0 });
-      expect(
-        await Effect.runPromise(adapter.quota.take('missing-expiry', 1, 60000, 1))
-      ).toMatchObject({ _tag: 'Limited' });
+      await adapter.expectEventuallyAllowed('missing-expiry', 1, 60000, 1, { remaining: 0 });
+      await adapter.expectRateLimited('missing-expiry', 1, 60000, 1);
     } finally {
       control.disconnect();
       await adapter.dispose();
@@ -355,21 +303,13 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const adapter = await redis.startReplica();
     const control = redis.controlClient();
     try {
-      expect(await Effect.runPromise(adapter.quota.take('window', 1, 60000, 1))).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      await adapter.expectAllowed('window', 1, 60000, 1, { remaining: 0 });
       const ttl = await control.pttl('graphql:quota:window');
-      expect(await Effect.runPromise(adapter.quota.take('window', 1, 60000, 1))).toMatchObject({
-        _tag: 'Limited',
-      });
+      await adapter.expectRateLimited('window', 1, 60000, 1);
       expect(await control.pttl('graphql:quota:window')).toBeLessThanOrEqual(ttl);
       await control.pexpire('graphql:quota:window', 1);
       await expect.poll(() => control.exists('graphql:quota:window')).toBe(0);
-      expect(await Effect.runPromise(adapter.quota.take('window', 1, 60000, 1))).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      await adapter.expectAllowed('window', 1, 60000, 1, { remaining: 0 });
     } finally {
       control.disconnect();
       await adapter.dispose();
@@ -380,20 +320,11 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const bridge = await redis.startProxy();
     const adapter = await redis.startReplica(bridge.port);
     try {
-      expect(await Effect.runPromise(adapter.quota.take('reconnect', 1, 60000, 1))).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      await adapter.expectAllowed('reconnect', 1, 60000, 1, { remaining: 0 });
       bridge.disconnect();
-      await expect
-        .poll(() => Effect.runPromise(adapter.quota.take('reconnect', 1, 60000, 1)))
-        .toMatchObject({ _tag: 'QuotaUnavailable' });
+      await adapter.expectEventuallyUnavailable('reconnect', 1, 60000, 1);
       bridge.restore();
-      await expect
-        .poll(() => Effect.runPromise(adapter.quota.take('reconnect', 1, 60000, 1)), {
-          timeout: 5000,
-        })
-        .toMatchObject({ _tag: 'Limited' });
+      await adapter.expectEventuallyRateLimited('reconnect', 1, 60000, 1, { timeout: 5000 });
       await adapter.dispose();
       await expect.poll(() => bridge.sockets).toBe(0);
     } finally {
@@ -407,18 +338,17 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     bridge.disconnect();
     const adapter = await redis.startReplica(bridge.port);
     try {
-      expect(
-        await Effect.runPromise(adapter.quota.take('startup-outage', 1, 60000, 1))
-      ).toMatchObject({ _tag: 'QuotaUnavailable' });
+      await adapter.expectUnavailable('startup-outage', 1, 60000, 1);
       bridge.restore();
-      await expect
-        .poll(() => Effect.runPromise(adapter.quota.take('startup-outage', 1, 60000, 1)), {
-          timeout: 5000,
-        })
-        .toMatchObject({ _tag: 'Allowed', remaining: 0 });
-      expect(
-        await Effect.runPromise(adapter.quota.take('startup-outage', 1, 60000, 1))
-      ).toMatchObject({ _tag: 'Limited' });
+      await adapter.expectEventuallyAllowed(
+        'startup-outage',
+        1,
+        60000,
+        1,
+        { remaining: 0 },
+        { timeout: 5000 }
+      );
+      await adapter.expectRateLimited('startup-outage', 1, 60000, 1);
     } finally {
       await adapter.dispose();
       await bridge.close();
@@ -444,11 +374,14 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
       expect(committed).toBeGreaterThan(0);
       expect(committed).toBeLessThanOrEqual(64);
       bridge.restore();
-      await expect
-        .poll(() => Effect.runPromise(adapter.quota.take('recovered', 1, 60000, 1)), {
-          timeout: 5000,
-        })
-        .toMatchObject({ _tag: 'Allowed', remaining: 0 });
+      await adapter.expectEventuallyAllowed(
+        'recovered',
+        1,
+        60000,
+        1,
+        { remaining: 0 },
+        { timeout: 5000 }
+      );
       expect(500 - Number(await control.hget('graphql:quota:stalled', 'tokens'))).toBe(committed);
       await adapter.dispose();
       await expect.poll(() => bridge.sockets).toBe(0);

@@ -1,6 +1,7 @@
 import { type BackfillRead, registerBackfillRoute } from '@wallpaperdb/backfill';
 import { Effect, Layer, Redacted } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { expect } from 'vitest';
 import {
   assetCapabilitiesCollection,
   assetColorsCollection,
@@ -27,6 +28,7 @@ import {
 } from '../../../src/capabilities/projection/index.js';
 import { buildVersionedProfile } from '../domain/catalogue.js';
 import { buildProfilePublished } from '../domain/events.js';
+import type { CatalogueReadinessState } from './availability-protocol.js';
 import { ControlledBackfillStore } from './controlled-backfills.js';
 import { ControlledProfiles } from './controlled-profiles.js';
 import { createTestHttpApp, httpConfig, noBackfills } from './http-fixture.js';
@@ -83,13 +85,59 @@ export const createInProcessBackfill = Effect.fnUntraced(function* (options: {
   );
   const services = yield* Layer.build(layer);
   const backfills = yield* Backfills.pipe(Effect.provide(services));
+  const status = backfills.status(backfillOperator).pipe(Effect.map(([entry]) => entry));
   return {
     backfills,
     catalogue,
     services,
-    status: backfills.status(backfillOperator).pipe(Effect.map(([status]) => status)),
+    status,
     startSupervisor: () =>
       Layer.build(backfillSupervisorLayer.pipe(Layer.provide(Layer.succeedContext(services)))),
+    expectCatalogueState: (expected: CatalogueReadinessState) =>
+      Effect.map(backfills.catalogue(), (actual) => {
+        expect(actual).toBe(expected);
+      }),
+    expectBackfillCompleted: (
+      expected: {
+        readonly pages?: number;
+        readonly facts?: number;
+        readonly required?: boolean;
+      } = {}
+    ) =>
+      Effect.map(status, (actual) => {
+        const { required, ...run } = expected;
+        if (required !== undefined) {
+          expect(actual).toMatchObject({ required, run: { state: 'completed', ...run } });
+        } else {
+          expect(actual.run).toMatchObject({ state: 'completed', ...run });
+        }
+      }),
+    expectBackfillFailed: (
+      failure?: string,
+      expected: { readonly pages?: number; readonly facts?: number } = {}
+    ) =>
+      Effect.map(status, (actual) => {
+        expect(actual.run).toMatchObject({
+          state: 'failed',
+          ...(failure !== undefined ? { failure } : {}),
+          ...expected,
+        });
+      }),
+    expectStartOutcome: (
+      source: string,
+      expected: 'Started' | 'AlreadyRunning' | 'UnknownSource'
+    ) =>
+      Effect.map(backfills.start(backfillOperator, source), (outcome) => {
+        expect(outcome).toEqual({ _tag: expected });
+      }),
+    expectProfileVersion: (id: string, version: number) =>
+      Effect.map(catalogue.read(id), (found) => {
+        expect(found?.version, id).toBe(version);
+      }),
+    expectProfileAbsent: (id: string) =>
+      Effect.map(catalogue.read(id), (found) => {
+        expect(found, id).toBeNull();
+      }),
   };
 });
 

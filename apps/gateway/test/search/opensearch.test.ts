@@ -150,8 +150,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   );
 
   it('publishes a wallpaper and makes the completed write immediately readable', async () => {
-    expect(await publish('published')).toEqual({ _tag: 'Completed' });
-    expect(await store.readWallpaper('published')).toMatchObject({
+    store.expectCompleted(await publish('published'));
+    await store.expectWallpaperVisible('published', {
       wallpaperId: 'published',
       profileId: 'published',
       asset: { id: 'asset-published' },
@@ -167,12 +167,12 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       },
     });
     try {
-      expect(await publish('telemetry-failure')).toEqual({ _tag: 'Completed' });
-      expect((await store.readWallpaper('telemetry-failure'))?.wallpaperId).toBe(
-        'telemetry-failure'
-      );
-      expect((await search({ profileId: 'telemetry-failure' })).entries).toHaveLength(1);
-      expect(await publish('telemetry-failure')).toEqual({ _tag: 'Ignored' });
+      store.expectCompleted(await publish('telemetry-failure'));
+      await store.expectWallpaperVisible('telemetry-failure', { wallpaperId: 'telemetry-failure' });
+      await store.expectVisibleWallpapers(['telemetry-failure'], {
+        profileId: 'telemetry-failure',
+      });
+      store.expectIgnored(await publish('telemetry-failure'));
     } finally {
       metrics.disable();
     }
@@ -181,7 +181,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   it('retains enrichment when a publication is replayed', async () => {
     await publish('replayed');
     await addColors('replayed');
-    expect(await publish('replayed')).toEqual({ _tag: 'Ignored' });
+    store.expectIgnored(await publish('replayed'));
     const persisted = await store.readWallpaperSource('replayed');
     expect((persisted?.colorSnapshot as { descriptor?: unknown } | undefined)?.descriptor).toEqual(
       colors
@@ -190,22 +190,22 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
 
   it('durably retains enrichment arriving before publication and hides unfinished wallpapers from readers', async () => {
     await addColors('out-of-order');
-    expect(await store.readWallpaper('out-of-order')).toBeNull();
+    await store.expectWallpaperAbsent('out-of-order');
     const before = await search({ size: 100 });
     expect(before.entries).toHaveLength(before.total);
     expect(before.entries.some((entry) => entry.wallpaper.wallpaperId === 'out-of-order')).toBe(
       false
     );
     await publish('out-of-order');
-    expect((await store.readWallpaper('out-of-order'))?.asset.id).toBe('asset-out-of-order');
-    expect((await search({ profileId: 'out-of-order' })).entries).toHaveLength(1);
+    await store.expectWallpaperVisible('out-of-order', { asset: { id: 'asset-out-of-order' } });
+    await store.expectVisibleWallpapers(['out-of-order'], { profileId: 'out-of-order' });
   });
 
   it('retains the first Default Source color snapshot when another measurement is replayed', async () => {
     await publish('color-order');
     const current = measured('color-order', DEFAULT_TIMESTAMP, 'dark-red').descriptor;
     await addColors('color-order', current, '2026-02-01T00:00:00.000Z');
-    expect(await addColors('color-order')).toEqual({ _tag: 'Ignored' });
+    store.expectIgnored(await addColors('color-order'));
     const persisted = await store.readWallpaperSource('color-order');
     expect((persisted?.colorSnapshot as { descriptor?: unknown } | undefined)?.descriptor).toEqual(
       current
@@ -215,11 +215,11 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   it('preserves newer enrichment timestamp when publication arrives late', async () => {
     await addColors('late-upload', colors, '2026-02-01T00:00:00.000Z');
     await publish('late-upload');
-    expect((await store.readWallpaper('late-upload'))?.updatedAt).toBe('2026-02-01T00:00:00.000Z');
+    await store.expectWallpaperVisible('late-upload', { updatedAt: '2026-02-01T00:00:00.000Z' });
   });
 
   it('returns null for a missing wallpaper', async () => {
-    expect(await store.readWallpaper('missing')).toBeNull();
+    await store.expectWallpaperAbsent('missing');
   });
 
   it('returns an empty page for unmatched filters', async () => {
@@ -228,30 +228,21 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
 
   it('paginates in both directions with stable search-after cursors', async () => {
     for (let index = 0; index < 4; index++) await publish(`pagination-${index}`, 'pagination');
-    const first = await search({ profileId: 'pagination', size: 2 });
-    expect(first.entries.map((entry) => entry.wallpaper.wallpaperId)).toEqual([
-      'pagination-0',
-      'pagination-1',
-    ]);
-    const second = await search({
+    const first = await store.expectVisibleWallpapers(['pagination-0', 'pagination-1'], {
+      profileId: 'pagination',
+      size: 2,
+    });
+    const second = await store.expectVisibleWallpapers(['pagination-2', 'pagination-3'], {
       profileId: 'pagination',
       size: 2,
       searchAfter: first.entries.at(-1)?.cursor,
     });
-    expect(second.entries.map((entry) => entry.wallpaper.wallpaperId)).toEqual([
-      'pagination-2',
-      'pagination-3',
-    ]);
-    const previous = await search({
+    await store.expectVisibleWallpapers(['pagination-1', 'pagination-0'], {
       profileId: 'pagination',
       size: 2,
       searchAfter: second.entries[0]?.cursor,
       sortOrder: 'desc',
     });
-    expect(previous.entries.map((entry) => entry.wallpaper.wallpaperId)).toEqual([
-      'pagination-1',
-      'pagination-0',
-    ]);
   });
 
   it.each([
@@ -262,9 +253,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     await publish(id);
     const fault = await store.startFaultyProjectionProxy(id, mode);
     try {
-      expect(
-        await Effect.runPromise(Effect.flip(fault.project.record(measured(id))))
-      ).toMatchObject({ _tag: 'ProjectionUnavailable' });
+      await store.expectProjectionUnavailable(fault.project.record(measured(id)));
       expect(fault.writes()).toBe(attempts);
       const stored = await store.readWallpaperSource(id);
       expect(stored?.colorReady).toBeUndefined();
@@ -281,13 +270,9 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     await publish(id);
     const fault = await store.startFaultyProjectionProxy(id, 'ambiguous');
     try {
-      expect(
-        await Effect.runPromise(Effect.flip(fault.project.record(measured(id))))
-      ).toMatchObject({ _tag: 'ProjectionUnavailable' });
+      await store.expectProjectionUnavailable(fault.project.record(measured(id)));
       expect(await bank(id)).toEqual(colorFixture.utilities);
-      expect(await Effect.runPromise(fault.project.record(measured(id)))).toEqual({
-        _tag: 'Ignored',
-      });
+      store.expectIgnored(await Effect.runPromise(fault.project.record(measured(id))));
       expect(fault.writes()).toBe(1);
     } finally {
       await fault.dispose();
@@ -332,9 +317,9 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       publish('metadata-bank'),
       store.record(buildAssetCapabilitiesAnnounced('asset-metadata-bank', '2')),
     ]);
-    expect(await addColors('metadata-bank')).toEqual({ _tag: 'Ignored' });
+    store.expectIgnored(await addColors('metadata-bank'));
     expect(await bank('metadata-bank')).toEqual(colorFixture.utilities);
-    expect((await store.readWallpaper('metadata-bank'))?.asset.id).toBe('asset-metadata-bank');
+    await store.expectWallpaperVisible('metadata-bank', { asset: { id: 'asset-metadata-bank' } });
   });
 
   it('preserves valid stored timestamp representations and fractional precision', async () => {
@@ -370,7 +355,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     await store.deleteIndex(strictIndex);
     await store.createIndex(strictIndex, { mappings: { dynamic: 'strict', properties: {} } });
     try {
-      expect(
+      store.expectRejected(
         await Effect.runPromise(
           strict.project.record(
             buildWallpaperPublished('rejected', {
@@ -379,8 +364,9 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
               eventId: 'rejected',
             })
           )
-        )
-      ).toEqual({ _tag: 'Rejected', reason: 'invalid-projection' });
+        ),
+        'invalid-projection'
+      );
     } finally {
       await strict.dispose();
     }
@@ -391,22 +377,16 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const missing = await acquireSearchFixture({ ...store.options, wallpaperIndex: closedIndex });
     await store.closeIndex(closedIndex);
     try {
-      expect(
-        await Effect.runPromise(
-          Effect.flip(
-            missing.project.record(
-              buildWallpaperPublished('retry', {
-                profileId: 'profile',
-                source: 'wallpaperdb/test',
-                eventId: 'retry',
-              })
-            )
-          )
+      await store.expectProjectionUnavailable(
+        missing.project.record(
+          buildWallpaperPublished('retry', {
+            profileId: 'profile',
+            source: 'wallpaperdb/test',
+            eventId: 'retry',
+          })
         )
-      ).toMatchObject({ _tag: 'ProjectionUnavailable' });
-      expect(
-        await Effect.runPromise(Effect.flip(missing.adapter.read.wallpaper('retry')))
-      ).toMatchObject({ _tag: 'CatalogueUnavailable' });
+      );
+      await store.expectCatalogueUnavailable(missing.adapter.read.wallpaper('retry'));
     } finally {
       await missing.dispose();
     }
@@ -422,12 +402,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     });
     await store.deleteIndex([absentWallpapers, absentProfiles]);
     try {
-      expect(
-        await Effect.runPromise(Effect.flip(missing.adapter.read.wallpaper('missing')))
-      ).toMatchObject({ _tag: 'CatalogueUnavailable' });
-      expect(
-        await Effect.runPromise(Effect.flip(missing.adapter.read.profile('missing')))
-      ).toMatchObject({ _tag: 'CatalogueUnavailable' });
+      await store.expectCatalogueUnavailable(missing.adapter.read.wallpaper('missing'));
+      await store.expectCatalogueUnavailable(missing.adapter.read.profile('missing'));
     } finally {
       await missing.dispose();
     }

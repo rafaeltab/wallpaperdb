@@ -1,3 +1,4 @@
+import { Effect } from 'effect';
 import { expect } from 'vitest';
 import type {
   Profile,
@@ -5,8 +6,12 @@ import type {
   SearchOutcome,
   SearchProfiles,
   SearchWallpapers,
+  Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
-import type { ProjectionChange } from '../../src/capabilities/projection/index.js';
+import type {
+  ProjectionChange,
+  ProjectionOutcome,
+} from '../../src/capabilities/projection/index.js';
 import type { AssetDeliveryCapabilities } from './domain/assets.js';
 import {
   buildAssetCapabilitiesAnnounced,
@@ -24,8 +29,16 @@ import type {
   PublishWallpaperOptions,
   ScopedCatalogueDriver,
 } from './drivers/types.js';
-import type { CatalogueOutcome } from './protocols/catalogue-protocol.js';
+import type { CatalogueOutcome, ProfileByHandleLookup } from './protocols/catalogue-protocol.js';
 import type { ProjectionResult } from './protocols/projection-protocol.js';
+
+export interface ExpectedHandleResolution {
+  readonly profileId?: string;
+  readonly canonicalHandle?: string;
+  readonly isAlias?: boolean;
+  readonly requestedHandle?: string;
+  readonly profile?: Record<string, unknown>;
+}
 
 export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomainDriver> {
   constructor(readonly driver: D) {}
@@ -158,6 +171,109 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
   expectCompleted(result: ProjectionResult) {
     expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Completed' } });
   }
+
+  expectIgnored(result: ProjectionResult) {
+    expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Ignored' } });
+  }
+
+  async expectWallpaperVisible(
+    id: string,
+    expected?: Record<string, unknown> | Wallpaper,
+    options?: { readonly exact?: boolean }
+  ): Promise<Wallpaper> {
+    const wallpaper = this.expectValue(await this.getWallpaper(id));
+    expect(wallpaper).not.toBeNull();
+    if (wallpaper === null) throw new Error(`Expected wallpaper ${id} to be visible`);
+    if (expected !== undefined) {
+      if (options?.exact) {
+        expect(wallpaper).toEqual(expected);
+      } else {
+        expect(wallpaper).toMatchObject(expected);
+      }
+    }
+    return wallpaper;
+  }
+
+  async expectWallpaperAbsent(id: string): Promise<void> {
+    expect(this.expectValue(await this.getWallpaper(id))).toBeNull();
+  }
+
+  async expectVisibleWallpapers(expectedIds: readonly string[], query: SearchWallpapers = {}) {
+    const page = this.expectFoundWallpapers(await this.browseWallpapers(query));
+    expect(page.wallpapers.map((item) => item.wallpaperId)).toEqual(expectedIds);
+    return page;
+  }
+
+  async expectProfileVisible(
+    id: string,
+    expected?: Record<string, unknown> | Profile,
+    options?: { readonly exact?: boolean }
+  ): Promise<Profile> {
+    const profile = this.expectValue(await this.getProfile(id));
+    expect(profile).not.toBeNull();
+    if (profile === null) throw new Error(`Expected profile ${id} to be visible`);
+    if (expected !== undefined) {
+      if (options?.exact) {
+        expect(profile).toEqual(expected);
+      } else {
+        expect(profile).toMatchObject(expected);
+      }
+    }
+    return profile;
+  }
+
+  async expectProfileAbsent(id: string): Promise<void> {
+    expect(this.expectValue(await this.getProfile(id))).toBeNull();
+  }
+
+  async expectHandleResolvesTo(
+    handle: string,
+    expected: ExpectedHandleResolution,
+    options?: { readonly exact?: boolean }
+  ): Promise<NonNullable<ProfileByHandleLookup>> {
+    const found = this.expectValue(await this.getProfileByHandle(handle));
+    expect(found).not.toBeNull();
+    if (found === null) throw new Error(`Expected handle ${handle} to resolve`);
+    const expectedObject: Record<string, unknown> = {
+      ...(expected.canonicalHandle !== undefined
+        ? { canonicalHandle: expected.canonicalHandle }
+        : {}),
+      ...(expected.isAlias !== undefined ? { isAlias: expected.isAlias } : {}),
+      ...(expected.requestedHandle !== undefined
+        ? { requestedHandle: expected.requestedHandle }
+        : {}),
+      ...(expected.profile !== undefined || expected.profileId !== undefined
+        ? {
+            profile: {
+              ...(expected.profileId !== undefined ? { id: expected.profileId } : {}),
+              ...expected.profile,
+            },
+          }
+        : {}),
+    };
+    if (options?.exact) {
+      expect(found).toEqual(expectedObject);
+    } else {
+      expect(found).toMatchObject(expectedObject);
+    }
+    return found;
+  }
+
+  async expectHandleUnknown(handle: string): Promise<void> {
+    expect(this.expectValue(await this.getProfileByHandle(handle))).toBeNull();
+  }
+
+  async expectProfileSearchContains(query: SearchProfiles, profileId: string) {
+    const page = this.expectFoundProfiles(await this.searchProfiles(query));
+    expect(page.profiles.map((item) => item.id)).toContain(profileId);
+    return page;
+  }
+
+  async expectProfileSearchExcludes(query: SearchProfiles, profileId: string) {
+    const page = this.expectFoundProfiles(await this.searchProfiles(query));
+    expect(page.profiles.map((item) => item.id)).not.toContain(profileId);
+    return page;
+  }
 }
 
 export class ScopedCatalogueDsl {
@@ -211,5 +327,49 @@ export class ScopedCatalogueDsl {
 
   sweepTombstones() {
     return this.driver.sweepTombstones();
+  }
+
+  expectCompleted(outcome: ProjectionOutcome) {
+    expect(outcome).toEqual({ _tag: 'Completed' });
+  }
+
+  expectIgnored(outcome: ProjectionOutcome) {
+    expect(outcome).toEqual({ _tag: 'Ignored' });
+  }
+
+  expectWallpaperVisible(id: string) {
+    return Effect.map(this.getWallpaper(id), (wallpaper) => {
+      expect(wallpaper).not.toBeNull();
+      return wallpaper;
+    });
+  }
+
+  expectWallpaperAbsent(id: string) {
+    return Effect.map(this.getWallpaper(id), (wallpaper) => {
+      expect(wallpaper).toBeNull();
+    });
+  }
+
+  expectProfileVisible(id: string, expected?: Profile) {
+    return Effect.map(this.getProfile(id), (profile) => {
+      if (expected !== undefined) {
+        expect(profile).toEqual(expected);
+      } else {
+        expect(profile).not.toBeNull();
+      }
+      return profile;
+    });
+  }
+
+  expectProfileAbsent(id: string) {
+    return Effect.map(this.getProfile(id), (profile) => {
+      expect(profile).toBeNull();
+    });
+  }
+
+  expectSweptTombstones(count: number) {
+    return Effect.map(this.sweepTombstones(), (swept) => {
+      expect(swept).toBe(count);
+    });
   }
 }

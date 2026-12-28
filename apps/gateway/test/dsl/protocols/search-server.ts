@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import { text } from 'node:stream/consumers';
 import { Effect } from 'effect';
+import { expect } from 'vitest';
 import type { OpenSearchGateway } from '../../../src/adapters/opensearch/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import { json, withControlledSearch } from './controlled-search.js';
@@ -97,5 +98,28 @@ export function apply(gateway: OpenSearchGateway, change: ProjectionChange) {
   return Effect.runPromise(gateway.projectionStore.apply(change).pipe(Effect.result));
 }
 
-export const applied = { _tag: 'Success', success: { _tag: 'Applied' } };
-export const unavailable = { _tag: 'Failure', failure: { _tag: 'ProjectionUnavailable' } };
+export type SearchWriteOutcome = Awaited<ReturnType<typeof apply>>;
+
+const applied = { _tag: 'Success', success: { _tag: 'Applied' } };
+const unchanged = { _tag: 'Success', success: { _tag: 'Unchanged' } };
+const unavailable = { _tag: 'Failure', failure: { _tag: 'ProjectionUnavailable' } };
+
+export function expectWriteApplied(outcome: SearchWriteOutcome) {
+  expect(outcome).toMatchObject(applied);
+}
+
+export function expectAllWritesApplied(outcomes: readonly SearchWriteOutcome[]) {
+  expect(outcomes).toEqual(outcomes.map(() => expect.objectContaining(applied)));
+}
+
+export function expectWriteUnchanged(outcome: SearchWriteOutcome) {
+  expect(outcome).toMatchObject(unchanged);
+}
+
+export function expectWriteUnavailable(outcome: SearchWriteOutcome) {
+  expect(outcome).toMatchObject(unavailable);
+}
+
+export function expectWriteSucceeded(outcome: SearchWriteOutcome) {
+  expect(outcome).toMatchObject({ _tag: 'Success' });
+}

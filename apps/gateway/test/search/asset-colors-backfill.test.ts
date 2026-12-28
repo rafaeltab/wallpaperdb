@@ -7,7 +7,6 @@ import {
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gatewayDsl } from '../dsl/index.js';
-import type { GatewayInstanceDsl } from '../dsl/protocols/gateway-protocol.js';
 import { serveEmptyOwners, startColorExtractor } from '../dsl/protocols/owner-applications.js';
 import { slowNetwork } from '../dsl/protocols/slow-network.js';
 import { serviceCompositionTests } from '../tags.js';
@@ -56,14 +55,7 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
   const deleteWallpaper = (name: string) =>
     stack.deleteWallpaper({ wallpaperId: name, assetId: `asset-${name}`, version: 2 });
 
-  /** The Wallpapers with known colors, the reddest first. */
-  async function byRed(gateway: GatewayInstanceDsl): Promise<string[]> {
-    const wallpapers = await gateway.rankWallpapersByColor({
-      profileId: contributor,
-      color: { targets: [{ color: '#FF0000' }] },
-    });
-    return wallpapers.map(({ wallpaperId }) => wallpaperId);
-  }
+  const redQuery = { profileId: contributor, color: { targets: [{ color: '#FF0000' }] } };
 
   it('matches Color Extractor after colors changed, appeared and ended behind a stale page', async () => {
     const manager = await (await stack.nats.getConnection()).jetstreamManager();
@@ -102,8 +94,8 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
       await deleteWallpaper('a-deleted');
       await deleteWallpaper('a-unknown');
       await stack.waitForStreamsDrained(['WALLPAPER', 'ASSET'], waiting.timeout);
-      expect(await byRed(gateway)).toEqual(['b-appeared', 'a-remeasured']);
-      expect((await gateway.ready()).statusCode).toBe(503);
+      await gateway.expectRankedWallpapers(['b-appeared', 'a-remeasured'], redQuery);
+      await gateway.expectNotReady();
 
       network.deliver();
       await gateway.expectEventuallyReady(waiting.timeout);
@@ -115,19 +107,23 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
         'the page read before the deletions'
       ).toEqual(expect.arrayContaining(['asset-a-deleted', 'asset-a-unknown']));
       expect(stale.nextCursor, 'another page follows').toBeDefined();
-      expect(await byRed(gateway)).toEqual(['a-kept', 'b-appeared', 'z-kept', 'a-remeasured']);
-      expect(
-        await stack.countAssetColorRecords(
-          ['asset-a-deleted', 'asset-a-unknown'],
-          config.opensearchAssetColorsIndex
-        ),
+      await gateway.expectRankedWallpapers(
+        ['a-kept', 'b-appeared', 'z-kept', 'a-remeasured'],
+        redQuery
+      );
+      await stack.expectColorRecordCount(
+        ['asset-a-deleted', 'asset-a-unknown'],
+        0,
+        config.opensearchAssetColorsIndex,
         'colors of deleted Wallpapers'
-      ).toBe(0);
+      );
 
       await publishWallpaper('a-late');
-      await expect
-        .poll(() => byRed(gateway), waiting)
-        .toEqual(['a-kept', 'a-late', 'b-appeared', 'z-kept', 'a-remeasured']);
+      await gateway.expectEventuallyRankedWallpapers(
+        ['a-kept', 'a-late', 'b-appeared', 'z-kept', 'a-remeasured'],
+        redQuery,
+        waiting
+      );
     } finally {
       network.deliver();
       await gateway.close();

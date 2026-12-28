@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   COLOR_ANCHORS_SHA256,
   COLOR_CUTOFFS,
@@ -36,12 +37,26 @@ export interface MeasureColorsOptions extends EventOccurrenceOptions {
   readonly descriptor?: ColorDescriptor;
 }
 
-/** The default ID names the whole fact, so only a redelivery repeats one. */
-function occurrenceOf(source: string, fact: string, options: EventOccurrenceOptions) {
+/** Deterministic, bounded, and unambiguous across arbitrary fact components. */
+function defaultEventId(kind: string, parts: readonly (string | number)[], occurredAt: string) {
+  const digest = createHash('sha256')
+    .update(JSON.stringify([kind, ...parts, occurredAt]))
+    .digest('hex')
+    .slice(0, 32);
+  return `${kind}-${digest}`;
+}
+
+/** The default ID commits to the whole fact, so only a redelivery repeats one. */
+function occurrenceOf(
+  source: string,
+  kind: string,
+  parts: readonly (string | number)[],
+  options: EventOccurrenceOptions
+) {
   const occurredAt = options.occurredAt ?? DEFAULT_TIMESTAMP;
   return {
     source: options.source ?? source,
-    id: options.eventId ?? `${fact}-${occurredAt}`,
+    id: options.eventId ?? defaultEventId(kind, parts, occurredAt),
     occurredAt,
   };
 }
@@ -60,7 +75,8 @@ export function buildWallpaperPublished(
     sourceId: options.sourceId ?? `source-${wallpaperId}`,
     occurrence: occurrenceOf(
       'https://wallpaperdb/wallpaper',
-      `wallpaper-published-${wallpaperId}-${version}`,
+      'wallpaper-published',
+      [wallpaperId, version],
       options
     ),
   };
@@ -77,7 +93,8 @@ export function buildWallpaperDeleted(
     assetId: options.assetId ?? `asset-${wallpaperId}`,
     occurrence: occurrenceOf(
       'https://wallpaperdb/wallpaper',
-      `wallpaper-deleted-${wallpaperId}-${version}`,
+      'wallpaper-deleted',
+      [wallpaperId, version],
       options
     ),
   };
@@ -95,7 +112,8 @@ export function buildAssetCapabilitiesAnnounced(
     snapshot: { assetId, revision, terminal, ...(terminal ? emptyDelivery : delivery) },
     occurrence: occurrenceOf(
       'https://wallpaperdb/asset',
-      `asset-capabilities-${terminal ? 'ended' : 'announced'}-${assetId}-${revision}`,
+      terminal ? 'asset-capabilities-ended' : 'asset-capabilities-announced',
+      [assetId, revision],
       options
     ),
   };
@@ -117,7 +135,8 @@ export function buildAssetColorsMeasured(
     revision,
     occurrence: occurrenceOf(
       'https://wallpaperdb/color-extractor',
-      `asset-colors-measured-${assetId}-${sourceId}-${colorName}-${revision}`,
+      'asset-colors-measured',
+      [assetId, sourceId, colorName, revision],
       options
     ),
     descriptor: options.descriptor ?? fixture.descriptor,
@@ -138,7 +157,8 @@ export function buildProfilePublished(
     profile,
     occurrence: occurrenceOf(
       'wallpaperdb/profile',
-      `profile-published-${profile.id}-${profile.version}`,
+      'profile-published',
+      [profile.id, profile.version],
       options
     ),
   };
@@ -155,7 +175,8 @@ export function buildProfileDeleted(
     version,
     occurrence: occurrenceOf(
       'wallpaperdb/profile',
-      `profile-deleted-${profileId}-${version}`,
+      'profile-deleted',
+      [profileId, version],
       options
     ),
   };

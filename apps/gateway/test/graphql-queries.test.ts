@@ -212,4 +212,76 @@ describe('GraphQL catalogue queries', functionalDetailTests, () => {
 
     await expect(queries.getWallpaper('wlpr_a')).rejects.toThrow(field);
   });
+
+  it.each([
+    { label: 'repeating a cursor', cursors: ['same', 'same'], ids: ['w1', 'w2'] },
+    { label: 'repeating rows under fresh cursors', cursors: ['c1', 'c2'], ids: ['w1', 'w1'] },
+  ])(
+    'fails fast when GraphQL wallpaper pagination does not advance by $label',
+    async ({ cursors, ids }) => {
+      let page = 0;
+      const queries = new GraphqlCatalogueQueries(async () => {
+        const index = page++;
+        if (page > 4) throw new Error('pagination loop kept repeating');
+        const cursor = cursors[index] ?? 'extra';
+        const wallpaperId = ids[index] ?? 'extra';
+        return {
+          status: 200,
+          body: {
+            data: {
+              searchWallpapers: {
+                edges: [{ node: { wallpaperId, profileId: 'owner', profile: null } }],
+                pageInfo: {
+                  hasNextPage: true,
+                  hasPreviousPage: index > 0,
+                  startCursor: cursor,
+                  endCursor: cursor,
+                },
+              },
+            },
+          },
+        };
+      });
+
+      await expect(queries.browseWallpapersWithProfiles()).rejects.toThrow('did not advance');
+    }
+  );
+
+  it('follows advancing GraphQL wallpaper pages to completion', async () => {
+    const pages = [
+      { wallpaperId: 'w1', endCursor: 'c1', hasNextPage: true },
+      { wallpaperId: 'w2', endCursor: 'c2', hasNextPage: false },
+    ];
+    let page = 0;
+    const queries = new GraphqlCatalogueQueries(async () => {
+      const current = pages[page++];
+      if (!current) throw new Error('unexpected extra page');
+      return {
+        status: 200,
+        body: {
+          data: {
+            searchWallpapers: {
+              edges: [
+                { node: { wallpaperId: current.wallpaperId, profileId: 'owner', profile: null } },
+              ],
+              pageInfo: {
+                hasNextPage: current.hasNextPage,
+                hasPreviousPage: page > 1,
+                startCursor: current.endCursor,
+                endCursor: current.endCursor,
+              },
+            },
+          },
+        },
+      };
+    });
+
+    expect(await queries.browseWallpapersWithProfiles()).toEqual({
+      _tag: 'Ok',
+      value: [
+        { wallpaperId: 'w1', profileId: 'owner', profile: null },
+        { wallpaperId: 'w2', profileId: 'owner', profile: null },
+      ],
+    });
+  });
 });

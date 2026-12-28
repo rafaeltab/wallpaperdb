@@ -181,11 +181,13 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
   }
 
   /** Follows every page, since the Gateway caps how many wallpapers one page may hold. */
-  async browseAllWallpapersAs<Node, A>(
+  async browseAllWallpapersAs<Node, A extends { readonly wallpaperId: string }>(
     detail: WallpaperDetail<Node, A>,
     query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
   ): Promise<CatalogueOutcome<A[]>> {
     const wallpapers: A[] = [];
+    const seenCursors = new Set<string>();
+    const seenWallpapers = new Set<string>();
     let after: string | undefined;
     do {
       const remaining = (query.first ?? Number.POSITIVE_INFINITY) - wallpapers.length;
@@ -200,8 +202,19 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
         throw new Error(`GraphQL searchWallpapers failed: ${outcome.value._tag}`);
       }
       const page = outcome.value.value;
+      const seenBefore = seenWallpapers.size;
+      for (const wallpaper of page.wallpapers) seenWallpapers.add(wallpaper.wallpaperId);
       wallpapers.push(...page.wallpapers);
-      after = page.pageInfo.hasNextPage ? (page.pageInfo.endCursor ?? undefined) : undefined;
+      const next = page.pageInfo.hasNextPage ? (page.pageInfo.endCursor ?? undefined) : undefined;
+      if (next !== undefined) {
+        if (seenCursors.has(next) || seenWallpapers.size === seenBefore) {
+          throw new Error(
+            `Wallpaper search did not advance: it repeated the page before cursor ${next}`
+          );
+        }
+        seenCursors.add(next);
+      }
+      after = next;
     } while (after);
     return { _tag: 'Ok', value: wallpapers };
   }

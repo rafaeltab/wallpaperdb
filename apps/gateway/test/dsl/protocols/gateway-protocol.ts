@@ -16,9 +16,11 @@ import {
 } from '../domain/assets.js';
 import { buildVersionedProfile, DEFAULT_TIMESTAMP } from '../domain/catalogue.js';
 import {
+  buildAssetCapabilitiesAnnounced,
   buildAssetColorsMeasured,
   buildCloudEvent,
   buildProfilePublished,
+  buildWallpaperPublished,
 } from '../domain/events.js';
 import { RealStackCatalogueDriver } from '../drivers/real-stack-catalogue-driver.js';
 import { defaultGatewayOperatorToken, GatewayInstanceDsl } from '../gateway-instance-dsl.js';
@@ -246,7 +248,12 @@ export class GatewayStackProtocol {
     await this.publishCloudEvent(
       'asset',
       'asset.capabilities',
-      options.eventId ?? `announced-${options.assetId}-${revision}`,
+      buildAssetCapabilitiesAnnounced(
+        options.assetId,
+        revision,
+        terminal ? 'terminal' : options.delivery,
+        { eventId: options.eventId }
+      ).occurrence.id,
       data,
       options
     );
@@ -266,7 +273,7 @@ export class GatewayStackProtocol {
     await this.publishCloudEvent(
       'wallpaper',
       'wallpaper.published',
-      options.eventId ?? `evt_publish_${options.wallpaperId}`,
+      buildWallpaperPublished(options.wallpaperId, options).occurrence.id,
       {
         wallpaperId: options.wallpaperId,
         contributorId: options.profileId,
@@ -290,15 +297,14 @@ export class GatewayStackProtocol {
     }
   ) {
     const assetId = options.assetId ?? `asset_${options.wallpaperId}`;
-    const eventId = options.eventId ?? `evt_publish_${options.wallpaperId}`;
     await this.publishCapabilities({
       assetId,
       revision: options.revision ?? '1',
-      eventId: `evt_cap_${eventId}`,
+      eventId: options.eventId && `evt_cap_${options.eventId}`,
       time: options.time,
       awaitProjection: options.awaitProjection,
     });
-    await this.publishWallpaper({ ...options, assetId, eventId });
+    await this.publishWallpaper({ ...options, assetId });
   }
 
   async deleteWallpaper(
@@ -333,11 +339,12 @@ export class GatewayStackProtocol {
     const measured = buildAssetColorsMeasured(options.assetId, options.sourceId, {
       name: options.colorName ?? 'red',
       revision: options.revision ?? 1,
+      eventId: options.eventId,
     });
     await this.publishCloudEvent(
       'color-extractor',
       'wallpaper.colors.extracted',
-      options.eventId ?? `measured-${options.assetId}`,
+      measured.occurrence.id,
       {
         schemaVersion: 2,
         assetId: options.assetId,

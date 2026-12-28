@@ -39,16 +39,17 @@ export function buildWallpaperPublished(
   wallpaperId: string,
   options: PublishWallpaperOptions = {}
 ): Extract<ProjectionChange, { _tag: 'WallpaperPublished' }> {
+  const version = options.version ?? 1;
   return {
     _tag: 'WallpaperPublished',
     wallpaperId,
-    version: options.version ?? 1,
+    version,
     profileId: options.profileId ?? `owner-${wallpaperId}`,
     assetId: options.assetId ?? `asset-${wallpaperId}`,
     sourceId: options.sourceId ?? `source-${wallpaperId}`,
     occurrence: {
       source: options.source ?? 'https://wallpaperdb/wallpaper',
-      id: options.eventId ?? `published-${wallpaperId}`,
+      id: options.eventId ?? `published-${wallpaperId}-${version}`,
       occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
     },
   };
@@ -82,7 +83,7 @@ export function buildAssetCapabilitiesAnnounced(
     snapshot: { assetId, revision, terminal, ...(terminal ? emptyDelivery : delivery) },
     occurrence: {
       source: options.source ?? 'https://wallpaperdb/asset',
-      id: options.eventId ?? `announced-${assetId}-${revision}`,
+      id: options.eventId ?? `${terminal ? 'ended' : 'announced'}-${assetId}-${revision}`,
       occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
     },
   };
@@ -95,16 +96,18 @@ export function buildAssetColorsMeasured(
 ): Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }> {
   const colorName = options.name ?? 'red';
   const occurredAt = options.occurredAt ?? DEFAULT_TIMESTAMP;
+  const revision = options.revision ?? 1;
   const fixture = reference.cases.find((value) => value.name === colorName);
   if (!fixture) throw new Error(`Unknown color fixture: ${colorName}`);
   return {
     _tag: 'AssetColorsMeasured',
     assetId,
     sourceId,
-    revision: options.revision ?? 1,
+    revision,
     occurrence: {
       source: options.source ?? 'https://wallpaperdb/color-extractor',
-      id: options.eventId ?? `${assetId}-${colorName}-${occurredAt}`,
+      id:
+        options.eventId ?? `measured-${assetId}-${sourceId}-${colorName}-${revision}-${occurredAt}`,
       occurredAt,
     },
     descriptor: options.descriptor ?? fixture.descriptor,
@@ -125,7 +128,7 @@ export function buildProfilePublished(
     profile,
     occurrence: {
       source: options.source ?? 'wallpaperdb/profile',
-      id: options.eventId ?? `${profile.id}-${profile.version}`,
+      id: options.eventId ?? `published-${profile.id}-${profile.version}`,
       occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
     },
   };
@@ -142,7 +145,7 @@ export function buildProfileDeleted(
     version,
     occurrence: {
       source: options.source ?? 'wallpaperdb/profile',
-      id: options.eventId ?? `${profileId}-${version}`,
+      id: options.eventId ?? `deleted-${profileId}-${version}`,
       occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
     },
   };

@@ -48,6 +48,9 @@ endif
 # Repository-wide file-size, Markdown and dead-code checks run beside lint, not as its
 # dependencies, so their whole-checkout inputs never invalidate workspace lint caches.
 REPOSITORY_LINT_TASKS := //\#lint:file-size //\#lint:markdown //\#lint:dead-code
+# Knip loads the whole repository, so lint and check skip it for a single workspace.
+# make ci covers every workspace even with PACKAGE, so it keeps REPOSITORY_LINT_TASKS.
+SELECTED_REPOSITORY_LINT_TASKS = $(filter-out $(if $(filter-out root,$(PACKAGE)),%lint:dead-code),$(REPOSITORY_LINT_TASKS))
 # Architecture checks run beside lint for the same reason: the workspace check
 # reads every workspace's sources.
 ARCHITECTURE_LINT_TASKS := lint:architecture //\#architecture:workspaces
@@ -155,7 +158,7 @@ format: ## Format workspace code (optional PACKAGE)
 	@$(TURBO) run format $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
 lint: ## Lint workspace code (optional PACKAGE)
-	@$(TURBO) run lint $(REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
+	@$(TURBO) run lint $(SELECTED_REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
 lint-fix: ## Fix workspace lint issues (optional PACKAGE)
 	@$(TURBO) run lint:fix $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
@@ -164,7 +167,7 @@ check-types: ## Type-check workspaces and root tooling (optional PACKAGE)
 	@$(TURBO) run check-types $(TURBO_FLAGS) $(TURBO_OUTPUT)
 
 check: ## Build, lint, and type-check (optional PACKAGE)
-	@$(TURBO) run build lint check-types $(REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
+	@$(TURBO) run build lint check-types $(SELECTED_REPOSITORY_LINT_TASKS) $(ARCHITECTURE_LINT_TASKS) $(TURBO_FLAGS) $(TURBO_OUTPUT) --log-order grouped
 
 CHECK_PACKAGE_TASKS := build lint lint:architecture check-types format:check test:unit test:integration coverage check-crap
 

@@ -162,7 +162,6 @@ export function decodeProfile(raw: typeof ProfileNodeSchema.Type): Profile {
   };
 }
 
-/** How much of a wallpaper a query selects, and how to read it back. */
 export interface WallpaperDetail<Node, A> {
   readonly fields: string;
   readonly node: Schema.Decoder<Node>;

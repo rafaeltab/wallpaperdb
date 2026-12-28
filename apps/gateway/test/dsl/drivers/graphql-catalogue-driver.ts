@@ -12,7 +12,6 @@ import {
 } from './in-process-catalogue-driver.js';
 import type { CatalogueDomainDriver } from './types.js';
 
-/** Writes reach the catalogue in process; reads cross the GraphQL schema. */
 export class GraphqlCatalogueDriver
   extends GraphqlCatalogueQueries
   implements CatalogueDomainDriver

@@ -62,7 +62,6 @@ function rejectSearch(code: string | undefined, reason: string): SearchRejection
   return undefined;
 }
 
-/** Catalogue reads answered by a Gateway's GraphQL endpoint. */
 export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
   constructor(private readonly execute: GraphqlExecutor) {}
 

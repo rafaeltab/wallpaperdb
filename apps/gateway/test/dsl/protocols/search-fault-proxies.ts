@@ -5,7 +5,6 @@ import { acquireSearchFixture } from '../../search-fixture.js';
 import { deliverableAssetDocument as assetFor } from '../domain/assets.js';
 import { rankingCases as references } from '../domain/color-ranking.js';
 
-/** Puts a proxy in front of the search server and connects the search adapter through it. */
 async function connectThroughProxy(
   options: OpenSearchGatewayOptions,
   handle: (incoming: IncomingMessage, outgoing: ServerResponse) => void
@@ -34,7 +33,6 @@ async function connectThroughProxy(
   };
 }
 
-/** Fails, stalls, or misreports the write of one wallpaper document; forwards everything else. */
 export async function startFaultyProjectionProxy(
   options: OpenSearchGatewayOptions,
   id: string,

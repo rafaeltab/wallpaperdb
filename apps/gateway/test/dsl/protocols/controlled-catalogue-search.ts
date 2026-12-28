@@ -143,7 +143,6 @@ export function pageProfiles(
   return { entries };
 }
 
-/** The newest claim on a handle wins; the current handle beats an alias of the same generation. */
 export function resolveHandle(
   profiles: readonly Profile[],
   handle: string,

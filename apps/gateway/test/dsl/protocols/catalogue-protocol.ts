@@ -55,7 +55,6 @@ export function captureProjection(
   );
 }
 
-/** Catalogue reads answered by a Catalogue service running in this process. */
 export abstract class CatalogueServiceQueries {
   protected abstract get catalogue(): Catalogue;
 

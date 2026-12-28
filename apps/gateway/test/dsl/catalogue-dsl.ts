@@ -35,7 +35,6 @@ import type {
   ProjectionResult,
 } from './protocols/catalogue-protocol.js';
 
-/** Phrases catalogue writes as what happened; a subclass decides how each fact is recorded. */
 abstract class CatalogueFacts<Recorded> {
   constructor(readonly aliases?: AliasScope) {}
 

@@ -13,7 +13,6 @@ import {
 } from '../../src/capabilities/projection/index.js';
 import { captureProjection, type ProjectionResult } from './protocols/catalogue-protocol.js';
 
-/** Runs the projection capability against a store that answers every write the same way. */
 export class ProjectionDsl {
   readonly recordedChanges: ProjectionChange[] = [];
   private readonly layer: Layer.Layer<ProjectCatalogue>;
@@ -69,7 +68,6 @@ interface DeliveryOptions {
   readonly headers?: MsgHdrs;
 }
 
-/** Delivers owner events to the event adapter, with the projection answering `outcome`. */
 export class EventDeliveryDsl {
   readonly projectedChanges: ProjectionChange[] = [];
   readonly loggedLines: string[] = [];

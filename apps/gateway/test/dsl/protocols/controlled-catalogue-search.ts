@@ -72,7 +72,6 @@ function activeAliases(profile: Profile, nowMs: number) {
   );
 }
 
-/** Orders and cuts one page the way the search adapter does: by ID, or by color rank then ID. */
 export function pageWallpapers(
   candidates: readonly Wallpaper[],
   selection: SearchSelection
@@ -117,7 +116,6 @@ export function pageWallpapers(
   return { entries, total };
 }
 
-/** Ranks handle matches above alias matches above display-name matches, then orders by ID. */
 export function pageProfiles(
   profiles: readonly Profile[],
   selection: ProfileSearchSelection,

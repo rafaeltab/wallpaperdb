@@ -73,6 +73,8 @@ function conversionBits(format: Format, depth: SourceDepth | null): OutputBits |
 }
 
 function decodableSource(facts: SourceFacts): Format | undefined {
+  // Mandatory intake sets gain-map-* only when the map is read; supplementary inspection reports
+  // hdr or null, never sdr.
   if (facts.model.startsWith('gain-map-')) return undefined;
   const format = formatByMimeType[facts.mimeType];
   if (!format || !resizeFormats.has(format)) return undefined;
@@ -118,6 +120,8 @@ function gamutOperation(
   return srgbP3Conversion(source, target) ? 'convert' : undefined;
 }
 
+/** Omitted depth keeps 16-bit PNG precision and otherwise encodes 8 bits; explicit depth must be
+ * one the output encoder writes, which may add precision without inventing detail. */
 function outputBits(
   format: Format,
   sourceBits: OutputBits,
@@ -172,6 +176,8 @@ function colorEncodable(color: RenditionColor | 'transparent', gamut: RenditionG
   return transferIndependentColors.has(color) || (gamut !== null && srgbTransferGamuts.has(gamut));
 }
 
+/** Only padding a contain canvas actually draws is encoded; unused padding never forces a
+ * re-encode. */
 function paddingEncodable(
   framing: ResolvedRenditionGeometry['framing'],
   padding: RenditionRequest['padding'],
@@ -258,6 +264,7 @@ function qualifySdrConversion({
     alpha,
     finalAlphaOperation(target.format, alpha, handled.operation)
   );
+  // Exact geometry without any conversion is the Source itself, never a pointless re-encode.
   return target.exactGeometry && path.path === 'sdr-resize' ? undefined : path;
 }
 
@@ -326,6 +333,7 @@ function mayQualifyColors(input: RenditionPotentialInput, gamut: RenditionGamut 
   if (gamut === null) return true;
   if (!paddingEncodable(target.framing, request.padding, gamut)) return false;
   if (!isOpaqueColorTransparency(request.transparency)) return true;
+  // An opaque Source needs no composite, so its background color is never encoded.
   const alpha = effectiveAlpha(source.facts, sourceSup);
   return alpha === null || alpha === 'opaque' || colorEncodable(request.transparency, gamut);
 }
@@ -405,6 +413,7 @@ function sdrOutputs(
   return [...unique.values()];
 }
 
+/** Compositing leaves the Source opaque; only transparent padding may add binary alpha. */
 const validCompositeJob = (job: RenditionProcessingJob, color: string) =>
   /^#[0-9a-f]{6}$/.test(color) &&
   (job.alpha === 'opaque' || (job.alpha === 'binary' && job.padding === 'transparent'));

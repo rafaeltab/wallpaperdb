@@ -24,7 +24,7 @@ import {
 } from './contract.js';
 import { PictureCrop } from './contract/picture-crop.js';
 import { candidateIntake, owns, unavailable, validRevision } from './candidate-intake.js';
-import { hdrCropAnimationLimits } from './processing-support.js';
+import { hdrCropAnimationLimits } from './processing-rules.js';
 import {
   describePolicy,
   resolveRenditionLimits,

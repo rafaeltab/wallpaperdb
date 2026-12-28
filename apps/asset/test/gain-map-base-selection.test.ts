@@ -2,6 +2,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { describe, expect, it } from 'vitest';
 import {
   type AcceptedSource,
+  decideMaterialization,
   initialRenditionLimits,
   initialSourcePolicies,
   MandatoryInspection,
@@ -252,48 +253,92 @@ describe('gain-map authored SDR base selection', capabilityTests, () => {
     );
   });
 
-  it('returns unsupported immediately for a pending gain-map JPEG requesting a non-WebP SDR conversion', async () => {
-    const pendingState: SourceState = {
-      ...stateWith('p3'),
-      inspections: { photo: { status: 'pending', facts: null } },
-    };
-    const runtime = ManagedRuntime.make(
-      sourcesLayer({ revision: 'revision-1', types: initialSourcePolicies }).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(SourceStore, controlledSources(pendingState).port),
-            Layer.succeed(SourceBytes, {
-              put: () => Effect.die('unused'),
-              readCandidate: () => Effect.die('unused'),
-              prepare: () => Effect.die('unused'),
-              read: () => Effect.die('unused'),
-            }),
-            Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
-            unusedMaterializedBytesLayer,
-            unusedPictureCropLayer,
-            Layer.succeed(
-              RenditionProcessor,
-              controlledRenditionProcessor({ support: processingSupport(false) })
+  it('returns unsupported immediately for a pending, failed, or uninspectable gain-map JPEG on non-gain-map SDR requests', async () => {
+    const deliverWithStatus = async (
+      status: 'pending' | 'failed' | 'uninspectable',
+      query: Record<string, unknown>
+    ) => {
+      const state: SourceState = {
+        ...stateWith('p3'),
+        inspections: { photo: { status, facts: null } },
+      };
+      const runtime = ManagedRuntime.make(
+        sourcesLayer({ revision: 'revision-1', types: initialSourcePolicies }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(SourceStore, controlledSources(state).port),
+              Layer.succeed(SourceBytes, {
+                put: () => Effect.die('unused'),
+                readCandidate: () => Effect.die('unused'),
+                prepare: () => Effect.die('unused'),
+                read: () => Effect.die('unused'),
+              }),
+              Layer.succeed(MandatoryInspection, { inspect: () => Effect.die('unused') }),
+              unusedMaterializedBytesLayer,
+              unusedPictureCropLayer,
+              Layer.succeed(
+                RenditionProcessor,
+                controlledRenditionProcessor({ support: processingSupport(false) })
+              )
             )
           )
         )
-      )
-    );
-    try {
+      );
+      try {
+        const parsed = normalizeRenditionRequest(query);
+        if (parsed.kind !== 'valid') throw new Error(parsed.reason);
+        return (
+          await runtime.runPromise(
+            Sources.use((sources) => sources.deliver('asset_1', parsed.request, { bytes: false }))
+          )
+        ).kind;
+      } finally {
+        await runtime.dispose();
+      }
+    };
+
+    for (const status of ['pending', 'failed', 'uninspectable'] as const) {
       for (const query of [
         { w: '192', range: 'sdr', gamut: 'srgb' },
         { w: '192', format: 'jpg', range: 'sdr', gamut: 'srgb' },
         { w: '192', format: 'png', range: 'sdr', gamut: 'srgb' },
+        { w: '192', format: 'avif', range: 'sdr', gamut: 'srgb' },
+        { w: '192', format: 'webp', range: 'sdr', gamut: 'p3' },
       ]) {
-        const parsed = normalizeRenditionRequest(query);
-        if (parsed.kind !== 'valid') throw new Error(parsed.reason);
-        const outcome = await runtime.runPromise(
-          Sources.use((sources) => sources.deliver('asset_1', parsed.request, { bytes: false }))
-        );
-        expect(outcome.kind).toBe('unsupported');
+        expect(await deliverWithStatus(status, query)).toBe('unsupported');
       }
-    } finally {
-      await runtime.dispose();
+    }
+    expect(
+      await deliverWithStatus('failed', { w: '192', format: 'webp', range: 'sdr', gamut: 'srgb' })
+    ).toBe('inspection-failed');
+    expect(
+      await deliverWithStatus('uninspectable', {
+        w: '192',
+        format: 'webp',
+        range: 'sdr',
+        gamut: 'srgb',
+      })
+    ).toBe('source-uninspectable');
+
+    const nonGainMapRequest = normalizeRenditionRequest({
+      w: '192',
+      format: 'jpg',
+      range: 'sdr',
+      gamut: 'srgb',
+    });
+    if (nonGainMapRequest.kind !== 'valid') throw new Error(nonGainMapRequest.reason);
+    for (const status of ['failed', 'uninspectable'] as const) {
+      const decision = decideMaterialization(
+        {
+          ...stateWith('p3'),
+          inspections: { photo: { status, facts: null } },
+        },
+        nonGainMapRequest.request,
+        initialRenditionLimits,
+        processingSupport(false),
+        Date.now()
+      );
+      expect(decision).toEqual({ kind: 'inapplicable', reason: 'no-qualified-path' });
     }
   });
 });

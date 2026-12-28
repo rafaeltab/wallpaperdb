@@ -133,6 +133,16 @@ describe('HDR to SDR qualification', capabilityTests, () => {
       alphaOperation: { kind: 'keep' },
     });
     expect(qualify({ format: 'webp', mimeType: 'image/webp', ...exact(12) })).toBeUndefined();
+    expect(qualify({ format: 'webp', mimeType: 'image/webp', range: 'hdr' })).toBeUndefined();
+    expect(qualify({ format: 'webp', mimeType: 'image/webp', gamut: 'p3' })).toBeUndefined();
+    expect(qualify({ format: 'webp', mimeType: 'image/webp', motion: 'animated' })).toBeUndefined();
+    expect(
+      qualify({
+        format: 'webp',
+        mimeType: 'image/webp',
+        transparency: { kind: 'background', color: '#000000' },
+      })
+    ).toBeUndefined();
 
     expect(qualify({ format: 'jpg', mimeType: 'image/jpeg' }, opaque)).toEqual({
       path: 'hdr-to-sdr',
@@ -153,6 +163,23 @@ describe('HDR to SDR qualification', capabilityTests, () => {
     expect(
       qualify({ format: 'jpg', mimeType: 'image/jpeg', ...exact(16) }, opaque)
     ).toBeUndefined();
+    expect(
+      qualify(
+        {
+          format: 'jpg',
+          mimeType: 'image/jpeg',
+          transparency: { kind: 'background', color: '#000000' },
+        },
+        opaque
+      )
+    ).toBeUndefined();
+    expect(
+      qualify({ format: 'jpg', mimeType: 'image/jpeg', range: 'hdr' }, opaque)
+    ).toBeUndefined();
+    expect(qualify({ format: 'jpg', mimeType: 'image/jpeg', gamut: 'p3' }, opaque)).toBeUndefined();
+    expect(
+      qualify({ format: 'jpg', mimeType: 'image/jpeg', motion: 'animated' }, opaque)
+    ).toBeUndefined();
 
     expect(qualify({ format: 'png', mimeType: 'image/png' }, pq10)).toEqual({
       path: 'hdr-to-sdr',
@@ -168,6 +195,16 @@ describe('HDR to SDR qualification', capabilityTests, () => {
     });
     expect(qualify({ format: 'png', mimeType: 'image/png' }, opaque)?.alpha).toBe('opaque');
     expect(qualify({ format: 'png', mimeType: 'image/png', ...exact(8) })).toBeUndefined();
+    expect(qualify({ format: 'png', mimeType: 'image/png', range: 'hdr' })).toBeUndefined();
+    expect(qualify({ format: 'png', mimeType: 'image/png', motion: 'animated' })).toBeUndefined();
+    expect(qualify({ format: 'png', mimeType: 'image/png', gamut: 'p3' })).toBeUndefined();
+    expect(
+      qualify({
+        format: 'png',
+        mimeType: 'image/png',
+        transparency: { kind: 'background', color: '#000000' },
+      })
+    ).toBeUndefined();
   });
 
   it('declines unsupported outputs and Sources outside the qualified model', () => {
@@ -289,15 +326,26 @@ describe('HDR to SDR qualification', capabilityTests, () => {
     expect(may({ format: 'png', range: 'hdr' }, pq10)).toBe(false);
   });
 
-  it('agrees across outputs, qualify, mayQualify, and job classification for every HDR-to-SDR format', () => {
-    const sdrFormats = (hdrTools: boolean, sup: SupplementaryFacts) =>
-      processingSupport(hdrTools)
-        .outputs(source().facts, sup, limits)
-        .filter((output) => output.range === 'sdr')
-        .map((output) => output.format);
-    expect(sdrFormats(true, opaque)).toEqual(['avif', 'webp', 'jpg', 'png']);
-    expect(sdrFormats(true, pq10)).toEqual(['avif', 'webp', 'png']);
-    expect(sdrFormats(false, opaque)).toEqual([]);
+  it('declares literal HDR-to-SDR outputs and agrees across qualify, mayQualify, and classifyJob', () => {
+    const fits = ['inside', 'cover', 'fill'];
+    const sdrBase = { motion: 'static', range: 'sdr', gamut: 'srgb', fits } as const;
+    expect(
+      support.outputs(source().facts, pq10, limits).filter((output) => output.range === 'sdr')
+    ).toEqual([
+      { ...sdrBase, format: 'avif', depth: { kind: 'single', bits: 12 }, alpha: 'fractional' },
+      { ...sdrBase, format: 'webp', depth: { kind: 'single', bits: 8 }, alpha: 'fractional' },
+      { ...sdrBase, format: 'png', depth: { kind: 'single', bits: 16 }, alpha: 'fractional' },
+    ]);
+    expect(
+      support.outputs(source().facts, opaque, limits).filter((output) => output.range === 'sdr')
+    ).toEqual([
+      { ...sdrBase, format: 'avif', depth: { kind: 'single', bits: 12 }, alpha: 'opaque' },
+      { ...sdrBase, format: 'webp', depth: { kind: 'single', bits: 8 }, alpha: 'opaque' },
+      { ...sdrBase, format: 'jpg', depth: { kind: 'single', bits: 8 }, alpha: 'opaque' },
+      { ...sdrBase, format: 'png', depth: { kind: 'single', bits: 16 }, alpha: 'opaque' },
+    ]);
+    expect(withoutHdr.outputs(source().facts, opaque, limits)).toEqual([]);
+    expect(support.outputs(source().facts, null, limits)).toEqual([]);
 
     for (const [label, sup] of [
       ['opaque', opaque],
@@ -366,12 +414,6 @@ describe('HDR to SDR qualification', capabilityTests, () => {
     ).toBeUndefined();
     expect(
       support.classifyJob(jobFrom(baseAvif, source(), { depth: { kind: 'single', bits: 8 } }))
-    ).toBeUndefined();
-    expect(support.classifyJob(jobFrom(baseAvif, source(), { format: 'webp' }))).toBeUndefined();
-    expect(
-      support.classifyJob(
-        jobFrom(baseAvif, source(), { format: 'jpg', depth: { kind: 'single', bits: 8 } })
-      )
     ).toBeUndefined();
     expect(
       support.classifyJob(jobFrom(baseAvif, source(), { motion: 'animated' }))

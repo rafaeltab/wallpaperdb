@@ -289,7 +289,13 @@ export class LiveOpenSearchProtocol {
 
   async executeReferenceColorRanking(
     referenceBody: Record<string, unknown>,
-    filters: readonly Record<string, unknown>[]
+    options: {
+      readonly profileId: string;
+      readonly rendition: {
+        readonly format: string;
+        readonly coverage: { readonly minWidth: number; readonly minHeight: number };
+      };
+    }
   ): Promise<{
     timedOut: boolean;
     failedShards: number;
@@ -298,11 +304,35 @@ export class LiveOpenSearchProtocol {
     const query = referenceBody.query as {
       bool: { must: unknown[]; should: unknown[]; minimum_should_match: number };
     };
+    const filters = [
+      { exists: { field: 'userId' } },
+      { term: { 'asset.deliverable': true } },
+      { term: { userId: options.profileId } },
+      {
+        nested: {
+          path: 'asset.outputs',
+          query: {
+            bool: {
+              filter: [
+                { term: { 'asset.outputs.format': options.rendition.format } },
+                { range: { 'asset.outputs.width': { gte: options.rendition.coverage.minWidth } } },
+                {
+                  range: {
+                    'asset.outputs.height': { gte: options.rendition.coverage.minHeight },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+      { term: { colorReady: COLOR_UTILITY_VERSION } },
+    ];
     const { body } = await this.client.search({
       index: this.options.wallpaperIndex,
       body: {
         ...referenceBody,
-        query: { bool: { ...query.bool, filter: [...filters] } },
+        query: { bool: { ...query.bool, filter: filters } },
       },
     });
     return {

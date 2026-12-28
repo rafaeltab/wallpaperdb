@@ -134,12 +134,16 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
   });
 
   // Limits are one level deeper than the default depth of 7 reaches in a list.
+  const limits = `limits {
+    maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits
+  }`;
+
   it.each([
-    { depth: 7, fields: 'withCapabilities' as const, most: 23 },
-    { depth: 10, fields: 'withCapabilitiesAndLimits' as const, most: 7 },
+    { depth: 7, coverage: 'width height', most: 23 },
+    { depth: 10, coverage: `width height ${limits}`, most: 7 },
   ])(
     'lists every capability of at most $most Wallpapers at depth $depth',
-    async ({ depth, fields, most }) => {
+    async ({ depth, coverage, most }) => {
       const gateway = await gatewayDsl.graphql.withRealCatalogue({
         ...httpConfig,
         graphqlMaxDepth: depth,
@@ -154,7 +158,15 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
 
       const sizes: number[] = [];
       for (const first of [most, most + 1, 100]) {
-        const response = await gateway.browseWallpapers({ first, fields });
+        const response = await gateway.query(
+          `query($first:Int) {searchWallpapers(first:$first) {edges {node {
+            asset {id url capabilities {
+              kind format motion range gamut depth {kind bits baseBits mapBits} alpha
+              coverage {${coverage}}
+            }}
+          }}}}`,
+          { variables: { first } }
+        );
         sizes.push(response.rawBody.length);
         expect(response.body.errors?.[0].extensions.code).toBe(
           first === most ? undefined : 'COMPLEXITY_LIMIT_EXCEEDED'

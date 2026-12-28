@@ -27,5 +27,5 @@ Preconditions:
 
 ## Gotchas
 
-- The video records every frame of an `--anonymous` journey, including typed text. The password field masks input, but don't type credentials into any other field.
+- The video records every frame of an `--anonymous` journey, including typed text. The password and email fields mask input, so don't type credentials into any other field.
 - A wrong password shows `sign-in-error-alert` instead of navigating. Report that as a configuration failure, not an app failure.

@@ -17,7 +17,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { errorCode, errorMessage } from "./lib/errors.ts";
-import { evidenceText, evidenceUrl } from "./lib/evidence-privacy.ts";
+import {
+	evidenceEmails,
+	evidenceText,
+	evidenceUrl,
+} from "./lib/evidence-privacy.ts";
 
 // Starts, checks, drives, and removes a disposable stack owned by verification
 // runs. The stack reuses this worktree's ports under its own Compose project,
@@ -381,6 +385,13 @@ async function signIn(browser: SignInBrowser, storage: string) {
 	await context.close();
 }
 
+// Shows typed email addresses as dots in the video and screenshots.
+const maskEmailFields = `{
+	const mask = new CSSStyleSheet();
+	mask.replaceSync("input[type=email] { -webkit-text-security: disc; }");
+	document.adoptedStyleSheets.push(mask);
+}`;
+
 async function drive(args: string[]) {
 	const anonymous = args.includes("--anonymous");
 	const file = args.find((arg) => !arg.startsWith("--"));
@@ -399,14 +410,14 @@ async function drive(args: string[]) {
 		`${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`,
 	);
 	mkdirSync(evidence, { recursive: true });
-	const log = (text: string) => {
-		const line = evidenceText(text);
+	const writeLine = (line: string) => {
 		appendFileSync(
 			join(evidence, "steps.log"),
 			`${new Date().toISOString()} ${line}\n`,
 		);
 		console.log(line);
 	};
+	const log = (text: string) => writeLine(evidenceText(text));
 	const require = createRequire(join(root, "apps/web-e2e/package.json"));
 	const { chromium, expect } = require("@playwright/test");
 	const browser = await chromium.launch();
@@ -419,15 +430,16 @@ async function drive(args: string[]) {
 		...(anonymous ? {} : { storageState: storage }),
 	});
 	rmSync(storage, { force: true });
+	await context.addInitScript({ content: maskEmailFields });
 	await context.tracing.start({ screenshots: true, snapshots: true });
 	context.on("requestfailed", (request: BrowserRequest) =>
-		log(
+		writeLine(
 			`request failed ${request.method()} ${evidenceUrl(request.url())} ${request.failure()?.errorText}`,
 		),
 	);
 	context.on("response", (response: BrowserResponse) => {
 		if (response.status() >= 400)
-			log(
+			writeLine(
 				`response ${response.status()} ${response.request().method()} ${evidenceUrl(response.url())}`,
 			);
 	});
@@ -443,7 +455,7 @@ async function drive(args: string[]) {
 		});
 		writeFileSync(
 			join(evidence, `${shot}.aria.yml`),
-			await page.locator("body").ariaSnapshot(),
+			evidenceEmails(await page.locator("body").ariaSnapshot()),
 		);
 		log(`captured ${shot}.png and ${shot}.aria.yml at ${page.url()}`);
 	};

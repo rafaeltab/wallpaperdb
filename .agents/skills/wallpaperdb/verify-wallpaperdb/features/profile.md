@@ -23,7 +23,7 @@ Preconditions:
 - **Open settings.** `await page.goto("/web/settings/profile")`.
 - **Read the current Biography.** Choose `Edit biography`. Save `await page.getByRole("textbox", { name: "Biography Markdown", exact: true }).inputValue()` for the restore.
 - **Edit it.** Fill that textbox with a unique marker, such as `Verified <timestamp>`, and choose `Save biography`. The settings page shows the marker.
-- **Public view.** Choose `View profile`. The dialog named `Profile preview` has the link `Open your profile`. It opens a new tab, which `journey.webm` doesn't show, so pass its `href` to `page.goto`. Reload the public page until it shows the marker, with a deadline.
+- **Public view.** Choose `View profile`. The dialog named `Profile preview` has the link `Open your profile`. `journey.webm` doesn't show the tab it opens. Pass the link's `href` to `page.goto` instead. Reload the public page until it shows the marker, with a deadline.
 - **Proof.** Capture the public page.
 - **Restore.** Return to settings, set the Biography back to the saved value, and choose `Save biography`.
 

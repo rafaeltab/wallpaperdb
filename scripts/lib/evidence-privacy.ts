@@ -1,12 +1,14 @@
-// Verification logs get attached to public pull requests, so they show only what
-// is known to be safe. A secret in an address can have any shape.
+import { stripVTControlCharacters } from "node:util";
+
+// Verification logs get attached to public pull requests, so an address keeps
+// only the parts that look public. A secret can have any other shape.
 
 const redacted = "<redacted>";
 const publicSegments = [
-	/^@?[a-z]{1,20}(?:[-_.][a-z]{1,20})*$/, // A route word or a plain handle.
+	/^@?[a-z]{1,14}(?:[-_.][a-z]{1,14})*$/, // A route word or a plain handle.
 	/^v\d+$/,
 	/^(?:wlp|asset|source|candidate)_[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/,
-	/^[\w-]{1,80}\.(?:jsx?|tsx?|css)$/,
+	/^[\w-]{1,80}\.(?:jsx?|tsx?|css)(?::\d+){0,2}$/,
 ];
 
 function evidencePath(pathname: string) {
@@ -25,8 +27,8 @@ function evidencePath(pathname: string) {
 		.join("/");
 }
 
-/** The address without user info, query, fragment, or path parts that could be secret. */
 export function evidenceUrl(address: string) {
+	if (address.startsWith("/")) return evidencePath(address.split(/[?#]/)[0]);
 	if (!URL.canParse(address)) return redacted;
 	const url = new URL(address);
 	return url.host
@@ -34,15 +36,18 @@ export function evidenceUrl(address: string) {
 		: `${url.protocol}${redacted}`;
 }
 
-/** The text with every URL cleaned and every email address replaced. */
+export function evidenceEmails(text: string) {
+	return text.replace(
+		/[^\s"'`<>()/:=,;&@][^\s"`<>()/:=,;&@]{0,63}(?:@|%(?:25)*40)[\p{L}\p{N}.-]{1,255}\.\p{L}{2,}/giu,
+		"<email>",
+	);
+}
+
 export function evidenceText(text: string) {
-	return text
-		.replace(
-			/\b[a-z][a-z\d+.-]{0,20}:\/\/[^\s"'`<>]*[^\s"'`<>.,:;!?()[\]{}]/gi,
+	return evidenceEmails(
+		stripVTControlCharacters(text).replace(
+			/(?:(?:\b[a-z][a-z\d+.-]{0,20}:)?\/|\b(?:data|blob):)[^\s"]*[^\s"'`<>.,:;!?()[\]{}]/gi,
 			evidenceUrl,
-		)
-		.replace(
-			/[^\s"'`<>()/:=,;&@]{1,64}(?:@|%40)[\w.-]{1,255}\.[a-z]{2,}/gi,
-			"<email>",
-		);
+		),
+	);
 }

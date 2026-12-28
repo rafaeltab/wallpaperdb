@@ -18,7 +18,7 @@ A signed-out visitor signs in with email and password and sees their name in the
 Preconditions:
 
 - Run the journey with `--anonymous`.
-- Read the credentials from `process.env.E2E_BASE_TEST_EMAIL` and `process.env.E2E_BASE_TEST_PASSWORD`, after loading `apps/web-e2e/.env` with `process.loadEnvFile`. Never print them, and capture only after the password field is cleared or the page has left the form.
+- Read the credentials from `process.env.E2E_BASE_TEST_EMAIL` and `process.env.E2E_BASE_TEST_PASSWORD`, after loading `apps/web-e2e/.env` with `process.loadEnvFile`. Never print them.
 
 - **Open the form.** `await page.goto("/web/")` then `await page.getByTestId("user-menu-sign-in-link").click()`. The URL ends in `/sign-in`.
 - **Sign in.** Fill `sign-in-email-input` and `sign-in-password-input` by test id, then click `sign-in-submit-button`. The URL no longer ends in `/sign-in`.
@@ -27,5 +27,5 @@ Preconditions:
 
 ## Gotchas
 
-- The video records every frame of an `--anonymous` journey, including typed text. The password and email fields mask input, so don't type credentials into any other field.
+- The video records every frame of an `--anonymous` journey, including typed text. Only email, password, and one-time-code fields mask input, so don't type credentials into any other field.
 - A wrong password shows `sign-in-error-alert` instead of navigating. Report that as a configuration failure, not an app failure.

@@ -1,278 +1,13 @@
-import { spawn } from "node:child_process";
-import {
-	chmodSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { createServer as createHttpServer } from "node:http";
-import { createServer, type Server } from "node:net";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
-import { describe, expect, type TestContext, test } from "vitest";
+import { describe, expect, test } from "vitest";
+import {
+	fixture,
+	recordStack,
+	startReadyServer,
+} from "./test-fixtures/verify-stack.ts";
 import { commandTests } from "./test-tags.ts";
-
-const script = new URL("./verify.ts", import.meta.url).pathname;
-
-// A stand-in docker CLI: logs every call, simulates ps/ls queries, failures,
-// and optionally starts a local readiness server on `apps up`.
-const fakeDocker = `#!/usr/bin/env node
-const { appendFileSync, writeFileSync } = require("node:fs");
-const { spawn } = require("node:child_process");
-const args = process.argv.slice(2);
-appendFileSync(process.env.FAKE_DOCKER_CALLS, args.join(" ") + "\\n");
-if (process.env.FAKE_DOCKER_FAIL && args.join(" ").includes(process.env.FAKE_DOCKER_FAIL)) {
-	process.stderr.write("simulated docker failure\\n");
-	process.exit(1);
-}
-if (args.includes("-q")) {
-	process.stdout.write(process.env.FAKE_DOCKER_RESOURCES || "");
-	process.exit(0);
-}
-if (args[0] === "ps" && args.includes("{{.Names}}")) {
-	process.stdout.write(process.env.FAKE_DOCKER_INGRESS_OWNER || "");
-	process.exit(0);
-}
-if (process.env.FAKE_DOCKER_START_READY_PORT && args.includes("infra/docker-compose.apps.yml") && args.includes("up")) {
-	const port = Number(process.env.FAKE_DOCKER_START_READY_PORT);
-	const child = spawn(
-		process.execPath,
-		["-e", "require('node:http').createServer((_, r) => { r.statusCode = 200; r.end('ok'); }).listen(" + port + ", '127.0.0.1');"],
-		{ detached: true, stdio: "ignore" },
-	);
-	child.unref();
-	if (process.env.FAKE_DOCKER_READY_PID_FILE) {
-		writeFileSync(process.env.FAKE_DOCKER_READY_PID_FILE, String(child.pid));
-	}
-}
-`;
-
-const fakeGit = `#!/usr/bin/env node
-const args = process.argv.slice(2);
-if (args[0] === "rev-parse") process.stdout.write((process.env.FAKE_GIT_HEAD || "abc1234567890") + "\\n");
-if (args[0] === "status") process.stdout.write(process.env.FAKE_GIT_STATUS || "");
-`;
-
-const fakeMake = `#!/usr/bin/env node
-const { appendFileSync } = require("node:fs");
-appendFileSync(process.env.FAKE_MAKE_CALLS, process.argv.slice(2).join(" ") + "\\n");
-`;
-
-const fakePlaywrightModule = `
-const { writeFileSync } = require("node:fs");
-const { join } = require("node:path");
-module.exports = {
-	expect: (value) => ({ toBe: (expected) => { if (value !== expected) throw new Error("Expected " + expected + " got " + value); } }),
-	chromium: {
-		async launch() {
-			return {
-				async newContext(options) {
-					const videoDir = options && options.recordVideo && options.recordVideo.dir;
-					const contextHandlers = {};
-					return {
-						async addInitScript() {},
-						on(event, fn) { contextHandlers[event] = fn; },
-						emit(event, payload) { contextHandlers[event](payload); },
-						tracing: {
-							async start() {},
-							async stop({ path }) { writeFileSync(path, "trace"); },
-						},
-						async newPage() {
-							const handlers = {};
-							return {
-								on(event, fn) { handlers[event] = fn; },
-								emit(event, payload) { if (handlers[event]) handlers[event](payload); },
-								url() { return "http://localhost/web/upload"; },
-								async screenshot({ path }) { writeFileSync(path, "png"); },
-								locator() { return { async ariaSnapshot() { return "- textbox \\"Email\\": ada@example.com\\n"; } }; },
-							};
-						},
-						async close() {
-							if (videoDir) writeFileSync(join(videoDir, "raw.webm"), "webm");
-						},
-					};
-				},
-				async close() {},
-			};
-		},
-	},
-};
-`;
-
-async function freePorts(count: number) {
-	const servers: Server[] = [];
-	const ports: number[] = [];
-	for (let index = 0; index < count; index += 1) {
-		const server = createServer();
-		await new Promise<void>((done) => server.listen(0, "0.0.0.0", done));
-		const address = server.address();
-		if (!address || typeof address === "string")
-			throw new Error("Expected TCP port.");
-		ports.push(address.port);
-		servers.push(server);
-	}
-	await Promise.all(
-		servers.map(
-			(server) => new Promise<void>((done) => server.close(() => done())),
-		),
-	);
-	return ports;
-}
-
-async function startReadyServer(t: TestContext, port: number) {
-	const server = createHttpServer((_req, res) => {
-		res.statusCode = 200;
-		res.end("ok");
-	});
-	await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
-	t.onTestFinished(
-		() => new Promise<void>((done) => server.close(() => done())),
-	);
-}
-
-async function fixture(t: TestContext) {
-	const root = mkdtempSync(join(tmpdir(), "wallpaperdb-verify-test-"));
-	t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-	const checkout = join(root, "checkout");
-	const bin = join(root, "bin");
-	const home = join(root, "home");
-	for (const directory of [checkout, bin, home])
-		mkdirSync(directory, { recursive: true });
-	const ports = await freePorts(8);
-	const keys = [
-		"INGRESS_PORT",
-		"POSTGRES_HOST_PORT",
-		"S3_API_HOST_PORT",
-		"NATS_HOST_PORT",
-		"REDIS_HOST_PORT",
-		"OPENSEARCH_HOST_PORT",
-		"OTEL_HTTP_HOST_PORT",
-		"OTEL_GRPC_HOST_PORT",
-	];
-	writeFileSync(
-		join(checkout, ".worktree"),
-		[
-			"COMPOSE_PROJECT_NAME=wallpaperdb-test",
-			...keys.map((key, index) => `${key}=${ports[index]}`),
-		].join("\n"),
-	);
-	writeFileSync(join(bin, "docker"), fakeDocker);
-	chmodSync(join(bin, "docker"), 0o755);
-	writeFileSync(join(bin, "git"), fakeGit);
-	chmodSync(join(bin, "git"), 0o755);
-	writeFileSync(join(bin, "make"), fakeMake);
-	chmodSync(join(bin, "make"), 0o755);
-	const authority = join(checkout, "apps", "asset", ".authority.json");
-	const authorize = (origins: string[]) => {
-		mkdirSync(join(authority, ".."), { recursive: true });
-		writeFileSync(
-			authority,
-			JSON.stringify({
-				identityProviders: { clerk: { authorizedParties: origins } },
-			}),
-		);
-	};
-	authorize([`http://localhost:${ports[0]}`]);
-	const calls = join(root, "calls");
-	const makeCalls = join(root, "make-calls");
-	writeFileSync(calls, "");
-	writeFileSync(makeCalls, "");
-	const project = join(home, "wallpaperdb-test-verify");
-	return {
-		root,
-		checkout,
-		ports,
-		authorize,
-		stateFile: join(project, "state.json"),
-		evidence: join(project, "evidence"),
-		calls: () => readFileSync(calls, "utf8"),
-		makeCalls: () => readFileSync(makeCalls, "utf8"),
-		installFakePlaywright: () => {
-			const webE2e = join(checkout, "apps", "web-e2e");
-			const pwDir = join(webE2e, "node_modules", "@playwright", "test");
-			mkdirSync(pwDir, { recursive: true });
-			writeFileSync(join(webE2e, "package.json"), '{"name":"fake-web-e2e"}\n');
-			writeFileSync(
-				join(pwDir, "package.json"),
-				'{"name":"@playwright/test","main":"index.cjs"}\n',
-			);
-			writeFileSync(join(pwDir, "index.cjs"), fakePlaywrightModule);
-		},
-		verify: (
-			args: string | string[],
-			env: Record<string, string> = {},
-		): Promise<{ status: number | null; stdout: string; stderr: string }> => {
-			const argv = Array.isArray(args) ? args : [args];
-			return new Promise((done, fail) => {
-				const child = spawn("node", [script, ...argv], {
-					cwd: checkout,
-					env: {
-						...process.env,
-						PATH: `${bin}:${process.env.PATH}`,
-						VERIFY_ROOT: checkout,
-						VERIFY_HOME: home,
-						FAKE_DOCKER_CALLS: calls,
-						FAKE_MAKE_CALLS: makeCalls,
-						...env,
-					},
-				});
-				let stdout = "";
-				let stderr = "";
-				child.stdout.on("data", (chunk) => {
-					stdout += chunk;
-				});
-				child.stderr.on("data", (chunk) => {
-					stderr += chunk;
-				});
-				child.once("error", fail);
-				child.once("close", (status) => done({ status, stdout, stderr }));
-			});
-		},
-	};
-}
-
-function recordStack(stateFile: string, head = "abc1234567890") {
-	mkdirSync(join(stateFile, ".."), { recursive: true });
-	writeFileSync(
-		stateFile,
-		JSON.stringify({
-			project: "wallpaperdb-test-verify",
-			head,
-			dirty: false,
-			startedAt: "2026-01-01T00:00:00.000Z",
-		}),
-	);
-}
-
-async function driveJourney(
-	t: TestContext,
-	f: Awaited<ReturnType<typeof fixture>>,
-	journey: string,
-) {
-	recordStack(f.stateFile);
-	f.installFakePlaywright();
-	await startReadyServer(t, f.ports[0]);
-	const file = join(f.root, "journey.mjs");
-	writeFileSync(file, journey);
-	const run = await f.verify(["drive", file, "--anonymous"]);
-	const runs = readdirSync(f.evidence);
-	expect(runs).toHaveLength(1);
-	const directory = join(f.evidence, runs[0]);
-	const read = (name: string) => readFileSync(join(directory, name), "utf8");
-	const result = JSON.parse(read("result.json"));
-	const last = result.status === "passed" ? "final" : "failure";
-	return {
-		run,
-		directory,
-		log: read("steps.log"),
-		result,
-		snapshot: read(`${last}.aria.yml`),
-	};
-}
 
 describe("verification stack ownership", commandTests, () => {
 	test("unknown command prints usage and exits 2", async (t) => {
@@ -415,7 +150,8 @@ describe("verification stack ownership", commandTests, () => {
 		const result = await f.verify("start", {
 			FAKE_DOCKER_START_READY_PORT: String(f.ports[0]),
 			FAKE_DOCKER_READY_PID_FILE: pidFile,
-			FAKE_GIT_STATUS: " M README.md\n",
+			FAKE_GIT_STATUS: " M apps/web/index.html\n",
+			FAKE_GIT_DIFF: "edited",
 		});
 
 		expect(result.status, result.stderr).toBe(0);
@@ -432,6 +168,11 @@ describe("verification stack ownership", commandTests, () => {
 		const state = JSON.parse(readFileSync(f.stateFile, "utf8"));
 		expect(state.head).toBe("abc1234567890");
 		expect(state.dirty).toBe(true);
+		const doctor = await f.verify("doctor", {
+			FAKE_DOCKER_INGRESS_OWNER: "wallpaperdb-test-verify-caddy-1\n",
+			FAKE_GIT_DIFF: "edited",
+		});
+		expect(doctor.stdout, doctor.stderr).toContain("HEALTHY");
 	});
 
 	test("doctor reports HEALTHY when state, ingress owner, and readiness pass", async (t) => {
@@ -481,6 +222,27 @@ describe("verification stack ownership", commandTests, () => {
 		expect(missingStack.stderr).toContain("No verification stack recorded");
 	});
 
+	test("drive and doctor refuse code that changed since start", async (t) => {
+		const f = await fixture(t);
+		recordStack(f.stateFile);
+		await startReadyServer(t, f.ports[0]);
+		writeFileSync(join(f.checkout, "new.ts"), "added");
+
+		const refusals = [
+			await f.verify(["drive", "journey.ts"], { FAKE_GIT_DIFF: "edited" }),
+			await f.verify(["drive", "journey.ts"], {
+				FAKE_GIT_UNTRACKED: "new.ts,",
+			}),
+			await f.verify("doctor", { FAKE_GIT_DIFF: "edited" }),
+		];
+
+		for (const { status, stderr } of refusals) {
+			expect(status).toBe(1);
+			expect(stderr).toContain("Code changed since start");
+		}
+		expect(existsSync(f.evidence)).toBe(false);
+	});
+
 	test("drive refuses a stack built from another commit", async (t) => {
 		const f = await fixture(t);
 		recordStack(f.stateFile, "oldhead123456");
@@ -493,97 +255,5 @@ describe("verification stack ownership", commandTests, () => {
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain("HEAD moved since start");
 		expect(existsSync(f.evidence)).toBe(false);
-	});
-
-	test("drive logs failed requests and responses from status 400", async (t) => {
-		const f = await fixture(t);
-
-		const { log } = await driveJourney(
-			t,
-			f,
-			`const request = (method, url, errorText) => ({
-				method: () => method, url: () => url, failure: () => ({ errorText }),
-			});
-			const response = (status, url) => ({
-				status: () => status, url: () => url, request: () => request("GET", url),
-			});
-			export default async ({ context }) => {
-				context.emit("requestfailed", request("PUT", "https://ada:pw@storage.example/upload?signature=abc#part", "net::ERR_FAILED"));
-				context.emit("response", response(400, "http://localhost/user/erasure-status/receipt?page=1"));
-				context.emit("response", response(399, "http://localhost/redirected"));
-			};`,
-		);
-
-		expect(log).toContain(
-			" request failed PUT https://storage.example/upload net::ERR_FAILED\n",
-		);
-		expect(log).toContain(
-			" response 400 GET http://localhost/user/erasure-status/<redacted>\n",
-		);
-		expect(log).not.toContain("redirected");
-	});
-
-	test("drive keeps email addresses and secret URL parts out of its text evidence", async (t) => {
-		const f = await fixture(t);
-
-		const { log, result, snapshot } = await driveJourney(
-			t,
-			f,
-			`const text = "Rejected ada@example.com at https://api.example/me?token=abc";
-			export default async ({ page, step }) => {
-				page.emit("console", { type: () => "error", text: () => text });
-				page.emit("pageerror", new Error(text));
-				await step("fail", async () => { throw new Error(text); });
-			};`,
-		);
-
-		const cleaned = "Rejected <email> at https://api.example/me";
-		expect(log).toContain(` console.error ${cleaned}\n`);
-		expect(log).toContain(` pageerror ${cleaned}\n`);
-		expect(log).toContain(` FAIL ${cleaned}\n`);
-		expect(result.error).toBe(cleaned);
-		expect(snapshot).toBe('- textbox "Email": <email>\n');
-	});
-
-	test("drive --anonymous runs a passing journey and records evidence", async (t) => {
-		const { run, directory, log, result } = await driveJourney(
-			t,
-			await fixture(t),
-			`export default async ({ page, step, capture }) => {
-				page.emit("console", { type: () => "error", text: () => "boom" });
-				page.emit("pageerror", new Error("page boom"));
-				await step("open page", async () => {});
-				await capture("opened");
-			};`,
-		);
-
-		expect(run.status, run.stderr).toBe(0);
-		expect(run.stdout).toContain("PASSED evidence:");
-		expect(existsSync(join(directory, "journey.webm"))).toBe(true);
-		expect(existsSync(join(directory, "opened.png"))).toBe(true);
-		expect(existsSync(join(directory, "opened.aria.yml"))).toBe(true);
-		expect(existsSync(join(directory, "final.png"))).toBe(true);
-		expect(existsSync(join(directory, "trace.zip"))).toBe(true);
-		expect(log).toContain("console.error boom");
-		expect(log).toContain("pageerror page boom");
-		expect(result.status).toBe("passed");
-		expect(result.anonymous).toBe(true);
-	});
-
-	test("drive --anonymous captures failure evidence and exits 1 when a journey throws", async (t) => {
-		const { run, directory, result } = await driveJourney(
-			t,
-			await fixture(t),
-			`export default async ({ step }) => {
-				await step("explode", async () => { throw new Error("assertion failed"); });
-			};`,
-		);
-
-		expect(run.status).toBe(1);
-		expect(run.stdout).toContain("FAILED evidence:");
-		expect(existsSync(join(directory, "failure.png"))).toBe(true);
-		expect(existsSync(join(directory, "journey.webm"))).toBe(true);
-		expect(result.status).toBe("failed");
-		expect(result.error).toContain("assertion failed");
 	});
 });

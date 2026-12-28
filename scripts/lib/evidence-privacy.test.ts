@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { functionalDetailTests } from "../test-tags.ts";
-import { evidenceText, evidenceUrl } from "./evidence-privacy.ts";
+import {
+	evidenceSnapshot,
+	evidenceText,
+	evidenceUrl,
+} from "./evidence-privacy.ts";
 
 const wallpaper = "wlp_0b0c1f4e-5c0e-4c57-9d3f-6a1f0c7a2b11";
 const receipt = "q7Zt-3nVbX0aLw9KcRfYp2HsUe5MjGd8To1iNx4ByQk";
@@ -65,7 +69,7 @@ describe("evidence URLs", functionalDetailTests, () => {
 		[
 			"everything after an erasure receipt's route",
 			"http://localhost:8000/web/Erasure-Status/looks-like-words/more",
-			"http://localhost:8000/web/<redacted>/<redacted>/<redacted>",
+			"http://localhost:8000/web/Erasure-Status/<redacted>/<redacted>",
 		],
 		[
 			"a receipt that reads like route words",
@@ -125,6 +129,41 @@ describe("evidence text", functionalDetailTests, () => {
 			"http://a.example/x",
 		],
 		[
+			"a bearer token",
+			"sent Bearer abc.def to it",
+			"sent Bearer <redacted> to it",
+		],
+		["basic credentials", "sent Basic YWRhOnB3", "sent Basic <redacted>"],
+		[
+			"an authorization header",
+			"Authorization: Digest user=ada, x=1\nnext line",
+			"Authorization: <redacted>\nnext line",
+		],
+		["cookies", "Cookie: __session=abc; __client=def", "Cookie: <redacted>"],
+		["a password", "password=hunter2&next", "password=<redacted>&next"],
+		[
+			"a quoted secret",
+			`{"client_secret":"two words","id":1}`,
+			`{"client_secret":<redacted>,"id":1}`,
+		],
+		["a camel-case token", "refreshToken: 'abc'", "refreshToken: <redacted>"],
+		[
+			"a JSON Web Token",
+			"got eyJhbGci.eyJzdWIi.c2lnbmF0 back",
+			"got <redacted> back",
+		],
+		["a bare token", `got ${receipt} back`, "got <redacted> back"],
+		[
+			"a typed value in a Playwright call log",
+			`locator.fill: Timeout\n  - fill("hunter "2")`,
+			"locator.fill: Timeout\n  - fill(<redacted>)",
+		],
+		[
+			"a user name in a local path",
+			"at /home/ada/src/index.ts and C:\\Users\\ada\\src",
+			"at /home/<redacted>/src/index.ts and C:\\Users\\<redacted>\\src",
+		],
+		[
 			"inline data",
 			"load data:text/plain,secret now",
 			"load data:<redacted> now",
@@ -154,9 +193,51 @@ describe("evidence text", functionalDetailTests, () => {
 		expect(evidenceText(text)).toBe(logged);
 	});
 
+	it("replaces the values it is told are private", () => {
+		expect(evidenceText("said hunter 2, not hunter", ["hunter 2"])).toBe(
+			"said <redacted>, not hunter",
+		);
+	});
+
+	it.each([
+		"upload 1/3",
+		"Save/Cancel",
+		"The password is too short",
+		"Your session expired. Sign in again.",
+		`showed ${wallpaper}`,
+		"locator('sign-in-verification-code-input') not found",
+	])("keeps %s", (text) => {
+		expect(evidenceText(text)).toBe(text);
+	});
+
 	it("keeps Profile handles and package versions", () => {
 		const text = "open @ada.lovelace or '@ada.lovelace' with vitest@5.0.2";
 
 		expect(evidenceText(text)).toBe(text);
+	});
+});
+
+describe("evidence snapshots", functionalDetailTests, () => {
+	it("cleans names, values and links, and keeps the structure", () => {
+		expect(
+			evidenceSnapshot(
+				[
+					'- textbox "Password": hunter 2',
+					"  - /placeholder: Enter your password",
+					'- link "Receipt":',
+					"  - /url: /web/erasure-status/abc?x=1",
+					"- paragraph: Sent to ada@example.com",
+				].join("\n"),
+				["hunter 2"],
+			),
+		).toBe(
+			[
+				'- textbox "Password": <redacted>',
+				"  - /placeholder: Enter your password",
+				'- link "Receipt":',
+				"  - /url: /web/erasure-status/<redacted>",
+				"- paragraph: Sent to <email>",
+			].join("\n"),
+		);
 	});
 });

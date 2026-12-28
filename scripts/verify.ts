@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	appendFileSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -17,8 +19,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { errorCode, errorMessage } from "./lib/errors.ts";
+import { maskPrivateData, reportPrivateValue } from "./lib/evidence-mask.ts";
 import {
-	evidenceEmails,
+	evidenceSnapshot,
 	evidenceText,
 	evidenceUrl,
 } from "./lib/evidence-privacy.ts";
@@ -53,6 +56,8 @@ type State = {
 	project: string;
 	head: string;
 	dirty: boolean;
+	// Missing when an older version of this script started the stack.
+	changes?: string;
 	startedAt: string;
 };
 
@@ -73,8 +78,6 @@ const home = join(
 const stateFile = join(home, "state.json");
 const evidenceRoot = join(home, "evidence");
 const ingress = `http://localhost:${worktree.INGRESS_PORT}`;
-const headMoved =
-	"HEAD moved since start; images run older code. Restart with make verify-stop verify-start.";
 const environment: NodeJS.ProcessEnv = {
 	...process.env,
 	...worktree,
@@ -145,12 +148,51 @@ function readState(): State | undefined {
 	return value;
 }
 
+// Identifies the uncommitted code. Agent instructions and Markdown don't reach
+// the running apps, so editing a recipe between drives is fine.
+async function uncommittedChanges() {
+	const paths = ["--", ".", ":(exclude).agents", ":(exclude)*.md"];
+	const hash = createHash("sha256").update(
+		await run("git", ["diff", "HEAD", "--binary", "--no-ext-diff", ...paths], {
+			capture: true,
+		}),
+	);
+	const untracked = await run(
+		"git",
+		["ls-files", "--others", "--exclude-standard", "-z", ...paths],
+		{ capture: true },
+	);
+	for (const path of untracked.split("\0").filter(Boolean)) {
+		hash.update(`\0${path}\0`);
+		const file = join(root, path);
+		if (lstatSync(file).isFile()) hash.update(readFileSync(file));
+	}
+	return hash.digest("hex");
+}
+
 async function checkout() {
 	const head = (
 		await run("git", ["rev-parse", "HEAD"], { capture: true })
 	).trim();
 	const status = await run("git", ["status", "--porcelain"], { capture: true });
-	return { head, dirty: status.trim() !== "" };
+	return {
+		head,
+		dirty: status.trim() !== "",
+		changes: await uncommittedChanges(),
+	};
+}
+
+function staleness(
+	state: State,
+	current: Awaited<ReturnType<typeof checkout>>,
+) {
+	const moved =
+		current.head !== state.head
+			? "HEAD moved"
+			: current.changes !== state.changes && "Code changed";
+	return moved
+		? `${moved} since start; images run older code. Restart with make verify-stop verify-start.`
+		: undefined;
 }
 
 async function projectResources() {
@@ -292,7 +334,8 @@ async function doctor() {
 	console.log(
 		`checkout  ${current.head.slice(0, 12)}${current.dirty ? " +uncommitted" : ""}`,
 	);
-	if (current.head !== state.head) problems.push(headMoved);
+	const stale = staleness(state, current);
+	if (stale) problems.push(stale);
 	const owner = await run(
 		"docker",
 		[
@@ -385,30 +428,34 @@ async function signIn(browser: SignInBrowser, storage: string) {
 	await context.close();
 }
 
-// Shows typed email addresses as dots in the video and screenshots.
-const maskEmailFields = `{
-	const mask = new CSSStyleSheet();
-	mask.replaceSync("input[type=email] { -webkit-text-security: disc; }");
-	document.adoptedStyleSheets.push(mask);
-}`;
+function storedCredentials() {
+	const path = join(root, "apps/web-e2e/.env");
+	const env = {
+		...(existsSync(path) ? readEnvFile(path) : {}),
+		...process.env,
+	};
+	return ["E2E_BASE_TEST_EMAIL", "E2E_BASE_TEST_PASSWORD"]
+		.map((key) => env[key]?.trim())
+		.filter((value) => value !== undefined);
+}
 
 async function drive(args: string[]) {
 	const anonymous = args.includes("--anonymous");
+	const trace = args.includes("--trace");
 	const file = args.find((arg) => !arg.startsWith("--"));
 	if (!file)
 		throw new Error(
-			"Usage: make verify-drive ARGS='<journey.ts> [--anonymous]'",
+			"Usage: make verify-drive ARGS='<journey.ts> [--anonymous] [--trace]'",
 		);
 	const state = readState();
 	if (!state)
 		throw new Error("No verification stack recorded. Run make verify-start.");
-	if ((await checkout()).head !== state.head) throw new Error(headMoved);
+	const stale = staleness(state, await checkout());
+	if (stale) throw new Error(stale);
 	await readiness();
 	const name = basename(file, extname(file));
-	const evidence = join(
-		evidenceRoot,
-		`${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`,
-	);
+	const drive = `${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`;
+	const evidence = join(evidenceRoot, drive);
 	mkdirSync(evidence, { recursive: true });
 	const writeLine = (line: string) => {
 		appendFileSync(
@@ -417,7 +464,8 @@ async function drive(args: string[]) {
 		);
 		console.log(line);
 	};
-	const log = (text: string) => writeLine(evidenceText(text));
+	const privateValues = new Set(storedCredentials());
+	const log = (text: string) => writeLine(evidenceText(text, privateValues));
 	const require = createRequire(join(root, "apps/web-e2e/package.json"));
 	const { chromium, expect } = require("@playwright/test");
 	const browser = await chromium.launch();
@@ -430,8 +478,12 @@ async function drive(args: string[]) {
 		...(anonymous ? {} : { storageState: storage }),
 	});
 	rmSync(storage, { force: true });
-	await context.addInitScript({ content: maskEmailFields });
-	await context.tracing.start({ screenshots: true, snapshots: true });
+	await context.exposeBinding(reportPrivateValue, (_: unknown, value: string) =>
+		privateValues.add(value),
+	);
+	await context.addInitScript({ content: maskPrivateData });
+	if (trace)
+		await context.tracing.start({ screenshots: true, snapshots: true });
 	context.on("requestfailed", (request: BrowserRequest) =>
 		writeLine(
 			`request failed ${request.method()} ${evidenceUrl(request.url())} ${request.failure()?.errorText}`,
@@ -455,7 +507,10 @@ async function drive(args: string[]) {
 		});
 		writeFileSync(
 			join(evidence, `${shot}.aria.yml`),
-			evidenceEmails(await page.locator("body").ariaSnapshot()),
+			evidenceSnapshot(
+				await page.locator("body").ariaSnapshot(),
+				privateValues,
+			),
 		);
 		log(`captured ${shot}.png and ${shot}.aria.yml at ${page.url()}`);
 	};
@@ -476,14 +531,20 @@ async function drive(args: string[]) {
 	await capture(failure ? "failure" : "final").catch((caught) =>
 		log(`capture failed ${errorMessage(caught)}`),
 	);
-	await context.tracing.stop({ path: join(evidence, "trace.zip") });
+	if (trace) {
+		const path = join(home, "traces", `${drive}.zip`);
+		await context.tracing.stop({ path });
+		console.log(
+			`Never attach or share this trace; it holds sessions and typed text: ${path}`,
+		);
+	}
 	await context.close();
 	await browser.close();
 	const video = readdirSync(evidence).find((entry) => entry.endsWith(".webm"));
 	if (video) renameSync(join(evidence, video), join(evidence, "journey.webm"));
 	writeFileSync(
 		join(evidence, "result.json"),
-		`${JSON.stringify({ journey: resolve(file), anonymous, status: failure ? "failed" : "passed", error: failure ? evidenceText(errorMessage(failure)) : undefined, state }, null, 2)}\n`,
+		`${JSON.stringify({ journey: evidenceText(basename(file), privateValues), anonymous, status: failure ? "failed" : "passed", error: failure ? evidenceText(errorMessage(failure), privateValues) : undefined, state }, null, 2)}\n`,
 	);
 	console.log(`${failure ? "FAILED" : "PASSED"} evidence: ${evidence}`);
 	if (failure) process.exitCode = 1;
@@ -531,7 +592,7 @@ const commands: Record<string, () => Promise<void>> = {
 const selected = command ? commands[command] : undefined;
 if (!selected) {
 	console.error(
-		"Usage: node scripts/verify.ts start|doctor|drive <journey.ts> [--anonymous]|stop",
+		"Usage: node scripts/verify.ts start|doctor|drive <journey.ts> [--anonymous] [--trace]|stop",
 	);
 	process.exit(2);
 }

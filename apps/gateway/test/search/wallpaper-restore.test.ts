@@ -68,7 +68,7 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
       ERASE_CONTRIBUTOR_SUBJECT,
       `${commandId}:1`,
       { commandId, contributorId },
-      new Date().toISOString()
+      { time: new Date().toISOString(), awaitProjection: false }
     );
     const { streams } = await manager();
     let deletedWallpapers = 0;
@@ -100,18 +100,8 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
     try {
       await gateway.expectEventuallyReady(waiting.timeout);
       const { consumers } = await manager();
-      await expect
-        .poll(async () => {
-          const pages = await Promise.all(
-            ['WALLPAPER', 'ASSET'].map((stream) => consumers.list(stream).next())
-          );
-          const own = pages.flat().filter(({ name }) => name.endsWith(`-v${projectionVersion}`));
-          return {
-            capabilities: own.some(({ name }) => name.includes('asset-capabilities')),
-            unhandled: own.reduce((sum, info) => sum + info.num_pending + info.num_ack_pending, 0),
-          };
-        }, waiting)
-        .toEqual({ capabilities: true, unhandled: 0 });
+      await consumers.info('ASSET', `gateway-asset-capabilities-v${projectionVersion}`);
+      await stack.waitForStreamsDrained(['WALLPAPER', 'ASSET'], { ...waiting, projectionVersion });
       const [listed, details] = await Promise.all([
         gateway.browseAllWallpapers(),
         Promise.all(wallpaperIds.map((id) => gateway.getWallpaper(id))),
@@ -148,6 +138,7 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
         revision: '1',
         eventId: `announced-${assetId}`,
         time: new Date().toISOString(),
+        awaitProjection: false,
       });
     }
     // Without the replay, the restored database brings the erased User's Wallpaper back.

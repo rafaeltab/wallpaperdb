@@ -16,11 +16,11 @@ export class RealStackCatalogueDriver
     super((query, variables) => stack.app.query(query, variables));
   }
 
-  private async publish(change: ProjectionChange): Promise<string> {
+  private publish(change: ProjectionChange): Promise<void> {
     const occurrence = { eventId: change.occurrence.id, time: change.occurrence.occurredAt };
     switch (change._tag) {
       case 'WallpaperPublished':
-        await this.stack.publishWallpaper({
+        return this.stack.publishWallpaper({
           wallpaperId: change.wallpaperId,
           profileId: change.profileId,
           assetId: change.assetId,
@@ -28,16 +28,14 @@ export class RealStackCatalogueDriver
           version: change.version,
           ...occurrence,
         });
-        return 'WALLPAPER';
       case 'WallpaperDeleted':
-        await this.stack.deleteWallpaper({
+        return this.stack.deleteWallpaper({
           wallpaperId: change.wallpaperId,
           assetId: change.assetId,
           ...occurrence,
         });
-        return 'WALLPAPER';
       case 'AssetCapabilitiesAnnounced':
-        await this.stack.publishCapabilities({
+        return this.stack.publishCapabilities({
           assetId: change.snapshot.assetId,
           revision: change.snapshot.revision,
           terminal: change.snapshot.terminal,
@@ -51,45 +49,30 @@ export class RealStackCatalogueDriver
           },
           ...occurrence,
         });
-        return 'ASSET';
       case 'AssetColorsMeasured':
-        await this.stack.publishAssetColors({
+        return this.stack.publishAssetColors({
           assetId: change.assetId,
           sourceId: change.sourceId,
           revision: change.revision,
           descriptor: change.descriptor,
           ...occurrence,
         });
-        return 'WALLPAPER';
       case 'ProfilePublished':
-        await this.stack.publishLegacyProfileEvent('profile.created', change.profile, {
+        return this.stack.publishLegacyProfileEvent('profile.created', change.profile, {
           eventId: change.occurrence.id,
           timestamp: change.occurrence.occurredAt,
         });
-        return 'PROFILE';
       case 'ProfileDeleted':
-        await this.stack.publishLegacyProfileEvent(
+        return this.stack.publishLegacyProfileEvent(
           'profile.deleted',
           { id: change.profileId, version: change.version },
           { eventId: change.occurrence.id, timestamp: change.occurrence.occurredAt }
         );
-        return 'PROFILE';
     }
   }
 
   async record(change: ProjectionChange): Promise<ProjectionResult> {
-    await this.stack.waitForStreamsDrained([await this.publish(change)]);
-    const { wallpaperIndex, profileIndex, assetCapabilitiesIndex, assetColorsIndex } =
-      this.stack.search.options;
-    const client = this.stack.searchClient();
-    try {
-      await client.indices.refresh({
-        index: [wallpaperIndex, profileIndex, assetCapabilitiesIndex, assetColorsIndex].join(','),
-        ignore_unavailable: true,
-      });
-    } finally {
-      await client.close();
-    }
+    await this.publish(change);
     return { _tag: 'Ok', outcome: { _tag: 'Completed' } };
   }
 

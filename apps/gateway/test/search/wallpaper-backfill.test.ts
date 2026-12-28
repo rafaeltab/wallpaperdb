@@ -64,12 +64,13 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
     if (!removed || !assetRemoved || !undelivered || !measured) {
       throw new Error('Expected the Wallpapers');
     }
+    const awaitProjection = false;
     for (const { assetId } of [removed, assetRemoved, ...kept]) {
-      await stack.publishCapabilities({ assetId, revision: '1' });
+      await stack.publishCapabilities({ assetId, revision: '1', awaitProjection });
     }
     const measuredAssets = [removed, assetRemoved, measured].map(({ assetId }) => assetId);
     for (const assetId of measuredAssets) {
-      await stack.publishAssetColors({ assetId, sourceId: 'source' });
+      await stack.publishAssetColors({ assetId, sourceId: 'source', awaitProjection });
     }
 
     const network = await slowNetwork(owner.url);
@@ -84,7 +85,7 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
       backfillServiceToken: Redacted.make(gatewayDsl.backfillToken),
     });
     try {
-      await expect.poll(network.answers, waiting).toBe(1);
+      await network.answers.waitFor(1, waiting.timeout);
       const [appeared] = await owner.publish(contributor, 1);
       if (!appeared) throw new Error('Expected the new Wallpaper');
       await stack.publishCapabilities({ assetId: appeared.assetId, revision: '1' });
@@ -95,7 +96,7 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
         revision: '2',
         terminal: true,
       });
-      await stack.waitForStreamsDrained(['WALLPAPER', 'ASSET'], waiting.timeout);
+      await stack.waitForStreamsDrained(['WALLPAPER', 'ASSET'], waiting);
       await gateway.expectNotReady();
 
       network.deliver();
@@ -117,9 +118,9 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
       expect((await listed(gateway)).sort(byId)).toEqual(expected([...kept, appeared]));
 
       await stack.publishCapabilities({ assetId: undelivered.assetId, revision: '1' });
-      await expect
-        .poll(async () => (await listed(gateway)).sort(byId), waiting)
-        .toEqual(expected([...kept, appeared, undelivered]));
+      expect((await listed(gateway)).sort(byId)).toEqual(
+        expected([...kept, appeared, undelivered])
+      );
     } finally {
       network.deliver();
       await gateway.close();

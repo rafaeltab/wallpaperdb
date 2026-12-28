@@ -17,6 +17,7 @@ import {
   type QuotaUnavailable,
   QuotaUsage,
 } from '../../../src/capabilities/admission/index.js';
+import { Tally } from './change-signal.js';
 
 export class RedisQuotaClusterProtocol {
   private container: StartedTestContainer | undefined;
@@ -147,12 +148,14 @@ export class RedisQuotaClusterProtocol {
     let evals = 0;
     let connections = 0;
     const sockets = new Set<Socket>();
+    const openSockets = new Tally('open sockets');
     const server = createServer((socket) => {
       if (!acceptsConnections) {
         socket.destroy();
         return;
       }
       sockets.add(socket);
+      openSockets.add();
       connections += 1;
       const upstream = connect(this.port, '127.0.0.1');
       socket.on('data', (chunk) => {
@@ -167,6 +170,7 @@ export class RedisQuotaClusterProtocol {
       socket.on('error', () => upstream.destroy());
       socket.on('close', () => {
         sockets.delete(socket);
+        openSockets.add(-1);
         upstream.destroy();
       });
       upstream.on('close', () => socket.destroy());
@@ -177,9 +181,7 @@ export class RedisQuotaClusterProtocol {
     if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
     return {
       port: address.port,
-      get sockets() {
-        return sockets.size;
-      },
+      openSockets,
       get evals() {
         return evals;
       },

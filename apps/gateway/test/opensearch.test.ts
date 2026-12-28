@@ -7,6 +7,7 @@ import { TombstoneStore } from '../src/capabilities/tombstones/index.js';
 import { originalOnlyDelivery } from './dsl/domain/assets.js';
 import { buildWallpaperPublished } from './dsl/domain/events.js';
 import { gatewayDsl } from './dsl/index.js';
+import { Tally } from './dsl/protocols/change-signal.js';
 import { drivenAdapterIntegrationTests, drivenAdapterUnitTests } from './tags.js';
 
 describe('OpenSearch startup configuration', drivenAdapterUnitTests, () => {
@@ -211,8 +212,8 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
   });
 
   it('aborts interrupted requests and closes in-flight transport work with the layer scope', async () => {
-    let stalledRequests = 0;
-    let activeRequests = 0;
+    const stalled = new Tally('stalled requests');
+    const active = new Tally('active requests');
     let unavailable = false;
     await gatewayDsl.openSearch.withControlledAdapter(
       (incoming, outgoing) => {
@@ -220,10 +221,10 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           outgoing.writeHead(503);
           outgoing.end();
         } else if (incoming.url?.includes('/_doc/stalled')) {
-          stalledRequests++;
-          activeRequests++;
+          active.add();
+          stalled.add();
           outgoing.once('close', () => {
-            activeRequests--;
+            active.add(-1);
           });
         } else {
           outgoing.writeHead(200);
@@ -242,14 +243,14 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
             .wallpaper('stalled-timeout')
             .pipe(Effect.timeout('200 millis'), Effect.result)
         );
-        await expect.poll(() => stalledRequests).toBe(1);
+        await stalled.waitFor(1);
         expect((await aborted)._tag).toBe('Failure');
-        await expect.poll(() => activeRequests).toBe(0);
+        await active.waitFor(0);
 
         const closing = Effect.runPromise(
           adapter.read.wallpaper('stalled-shutdown').pipe(Effect.result)
         );
-        await expect.poll(() => stalledRequests).toBe(2);
+        await stalled.waitFor(2);
         await Effect.runPromise(Effect.tryPromise(dispose).pipe(Effect.timeout('2 seconds')));
         const result = await closing;
         expect(result._tag).toBe('Failure');
@@ -259,7 +260,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
             cause: { _tag: 'SearchRequestError', cause: { name: 'RequestAbortedError' } },
           });
         }
-        await expect.poll(() => activeRequests).toBe(0);
+        await active.waitFor(0);
       }
     );
   });

@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 import { type BackfillEntity, registerBackfillRoute } from '@wallpaperdb/backfill';
 import Fastify from 'fastify';
 import { z } from 'zod';
+import { Tally } from './change-signal.js';
 
 const ownerMarker = 'OWNER_FIXTURE ';
 const ownerReady = z.object({
@@ -232,7 +233,7 @@ export async function slowNetwork(owner: string) {
   const delivered = new Promise<void>((resolve) => {
     deliver = resolve;
   });
-  let answers = 0;
+  const answers = new Tally('owner answers');
   const late: string[] = [];
   network.post('/internal/backfill/:collection', async (request, reply) => {
     const answer = await fetch(`${owner}${request.url}`, {
@@ -244,7 +245,8 @@ export async function slowNetwork(owner: string) {
       body: JSON.stringify(request.body),
     });
     const body = await answer.text();
-    if (answers++ === 0) reply.raw.once('finish', () => late.push(body));
+    if (answers.value === 0) reply.raw.once('finish', () => late.push(body));
+    answers.add();
     await delivered;
     return reply.code(answer.status).type('application/json').send(body);
   });
@@ -252,7 +254,7 @@ export async function slowNetwork(owner: string) {
   return {
     origin,
     deliver,
-    answers: () => answers,
+    answers,
     /** The first answer, once the reader has received it in full. */
     late: () => late[0],
     close: () => network.close(),

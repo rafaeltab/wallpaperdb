@@ -7,6 +7,7 @@ import { openSearchLayer } from '../../src/adapters/opensearch/index.js';
 import { gatewayProgram } from '../../src/bootstrap.js';
 import { loadConfig } from '../../src/config.js';
 import { startGateway } from '../../src/server.js';
+import { Tally } from '../dsl/protocols/change-signal.js';
 import { serveEmptyOwners } from '../dsl/protocols/owner-applications.js';
 import {
   closeHttpServer,
@@ -292,15 +293,15 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
   );
 
   it('cancels blocked dependency initialization and closes its transport before startup exits', async () => {
-    let requests = 0;
-    let activeConnections = 0;
+    const requests = new Tally('dependency requests');
+    const connections = new Tally('open connections');
     const dependency = createHttpServer(() => {
-      requests++;
+      requests.add();
     });
     dependency.on('connection', (socket) => {
-      activeConnections++;
+      connections.add();
       socket.once('close', () => {
-        activeConnections--;
+        connections.add(-1);
       });
     });
     dependency.listen(0, '127.0.0.1');
@@ -315,14 +316,15 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
       }).pipe(Effect.scoped)
     );
     try {
-      await expect.poll(() => requests).toBe(1);
+      await requests.waitFor(1);
       pending.interruptUnsafe();
-      await expect.poll(() => activeConnections).toBe(0);
-      await expect.poll(() => pending.pollUnsafe(), { timeout: 2000 }).toBeDefined();
-      const result = await Effect.runPromise(Fiber.await(pending));
+      await connections.waitFor(0);
+      const result = await Effect.runPromise(
+        Fiber.await(pending).pipe(Effect.timeout('2 seconds'))
+      );
       if (!Exit.isFailure(result)) throw new Error('Cancelled startup should be interrupted');
       expect(Cause.hasInterruptsOnly(result.cause)).toBe(true);
-      expect(requests).toBe(1);
+      expect(requests.value).toBe(1);
     } finally {
       dependency.closeAllConnections();
       await closeHttpServer(dependency);

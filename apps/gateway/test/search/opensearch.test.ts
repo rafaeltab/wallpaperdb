@@ -275,7 +275,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const fault = await startFaultyProjectionProxy(store.options, id, mode);
     try {
       await store.expectProjectionUnavailable(fault.project.record(measured(id)));
-      expect(fault.writes()).toBe(attempts);
+      expect(fault.writes.value).toBe(attempts);
       const stored = await store.readWallpaperSource(id);
       expect(stored?.colorReady).toBeUndefined();
       expect(stored?.colorSnapshot).toBeUndefined();
@@ -295,7 +295,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       await store.expectProjectionUnavailable(fault.project.record(measured(id)));
       expect(await bank(id)).toEqual(colorFixture.utilities);
       store.expectIgnored(await Effect.runPromise(fault.project.record(measured(id))));
-      expect(fault.writes()).toBe(1);
+      expect(fault.writes.value).toBe(1);
     } finally {
       await fault.dispose();
     }
@@ -308,7 +308,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const fault = await startFaultyProjectionProxy(store.options, id, 'stall');
     try {
       const write = Effect.runFork(fault.project.record(measured(id)));
-      await expect.poll(fault.writes).toBe(1);
+      await fault.writes.waitFor(1);
       await Effect.runPromise(Fiber.interrupt(write));
       expect(write.pollUnsafe()?._tag).toBe('Failure');
       expect((await store.readWallpaperSource(id))?.colorReady).toBeUndefined();

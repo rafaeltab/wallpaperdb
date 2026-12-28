@@ -4,6 +4,7 @@ import { Effect } from 'effect';
 import { expect } from 'vitest';
 import type { OpenSearchGateway } from '../../../src/adapters/opensearch/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
+import { ChangeSignal } from './change-signal.js';
 import { json, withControlledSearch } from './controlled-search.js';
 
 /** Stores documents like the search server, and lets a test hold or fail each kind of request. */
@@ -12,10 +13,21 @@ export class SearchServer {
   readonly failing = new Set<string>();
   failedShards = 0;
   private readonly documents = new Map<string, { seqNo: number; source: object }>();
+  private readonly received = new ChangeSignal();
   private readonly held = new Map<string, Promise<void>>();
 
-  count(name: string) {
-    return this.events.filter((event) => event.startsWith(name)).length;
+  /** Requests whose name starts with one of these. */
+  count(...names: readonly string[]) {
+    return this.events.filter((event) => names.some((name) => event.startsWith(name))).length;
+  }
+
+  /** Waits until the server received exactly this many of them, answered or not. */
+  waitFor(names: string | readonly string[], count: number) {
+    const matching = typeof names === 'string' ? [names] : names;
+    return this.received.waitUntil(
+      () => this.count(...matching) === count,
+      () => `${count} of ${matching.join(' and ')}, but it received ${this.count(...matching)}`
+    );
   }
 
   /** Requests whose name starts with this wait until the returned function is called. */
@@ -71,6 +83,7 @@ export class SearchServer {
 
   private async reply(name: string, answer: () => object, status = 200): Promise<[object, number]> {
     this.events.push(name);
+    this.received.notify();
     const matches = (key: string) => name.startsWith(key);
     await Promise.all([...this.held].filter(([key]) => matches(key)).map(([, held]) => held));
     if ([...this.failing].some(matches))

@@ -16,7 +16,7 @@ describe('Profile erasure through Gateway', serviceCompositionTests, () => {
     await gateway.publishLegacyProfileEvent('profile.created', erased, {
       eventId: ids.event('created'),
     });
-    await gateway.app.expectHandleEventuallyResolvesTo(erased.handle, {
+    await gateway.app.expectHandleResolvesTo(erased.handle, {
       profile: { id: erased.id },
     });
 
@@ -25,7 +25,7 @@ describe('Profile erasure through Gateway', serviceCompositionTests, () => {
       { id: erased.id, version: 2 },
       { eventId: ids.event('deleted') }
     );
-    await gateway.app.expectHandleEventuallyUnknown(erased.handle);
+    await gateway.app.expectHandleUnknown(erased.handle);
   });
 
   it('sweeps expired tombstones when it starts', async () => {

@@ -94,18 +94,9 @@ describe.each(orders)(
     /** Every consumer handled every event. */
     async function handled(versions: number) {
       const manager = await (await stack.nats.getConnection()).jetstreamManager();
-      await expect
-        .poll(async () => {
-          const consumers = await Promise.all(
-            ['WALLPAPER', 'ASSET'].map((stream) => manager.consumers.list(stream).next())
-          );
-          const deletions = consumers.flat().filter(({ name }) => name.includes('deleted'));
-          expect(deletions).toHaveLength(versions);
-          return consumers
-            .flat()
-            .reduce((sum, info) => sum + info.num_pending + info.num_ack_pending, 0);
-        }, waiting)
-        .toBe(0);
+      const consumers = await manager.consumers.list('WALLPAPER').next();
+      expect(consumers.filter(({ name }) => name.includes('deleted'))).toHaveLength(versions);
+      await stack.waitForStreamsDrained(['WALLPAPER', 'ASSET'], waiting);
     }
 
     /** Fills its new indices from the owners, or from events only if there are none. */
@@ -218,7 +209,7 @@ describe.each(orders)(
       const canary = await startNew(2);
       // The new version has asked every owner for its first page before anything below happens.
       for (const network of Object.values(canary.networks)) {
-        await expect.poll(network.answers, waiting).toBe(1);
+        await network.answers.waitFor(1, waiting.timeout);
       }
       const [appeared] = await contribute(1);
       if (!appeared) throw new Error('Expected the new Wallpaper');

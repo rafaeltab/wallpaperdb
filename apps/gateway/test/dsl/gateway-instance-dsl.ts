@@ -52,6 +52,7 @@ function unwrapFound<A>(
 }
 
 export class GatewayInstanceDsl {
+  closed = false;
   private readonly catalogue = new GraphqlCatalogueQueries((query, variables) =>
     this.query(query, variables)
   );
@@ -180,6 +181,14 @@ export class GatewayInstanceDsl {
     return { id: profile.pictureAssetId, hdr: profile.pictureHdr ?? null };
   }
 
+  async expectWallpaperVisible(id: string, expected: object = { wallpaperId: id }) {
+    expect(await this.getWallpaper(id)).toMatchObject(expected);
+  }
+
+  async expectWallpaperAbsent(id: string) {
+    expect(await this.getWallpaper(id)).toBeNull();
+  }
+
   async expectVisibleWallpapers(
     expectedIds: readonly string[],
     filter: { profileId?: string; rendition?: RenditionFilter } = {}
@@ -223,85 +232,8 @@ export class GatewayInstanceDsl {
     expect(await this.getProfileByHandle(handle)).toBeNull();
   }
 
-  async expectWallpaperEventuallyVisible(
-    id: string,
-    expected?: Record<string, unknown>,
-    pollOptions: PollOptions = {}
-  ) {
-    const poll = resolvePollOptions(pollOptions);
-    if (expected !== undefined) {
-      await expect.poll(() => this.getWallpaper(id), poll).toMatchObject(expected);
-    } else {
-      await expect.poll(() => this.getWallpaper(id), poll).not.toBeNull();
-    }
-  }
-
-  async expectWallpaperEventuallyAbsent(id: string, pollOptions: PollOptions = {}) {
-    await expect.poll(() => this.getWallpaper(id), resolvePollOptions(pollOptions)).toBeNull();
-  }
-
-  async expectEventuallyVisibleWallpapers(
-    expectedIds: readonly string[],
-    filter: { profileId?: string; rendition?: RenditionFilter } = {},
-    pollOptions: PollOptions = {}
-  ) {
-    await expect
-      .poll(
-        async () => (await this.browseAllWallpapers(filter)).map(({ wallpaperId }) => wallpaperId),
-        resolvePollOptions(pollOptions)
-      )
-      .toEqual(expectedIds);
-  }
-
-  async expectEventuallyRankedWallpapers(
-    expectedIds: readonly string[],
-    options: {
-      profileId?: string;
-      rendition?: RenditionFilter;
-      color: ColorQuery;
-      first?: number;
-    },
-    pollOptions: PollOptions = {}
-  ) {
-    await expect
-      .poll(
-        async () => (await this.browseAllWallpapers(options)).map(({ wallpaperId }) => wallpaperId),
-        resolvePollOptions(pollOptions)
-      )
-      .toEqual(expectedIds);
-  }
-
-  async expectProfileEventuallyVisible(
-    id: string,
-    expected?: Record<string, unknown>,
-    pollOptions: PollOptions = {}
-  ) {
-    const poll = resolvePollOptions(pollOptions);
-    if (expected !== undefined) {
-      await expect.poll(() => this.getProfile(id), poll).toMatchObject(expected);
-    } else {
-      await expect.poll(() => this.getProfile(id), poll).not.toBeNull();
-    }
-  }
-
-  async expectProfileEventuallyAbsent(id: string, pollOptions: PollOptions = {}) {
-    await expect.poll(() => this.getProfile(id), resolvePollOptions(pollOptions)).toBeNull();
-  }
-
-  async expectHandleEventuallyResolvesTo(
-    handle: string,
-    expected: Record<string, unknown>,
-    pollOptions: PollOptions = {}
-  ) {
-    await expect
-      .poll(() => this.getProfileByHandle(handle), resolvePollOptions(pollOptions))
-      .toMatchObject(expected);
-  }
-
-  async expectHandleEventuallyUnknown(handle: string, pollOptions: PollOptions = {}) {
-    await expect
-      .poll(() => this.getProfileByHandle(handle), resolvePollOptions(pollOptions))
-      .toBeNull();
+  async expectProfileEventuallyVisible(id: string, pollOptions: PollOptions = {}) {
+    await expect.poll(() => this.getProfile(id), resolvePollOptions(pollOptions)).not.toBeNull();
   }
 
   async expectBackfillStatus(expected: Record<string, unknown>) {
@@ -333,6 +265,7 @@ export class GatewayInstanceDsl {
   }
 
   close() {
+    this.closed = true;
     return this.app.close();
   }
 }

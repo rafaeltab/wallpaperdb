@@ -1,5 +1,4 @@
 import { DOMAIN_EVENT_RETENTION_MS } from '@wallpaperdb/events';
-import { Effect } from 'effect';
 import { AckPolicy, nanos } from 'nats';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../src/capabilities/projection/index.js';
@@ -30,6 +29,12 @@ const deleted = {
 };
 const everyChange = ['ProfilePublished 1', 'ProfilePublished 2', 'ProfileDeleted 3'];
 
+function describeChange(change: ProjectionChange) {
+  if (change._tag === 'ProfilePublished') return `ProfilePublished ${change.profile.version}`;
+  if (change._tag === 'ProfileDeleted') return `ProfileDeleted ${change.version}`;
+  return change._tag;
+}
+
 describe('Profile event consumer', drivingAdapterIntegrationTests, () => {
   const broker = gatewayDsl.nats.broker({ defaultStreams: false });
 
@@ -54,24 +59,16 @@ describe('Profile event consumer', drivingAdapterIntegrationTests, () => {
   });
 
   async function start(projectionVersion: number) {
-    const changes: string[] = [];
+    const project = gatewayDsl.nats.controlledProjection();
     const warnings: unknown[] = [];
-    await broker.startConsumer(
-      {
-        record: (change: ProjectionChange) =>
-          Effect.sync(() => {
-            if (change._tag === 'ProfilePublished') {
-              changes.push(`ProfilePublished ${change.profile.version}`);
-            }
-            if (change._tag === 'ProfileDeleted') {
-              changes.push(`ProfileDeleted ${change.version}`);
-            }
-            return { _tag: 'Completed' };
-          }),
+    await broker.startConsumer(project, { projectionVersion, captureWarnings: warnings });
+    return {
+      warnings,
+      async expectEveryChange() {
+        await project.waitForChanges(everyChange.length);
+        expect(project.changes.map(describeChange)).toEqual(everyChange);
       },
-      { projectionVersion, captureWarnings: warnings }
-    );
-    return { changes, warnings };
+    };
   }
 
   async function publish(...events: ReadonlyArray<{ eventType: string }>) {
@@ -79,9 +76,9 @@ describe('Profile event consumer', drivingAdapterIntegrationTests, () => {
   }
 
   it('receives created, updated and deleted Profiles through one versioned consumer', async () => {
-    const { changes, warnings } = await start(1);
+    const { expectEveryChange, warnings } = await start(1);
     await publish(created, updated, deleted);
-    await expect.poll(() => changes, { timeout: 10_000 }).toEqual(everyChange);
+    await expectEveryChange();
     expect(await broker.listConsumers('PROFILE')).toEqual(['gateway-profiles-v1']);
     expect(warnings).toEqual([]);
   });
@@ -90,8 +87,8 @@ describe('Profile event consumer', drivingAdapterIntegrationTests, () => {
     const first = await start(1);
     const second = await start(2);
     await publish(created, updated, deleted);
-    await expect.poll(() => first.changes, { timeout: 10_000 }).toEqual(everyChange);
-    await expect.poll(() => second.changes, { timeout: 10_000 }).toEqual(everyChange);
+    await first.expectEveryChange();
+    await second.expectEveryChange();
     expect(await broker.listConsumers('PROFILE')).toEqual([
       'gateway-profiles-v1',
       'gateway-profiles-v2',
@@ -116,9 +113,9 @@ describe('Profile event consumer', drivingAdapterIntegrationTests, () => {
     const handled = await (await js.consumers.get('PROFILE', 'gateway-profile-created')).next();
     expect(await handled?.ackAck()).toBe(true);
 
-    const { changes, warnings } = await start(1);
+    const { expectEveryChange, warnings } = await start(1);
 
-    await expect.poll(() => changes, { timeout: 10_000 }).toEqual(everyChange);
+    await expectEveryChange();
     expect(warnings).toEqual([
       [
         expect.stringContaining('Delete them once no running Gateway uses them'),

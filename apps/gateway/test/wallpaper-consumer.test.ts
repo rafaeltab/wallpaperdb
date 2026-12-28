@@ -48,24 +48,10 @@ describe('Wallpaper event consumers', drivingAdapterIntegrationTests, () => {
   afterEach(() => broker.resetStreams());
   afterAll(() => broker.destroy());
 
-  async function start(
-    projectionVersion: number,
-    unavailable: (change: ProjectionChange) => boolean = () => false
-  ) {
-    const changes: string[] = [];
-    await broker.startConsumer(
-      {
-        record: (change) =>
-          Effect.suspend(() => {
-            changes.push(change._tag);
-            return unavailable(change)
-              ? Effect.fail(new ProjectionUnavailable({ cause: 'controlled outage' }))
-              : Effect.succeed({ _tag: 'Completed' as const });
-          }),
-      },
-      { projectionVersion }
-    );
-    return changes;
+  async function start(projectionVersion: number) {
+    const project = gatewayDsl.nats.controlledProjection();
+    await broker.startConsumer(project, { projectionVersion });
+    return project;
   }
 
   it('gives deployments with different versions every wallpaper event', async () => {
@@ -74,8 +60,10 @@ describe('Wallpaper event consumers', drivingAdapterIntegrationTests, () => {
     for (const [type, data] of Object.entries(events)) {
       await broker.publish(type, cloudEnvelope(type, data));
     }
-    await expect.poll(() => [...first].sort(), { timeout: 10_000 }).toEqual(everyChange);
-    await expect.poll(() => [...second].sort(), { timeout: 10_000 }).toEqual(everyChange);
+    for (const project of [first, second]) {
+      await project.waitForChanges(everyChange.length);
+      expect(project.changes.map(({ _tag }) => _tag).sort()).toEqual(everyChange);
+    }
 
     const names = [
       ...(await broker.listConsumers('WALLPAPER')),
@@ -95,12 +83,13 @@ describe('Wallpaper event consumers', drivingAdapterIntegrationTests, () => {
 
   it('handles other wallpaper events while a deletion is being retried', async () => {
     const stuck = 'stuck-wallpaper';
-    let retries = 0;
-    const changes = await start(3, (change) => {
-      const fails = change._tag === 'WallpaperDeleted' && change.wallpaperId === stuck;
-      if (fails) retries++;
-      return fails;
-    });
+    const isStuck = (change: ProjectionChange) =>
+      change._tag === 'WallpaperDeleted' && change.wallpaperId === stuck;
+    const project = await start(3);
+    project.respond = (change) =>
+      isStuck(change)
+        ? Effect.fail(new ProjectionUnavailable({ cause: 'controlled outage' }))
+        : Effect.succeed({ _tag: 'Completed' });
 
     const type = 'wallpaper.deleted';
     await broker.publish(
@@ -108,13 +97,19 @@ describe('Wallpaper event consumers', drivingAdapterIntegrationTests, () => {
       cloudEnvelope(type, { ...events[type], wallpaperId: stuck }, 'stuck')
     );
     // More attempts than any other event gets before it is quarantined.
-    await expect.poll(() => retries, { timeout: 10_000 }).toBeGreaterThan(4);
+    await project.waitForChanges(5, isStuck);
 
-    const handled = () => changes.length - retries;
+    const isHandled = (change: ProjectionChange) => !isStuck(change);
     for (const [subject, data] of Object.entries(events)) {
       await broker.publish(subject, cloudEnvelope(subject, data));
     }
-    await expect.poll(handled, { timeout: 10_000 }).toBe(everyChange.length);
+    await project.waitForChanges(everyChange.length, isHandled);
+    expect(
+      project.changes
+        .filter(isHandled)
+        .map(({ _tag }) => _tag)
+        .sort()
+    ).toEqual(everyChange);
 
     const manager = await broker.manager();
     expect((await manager.streams.info('GATEWAY_QUARANTINE')).state.messages).toBe(0);

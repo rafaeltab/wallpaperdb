@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Catalogue } from '../src/capabilities/catalogue/index.js';
 import { createHttpApp } from '../src/http/index.js';
 import { buildProfile } from './dsl/domain/catalogue.js';
+import { Tally } from './dsl/protocols/change-signal.js';
 import { EmptyCatalogue, httpConfig, httpTestLayer } from './dsl/protocols/http-fixture.js';
 import { gatewayDsl } from './dsl/index.js';
 import { drivingAdapterIntegrationTests, drivingAdapterUnitTests } from './tags.js';
@@ -18,9 +19,9 @@ afterEach(gatewayDsl.http.closeAll);
 describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
   it('rejects excess GraphQL work before inspection or charging and recovers capacity after completion', async () => {
     const release = Deferred.makeUnsafe<void>();
-    let entered = false;
+    const entered = new Tally('started reads');
     const read = Effect.sync(() => {
-      entered = true;
+      entered.add();
     }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(profile));
     const server = await gatewayDsl.http.liveServer(
       gatewayDsl.http.controlledProfileCatalogue(read),
@@ -30,7 +31,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     );
 
     const pending = server.getProfileWithWallpapers(profile.id);
-    await expect.poll(() => entered).toBe(true);
+    await entered.waitFor(1);
 
     const rejected = await server.postGraphql('invalid GraphQL');
     expect(rejected.status).toBe(503);
@@ -54,7 +55,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
   });
 
   it('times out underlying work, keeps its charge and recovers after cancellation cleanup', async () => {
-    let interrupted = false;
+    const interrupted = new Tally('interrupted reads');
     let reads = 0;
     let searched = false;
     const read = Effect.suspend(() => {
@@ -63,7 +64,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
         ? Effect.never.pipe(
             Effect.onInterrupt(() =>
               Effect.sync(() => {
-                interrupted = true;
+                interrupted.add();
               })
             )
           )
@@ -81,7 +82,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     expect(await timedOut.json()).toMatchObject({
       errors: [{ extensions: { code: 'GATEWAY_OVERLOADED', reason: 'timeout' } }],
     });
-    await expect.poll(() => interrupted).toBe(true);
+    await interrupted.waitFor(1);
     expect(searched).toBe(false);
 
     const next = await server.getProfileWithWallpapers(profile.id);
@@ -95,17 +96,17 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     'holds a %s request slot until its cancellation finalizer settles',
     async (cause) => {
       const cleanup = Deferred.makeUnsafe<void>();
-      let entered = false;
-      let cancelling = false;
+      const entered = new Tally('started reads');
+      const cancelling = new Tally('started cancellations');
       let calls = 0;
       const read = Effect.suspend(() => {
         calls++;
         if (calls > 1) return Effect.succeed(profile);
-        entered = true;
+        entered.add();
         return Effect.never.pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              cancelling = true;
+              cancelling.add();
             }).pipe(Effect.andThen(Deferred.await(cleanup)))
           )
         );
@@ -124,7 +125,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
         .getProfileWithWallpapers(profile.id, abort.signal)
         .catch((error: unknown) => error);
       try {
-        await expect.poll(() => entered).toBe(true);
+        await entered.waitFor(1);
         if (cause === 'disconnect') {
           abort.abort();
           expect(await pending).toBeInstanceOf(Error);
@@ -133,25 +134,23 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
           expect(response).toBeInstanceOf(Response);
           if (response instanceof Response) expect(response.status).toBe(503);
         }
-        await expect.poll(() => cancelling).toBe(true);
+        await cancelling.waitFor(1);
         expect((await server.getProfileWithWallpapers(profile.id)).status).toBe(503);
         expect(calls).toBe(1);
       } finally {
         await Effect.runPromise(Deferred.succeed(cleanup, undefined));
       }
-      await expect
-        .poll(async () => (await server.getProfileWithWallpapers(profile.id)).status)
-        .toBe(200);
+      expect((await server.getProfileWithWallpapers(profile.id)).status).toBe(200);
     }
   );
 
   it('limits each replica independently and keeps other HTTP routes available', async () => {
     const release = Deferred.makeUnsafe<void>();
-    let entered = false;
+    const entered = new Tally('started reads');
     const first = await gatewayDsl.http.liveServer(
       gatewayDsl.http.controlledProfileCatalogue(
         Effect.sync(() => {
-          entered = true;
+          entered.add();
         }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(profile))
       ),
       { config: { graphqlMaxActive: 1 } }
@@ -162,7 +161,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     );
     const pending = first.getProfileWithWallpapers(profile.id);
     try {
-      await expect.poll(() => entered).toBe(true);
+      await entered.waitFor(1);
       expect((await first.getProfileWithWallpapers(profile.id)).status).toBe(503);
       expect((await second.getProfileWithWallpapers(profile.id)).status).toBe(200);
       expect((await first.get('/health')).status).toBe(200);
@@ -174,10 +173,10 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
 
   it('finishes a whole GraphQL response during shutdown grace, including later nested resolvers', async () => {
     const release = Effect.runSync(Deferred.make<void>());
-    let entered = false;
+    const entered = new Tally('started reads');
     let searched = false;
     const read = Effect.sync(() => {
-      entered = true;
+      entered.add();
     }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(profile));
     const server = await gatewayDsl.http.liveServer(
       gatewayDsl.http.controlledProfileCatalogue(read, () => {
@@ -186,7 +185,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     );
 
     const response = server.getProfileWithWallpapers(profile.id).then((res) => res.json());
-    await expect.poll(() => entered).toBe(true);
+    await entered.waitFor(1);
     const stopped = server.close();
     await expect.poll(() => server.app.connectionsState.isShuttingDown).toBe(true);
     await Effect.runPromise(Deferred.succeed(release, undefined));
@@ -198,15 +197,15 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
   });
 
   it('interrupts a blocked request and closes its socket after shutdown grace expires', async () => {
-    let entered = false;
-    let interrupted = false;
+    const entered = new Tally('started reads');
+    const interrupted = new Tally('interrupted reads');
     const read = Effect.sync(() => {
-      entered = true;
+      entered.add();
     }).pipe(
       Effect.andThen(Effect.never),
       Effect.onInterrupt(() =>
         Effect.sync(() => {
-          interrupted = true;
+          interrupted.add();
         })
       )
     );
@@ -221,27 +220,22 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
       .getProfileWithWallpapers(profile.id)
       .then((res) => res.json())
       .catch((error: unknown) => error);
-    await expect.poll(() => entered).toBe(true);
-    let stopped = false;
-    const shutdown = server.close().then(() => {
-      stopped = true;
-    });
-    await expect.poll(() => stopped, { timeout: 1000 }).toBe(true);
-    await shutdown;
-    expect(interrupted).toBe(true);
+    await entered.waitFor(1);
+    await Effect.runPromise(Effect.promise(() => server.close()).pipe(Effect.timeout('1 second')));
+    expect(interrupted.value).toBe(1);
     expect(await response).toBeInstanceOf(Error);
   });
 
   it('interrupts abandoned work without refunding admitted cost', async () => {
-    let entered = false;
-    let interrupted = false;
+    const entered = new Tally('started reads');
+    const interrupted = new Tally('interrupted reads');
     const read = Effect.sync(() => {
-      entered = true;
+      entered.add();
     }).pipe(
       Effect.andThen(Effect.never),
       Effect.onInterrupt(() =>
         Effect.sync(() => {
-          interrupted = true;
+          interrupted.add();
         })
       )
     );
@@ -255,10 +249,10 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     const response = server
       .getProfileWithWallpapers(profile.id, abort.signal)
       .catch((error: unknown) => error);
-    await expect.poll(() => entered).toBe(true);
+    await entered.waitFor(1);
     abort.abort();
     expect(await response).toBeInstanceOf(Error);
-    await expect.poll(() => interrupted).toBe(true);
+    await interrupted.waitFor(1);
     expect((await server.getProfileWithWallpapers(profile.id)).status).toBe(429);
     await server.close();
   });
@@ -289,8 +283,8 @@ describe('HTTP application startup', drivingAdapterUnitTests, () => {
     const release = Effect.runSync(Deferred.make<void>());
     const finishCleanup = Effect.runSync(Deferred.make<void>());
     const abort = new AbortController();
-    let entered = false;
-    let closing = false;
+    const entered = new Tally('started startups');
+    const closing = new Tally('started closings');
     let closed = false;
     let settled = false;
     const catalogue = Layer.effect(
@@ -298,12 +292,12 @@ describe('HTTP application startup', drivingAdapterUnitTests, () => {
       Effect.gen(function* () {
         yield* Effect.acquireRelease(Effect.void, () =>
           Effect.gen(function* () {
-            closing = true;
+            closing.add();
             yield* Deferred.await(finishCleanup);
             closed = true;
           })
         );
-        entered = true;
+        entered.add();
         yield* Deferred.await(release);
         return new EmptyCatalogue();
       })
@@ -317,9 +311,9 @@ describe('HTTP application startup', drivingAdapterUnitTests, () => {
         settled = true;
       });
     try {
-      await expect.poll(() => entered).toBe(true);
+      await entered.waitFor(1);
       abort.abort();
-      await expect.poll(() => closing, { timeout: 1000 }).toBe(true);
+      await closing.waitFor(1, 1000);
       expect(settled).toBe(false);
       await Effect.runPromise(Deferred.succeed(finishCleanup, undefined));
       expect(await result).toBeInstanceOf(Error);

@@ -60,7 +60,7 @@ describe('Gateway composition with real adapters', () => {
         eventId: ids.event('published'),
       });
 
-      await stack.app.expectWallpaperEventuallyVisible(wallpaperId, {
+      await stack.app.expectWallpaperVisible(wallpaperId, {
         wallpaperId,
         profileId,
         asset: { id: assetId },
@@ -117,17 +117,13 @@ describe('Gateway composition with real adapters', () => {
         wallpapers: [{ wallpaperId: id, profileId }],
         pageInfo: { endCursor: expect.any(String) },
       };
-      await expect
-        .poll(
-          () =>
-            stack.app.browseWallpapers({
-              profileId,
-              color: { targets: [{ color: '#ff0000' }] },
-              first: 2,
-            }),
-          { timeout: 10000, interval: 25 }
-        )
-        .toMatchObject(expectedPage);
+      expect(
+        await stack.app.browseWallpapers({
+          profileId,
+          color: { targets: [{ color: '#ff0000' }] },
+          first: 2,
+        })
+      ).toMatchObject(expectedPage);
       expect(
         await stack.app.browseWallpapers({
           profileId,
@@ -175,14 +171,12 @@ describe('Gateway composition with real adapters', () => {
         eventId: ids.event('colors'),
       });
 
-      await expect
-        .poll(() => stack.readWallpaperSource(id), { timeout: 10000, interval: 25 })
-        .toMatchObject({
-          colorSnapshot: {
-            descriptor: measured.descriptor,
-            original: { owner: 'asset', assetId, sourceId },
-          },
-        });
+      expect(await stack.readWallpaperSource(id)).toMatchObject({
+        colorSnapshot: {
+          descriptor: measured.descriptor,
+          original: { owner: 'asset', assetId, sourceId },
+        },
+      });
     }
   );
 
@@ -226,37 +220,23 @@ describe('Gateway composition with real adapters', () => {
           updatedAt: timestamp,
         },
       };
-      const js = await stack.nats.getJsClient();
-      await js.publish(event.eventType, JSON.stringify(event));
+      await stack.publish(event.eventType, event);
 
       const requestedAlias = ids.handleQuery('FORMER');
-      await expect
-        .poll(
-          async () => {
-            const [profileByHandle, searchProfiles] = await Promise.all([
-              stack.app.getProfileByHandle(requestedAlias),
-              stack.app.searchProfiles({ query: handle }),
-            ]);
-            return { profileByHandle, searchProfiles };
-          },
-          { timeout: 10000, interval: 25 }
-        )
-        .toMatchObject({
-          profileByHandle: {
-            requestedHandle: requestedAlias,
-            isAlias: true,
-            canonicalHandle: handle,
-            profile: {
-              id: profileId,
-              version: 2,
-              biographyMarkdown: event.profile.biographyMarkdown,
-              pictureAssetId,
-            },
-          },
-          searchProfiles: {
-            profiles: [{ id: profileId, handle }],
-          },
-        });
+      await stack.app.expectHandleResolvesTo(requestedAlias, {
+        requestedHandle: requestedAlias,
+        isAlias: true,
+        canonicalHandle: handle,
+        profile: {
+          id: profileId,
+          version: 2,
+          biographyMarkdown: event.profile.biographyMarkdown,
+          pictureAssetId,
+        },
+      });
+      expect(await stack.app.searchProfiles({ query: handle })).toMatchObject({
+        profiles: [{ id: profileId, handle }],
+      });
     }
   );
 

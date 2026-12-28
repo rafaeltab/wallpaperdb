@@ -217,6 +217,17 @@ describe("Vitest 5 provider coverage", packageInterfaceTests, () => {
 		});
 	});
 
+	test("optional chaining is scored by whether its statement ran", () => {
+		const called = functionAt(analysis, "export const calledChain =");
+		expect(called.expectsBranchCoverage).toBe(false);
+		expect(called.branchCoverage.status).toBe("structural_na");
+		expect(called.coverage).toMatchObject({ status: "measured", percent: 100 });
+
+		const uncalled = functionAt(analysis, "export const uncalledChain =");
+		expect(uncalled.expectsBranchCoverage).toBe(false);
+		expect(uncalled.coverage).toMatchObject({ status: "measured", percent: 0 });
+	});
+
 	test("source decisions retain uncovered paths without counting synthetic function entries", () => {
 		const branchless = functionAt(analysis, "export const called =");
 		expect(branchless.branchCoverage.status).toBe("structural_na");

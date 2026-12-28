@@ -66,3 +66,7 @@ export function namedDecision(value: number) {
   if (value) result = 1;
   return result;
 }
+
+type Chain = { first?: { second?: number } };
+export const calledChain = wrap((value?: Chain) => value?.first?.second);
+export const uncalledChain = wrap((value?: Chain) => value?.first?.second);

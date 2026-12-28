@@ -4,6 +4,7 @@ import {
   branchedFactory,
   branchlessFactory,
   called,
+  calledChain,
   calledEffect,
   completedGenerator,
   constructedEffect,
@@ -12,6 +13,7 @@ import {
   namedDecision,
   partialGenerator,
   sameLine,
+  uncalledChain,
 } from './callbacks.ts';
 
 test(
@@ -21,6 +23,8 @@ test(
     expect(branchedFactory(1)).toBeTypeOf('function');
     expect(branchlessFactory()).toBeTypeOf('function');
     expect(called(1)).toBe(2);
+    expect(calledChain({ first: { second: 2 } })).toBe(2);
+    expect(uncalledChain).toBeTypeOf('function');
     expect(sameLine(1)).toBeTypeOf('function');
     expect(constructedEffect).toBeDefined();
     expect(Effect.runSync(calledEffect(1))).toBe(1);

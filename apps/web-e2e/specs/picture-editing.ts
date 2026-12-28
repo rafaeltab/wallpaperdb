@@ -235,9 +235,12 @@ export async function removePicture(page: Page) {
 }
 
 /** The avatar of a Profile without a picture, instead of a picture that failed to load. */
-export async function expectGeneratedAvatar(page: Page) {
+export async function expectGeneratedAvatar(
+  page: Page,
+  wait?: { timeout: number },
+) {
   const avatar = profilePicture(page);
-  await expect(avatar).toHaveText(/\S/);
-  await expect(avatar.locator("img")).toHaveCount(0);
-  await expect(avatar).toHaveAccessibleDescription("");
+  await expect(avatar).toHaveText(/\S/, wait);
+  await expect(avatar.locator("img")).toHaveCount(0, wait);
+  await expect(avatar).toHaveAccessibleDescription("", wait);
 }

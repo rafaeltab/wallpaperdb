@@ -79,7 +79,7 @@ export async function startFaultyProjectionProxy(
     forwarded.on('error', () => outgoing.destroy());
     incoming.pipe(forwarded);
   });
-  return { ...fixture, writes, dispose: close };
+  return { adapter: fixture.adapter, project: fixture.project, writes, dispose: close };
 }
 
 export async function startRankingFaultProxy(options: OpenSearchGatewayOptions) {

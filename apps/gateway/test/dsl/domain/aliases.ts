@@ -126,7 +126,6 @@ export class AliasScope {
     return compacted;
   }
 
-  /** A query that already names the scope stays as it is, as does an empty one. */
   handleQuery(logical: string): string {
     if (logical === '' || logical.toLowerCase().startsWith(this.prefix)) return logical;
     if (!VALID_LOGICAL_HANDLE_QUERY.test(logical)) {
@@ -170,10 +169,6 @@ export class AliasScope {
     if (physical.startsWith(profilePrefix)) {
       return physical.slice(profilePrefix.length);
     }
-    const ownerPrefix = `owner-wlpr_${this.prefix}_`;
-    if (physical.startsWith(ownerPrefix)) {
-      return `owner-${physical.slice(ownerPrefix.length)}`;
-    }
     return physical;
   }
 
@@ -182,10 +177,6 @@ export class AliasScope {
     if (physical.startsWith(assetPrefix)) {
       return physical.slice(assetPrefix.length);
     }
-    const derivedPrefix = `asset-wlpr_${this.prefix}_`;
-    if (physical.startsWith(derivedPrefix)) {
-      return physical.slice(derivedPrefix.length);
-    }
     return physical;
   }
 
@@ -193,10 +184,6 @@ export class AliasScope {
     const sourcePrefix = `source_${this.prefix}_`;
     if (physical.startsWith(sourcePrefix)) {
       return physical.slice(sourcePrefix.length);
-    }
-    const derivedPrefix = `source-wlpr_${this.prefix}_`;
-    if (physical.startsWith(derivedPrefix)) {
-      return physical.slice(derivedPrefix.length);
     }
     return physical;
   }

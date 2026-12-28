@@ -124,7 +124,7 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     const gateway = await stack.startGateway(config, { backfills: [collection] });
     await gateway.expectReady();
     expect(reads.value).toBe(0);
-    await gateway.expectProfileAbsent(missed);
+    await stack.scoped({ gateway, aliases }).expectProfileAbsent('missed');
 
     expect((await gateway.operateBackfills('POST', '/profiles')).statusCode).toBe(202);
     await gateway.expectProfileEventuallyVisible(missed);

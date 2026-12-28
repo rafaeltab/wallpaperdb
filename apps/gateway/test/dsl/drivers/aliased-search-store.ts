@@ -8,6 +8,7 @@ import {
   unaliasWallpaper,
 } from '../domain/alias-translation.js';
 import type { AliasScope } from '../domain/aliases.js';
+import { HANDLE_FRAGMENT } from './scoped-profile-search.js';
 
 export interface SearchStore {
   readonly adapter: { readonly read: CatalogueRead };
@@ -17,6 +18,14 @@ export interface SearchStore {
 export interface AliasedSearchStore {
   readonly read: CatalogueRead;
   readonly project: ProjectCatalogue;
+}
+
+function handleQuery(aliases: AliasScope, query: string): string {
+  const namesScope = query.toLowerCase().startsWith(aliases.prefix);
+  if (!namesScope && !HANDLE_FRAGMENT.test(query)) {
+    throw new Error(`Scope "${query}" through aliases, because only Handles are aliased`);
+  }
+  return aliases.handleQuery(query);
 }
 
 /** Search cursors hold physical IDs, because the store alone interprets them. */
@@ -56,7 +65,7 @@ export function aliasSearchStore(
         ),
       searchProfiles: (selection) =>
         Effect.map(
-          read.searchProfiles({ ...selection, query: aliases.handleQuery(selection.query) }),
+          read.searchProfiles({ ...selection, query: handleQuery(aliases, selection.query) }),
           (batch) => ({
             ...batch,
             entries: batch.entries.map((entry) => ({

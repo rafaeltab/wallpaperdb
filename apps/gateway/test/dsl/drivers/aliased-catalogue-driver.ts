@@ -12,8 +12,8 @@ import {
   type CatalogueOutcome,
   mapOutcome,
   type ProfileByHandleLookup,
+  type ProjectionResult,
 } from '../protocols/catalogue-protocol.js';
-import type { ProjectionResult } from '../protocols/projection-protocol.js';
 import { searchScopedProfiles } from './scoped-profile-search.js';
 import type { CatalogueDomainDriver, CatalogueDriverKind } from './types.js';
 

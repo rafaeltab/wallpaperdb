@@ -29,8 +29,11 @@ import {
 import { AliasedCatalogueDriver } from './drivers/aliased-catalogue-driver.js';
 import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './drivers/types.js';
 import { expectMatch, type MatchOptions } from './expectations.js';
-import type { CatalogueOutcome, ProfileByHandleLookup } from './protocols/catalogue-protocol.js';
-import type { ProjectionResult } from './protocols/projection-protocol.js';
+import type {
+  CatalogueOutcome,
+  ProfileByHandleLookup,
+  ProjectionResult,
+} from './protocols/catalogue-protocol.js';
 
 /** Phrases catalogue writes as what happened; a subclass decides how each fact is recorded. */
 abstract class CatalogueFacts<Recorded> {

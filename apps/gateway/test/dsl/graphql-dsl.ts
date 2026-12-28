@@ -1,7 +1,4 @@
-import { ConfigProvider, Effect } from 'effect';
-import type { MsgHdrs } from 'nats';
 import { expect } from 'vitest';
-import type { Admission } from '../../src/capabilities/admission/index.js';
 import type {
   CatalogueUnavailable,
   Profile,
@@ -9,23 +6,7 @@ import type {
   SearchOutcome,
   Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
-import type {
-  ProjectionChange,
-  ProjectionUnavailable,
-} from '../../src/capabilities/projection/index.js';
-import { gatewayConfig, loadConfig } from '../../src/config.js';
-import type { createAdmissionLayer } from './protocols/admission-protocol.js';
-import type {
-  HttpAvailabilityProtocol,
-  HttpAvailabilityResponse,
-} from './protocols/availability-protocol.js';
-import type { GraphqlProtocol, GraphqlResponse } from './protocols/graphql-protocol.js';
-import type {
-  EventDeliveryOutcome,
-  EventDeliveryProtocol,
-  InProcessProjectionProtocol,
-  ProjectionResult,
-} from './protocols/projection-protocol.js';
+import type { GraphqlHarness, GraphqlResponse } from './protocols/graphql-protocol.js';
 
 export type GraphqlWallpaperSelection =
   | 'id'
@@ -109,21 +90,21 @@ const PROFILE_SEARCH_SELECTIONS = {
 } as const;
 
 export class GraphqlGatewayDsl {
-  constructor(readonly driver: GraphqlProtocol) {}
+  constructor(private readonly harness: GraphqlHarness) {}
 
   get inbound() {
-    if (!this.driver.inbound) throw new Error('Expected controlled catalogue inbound adapter');
-    return this.driver.inbound;
+    if (!this.harness.inbound) throw new Error('Expected controlled catalogue inbound adapter');
+    return this.harness.inbound;
   }
 
   get catalogueDriver() {
-    if (!this.driver.catalogueDriver) throw new Error('Expected real catalogue driver');
-    return this.driver.catalogueDriver;
+    if (!this.harness.catalogueDriver) throw new Error('Expected real catalogue driver');
+    return this.harness.catalogueDriver;
   }
 
   get resolvers() {
-    if (!this.driver.graphql) throw new Error('Expected direct GraphQL resolvers');
-    return this.driver.graphql.resolvers;
+    if (!this.harness.graphql) throw new Error('Expected direct GraphQL resolvers');
+    return this.harness.graphql.resolvers;
   }
 
   givenWallpaper(outcome: Wallpaper | null | CatalogueUnavailable) {
@@ -161,11 +142,19 @@ export class GraphqlGatewayDsl {
     return this;
   }
 
-  query(
+  async query(
     document: string,
     options: { variables?: Record<string, unknown>; headers?: Record<string, string> } = {}
   ): Promise<GraphqlResponse> {
-    return this.driver.execute(document, options);
+    const response = await this.harness.app.inject({
+      method: 'POST',
+      url: '/graphql',
+      headers: options.headers,
+      payload: options.variables
+        ? { query: document, variables: options.variables }
+        : { query: document },
+    });
+    return { status: response.statusCode, rawBody: response.body, body: response.json() };
   }
 
   introspectEnum(typeName: string) {
@@ -258,11 +247,13 @@ export class GraphqlGatewayDsl {
   }
 
   expectNoErrors(response: GraphqlResponse) {
-    return this.driver.expectNoErrors(response);
+    expect(response.body.errors).toBeUndefined();
+    return response.body.data;
   }
 
   expectErrorCode(response: GraphqlResponse, code: string) {
-    return this.driver.expectErrorCode(response, code);
+    expect(response.body.errors?.[0]?.extensions?.code).toBe(code);
+    return response.body.errors[0];
   }
 
   expectError(
@@ -287,234 +278,3 @@ export class GraphqlGatewayDsl {
     expect(this.inbound.calls).toEqual([]);
   }
 }
-
-export class ProjectionDsl {
-  constructor(readonly driver: InProcessProjectionProtocol) {}
-
-  record(change: ProjectionChange) {
-    return this.driver.record(change);
-  }
-
-  get recordedChanges() {
-    return this.driver.recordedChanges;
-  }
-
-  expectCompleted(result: ProjectionResult) {
-    expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Completed' } });
-  }
-
-  expectIgnored(result: ProjectionResult) {
-    expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Ignored' } });
-  }
-
-  expectRejected(result: ProjectionResult, reason: string) {
-    expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Rejected', reason } });
-  }
-
-  expectUnavailable(result: ProjectionResult, expectedError?: ProjectionUnavailable) {
-    expect(result._tag).toBe('Unavailable');
-    if (result._tag === 'Unavailable' && expectedError !== undefined) {
-      expect(result.error).toBe(expectedError);
-    }
-  }
-
-  expectNoChanges() {
-    expect(this.driver.recordedChanges).toEqual([]);
-  }
-}
-
-export class EventDeliveryDsl {
-  constructor(readonly driver: EventDeliveryProtocol) {}
-
-  get projectedChanges() {
-    return this.driver.changes;
-  }
-
-  get loggedLines() {
-    return this.driver.logs;
-  }
-
-  deliver(subject: string, event: unknown, options?: { attempt?: number; headers?: MsgHdrs }) {
-    return this.driver.deliverJson(subject, event, options);
-  }
-
-  deliverText(subject: string, text: string, options?: { attempt?: number; headers?: MsgHdrs }) {
-    return this.driver.deliverText(subject, text, options);
-  }
-
-  deliverBytes(
-    subject: string,
-    payload: Uint8Array,
-    options?: { attempt?: number; headers?: MsgHdrs }
-  ) {
-    return this.driver.deliverBytes(subject, payload, options);
-  }
-
-  expectCompleted(decision: EventDeliveryOutcome) {
-    expect(decision).toEqual({ _tag: 'Completed' });
-  }
-
-  expectInvalid(decision: EventDeliveryOutcome) {
-    expect(decision).toEqual({ _tag: 'Invalid' });
-  }
-
-  expectDecision(decision: EventDeliveryOutcome, expected: EventDeliveryOutcome) {
-    expect(decision).toEqual(expected);
-  }
-
-  expectNoChanges() {
-    expect(this.driver.changes).toEqual([]);
-  }
-}
-
-export class HttpAvailabilityDsl {
-  constructor(readonly driver: HttpAvailabilityProtocol) {}
-
-  health() {
-    return this.driver.get('/health');
-  }
-
-  ready() {
-    return this.driver.get('/ready');
-  }
-
-  openApiDocument() {
-    return this.driver.get('/documentation/json');
-  }
-
-  getPath(url: string) {
-    return this.driver.get(url);
-  }
-
-  markInitialized() {
-    this.driver.markInitialized(true);
-  }
-
-  beginShutdown() {
-    this.driver.beginShutdown(true);
-  }
-
-  expectHealthy(response: HttpAvailabilityResponse, checks?: Record<string, boolean>) {
-    expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({
-      status: 'healthy',
-      ...(checks !== undefined ? { checks } : {}),
-    });
-  }
-
-  expectReady(response: HttpAvailabilityResponse) {
-    expect(response.status).toBe(200);
-    expect(response.body.ready).toBe(true);
-  }
-
-  expectProblemDetails(
-    response: HttpAvailabilityResponse,
-    status: number,
-    fields: Record<string, unknown>
-  ) {
-    expect(response.status).toBe(status);
-    expect(response.contentType).toContain('application/problem+json');
-    expect(response.body).toMatchObject({ status, ...fields });
-  }
-
-  close() {
-    return this.driver.close();
-  }
-}
-
-export type AdmissionDecisionOutcome = Effect.Success<ReturnType<Admission['admit']>>;
-
-export class InProcessAdmissionDsl {
-  constructor(
-    readonly admission: Admission,
-    readonly events: ReturnType<typeof createAdmissionLayer>['events']
-  ) {}
-
-  charge(visitor: string, cost: number) {
-    return this.admission.admit(visitor, { _tag: 'Valid', cost });
-  }
-
-  rejectInspection(visitor: string) {
-    return this.admission.admit(visitor, { _tag: 'Rejected' });
-  }
-
-  expectAllowed(
-    decision: AdmissionDecisionOutcome,
-    expected?: { readonly remaining?: number; readonly reset?: number; readonly limit?: number },
-    options?: { readonly exact?: boolean }
-  ) {
-    const matcher = { _tag: 'Allowed', ...expected };
-    if (options?.exact) {
-      expect(decision).toEqual(matcher);
-    } else {
-      expect(decision).toMatchObject(matcher);
-    }
-  }
-
-  expectRateLimited(
-    decision: AdmissionDecisionOutcome,
-    expected?: { readonly retryAfter?: number; readonly limit?: number },
-    options?: { readonly exact?: boolean }
-  ) {
-    const matcher = { _tag: 'Limited', ...expected };
-    if (options?.exact) {
-      expect(decision).toEqual(matcher);
-    } else {
-      expect(decision).toMatchObject(matcher);
-    }
-  }
-
-  expectSaturated(decision: AdmissionDecisionOutcome) {
-    expect(decision).toEqual({ _tag: 'Saturated' });
-  }
-}
-
-/** Every setting without a default, with addresses that answer nothing. */
-export const gatewayEnvironment = {
-  OPENSEARCH_URL: 'http://127.0.0.1:9200',
-  NATS_URL: 'nats://127.0.0.1:4222',
-  ASSET_SERVICE_URL: 'http://127.0.0.1:3003',
-  USER_SERVICE_URL: 'http://127.0.0.1:3009',
-  WALLPAPER_SERVICE_URL: 'http://127.0.0.1:3010',
-  COLOR_EXTRACTOR_SERVICE_URL: 'http://127.0.0.1:3007',
-  ASSET_PRIVATE_URL: 'http://127.0.0.1:3013',
-  CURSOR_SECRET: 'test-secret-000000000000000000000000',
-};
-
-const baseEnvironment = { ...gatewayEnvironment, REDIS_ENABLED: 'false' };
-
-export const configHelpers = {
-  gatewayEnvironment,
-  baseEnvironment,
-
-  load(overrides: Record<string, string | undefined> = {}) {
-    return loadConfig({ ...baseEnvironment, ...overrides });
-  },
-
-  loadFailure(
-    overrides: Record<string, string | undefined>,
-    options: { preserveEmptyStrings?: boolean } = {}
-  ) {
-    return Effect.runPromise(
-      gatewayConfig.pipe(
-        Effect.provideService(
-          ConfigProvider.ConfigProvider,
-          ConfigProvider.fromUnknown({ ...baseEnvironment, ...overrides }, options)
-        ),
-        Effect.flip
-      )
-    );
-  },
-
-  loadFromFailingProvider(message: string) {
-    const provider = ConfigProvider.make(() =>
-      Effect.fail(new ConfigProvider.SourceError({ message }))
-    );
-    return Effect.runPromise(
-      gatewayConfig.pipe(
-        Effect.provideService(ConfigProvider.ConfigProvider, provider),
-        Effect.flip
-      )
-    );
-  },
-};

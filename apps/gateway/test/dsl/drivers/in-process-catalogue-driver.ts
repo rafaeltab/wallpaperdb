@@ -4,13 +4,13 @@ import {
   CatalogueCursors,
   CatalogueRead,
   type CursorValue,
+  catalogueLayer,
   type Profile,
   type ProfileSearchBatch,
   type ProfileSearchSelection,
   type SearchBatch,
   type SearchSelection,
   type Wallpaper,
-  catalogueLayer,
 } from '../../../src/capabilities/catalogue/index.js';
 import {
   ProjectCatalogue,
@@ -23,9 +23,13 @@ import {
   TombstoneStore,
   tombstoneRetentionLayer,
 } from '../../../src/capabilities/tombstones/index.js';
-import { CatalogueServiceQueries, ControlledCursors } from '../protocols/catalogue-protocol.js';
+import {
+  CatalogueServiceQueries,
+  ControlledCursors,
+  captureProjection,
+  type ProjectionResult,
+} from '../protocols/catalogue-protocol.js';
 import { ControlledCatalogueStore } from '../protocols/controlled-catalogue.js';
-import { captureProjection, type ProjectionResult } from '../protocols/projection-protocol.js';
 import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './types.js';
 
 export class InProcessCatalogueDriver

@@ -10,16 +10,14 @@ import type {
 import type { Config } from '../../src/config.js';
 import type { AssetUrls } from '../../src/graphql/index.js';
 import type { HttpConfig } from '../../src/http/index.js';
+import { searchSetupTimeout } from '../search-fixture.js';
 import {
   configHelpers,
-  EventDeliveryDsl,
-  GraphqlGatewayDsl,
   gatewayEnvironment,
   HttpAvailabilityDsl,
   InProcessAdmissionDsl,
-  ProjectionDsl,
-} from './adapter-dsls.js';
-import { wrapInProcessAvailability } from './capability-dsls.js';
+  InProcessAvailabilityDsl,
+} from './capability-dsls.js';
 import { CatalogueDomainDsl, ScopedCatalogueDsl } from './catalogue-dsl.js';
 import { createAliasScope } from './domain/aliases.js';
 import {
@@ -56,6 +54,10 @@ import type {
   AvailabilityDriver,
   BackfillOperatorDriver,
 } from './drivers/types.js';
+import { defaultGatewayOperatorToken } from './gateway-instance-dsl.js';
+import { GraphqlGatewayDsl } from './graphql-dsl.js';
+import { acquireScopedOpenSearchDsl, LiveOpenSearchDsl } from './opensearch-dsl.js';
+import { EventDeliveryDsl, ProjectionDsl } from './projection-dsl.js';
 import {
   type AdmissionPolicy,
   ControllableQuota,
@@ -87,21 +89,20 @@ import {
 } from './protocols/backfill-protocol.js';
 import { ControlledBackfillStore } from './protocols/controlled-backfills.js';
 import {
+  wallpaperMapping,
+  withControlledSearch,
+  withSearchEndpoint,
+  json as writeJsonResponse,
+} from './protocols/controlled-search.js';
+import {
   createCursorAdapters,
   cursorsDsl,
   defaultCursorConfig,
   forgeSignedCursor,
   signedCursorAdapter,
 } from './protocols/cursor-protocol.js';
-import {
-  defaultGatewayBackfillToken,
-  defaultGatewayOperatorToken,
-  GatewayStackProtocol,
-} from './protocols/gateway-protocol.js';
-import {
-  closeGraphqlApps,
-  graphqlDsl as graphqlProtocolFactory,
-} from './protocols/graphql-protocol.js';
+import { GatewayStackProtocol } from './protocols/gateway-protocol.js';
+import { closeGraphqlApps, graphqlHarness } from './protocols/graphql-protocol.js';
 import type { HttpTestServices } from './protocols/http-fixture.js';
 import {
   closeHttpApps,
@@ -117,22 +118,9 @@ import {
   NatsBrokerProtocol,
   startNatsBrokerProxy,
 } from './protocols/nats-protocol.js';
-import { acquireScopedOpenSearchDsl, LiveOpenSearchDsl } from './opensearch-dsl.js';
 import {
-  apply,
-  expectAllWritesApplied,
-  expectWriteApplied,
-  expectWriteSucceeded,
-  expectWriteUnavailable,
-  expectWriteUnchanged,
   flushOpenSearchIndex,
   type LiveOpenSearchProtocol,
-  searchSetupTimeout,
-  wallpaperMapping,
-  withControlledSearch,
-  withSearchEndpoint,
-  withSearchServer,
-  writeJsonResponse,
 } from './protocols/opensearch-protocol.js';
 import {
   createInMemoryTracer,
@@ -140,11 +128,16 @@ import {
   runTelemetryPrivacyProbe,
   startOtlpCollector,
 } from './protocols/otel-protocol.js';
-import {
-  EventDeliveryProtocol,
-  InProcessProjectionProtocol,
-} from './protocols/projection-protocol.js';
 import { RedisQuotaClusterProtocol } from './protocols/redis-protocol.js';
+import {
+  apply,
+  expectAllWritesApplied,
+  expectWriteApplied,
+  expectWriteSucceeded,
+  expectWriteUnavailable,
+  expectWriteUnchanged,
+  withSearchServer,
+} from './protocols/search-server.js';
 
 export { gatewayEnvironment };
 
@@ -191,7 +184,7 @@ export const gatewayDsl = {
     },
   },
 
-  backfillToken: defaultGatewayBackfillToken,
+  backfillToken: defaultBackfillSourceToken,
   operatorToken: defaultGatewayOperatorToken,
   withRealStack(options?: { app?: boolean; configOverrides?: Partial<Config> }) {
     return new GatewayStackProtocol(options);
@@ -199,30 +192,31 @@ export const gatewayDsl = {
 
   graphql: {
     async controlled(asset: Partial<AssetUrls> = {}) {
-      return new GraphqlGatewayDsl(await graphqlProtocolFactory.withControlledCatalogue(asset));
+      return new GraphqlGatewayDsl(await graphqlHarness.withControlledCatalogue(asset));
     },
     async withRealCatalogue(config?: HttpConfig) {
-      return new GraphqlGatewayDsl(await graphqlProtocolFactory.withRealCatalogue(config));
+      return new GraphqlGatewayDsl(await graphqlHarness.withRealCatalogue(config));
     },
     closeAll: closeGraphqlApps,
   },
 
   projection: {
     inProcess(result?: ProjectionWrite | ProjectionUnavailable) {
-      return new ProjectionDsl(new InProcessProjectionProtocol(result));
+      return new ProjectionDsl(result);
     },
     eventDelivery(
       options: { outcome?: ProjectionOutcome | ProjectionUnavailable; captureLogs?: boolean } = {}
     ) {
-      return new EventDeliveryDsl(
-        new EventDeliveryProtocol(options.outcome, options.captureLogs ?? false)
-      );
+      return new EventDeliveryDsl(options.outcome, options.captureLogs);
     },
   },
 
   availability: {
     inProcess(options: ControlledProbeOptions = {}) {
-      return wrapInProcessAvailability(createInProcessAvailability(options));
+      return Effect.map(
+        createInProcessAvailability(options),
+        (availability) => new InProcessAvailabilityDsl(availability)
+      );
     },
     inProcessDriver(options: ControlledProbeOptions = {}): AvailabilityDriver {
       return createInProcessAvailabilityDriver(options);

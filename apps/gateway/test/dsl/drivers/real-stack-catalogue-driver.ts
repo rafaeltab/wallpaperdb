@@ -1,8 +1,8 @@
 import { Effect } from 'effect';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import { acquireSearchFixture } from '../../search-fixture.js';
+import type { ProjectionResult } from '../protocols/catalogue-protocol.js';
 import type { GatewayStackProtocol } from '../protocols/gateway-protocol.js';
-import type { ProjectionResult } from '../protocols/projection-protocol.js';
 import { GraphqlCatalogueQueries } from './graphql-queries.js';
 import type { CatalogueDomainDriver } from './types.js';
 

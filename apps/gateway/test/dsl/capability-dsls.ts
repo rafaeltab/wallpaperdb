@@ -1,6 +1,8 @@
-import { Effect } from 'effect';
+import { ConfigProvider, Effect } from 'effect';
 import { expect } from 'vitest';
+import type { Admission } from '../../src/capabilities/admission/index.js';
 import type { Availability } from '../../src/capabilities/availability/index.js';
+import { gatewayConfig, loadConfig } from '../../src/config.js';
 import type {
   AdmissionDriver,
   AvailabilityDriver,
@@ -9,6 +11,12 @@ import type {
   BackfillOperatorDriver,
   BackfillOperatorStatus,
 } from './drivers/types.js';
+import { expectMatch, type MatchOptions } from './expectations.js';
+import type { createAdmissionLayer } from './protocols/admission-protocol.js';
+import type {
+  HttpAvailabilityProtocol,
+  HttpAvailabilityResponse,
+} from './protocols/availability-protocol.js';
 
 export type DependencyChecks = Readonly<Record<string, boolean>>;
 type HealthLike = AvailabilityHealthSnapshot | Effect.Success<ReturnType<Availability['health']>>;
@@ -199,8 +207,144 @@ export class BackfillOperatorDriverDsl {
   }
 }
 
-export function wrapInProcessAvailability(
-  effect: Effect.Effect<Availability>
-): Effect.Effect<InProcessAvailabilityDsl> {
-  return Effect.map(effect, (availability) => new InProcessAvailabilityDsl(availability));
+export class HttpAvailabilityDsl {
+  constructor(readonly driver: HttpAvailabilityProtocol) {}
+
+  health() {
+    return this.driver.get('/health');
+  }
+
+  ready() {
+    return this.driver.get('/ready');
+  }
+
+  openApiDocument() {
+    return this.driver.get('/documentation/json');
+  }
+
+  getPath(url: string) {
+    return this.driver.get(url);
+  }
+
+  markInitialized() {
+    this.driver.markInitialized(true);
+  }
+
+  beginShutdown() {
+    this.driver.beginShutdown(true);
+  }
+
+  expectHealthy(response: HttpAvailabilityResponse, checks?: Record<string, boolean>) {
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      status: 'healthy',
+      ...(checks !== undefined ? { checks } : {}),
+    });
+  }
+
+  expectReady(response: HttpAvailabilityResponse) {
+    expect(response.status).toBe(200);
+    expect(response.body.ready).toBe(true);
+  }
+
+  expectProblemDetails(
+    response: HttpAvailabilityResponse,
+    status: number,
+    fields: Record<string, unknown>
+  ) {
+    expect(response.status).toBe(status);
+    expect(response.contentType).toContain('application/problem+json');
+    expect(response.body).toMatchObject({ status, ...fields });
+  }
+
+  close() {
+    return this.driver.close();
+  }
 }
+
+export type AdmissionDecisionOutcome = Effect.Success<ReturnType<Admission['admit']>>;
+
+export class InProcessAdmissionDsl {
+  constructor(
+    readonly admission: Admission,
+    readonly events: ReturnType<typeof createAdmissionLayer>['events']
+  ) {}
+
+  charge(visitor: string, cost: number) {
+    return this.admission.admit(visitor, { _tag: 'Valid', cost });
+  }
+
+  rejectInspection(visitor: string) {
+    return this.admission.admit(visitor, { _tag: 'Rejected' });
+  }
+
+  expectAllowed(
+    decision: AdmissionDecisionOutcome,
+    expected?: { readonly remaining?: number; readonly reset?: number; readonly limit?: number },
+    options?: MatchOptions
+  ) {
+    expectMatch(decision, { _tag: 'Allowed', ...expected }, options);
+  }
+
+  expectRateLimited(
+    decision: AdmissionDecisionOutcome,
+    expected?: { readonly retryAfter?: number; readonly limit?: number },
+    options?: MatchOptions
+  ) {
+    expectMatch(decision, { _tag: 'Limited', ...expected }, options);
+  }
+
+  expectSaturated(decision: AdmissionDecisionOutcome) {
+    expect(decision).toEqual({ _tag: 'Saturated' });
+  }
+}
+
+/** Every setting without a default, with addresses that answer nothing. */
+export const gatewayEnvironment = {
+  OPENSEARCH_URL: 'http://127.0.0.1:9200',
+  NATS_URL: 'nats://127.0.0.1:4222',
+  ASSET_SERVICE_URL: 'http://127.0.0.1:3003',
+  USER_SERVICE_URL: 'http://127.0.0.1:3009',
+  WALLPAPER_SERVICE_URL: 'http://127.0.0.1:3010',
+  COLOR_EXTRACTOR_SERVICE_URL: 'http://127.0.0.1:3007',
+  ASSET_PRIVATE_URL: 'http://127.0.0.1:3013',
+  CURSOR_SECRET: 'test-secret-000000000000000000000000',
+};
+
+const baseEnvironment = { ...gatewayEnvironment, REDIS_ENABLED: 'false' };
+
+export const configHelpers = {
+  gatewayEnvironment,
+  baseEnvironment,
+
+  load(overrides: Record<string, string | undefined> = {}) {
+    return loadConfig({ ...baseEnvironment, ...overrides });
+  },
+
+  loadFailure(
+    overrides: Record<string, string | undefined>,
+    options: { preserveEmptyStrings?: boolean } = {}
+  ) {
+    return Effect.runPromise(
+      gatewayConfig.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown({ ...baseEnvironment, ...overrides }, options)
+        ),
+        Effect.flip
+      )
+    );
+  },
+
+  loadFromFailingProvider(message: string) {
+    const provider = ConfigProvider.make(() =>
+      Effect.fail(new ConfigProvider.SourceError({ message }))
+    );
+    return Effect.runPromise(
+      gatewayConfig.pipe(
+        Effect.provideService(ConfigProvider.ConfigProvider, provider),
+        Effect.flip
+      )
+    );
+  },
+};

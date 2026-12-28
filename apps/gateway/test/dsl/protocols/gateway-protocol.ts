@@ -20,10 +20,7 @@ import {
   buildProfilePublished,
 } from '../domain/events.js';
 import { defaultGatewayOperatorToken, GatewayInstanceDsl } from '../gateway-instance-dsl.js';
-
-export { defaultGatewayOperatorToken, GatewayInstanceDsl };
-
-export const defaultGatewayBackfillToken = 'gateway-backfill-token-of-more-than-32-characters';
+import { defaultBackfillSourceToken } from './backfill-protocol.js';
 
 export class GatewayStackProtocol {
   readonly tester;
@@ -85,7 +82,7 @@ export class GatewayStackProtocol {
       opensearchProfileIndex: this.tester.search.index(`profiles_${name}`),
       opensearchAssetColorsIndex: this.tester.search.index(`asset-colors_${name}`),
       opensearchAssetCapabilitiesIndex: this.tester.search.index(`asset-capabilities_${name}`),
-      backfillServiceToken: Redacted.make(defaultGatewayBackfillToken),
+      backfillServiceToken: Redacted.make(defaultBackfillSourceToken),
       operatorToken: Redacted.make(defaultGatewayOperatorToken),
       ...overrides,
     };
@@ -113,7 +110,7 @@ export class GatewayStackProtocol {
     let reads = 0;
     registerBackfillRoute(owner, {
       collection: 'profiles',
-      token: defaultGatewayBackfillToken,
+      token: defaultBackfillSourceToken,
       read: async ({ after, limit }) => {
         reads++;
         const entities: BackfillEntity[] = [...profiles]

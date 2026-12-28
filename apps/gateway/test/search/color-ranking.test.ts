@@ -8,7 +8,7 @@ import { deliverableAssetDocument as assetFor } from '../dsl/domain/assets.js';
 import { rankingCases as references } from '../dsl/domain/color-ranking.js';
 import utilitiesReference from '../dsl/domain/color-reference.js';
 import { gatewayDsl } from '../dsl/index.js';
-import { startRankingFaultProxy } from '../dsl/protocols/color-ranking-proxy.js';
+import { startRankingFaultProxy } from '../dsl/protocols/search-fault-proxies.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const timestamp = '2026-09-30T00:00:00.000Z';

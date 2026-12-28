@@ -6,13 +6,13 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { GatewayInstanceDsl } from '../dsl/protocols/gateway-protocol.js';
+import type { GatewayInstanceDsl } from '../dsl/gateway-instance-dsl.js';
+import { gatewayDsl } from '../dsl/index.js';
 import {
   serveEmptyOwners,
   startWallpaperApplication,
 } from '../dsl/protocols/owner-applications.js';
 import { slowNetwork } from '../dsl/protocols/slow-network.js';
-import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';

@@ -17,6 +17,7 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { gatewayDsl } from '../dsl/index.js';
+import { startFaultyProjectionProxy } from '../dsl/protocols/search-fault-proxies.js';
 import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
@@ -271,7 +272,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const ids = store.aliases();
     const id = ids.wallpaper('fault');
     await publish(id);
-    const fault = await store.startFaultyProjectionProxy(id, mode);
+    const fault = await startFaultyProjectionProxy(store.options, id, mode);
     try {
       await store.expectProjectionUnavailable(fault.project.record(measured(id)));
       expect(fault.writes()).toBe(attempts);
@@ -289,7 +290,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const ids = store.aliases();
     const id = ids.wallpaper('ambiguous');
     await publish(id);
-    const fault = await store.startFaultyProjectionProxy(id, 'ambiguous');
+    const fault = await startFaultyProjectionProxy(store.options, id, 'ambiguous');
     try {
       await store.expectProjectionUnavailable(fault.project.record(measured(id)));
       expect(await bank(id)).toEqual(colorFixture.utilities);
@@ -304,7 +305,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     const ids = store.aliases();
     const id = ids.wallpaper('interrupted');
     await publish(id);
-    const fault = await store.startFaultyProjectionProxy(id, 'stall');
+    const fault = await startFaultyProjectionProxy(store.options, id, 'stall');
     try {
       const write = Effect.runFork(fault.project.record(measured(id)));
       await expect.poll(fault.writes).toBe(1);

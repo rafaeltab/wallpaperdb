@@ -93,7 +93,11 @@ describe('Gateway composition with real adapters', () => {
           measurements: measured.descriptor,
         }
       );
-      await scope.publishDeliverableWallpaper('colored', { profileId: 'owner' });
+      await scope.publishDeliverableWallpaper('colored', {
+        profileId: 'owner',
+        assetId: 'colored',
+        sourceId: 'colored',
+      });
 
       const expectedPage = {
         wallpapers: [{ wallpaperId: 'colored', profileId: 'owner' }],
@@ -212,7 +216,7 @@ describe('Gateway composition with real adapters', () => {
         },
       });
       expect(
-        scope.expectFoundProfiles(await scope.searchProfiles({ query: 'artist' }))
+        scope.expectFoundProfiles(await scope.searchProfiles({ query: aliases.handle('artist') }))
       ).toMatchObject({ profiles: [{ id: 'artist', handle: 'artist' }] });
     }
   );

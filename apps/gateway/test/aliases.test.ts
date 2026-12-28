@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AliasScope, createAliasScope, MAX_HANDLE_LENGTH } from './dsl/domain/aliases.js';
 import { buildProfile } from './dsl/domain/catalogue.js';
-import { buildWallpaperPublished } from './dsl/domain/events.js';
 import { searchScopedProfiles } from './dsl/drivers/scoped-profile-search.js';
 import { gatewayDsl } from './dsl/index.js';
 import { functionalDetailTests } from './tags.js';
@@ -61,17 +60,15 @@ describe('AliasScope', functionalDetailTests, () => {
 
   it('emits domain-valid prefixes for wallpapers, profiles, and assets', () => {
     const ids = createAliasScope();
-    const published = buildWallpaperPublished(ids.wallpaper('kept'));
-
     expect(ids.wallpaper('kept').startsWith('wlpr_')).toBe(true);
     expect(ids.profile('owner').startsWith('prof_')).toBe(true);
     expect(ids.asset('kept').startsWith('asset_')).toBe(true);
     expect(ids.source('kept').startsWith('source_')).toBe(true);
 
-    expect(ids.unaliasWallpaper(published.wallpaperId)).toBe('kept');
-    expect(ids.unaliasProfile(published.profileId)).toBe('owner-kept');
-    expect(ids.unaliasAsset(published.assetId)).toBe('kept');
-    expect(ids.unaliasSource(published.sourceId)).toBe('kept');
+    expect(ids.unaliasWallpaper(ids.wallpaper('kept'))).toBe('kept');
+    expect(ids.unaliasProfile(ids.profile('owner-kept'))).toBe('owner-kept');
+    expect(ids.unaliasAsset(ids.asset('kept'))).toBe('kept');
+    expect(ids.unaliasSource(ids.source('kept'))).toBe('kept');
   });
 
   it('emits valid profile handles that preserve prefix relationships and handle constraints', () => {

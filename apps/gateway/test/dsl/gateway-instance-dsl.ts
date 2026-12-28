@@ -3,19 +3,15 @@ import { expect } from 'vitest';
 import type {
   ColorQuery,
   Profile,
-  ProfileSearchOutcome,
   RenditionFilter,
-  SearchProfiles,
   SearchWallpapers,
   Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
 import { type WallpaperSummary, wallpaperDetails } from './drivers/graphql-codec.js';
-import { GraphqlCatalogueQueries, type WallpaperPage } from './drivers/graphql-queries.js';
+import { GraphqlCatalogueQueries } from './drivers/graphql-queries.js';
 import type { CatalogueOutcome, ProfileByHandleLookup } from './protocols/catalogue-protocol.js';
 
 export const defaultGatewayOperatorToken = 'gateway-operator-token-of-more-than-32-characters';
-
-type ProfileSearchPage = Extract<ProfileSearchOutcome, { _tag: 'Found' }>['value'];
 
 export interface PollOptions {
   readonly timeout?: number;
@@ -40,15 +36,6 @@ function unwrapCatalogueOutcome<A>(outcome: CatalogueOutcome<A>, operation: stri
     throw new Error(`Gateway ${operation} unavailable: ${String(outcome.cause)}`);
   }
   return outcome.value;
-}
-
-function unwrapFound<A>(
-  outcome: CatalogueOutcome<{ _tag: 'Found'; value: A } | { _tag: string }>,
-  operation: string
-): A {
-  const found = unwrapCatalogueOutcome(outcome, operation);
-  if (!('value' in found)) throw new Error(`Gateway ${operation} returned ${found._tag}`);
-  return found.value;
 }
 
 export class GatewayInstanceDsl {
@@ -133,13 +120,6 @@ export class GatewayInstanceDsl {
     );
   }
 
-  async browseWallpapers(query: SearchWallpapers = {}): Promise<WallpaperPage<WallpaperSummary>> {
-    return unwrapFound(
-      await this.catalogue.browseWallpapersAs(wallpaperDetails.summary, query),
-      'browseWallpapers'
-    );
-  }
-
   async browseAllWallpapers(
     query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
   ): Promise<WallpaperSummary[]> {
@@ -169,24 +149,12 @@ export class GatewayInstanceDsl {
     );
   }
 
-  async searchProfiles(query: SearchProfiles): Promise<ProfileSearchPage> {
-    return unwrapFound(await this.catalogue.searchProfiles(query), 'searchProfiles');
-  }
-
   async getProfilePicture(
     id: string
   ): Promise<{ id: string; hdr: Profile['pictureHdr'] | null } | null> {
     const profile = await this.getProfile(id);
     if (!profile?.pictureAssetId) return null;
     return { id: profile.pictureAssetId, hdr: profile.pictureHdr ?? null };
-  }
-
-  async expectWallpaperVisible(id: string, expected: object = { wallpaperId: id }) {
-    expect(await this.getWallpaper(id)).toMatchObject(expected);
-  }
-
-  async expectWallpaperAbsent(id: string) {
-    expect(await this.getWallpaper(id)).toBeNull();
   }
 
   async expectVisibleWallpapers(

@@ -9,7 +9,7 @@ import { type CatalogueOutcome, mapOutcome } from '../protocols/catalogue-protoc
 type SearchProfilesIn = (query: SearchProfiles) => Promise<CatalogueOutcome<ProfileSearchOutcome>>;
 
 const QUERY_PARTS = /^(\s*@?\s*)(.*?)(\s*)$/;
-const HANDLE_FRAGMENT = /^[a-z0-9-]+$/;
+export const HANDLE_FRAGMENT = /^[a-z0-9-]+$/;
 const SCAN_PAGE_SIZE = 50;
 const DEFAULT_PAGE_SIZE = 10;
 const invalidCursor = { _tag: 'Ok', value: { _tag: 'InvalidCursor' } } as const;

@@ -34,7 +34,6 @@ export class AliasedOpenSearchDsl {
     readonly aliases: AliasScope
   ) {}
 
-  /** This scope's view of another connection to the store or of another index. */
   through(store: SearchStore): AliasedSearchStore {
     return aliasSearchStore(store, this.aliases);
   }
@@ -47,7 +46,6 @@ export class AliasedOpenSearchDsl {
     return this.through(this.store.fixture).project;
   }
 
-  /** The physical name of an index that only this scope uses. */
   index(name: string) {
     return this.store.search.index(this.aliases.index(name));
   }

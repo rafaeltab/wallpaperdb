@@ -6,6 +6,7 @@ import {
   ErasureBrokerHealth,
   erasureBrokerLayer,
   erasureLedgerLayer,
+  erasureResultsLayer,
   erasuresLayer,
   unconfiguredErasureCommandsLayer,
   unconfiguredErasureLedgerLayer,
@@ -79,10 +80,7 @@ function erasureCommandsLayer(config: Config) {
     asset: credential,
     wallpaper: contributorErasure.credential,
   }).pipe(
-    Layer.provide(
-      // Fresh so this Database-only Erasures isn't memoized ahead of the full erasures layer.
-      Layer.merge(Layer.fresh(erasuresLayer), attachmentPersistence(attachmentWorkflow))
-    )
+    Layer.provide(Layer.merge(erasureResultsLayer, attachmentPersistence(attachmentWorkflow)))
   );
 }
 
@@ -120,7 +118,7 @@ export function userLayer(config: Config, options: AppOptions = {}) {
   );
   const erasureBroker =
     options.workers === false
-      ? healthyErasureBroker
+      ? Layer.merge(unconfiguredErasureCommandsLayer, healthyErasureBroker)
       : erasureCommandsLayer(config).pipe(Layer.provide(database));
   const erasures = erasuresLayer.pipe(
     Layer.provide(
@@ -332,11 +330,11 @@ export function createApp(config: Config, options: AppOptions = {}) {
             if (!workflow) return;
             const database = databaseLayer({ databaseUrl: config.databaseUrl });
             const persistence = attachmentPersistence(workflow).pipe(Layer.provide(database));
-            const erasures = erasuresLayer.pipe(Layer.provide(database));
+            const erasureResults = erasureResultsLayer.pipe(Layer.provide(database));
             const attachments = pictureAttachmentsLayer.pipe(Layer.provide(persistence));
             const services = attachmentBrokerLayer({ ...workflow, natsUrl: config.natsUrl }).pipe(
               Layer.provideMerge(attachments),
-              Layer.provide(Layer.merge(persistence, erasures)),
+              Layer.provide(Layer.merge(persistence, erasureResults)),
               Layer.provideMerge(tracingLayer)
             );
             await registerAttachmentHttp(app, services, true);

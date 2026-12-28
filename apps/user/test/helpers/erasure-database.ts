@@ -5,7 +5,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
 import { Database, databaseLayer } from '../../src/adapters/database/index.js';
-import { erasuresLayer } from '../../src/adapters/erasure/index.js';
+import { erasureResultsLayer, erasuresLayer } from '../../src/adapters/erasure/index.js';
 import { eventStoreLayer } from '../../src/adapters/events/index.js';
 import { attachmentPostgresLayer } from '../../src/adapters/picture-attachments/store.js';
 import { pictureImportStoreLayer } from '../../src/adapters/picture-imports/index.js';
@@ -14,6 +14,7 @@ import {
   type ErasureCommand,
   ErasureCommands,
   ErasureLedger,
+  ErasureResults,
   Erasures,
   IdentityDeletion,
   type LedgerEntry,
@@ -27,11 +28,13 @@ import {
 import type { PictureImportStore } from '../../src/capabilities/picture-imports/index.js';
 import { ProfileStore } from '../../src/capabilities/profile/index.js';
 import { rowsContaining } from './database.js';
+import { erasureOnlyLayer } from './erasures.js';
 import { profilePolicy } from './profiles.js';
 
 type Services =
   | Database
   | Erasures
+  | ErasureResults
   | ProfileStore
   | MaintenanceStore
   | PictureAttachments
@@ -44,7 +47,8 @@ export function erasureDatabase() {
   let sql: ReturnType<typeof postgres>;
   let runtime: ManagedRuntime.ManagedRuntime<Services, unknown>;
   let databaseUrl: string;
-  const wiredRuntimes: Array<ManagedRuntime.ManagedRuntime<Erasures, unknown>> = [];
+  const wiredRuntimes: Array<ManagedRuntime.ManagedRuntime<Erasures | ErasureResults, unknown>> =
+    [];
   const run = <A>(effect: Effect.Effect<A, unknown, Services>) => runtime.runPromise(effect);
   const now = new Date();
 
@@ -60,7 +64,8 @@ export function erasureDatabase() {
     });
     runtime = ManagedRuntime.make(
       Layer.mergeAll(
-        erasuresLayer,
+        erasureOnlyLayer,
+        erasureResultsLayer,
         profileStoreLayer(profilePolicy),
         eventStoreLayer(),
         pictureImportStoreLayer,
@@ -103,7 +108,7 @@ export function erasureDatabase() {
     const sent: ErasureCommand[] = [];
     const ledger: LedgerEntry[] = [];
     const wired = ManagedRuntime.make(
-      erasuresLayer.pipe(
+      Layer.merge(erasuresLayer, erasureResultsLayer).pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(Database, db),
@@ -135,12 +140,15 @@ export function erasureDatabase() {
     wiredRuntimes.push(wired);
     const exec = <A, E>(use: (service: Erasures) => Effect.Effect<A, E>) =>
       wired.runPromise(Erasures.use(use));
+    const results = <A, E>(use: (service: ErasureResults) => Effect.Effect<A, E>) =>
+      wired.runPromise(ErasureResults.use(use));
     const recordDue = (isStopping?: () => boolean) => exec((e) => e.recordDue(isStopping));
     return {
       deletions,
       sent,
       ledger,
       run: exec,
+      results,
       runtime: wired,
       recordDue,
       isErased: (profileId: string) => run(ProfileStore.use((store) => store.isErased(profileId))),
@@ -153,13 +161,14 @@ export function erasureDatabase() {
         return exec((e) => e.deleteIdentities(isStopping));
       },
       confirm: ({ id: commandId, target }: ErasureCommand, deletedWallpapers = 0) =>
-        exec((e) =>
-          e.confirmed(
+        results((r) =>
+          r.confirmed(
             target === 'wallpapers'
               ? { commandId, target, deletedWallpapers }
               : { commandId, target }
           )
         ),
+      refused: (commandId: string) => results((r) => r.refused(commandId)),
       request: async (profileId = 'owner') => {
         const outcome = await exec((e) => e.request({ profileId }));
         if (outcome._tag !== 'Accepted') throw new Error(outcome.reason);

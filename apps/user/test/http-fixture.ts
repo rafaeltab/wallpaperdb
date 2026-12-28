@@ -50,10 +50,7 @@ export function services(
       recordDue: unexpected,
       deleteIdentities: unexpected,
       sendDue: unexpected,
-      confirmed: unexpected,
-      refused: unexpected,
       removeExpired: unexpected,
-      replay: unexpected,
       ...erasures,
     }),
     Layer.succeed(Profiles, {

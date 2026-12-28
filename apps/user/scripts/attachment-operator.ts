@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Layer, ManagedRuntime } from 'effect';
 import { databaseLayer } from '../src/adapters/database/index.js';
-import { erasuresLayer } from '../src/adapters/erasure/index.js';
+import { erasureResultsLayer } from '../src/adapters/erasure/index.js';
 import {
   attachmentPostgresLayer,
   recoverConfirmation,
@@ -36,7 +36,7 @@ export async function runAttachmentOperator(
   const runtime = ManagedRuntime.make(
     Layer.merge(
       pictureAttachmentsLayer.pipe(Layer.provideMerge(store)),
-      erasuresLayer.pipe(Layer.provide(database))
+      erasureResultsLayer.pipe(Layer.provide(database))
     )
   );
   try {

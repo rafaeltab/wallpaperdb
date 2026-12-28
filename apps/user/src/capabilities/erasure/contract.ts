@@ -124,17 +124,19 @@ export interface Erasures {
   sendDue(
     isStopping?: () => boolean
   ): Effect.Effect<{ completed: number; failed: number }, ErasureFailure>;
-  /** Answers to erasure commands. Repeated answers are ignored. */
+  removeExpired(): Effect.Effect<void, ErasureFailure>;
+}
+export const Erasures = Context.Service<Erasures>('wallpaperdb.user.erasure.Erasures');
+
+/** Answers to erasure commands. Repeated answers are ignored. */
+export interface ErasureResults {
   confirmed(
     confirmation: ErasureConfirmation
   ): Effect.Effect<'applied' | 'ignored', ErasureFailure>;
   /** The owner answers a repeated command with its first answer, so a refused one needs a new
    * identity. */
   refused(commandId: string): Effect.Effect<'applied' | 'ignored', ErasureFailure>;
-  removeExpired(): Effect.Effect<void, ErasureFailure>;
-  /** Repeats every erasure in the ledger after a restore, and waits until Wallpaper and Asset have
-   * confirmed. restoredTo is the oldest moment that anything was restored to. The identity
-   * deletion is repeated too, but not awaited. */
-  replay(restoredTo: Date): Effect.Effect<ReplayOutcome, ErasureFailure>;
 }
-export const Erasures = Context.Service<Erasures>('wallpaperdb.user.erasure.Erasures');
+export const ErasureResults = Context.Service<ErasureResults>(
+  'wallpaperdb.user.erasure.ErasureResults'
+);

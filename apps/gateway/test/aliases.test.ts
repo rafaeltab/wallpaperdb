@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Profile } from '../src/capabilities/catalogue/index.js';
 import { createAliasScope } from './dsl/domain/aliases.js';
 import { buildProfile } from './dsl/domain/catalogue.js';
 import { searchScopedProfiles } from './dsl/drivers/scoped-profile-search.js';
@@ -7,13 +8,16 @@ import { functionalDetailTests } from './tags.js';
 
 type SearchPhysicalProfiles = Parameters<typeof searchScopedProfiles>[0];
 
-function foundNothing(nextCursor?: string): Awaited<ReturnType<SearchPhysicalProfiles>> {
+function foundPage(
+  profiles: Profile[] = [],
+  nextCursor?: string
+): Awaited<ReturnType<SearchPhysicalProfiles>> {
   return {
     _tag: 'Ok',
     value: {
       _tag: 'Found',
       value: {
-        profiles: [],
+        profiles,
         pageInfo: {
           hasNextPage: nextCursor !== undefined,
           hasPreviousPage: false,
@@ -230,7 +234,11 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
       searches += 1;
       if (searches > 6) throw new Error('the scan kept asking for the same pages');
       const position = after === undefined ? -1 : cursors.indexOf(after);
-      return foundNothing(cursors[(position + 1) % cursors.length]);
+      // A new Profile on every page leaves the cursor as the only sign of the cycle.
+      return foundPage(
+        [buildProfile(`page-${searches}`)],
+        cursors[(position + 1) % cursors.length]
+      );
     };
 
     await expect(
@@ -238,8 +246,21 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     ).rejects.toThrow('did not advance');
   });
 
+  it('fails a scoped search when the catalogue repeats a page under fresh cursors', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const dsl = raw.scoped();
+    raw.driver.setProfileSearchResult(
+      Array.from({ length: 51 }, (_, index) => ({
+        profile: buildProfile(`prof_foreign_${index}`),
+        cursor: [1, `prof_foreign_${index}`],
+      }))
+    );
+
+    await expect(dsl.searchProfiles({ query: 'Aurora Artist' })).rejects.toThrow('did not advance');
+  });
+
   it('fails a scoped search when the catalogue accepts a cursor the scope did not issue', async () => {
-    const lenientCatalogue: SearchPhysicalProfiles = async () => foundNothing();
+    const lenientCatalogue: SearchPhysicalProfiles = async () => foundPage();
 
     await expect(
       searchScopedProfiles(lenientCatalogue, createAliasScope(), {

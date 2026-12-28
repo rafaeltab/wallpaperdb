@@ -125,10 +125,7 @@ describe('health HTTP contract', drivingAdapterUnitTests, () => {
   it('returns healthy/ready success and Problem Details for unavailability and unknown routes', async () => {
     const gateway = await gatewayDsl.availability.overHttp();
     try {
-      expect((await gateway.health()).body).toMatchObject({
-        status: 'healthy',
-        checks: { nats: true, opensearch: true, otel: true },
-      });
+      gateway.expectHealthy(await gateway.health(), { nats: true, opensearch: true, otel: true });
 
       gateway.expectProblemDetails(await gateway.ready(), 503, {
         type: serviceUnavailableType,
@@ -137,7 +134,7 @@ describe('health HTTP contract', drivingAdapterUnitTests, () => {
       });
 
       gateway.markInitialized();
-      expect((await gateway.ready()).body.ready).toBe(true);
+      gateway.expectReady(await gateway.ready());
 
       gateway.beginShutdown();
       const health = await gateway.health();

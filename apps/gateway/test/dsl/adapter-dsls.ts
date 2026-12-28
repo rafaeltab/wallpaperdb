@@ -265,6 +265,24 @@ export class GraphqlGatewayDsl {
     return this.driver.expectErrorCode(response, code);
   }
 
+  expectError(
+    response: GraphqlResponse,
+    code: string,
+    options: { readonly message?: string; readonly nullData?: boolean } = {}
+  ) {
+    expect(response.body.errors?.[0]).toMatchObject({
+      ...(options.message !== undefined ? { message: options.message } : {}),
+      extensions: { code },
+    });
+    if (options.nullData) {
+      expect(response.body.data).toBeNull();
+    }
+  }
+
+  expectNullField(response: GraphqlResponse, field: string) {
+    expect(response.body.data).toEqual({ [field]: null });
+  }
+
   expectNoInboundCalls() {
     expect(this.inbound.calls).toEqual([]);
   }
@@ -283,6 +301,10 @@ export class ProjectionDsl {
 
   expectCompleted(result: ProjectionResult) {
     expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Completed' } });
+  }
+
+  expectIgnored(result: ProjectionResult) {
+    expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Ignored' } });
   }
 
   expectRejected(result: ProjectionResult, reason: string) {
@@ -372,6 +394,19 @@ export class HttpAvailabilityDsl {
     this.driver.beginShutdown(true);
   }
 
+  expectHealthy(response: HttpAvailabilityResponse, checks?: Record<string, boolean>) {
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      status: 'healthy',
+      ...(checks !== undefined ? { checks } : {}),
+    });
+  }
+
+  expectReady(response: HttpAvailabilityResponse) {
+    expect(response.status).toBe(200);
+    expect(response.body.ready).toBe(true);
+  }
+
   expectProblemDetails(
     response: HttpAvailabilityResponse,
     status: number,
@@ -387,6 +422,8 @@ export class HttpAvailabilityDsl {
   }
 }
 
+export type AdmissionDecisionOutcome = Effect.Success<ReturnType<Admission['admit']>>;
+
 export class InProcessAdmissionDsl {
   constructor(
     readonly admission: Admission,
@@ -399,6 +436,36 @@ export class InProcessAdmissionDsl {
 
   rejectInspection(visitor: string) {
     return this.admission.admit(visitor, { _tag: 'Rejected' });
+  }
+
+  expectAllowed(
+    decision: AdmissionDecisionOutcome,
+    expected?: { readonly remaining?: number; readonly reset?: number; readonly limit?: number },
+    options?: { readonly exact?: boolean }
+  ) {
+    const matcher = { _tag: 'Allowed', ...expected };
+    if (options?.exact) {
+      expect(decision).toEqual(matcher);
+    } else {
+      expect(decision).toMatchObject(matcher);
+    }
+  }
+
+  expectRateLimited(
+    decision: AdmissionDecisionOutcome,
+    expected?: { readonly retryAfter?: number; readonly limit?: number },
+    options?: { readonly exact?: boolean }
+  ) {
+    const matcher = { _tag: 'Limited', ...expected };
+    if (options?.exact) {
+      expect(decision).toEqual(matcher);
+    } else {
+      expect(decision).toMatchObject(matcher);
+    }
+  }
+
+  expectSaturated(decision: AdmissionDecisionOutcome) {
+    expect(decision).toEqual({ _tag: 'Saturated' });
   }
 }
 

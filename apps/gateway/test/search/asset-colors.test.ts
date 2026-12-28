@@ -38,12 +38,12 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     ['colors-first', [colors('colors-first'), reference('colors-first')]],
     ['reference-first', [reference('reference-first'), colors('reference-first')]],
   ])('joins one Wallpaper with its colors when they arrive %s', async (id, [first, second]) => {
-    expect(await store.record(first)).toEqual({ _tag: 'Completed' });
+    await store.expectRecordedCompleted(first);
     expect((await store.readWallpaperSource(id))?.colorReady).toBeUndefined();
-    expect(await store.record(second)).toEqual({ _tag: 'Completed' });
+    await store.expectRecordedCompleted(second);
     expect(await store.readWallpaperSource(id)).toMatchObject(snapshot(id));
-    expect(await store.record(first)).toEqual({ _tag: 'Ignored' });
-    expect(await store.record(second)).toEqual({ _tag: 'Ignored' });
+    await store.expectRecordedIgnored(first);
+    await store.expectRecordedIgnored(second);
   });
 
   it('joins once when both halves arrive together', async () => {
@@ -67,7 +67,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
   it('keeps colors through a later measurement without a higher revision', async () => {
     const id = 'final';
     await store.recordAll([reference(id), colors(id)]);
-    expect(await store.record(colors(id, 'dark-red', later))).toEqual({ _tag: 'Ignored' });
+    await store.expectRecordedIgnored(colors(id, 'dark-red', later));
     expect(await store.readWallpaperSource(id)).toMatchObject(snapshot(id));
   });
 
@@ -75,7 +75,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     const id = 'interrupted';
     await store.recordAll([reference(id), colors(id)]);
     await store.deleteDocument(store.options.wallpaperIndex, id);
-    expect(await store.record(colors(id))).toEqual({ _tag: 'Completed' });
+    await store.expectRecordedCompleted(colors(id));
     expect(await store.readWallpaperSource(id)).toMatchObject(snapshot(id));
   });
 
@@ -83,10 +83,10 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     const id = 'hidden';
     const byOneOwner = (wallpaper: string) => ({ ...reference(wallpaper), profileId: 'owner' });
     await store.recordAll([byOneOwner(id), colors(id)]);
-    expect(await store.readWallpaper(id)).toBeNull();
+    await store.expectWallpaperAbsent(id);
 
     await store.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '1'));
-    expect(await store.readWallpaper(id)).toMatchObject({ wallpaperId: id, profileId: 'owner' });
+    await store.expectWallpaperVisible(id, { wallpaperId: id, profileId: 'owner' });
 
     const darker = 'hidden-darker';
     await store.recordAll([
@@ -101,13 +101,10 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     const key = Object.keys(red).find((name) => red[name] > darkRed[name] && darkRed[name] > 0);
     if (!key) throw new Error('Expected a utility that ranks red first');
 
-    const { entries } = await store.searchWallpapers({
-      size: 10,
-      sortOrder: 'desc',
+    await store.expectRankedWallpapers([id, darker], {
       profileId: 'owner',
       color: { targetCount: 1, utilities: [{ key, multiplicity: 1 }] },
     });
-    expect(entries.map(({ wallpaper }) => wallpaper.wallpaperId)).toEqual([id, darker]);
   });
 
   it.each([
@@ -122,15 +119,15 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
       buildAssetCapabilitiesAnnounced(`asset-${id}`, '1'),
     ];
     await store.recordAll([...events, colors(`${id}-neighbor`)]);
-    expect(await store.countColorRecords(`asset-${id}`)).toBe(2);
+    await store.expectColorRecordCount(`asset-${id}`, 2);
 
-    expect(await store.record(end(id))).toEqual({ _tag: 'Completed' });
-    expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
+    await store.expectRecordedCompleted(end(id));
+    await store.expectColorRecordCount(`asset-${id}`, 0);
     for (const event of [...events, end(id)]) {
-      expect(await store.record(event)).toEqual({ _tag: 'Ignored' });
+      await store.expectRecordedIgnored(event);
     }
-    expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
-    expect(await store.countColorRecords(`asset-${id}-neighbor`)).toBe(1);
+    await store.expectColorRecordCount(`asset-${id}`, 0);
+    await store.expectColorRecordCount(`asset-${id}-neighbor`, 1);
   });
 
   it('removes color records that no search could find yet when their Wallpaper is deleted', async () => {
@@ -138,9 +135,9 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     for (const id of ids) {
       await store.record(reference(id));
       await store.record(colors(id));
-      expect(await store.record(deleted(id))).toEqual({ _tag: 'Completed' });
+      await store.expectRecordedCompleted(deleted(id));
     }
-    for (const id of ids) expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
+    for (const id of ids) await store.expectColorRecordCount(`asset-${id}`, 0);
   });
 
   it.each([
@@ -148,10 +145,10 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     ['the publication, then colors', (id: string) => [reference(id), colors(id)]],
   ])('stores no colors when a deletion is followed by %s', async (order, late) => {
     const id = `late-${order.startsWith('colors') ? 'colors' : 'reference'}`;
-    expect(await store.record(deleted(id))).toEqual({ _tag: 'Completed' });
-    for (const event of late(id)) expect(await store.record(event)).toEqual({ _tag: 'Ignored' });
-    expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
-    expect(await store.readWallpaperSource(id)).toMatchObject({ deleted: true });
+    await store.expectRecordedCompleted(deleted(id));
+    for (const event of late(id)) await store.expectRecordedIgnored(event);
+    await store.expectColorRecordCount(`asset-${id}`, 0);
+    await store.expectTombstonedWallpaper(id);
   });
 
   it('stays deleted when the Asset ends after its Wallpaper, and after the tombstone is gone', async () => {
@@ -163,10 +160,10 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
       buildAssetCapabilitiesAnnounced(`asset-${id}`, '10'),
       colors(id),
     ]) {
-      expect(await store.record(event)).toEqual({ _tag: 'Ignored' });
+      await store.expectRecordedIgnored(event);
     }
-    expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
-    expect(await store.readWallpaperSource(id)).toBeUndefined();
+    await store.expectColorRecordCount(`asset-${id}`, 0);
+    await store.expectWallpaperSourceAbsent(id);
   });
 
   it.each([
@@ -184,7 +181,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
       await store.record(end(id));
       proxy.release();
       await writing;
-      expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
+      await store.expectColorRecordCount(`asset-${id}`, 0);
     } finally {
       await slow.dispose();
       await proxy.close();
@@ -204,7 +201,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
       await store.record(deleted(id));
       await store.indexDocument(store.options.assetColorsIndex, left.id, left.source);
       await store.record(change(id));
-      expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
+      await store.expectColorRecordCount(`asset-${id}`, 0);
     }
   );
 
@@ -217,8 +214,8 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
       terminal: false,
       snapshot: { other: 1 },
     });
-    expect(await store.record(deleted(id))).toEqual({ _tag: 'Completed' });
-    expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
-    expect(await store.record(colors(id))).toEqual({ _tag: 'Ignored' });
+    await store.expectRecordedCompleted(deleted(id));
+    await store.expectColorRecordCount(`asset-${id}`, 0);
+    await store.expectRecordedIgnored(colors(id));
   });
 });

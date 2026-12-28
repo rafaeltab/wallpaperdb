@@ -1,7 +1,6 @@
 import { it } from '@effect/vitest';
 import { Effect, type Scope } from 'effect';
 import { TestClock } from 'effect/testing';
-import { expect } from 'vitest';
 import type { ScopedCatalogueDsl } from '../catalogue-dsl.js';
 import { buildVersionedProfile } from '../domain/catalogue.js';
 
@@ -13,25 +12,21 @@ export function profileTombstoneContract(
     Effect.gen(function* () {
       const dsl = yield* acquire;
       yield* dsl.publishProfile(buildVersionedProfile('erased', 2));
-      expect(yield* dsl.eraseProfile('erased', 3)).toEqual({ _tag: 'Completed' });
-      expect(yield* dsl.getProfile('erased')).toBeNull();
+      dsl.expectCompleted(yield* dsl.eraseProfile('erased', 3));
+      yield* dsl.expectProfileAbsent('erased');
       for (const version of [1, 2, 3]) {
-        expect(yield* dsl.publishProfile(buildVersionedProfile('erased', version))).toEqual({
-          _tag: 'Ignored',
-        });
+        dsl.expectIgnored(yield* dsl.publishProfile(buildVersionedProfile('erased', version)));
       }
-      expect(yield* dsl.getProfile('erased')).toBeNull();
+      yield* dsl.expectProfileAbsent('erased');
     })
   );
 
   it.effect('rejects older snapshots of a Profile whose deletion arrived first', () =>
     Effect.gen(function* () {
       const dsl = yield* acquire;
-      expect(yield* dsl.eraseProfile('unseen', 3)).toEqual({ _tag: 'Completed' });
-      expect(yield* dsl.publishProfile(buildVersionedProfile('unseen', 2))).toEqual({
-        _tag: 'Ignored',
-      });
-      expect(yield* dsl.getProfile('unseen')).toBeNull();
+      dsl.expectCompleted(yield* dsl.eraseProfile('unseen', 3));
+      dsl.expectIgnored(yield* dsl.publishProfile(buildVersionedProfile('unseen', 2)));
+      yield* dsl.expectProfileAbsent('unseen');
     })
   );
 
@@ -40,16 +35,14 @@ export function profileTombstoneContract(
       const dsl = yield* acquire;
       yield* dsl.eraseProfile('swept', 3);
       yield* TestClock.adjust('10 days');
-      expect(yield* dsl.eraseProfile('swept', 3)).toEqual({ _tag: 'Ignored' });
+      dsl.expectIgnored(yield* dsl.eraseProfile('swept', 3));
       yield* TestClock.adjust('4 days');
       yield* TestClock.adjust(-1);
-      expect(yield* dsl.sweepTombstones()).toBe(0);
-      expect(yield* dsl.publishProfile(buildVersionedProfile('swept', 2))).toEqual({
-        _tag: 'Ignored',
-      });
+      yield* dsl.expectSweptTombstones(0);
+      dsl.expectIgnored(yield* dsl.publishProfile(buildVersionedProfile('swept', 2)));
       yield* TestClock.adjust(1);
-      expect(yield* dsl.sweepTombstones()).toBe(1);
-      expect(yield* dsl.sweepTombstones()).toBe(0);
+      yield* dsl.expectSweptTombstones(1);
+      yield* dsl.expectSweptTombstones(0);
     })
   );
 
@@ -58,15 +51,13 @@ export function profileTombstoneContract(
       const dsl = yield* acquire;
       yield* dsl.eraseProfile('replayed', 3);
       yield* TestClock.adjust('14 days');
-      expect(yield* dsl.sweepTombstones()).toBe(1);
-      expect(yield* dsl.eraseProfile('replayed', 3)).toEqual({ _tag: 'Completed' });
-      expect(yield* dsl.publishProfile(buildVersionedProfile('replayed', 2))).toEqual({
-        _tag: 'Ignored',
-      });
-      expect(yield* dsl.getProfile('replayed')).toBeNull();
-      expect(yield* dsl.sweepTombstones()).toBe(0);
+      yield* dsl.expectSweptTombstones(1);
+      dsl.expectCompleted(yield* dsl.eraseProfile('replayed', 3));
+      dsl.expectIgnored(yield* dsl.publishProfile(buildVersionedProfile('replayed', 2)));
+      yield* dsl.expectProfileAbsent('replayed');
+      yield* dsl.expectSweptTombstones(0);
       yield* TestClock.adjust('14 days');
-      expect(yield* dsl.sweepTombstones()).toBe(1);
+      yield* dsl.expectSweptTombstones(1);
     })
   );
 
@@ -76,8 +67,8 @@ export function profileTombstoneContract(
       const snapshot = buildVersionedProfile('kept', 1);
       yield* dsl.publishProfile(snapshot);
       yield* TestClock.adjust('365 days');
-      expect(yield* dsl.sweepTombstones()).toBe(0);
-      expect(yield* dsl.getProfile('kept')).toEqual(snapshot);
+      yield* dsl.expectSweptTombstones(0);
+      yield* dsl.expectProfileVisible('kept', snapshot);
     })
   );
 }

@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { it } from 'vitest';
+import { BackfillOperatorDriverDsl } from '../capability-dsls.js';
 import type { BackfillOperatorDriverOptions } from '../drivers/backfill-drivers.js';
 import type { BackfillOperatorDriver } from '../drivers/types.js';
 
@@ -7,9 +8,9 @@ export function backfillOperatorContract(
 ) {
   const withBackfill = async (
     options: BackfillOperatorDriverOptions | undefined,
-    run: (operator: BackfillOperatorDriver) => Promise<void>
+    run: (operator: BackfillOperatorDriverDsl) => Promise<void>
   ) => {
-    const operator = await acquire(options);
+    const operator = new BackfillOperatorDriverDsl(await acquire(options));
     try {
       await run(operator);
     } finally {
@@ -19,7 +20,7 @@ export function backfillOperatorContract(
 
   it('reports initial backfill status for registered sources', async () => {
     await withBackfill({ required: ['profiles'] }, async (operator) => {
-      expect(await operator.status()).toEqual({
+      await operator.expectStatus({
         catalogue: 'backfilling',
         backfills: [{ source: 'profiles', required: true, state: 'not-started' }],
       });
@@ -28,14 +29,14 @@ export function backfillOperatorContract(
 
   it('starts a known source once and reports AlreadyRunning while it runs', async () => {
     await withBackfill({ required: [] }, async (operator) => {
-      expect(await operator.start('profiles')).toBe('Started');
-      expect(await operator.start('profiles')).toBe('AlreadyRunning');
+      await operator.expectStarted('profiles');
+      await operator.expectAlreadyRunning('profiles');
     });
   });
 
   it('reports UnknownSource for an unregistered source', async () => {
     await withBackfill({ required: [] }, async (operator) => {
-      expect(await operator.start('unknown')).toBe('UnknownSource');
+      await operator.expectUnknownSource('unknown');
     });
   });
 }

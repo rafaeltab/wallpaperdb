@@ -22,22 +22,16 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     buildAssetCapabilitiesAnnounced(`asset-${id}`, revision, delivery);
   const terminal = (id: string, revision = '9') =>
     buildAssetCapabilitiesAnnounced(`asset-${id}`, revision, 'terminal');
-  const found = async (id: string) =>
-    (
-      await store.searchWallpapers({ size: 10, sortOrder: 'asc', profileId: `owner-${id}` })
-    ).entries.map(({ wallpaper }) => wallpaper);
-  const expectHidden = async (id: string) => {
-    expect(await store.readWallpaper(id)).toBeNull();
-    expect(await found(id)).toEqual([]);
-  };
+  const expectHidden = (id: string) =>
+    store.expectWallpaperAbsent(id, { profileId: `owner-${id}` });
 
   it.each([
     ['published-first', [published('published-first'), capabilities('published-first')]],
     ['delivery-first', [capabilities('delivery-first'), published('delivery-first')]],
   ])('returns a Wallpaper once both facts arrived: %s', async (id, [first, second]) => {
-    expect(await store.record(first)).toEqual({ _tag: 'Completed' });
+    await store.expectRecordedCompleted(first);
     await expectHidden(id);
-    expect(await store.record(second)).toEqual({ _tag: 'Completed' });
+    await store.expectRecordedCompleted(second);
 
     const expected = {
       wallpaperId: id,
@@ -60,11 +54,12 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
       uploadedAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
-    expect(await store.readWallpaper(id)).toEqual(expected);
-    expect(await found(id)).toEqual([expected]);
-    expect(await store.record(first)).toEqual({ _tag: 'Ignored' });
-    expect(await store.record(second)).toEqual({ _tag: 'Ignored' });
-    expect(await store.readWallpaper(id)).toEqual(expected);
+    await store.expectWallpaperVisible(id, expected, { exact: true });
+    const listed = await store.expectVisibleWallpapers([id], { profileId: `owner-${id}` });
+    expect(listed.entries.map(({ wallpaper }) => wallpaper)).toEqual([expected]);
+    await store.expectRecordedIgnored(first);
+    await store.expectRecordedIgnored(second);
+    await store.expectWallpaperVisible(id, expected, { exact: true });
   });
 
   it('returns a Wallpaper when both facts arrive together', async () => {
@@ -74,14 +69,15 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
       store.record(capabilities(id)),
       store.record(published(id)),
     ]);
-    expect(await found(id)).toHaveLength(1);
+    await store.expectVisibleWallpapers([id], { profileId: `owner-${id}` });
   });
 
   it('names the native size and limits behind every output', async () => {
     const id = 'coverage';
     await store.recordAll([published(id), capabilities(id, '1', qualifiedDelivery)]);
     const [limits] = qualifiedDelivery.limits;
-    expect((await store.readWallpaper(id))?.asset?.capabilities[0]?.coverage).toEqual([
+    const wallpaper = await store.expectWallpaperVisible(id);
+    expect(wallpaper.asset.capabilities[0]?.coverage).toEqual([
       { width: 3200, height: 1800, limits },
       { width: 1600, height: 900, limits },
     ]);
@@ -92,26 +88,24 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     await store.recordAll([published(id), capabilities(id, '9', emptyDelivery)]);
     await expectHidden(id);
 
-    expect(await store.record(capabilities(id, '10', qualifiedDelivery))).toEqual({
-      _tag: 'Completed',
-    });
-    const current = await store.readWallpaper(id);
-    expect(current?.asset?.capabilities).toHaveLength(2);
+    await store.expectRecordedCompleted(capabilities(id, '10', qualifiedDelivery));
+    const current = await store.expectWallpaperVisible(id);
+    expect(current.asset.capabilities).toHaveLength(2);
 
     for (const older of [
       capabilities(id, '9', emptyDelivery),
       capabilities(id, '2', qualifiedDelivery),
       capabilities(id, '10', originalOnlyDelivery),
     ]) {
-      expect(await store.record(older)).toEqual({ _tag: 'Ignored' });
+      await store.expectRecordedIgnored(older);
     }
-    expect(await store.readWallpaper(id)).toEqual(current);
+    await store.expectWallpaperVisible(id, current, { exact: true });
 
     await store.recordAll([
       capabilities(id, '900719925474099301', originalOnlyDelivery),
       capabilities(id, '900719925474099300', qualifiedDelivery),
     ]);
-    expect((await store.readWallpaper(id))?.asset?.capabilities).toHaveLength(1);
+    expect((await store.expectWallpaperVisible(id)).asset.capabilities).toHaveLength(1);
 
     await store.record(capabilities(id, '900719925474099302', emptyDelivery));
     await expectHidden(id);
@@ -129,8 +123,7 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     await store.recordAll(earlier);
     await expectHidden(id);
 
-    const remains = await store.readWallpaperSource(id);
-    expect(remains).toEqual({ wallpaperId: id, deleted: true, deletedAt: expect.any(String) });
+    const remains = await store.expectTombstonedWallpaper(id);
     const ended = await store.readAssetSource(`asset-${id}`);
     expect(ended).toEqual({
       assetId: `asset-${id}`,
@@ -141,7 +134,7 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     });
 
     for (const change of [...earlier, published(id, later), capabilities(id, '10')]) {
-      expect(await store.record(change)).toEqual({ _tag: 'Ignored' });
+      await store.expectRecordedIgnored(change);
     }
     await expectHidden(id);
     expect(await store.readWallpaperSource(id)).toEqual(remains);
@@ -151,9 +144,9 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
   it('never creates a Wallpaper whose Asset ended first', async () => {
     const id = 'ended-first';
     await store.record(terminal(id, '1'));
-    expect(await store.record(published(id))).toEqual({ _tag: 'Ignored' });
+    await store.expectRecordedIgnored(published(id));
     await store.record(buildAssetColorsMeasured(`asset-${id}`, `source-${id}`));
-    expect(await store.readWallpaperSource(id)).toBeUndefined();
+    await store.expectWallpaperSourceAbsent(id);
     expect(JSON.stringify(await store.readAssetSource(`asset-${id}`))).not.toContain(`owner-${id}`);
   });
 
@@ -164,20 +157,16 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     await store.deleteDocument(store.options.wallpaperIndex, id);
 
     for (const change of [published(id), capabilities(id, '1'), colors]) {
-      expect(await store.record(change)).toEqual({ _tag: 'Ignored' });
+      await store.expectRecordedIgnored(change);
     }
-    expect(await store.readWallpaperSource(id)).toBeUndefined();
+    await store.expectWallpaperSourceAbsent(id);
     await expectHidden(id);
 
     await store.record(terminal(id));
     for (const change of [published(id), capabilities(id, '1'), colors]) {
-      expect(await store.record(change)).toEqual({ _tag: 'Ignored' });
+      await store.expectRecordedIgnored(change);
     }
-    expect(await store.readWallpaperSource(id)).toEqual({
-      wallpaperId: id,
-      deleted: true,
-      deletedAt: expect.any(String),
-    });
+    await store.expectTombstonedWallpaper(id);
     await expectHidden(id);
   });
 
@@ -189,9 +178,9 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
 
     for (const repeated of [terminal(id), published(id)]) {
       await store.indexDocument(store.options.wallpaperIndex, id, before ?? {});
-      expect(await store.readWallpaper(id)).not.toBeNull();
-      expect(await store.record(repeated)).toEqual({ _tag: 'Completed' });
-      expect(await store.readWallpaperSource(id)).toMatchObject({ deleted: true });
+      await store.expectWallpaperVisible(id);
+      await store.expectRecordedCompleted(repeated);
+      await store.expectTombstonedWallpaper(id);
     }
   });
 
@@ -199,8 +188,8 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
     const id = 'unfinished';
     await store.recordAll([published(id), capabilities(id)]);
     await store.deleteDocument(store.options.wallpaperIndex, id);
-    expect(await store.record(published(id))).toEqual({ _tag: 'Completed' });
-    expect(await found(id)).toHaveLength(1);
+    await store.expectRecordedCompleted(published(id));
+    await store.expectVisibleWallpapers([id], { profileId: `owner-${id}` });
   });
 
   it('adds the Asset facts and owner versions to a wallpaper index from before them', async () => {

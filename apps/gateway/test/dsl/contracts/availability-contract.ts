@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { it } from 'vitest';
+import { AvailabilityDriverDsl } from '../capability-dsls.js';
 import type { AvailabilityDriver } from '../drivers/types.js';
 import type { ControlledProbeOptions } from '../protocols/availability-protocol.js';
 
@@ -7,9 +8,9 @@ export function availabilityContract(
 ) {
   const withAvailability = async (
     options: ControlledProbeOptions | undefined,
-    run: (availability: AvailabilityDriver) => Promise<void>
+    run: (availability: AvailabilityDriverDsl) => Promise<void>
   ) => {
-    const availability = await acquire(options);
+    const availability = new AvailabilityDriverDsl(await acquire(options));
     try {
       await run(availability);
     } finally {
@@ -19,26 +20,20 @@ export function availabilityContract(
 
   it('reports healthy dependencies before initialization', async () => {
     await withAvailability(undefined, async (availability) => {
-      expect(await availability.checkHealth()).toMatchObject({
-        status: 'healthy',
-        checks: { opensearch: true, nats: true, otel: true },
-      });
+      await availability.expectHealthy({ opensearch: true, nats: true, otel: true });
     });
   });
 
   it('reports not ready until initialization completes', async () => {
     await withAvailability(undefined, async (availability) => {
-      expect(await availability.checkReady()).toMatchObject({
-        ready: false,
-        reason: 'Service is not yet initialized',
-      });
+      await availability.expectNotReady('Service is not yet initialized');
     });
   });
 
   it('reports ready once initialized with a complete catalogue', async () => {
     await withAvailability(undefined, async (availability) => {
       availability.markInitialized();
-      expect(await availability.checkReady()).toMatchObject({ ready: true });
+      await availability.expectReady();
     });
   });
 
@@ -46,14 +41,8 @@ export function availabilityContract(
     await withAvailability(undefined, async (availability) => {
       availability.markInitialized();
       availability.beginShutdown();
-      expect(await availability.checkHealth()).toMatchObject({
-        status: 'shutting_down',
-        checks: {},
-      });
-      expect(await availability.checkReady()).toMatchObject({
-        ready: false,
-        reason: 'Service is shutting down',
-      });
+      await availability.expectShuttingDown();
+      await availability.expectNotReady('Service is shutting down');
     });
   });
 
@@ -62,7 +51,7 @@ export function availabilityContract(
     ['unhealthy', { opensearch: false, nats: false, otel: false }],
   ] as const)('reports %s health when dependencies fail', async (status, dependencies) => {
     await withAvailability({ dependencies }, async (availability) => {
-      expect(await availability.checkHealth()).toMatchObject({ status, checks: dependencies });
+      await availability.expectHealthStatus(status, dependencies);
     });
   });
 
@@ -72,7 +61,7 @@ export function availabilityContract(
   ] as const)('reports not ready while catalogue is %s', async (catalogue, reason) => {
     await withAvailability({ catalogue }, async (availability) => {
       availability.markInitialized();
-      expect(await availability.checkReady()).toMatchObject({ ready: false, reason });
+      await availability.expectNotReady(reason);
     });
   });
 }

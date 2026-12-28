@@ -20,23 +20,11 @@ describe('request admission', capabilityTests, () => {
         fallback: gatewayDsl.admission.defaultFallback,
       });
 
-      expect(yield* admission.charge('weighted', 150)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 150,
-      });
-      expect(yield* admission.rejectInspection('weighted')).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 50,
-      });
-      expect(yield* admission.charge('weighted', 60)).toMatchObject({ _tag: 'Limited' });
-      expect(yield* admission.charge('weighted', 50)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
-      expect(yield* admission.charge('weighted', 0)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      admission.expectAllowed(yield* admission.charge('weighted', 150), { remaining: 150 });
+      admission.expectAllowed(yield* admission.rejectInspection('weighted'), { remaining: 50 });
+      admission.expectRateLimited(yield* admission.charge('weighted', 60));
+      admission.expectAllowed(yield* admission.charge('weighted', 50), { remaining: 0 });
+      admission.expectAllowed(yield* admission.charge('weighted', 0), { remaining: 0 });
     })
   );
 
@@ -51,19 +39,14 @@ describe('request admission', capabilityTests, () => {
 
       yield* admission.charge('refill', 300);
       yield* TestClock.adjust('250 millis');
-      expect(yield* admission.charge('refill', 150)).toEqual({
-        _tag: 'Limited',
-        retryAfter: 250,
-      });
-      expect(yield* admission.charge('refill', 75)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      admission.expectRateLimited(
+        yield* admission.charge('refill', 150),
+        { retryAfter: 250 },
+        { exact: true }
+      );
+      admission.expectAllowed(yield* admission.charge('refill', 75), { remaining: 0 });
       yield* TestClock.adjust('2 seconds');
-      expect(yield* admission.charge('refill', 300)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      admission.expectAllowed(yield* admission.charge('refill', 300), { remaining: 0 });
     })
   );
 
@@ -71,26 +54,27 @@ describe('request admission', capabilityTests, () => {
     Effect.gen(function* () {
       const admission = yield* gatewayDsl.admission.inProcess();
 
-      expect(yield* admission.charge('visitor', 1)).toEqual({
-        _tag: 'Allowed',
-        remaining: 1,
-        reset: 500,
-      });
-      expect(yield* admission.charge('visitor', 1)).toEqual({
-        _tag: 'Allowed',
-        remaining: 0,
-        reset: 1000,
-      });
-      expect(yield* admission.charge('visitor', 1)).toEqual({
-        _tag: 'Limited',
-        retryAfter: 500,
-      });
+      admission.expectAllowed(
+        yield* admission.charge('visitor', 1),
+        { remaining: 1, reset: 500 },
+        { exact: true }
+      );
+      admission.expectAllowed(
+        yield* admission.charge('visitor', 1),
+        { remaining: 0, reset: 1000 },
+        { exact: true }
+      );
+      admission.expectRateLimited(
+        yield* admission.charge('visitor', 1),
+        { retryAfter: 500 },
+        { exact: true }
+      );
       yield* TestClock.adjust('1 second');
-      expect(yield* admission.charge('visitor', 1)).toEqual({
-        _tag: 'Allowed',
-        remaining: 1,
-        reset: 1500,
-      });
+      admission.expectAllowed(
+        yield* admission.charge('visitor', 1),
+        { remaining: 1, reset: 1500 },
+        { exact: true }
+      );
     })
   );
 
@@ -101,17 +85,11 @@ describe('request admission', capabilityTests, () => {
       yield* Effect.all([firstReplica.charge('a', 1), firstReplica.charge('a', 1)], {
         concurrency: 'unbounded',
       });
-      expect(yield* firstReplica.charge('a', 1)).toMatchObject({ _tag: 'Limited' });
-      expect(yield* firstReplica.charge('b', 1)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 1,
-      });
+      firstReplica.expectRateLimited(yield* firstReplica.charge('a', 1));
+      firstReplica.expectAllowed(yield* firstReplica.charge('b', 1), { remaining: 1 });
 
       const secondReplica = yield* gatewayDsl.admission.freshReplica(built);
-      expect(yield* secondReplica.charge('a', 1)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 1,
-      });
+      secondReplica.expectAllowed(yield* secondReplica.charge('a', 1), { remaining: 1 });
     })
   );
 
@@ -122,11 +100,11 @@ describe('request admission', capabilityTests, () => {
         { quota: Layer.succeed(Quota, { take: () => Effect.die('must not consume') }) }
       );
 
-      expect(yield* admission.charge('visitor', 1)).toEqual({
-        _tag: 'Allowed',
-        remaining: 2,
-        reset: 1000,
-      });
+      admission.expectAllowed(
+        yield* admission.charge('visitor', 1),
+        { remaining: 2, reset: 1000 },
+        { exact: true }
+      );
     })
   );
 });
@@ -145,31 +123,17 @@ describe('degraded admission', capabilityTests, () => {
         { quota: quota.layer }
       );
 
-      expect(yield* admission.charge('a', 200)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 100,
-        limit: 300,
-      });
-      expect(yield* admission.charge('a', 200)).toMatchObject({
-        _tag: 'Limited',
+      admission.expectAllowed(yield* admission.charge('a', 200), { remaining: 100, limit: 300 });
+      admission.expectRateLimited(yield* admission.charge('a', 200), {
         retryAfter: 334,
         limit: 300,
       });
-      expect(yield* admission.rejectInspection('a')).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      admission.expectAllowed(yield* admission.rejectInspection('a'), { remaining: 0 });
       yield* TestClock.adjust('500 millis');
-      expect(yield* admission.charge('a', 150)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      admission.expectAllowed(yield* admission.charge('a', 150), { remaining: 0 });
 
       quota.mode = 'available';
-      expect(yield* admission.charge('a', 300)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 700,
-      });
+      admission.expectAllowed(yield* admission.charge('a', 300), { remaining: 700 });
       expect(quota.sharedCosts).toEqual([300]);
     })
   );
@@ -189,11 +153,11 @@ describe('degraded admission', capabilityTests, () => {
           { quota: quota.layer }
         );
 
-        expect(yield* admission.charge('a', 100)).toMatchObject({ _tag: 'Allowed' });
-        expect(yield* admission.charge('b', 100)).toMatchObject({ _tag: 'Saturated' });
-        expect(yield* admission.charge('a', 100)).toMatchObject({ _tag: 'Limited' });
+        admission.expectAllowed(yield* admission.charge('a', 100));
+        admission.expectSaturated(yield* admission.charge('b', 100));
+        admission.expectRateLimited(yield* admission.charge('a', 100));
         yield* TestClock.adjust('1 second');
-        expect(yield* admission.charge('b', 100)).toMatchObject({ _tag: 'Allowed' });
+        admission.expectAllowed(yield* admission.charge('b', 100));
       })
   );
 });
@@ -214,18 +178,12 @@ it.effect(
       const replicaB = yield* gatewayDsl.admission.freshReplica(built);
 
       quota.mode = 'saturated';
-      expect(yield* replicaA.rejectInspection('same')).toEqual({ _tag: 'Saturated' });
+      replicaA.expectSaturated(yield* replicaA.rejectInspection('same'));
 
       quota.mode = 'unavailable';
-      expect(yield* replicaA.rejectInspection('same')).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
-      expect(yield* replicaA.rejectInspection('same')).toMatchObject({ _tag: 'Limited' });
-      expect(yield* replicaB.rejectInspection('same')).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      replicaA.expectAllowed(yield* replicaA.rejectInspection('same'), { remaining: 0 });
+      replicaA.expectRateLimited(yield* replicaA.rejectInspection('same'));
+      replicaB.expectAllowed(yield* replicaB.rejectInspection('same'), { remaining: 0 });
     }),
   capabilityTests
 );
@@ -246,27 +204,19 @@ describe('local admission budgets', capabilityTests, () => {
           quota: gatewayDsl.admission.unavailableQuota,
         });
 
-        expect(yield* admission.charge('free', 0)).toEqual({
-          _tag: 'Allowed',
-          remaining: 100,
-          reset: 0,
-          limit: 100,
-        });
-        expect(yield* admission.charge('known', 50)).toEqual({
-          _tag: 'Allowed',
-          remaining: 50,
-          reset: 500,
-          limit: 100,
-        });
-        expect(yield* admission.charge('known', 30)).toMatchObject({
-          _tag: 'Allowed',
-          remaining: 20,
-        });
-        expect(yield* admission.charge('free', 0)).toMatchObject({
-          _tag: 'Allowed',
-          remaining: 100,
-        });
-        expect(yield* admission.charge('new', 10)).toEqual({ _tag: 'Saturated' });
+        admission.expectAllowed(
+          yield* admission.charge('free', 0),
+          { remaining: 100, reset: 0, limit: 100 },
+          { exact: true }
+        );
+        admission.expectAllowed(
+          yield* admission.charge('known', 50),
+          { remaining: 50, reset: 500, limit: 100 },
+          { exact: true }
+        );
+        admission.expectAllowed(yield* admission.charge('known', 30), { remaining: 20 });
+        admission.expectAllowed(yield* admission.charge('free', 0), { remaining: 100 });
+        admission.expectSaturated(yield* admission.charge('new', 10));
       })
   );
 
@@ -278,17 +228,14 @@ describe('local admission budgets', capabilityTests, () => {
 
       yield* admission.charge('depleted', 100);
       yield* TestClock.adjust('600 millis');
-      expect(yield* admission.charge('depleted', 60)).toMatchObject({
-        _tag: 'Allowed',
-        remaining: 0,
-      });
+      admission.expectAllowed(yield* admission.charge('depleted', 60), { remaining: 0 });
       yield* TestClock.adjust('400 millis');
-      expect(yield* admission.charge('depleted', 100)).toEqual({
-        _tag: 'Limited',
-        retryAfter: 600,
-        limit: 100,
-      });
-      expect(yield* admission.charge('new', 10)).toEqual({ _tag: 'Saturated' });
+      admission.expectRateLimited(
+        yield* admission.charge('depleted', 100),
+        { retryAfter: 600, limit: 100 },
+        { exact: true }
+      );
+      admission.expectSaturated(yield* admission.charge('new', 10));
     })
   );
 });

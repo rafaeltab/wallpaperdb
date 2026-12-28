@@ -27,8 +27,11 @@ export function catalogueDomainContract(
 
       await dsl.publishDeliverableWallpaper(wallpaperId, { profileId, assetId });
 
-      const found = dsl.expectValue(await dsl.getWallpaper(wallpaperId));
-      expect(found).toMatchObject({ wallpaperId, profileId, asset: { id: assetId } });
+      await dsl.expectWallpaperVisible(wallpaperId, {
+        wallpaperId,
+        profileId,
+        asset: { id: assetId },
+      });
     });
   });
 
@@ -41,20 +44,14 @@ export function catalogueDomainContract(
       await dsl.publishDeliverableWallpaper(firstId, { profileId, assetId: `asset_${firstId}` });
       await dsl.publishDeliverableWallpaper(secondId, { profileId, assetId: `asset_${secondId}` });
 
-      const firstPage = dsl.expectFoundWallpapers(
-        await dsl.browseWallpapers({ profileId, first: 1 })
-      );
-      expect(firstPage.wallpapers.map((item) => item.wallpaperId)).toEqual([firstId]);
+      const firstPage = await dsl.expectVisibleWallpapers([firstId], { profileId, first: 1 });
       expect(firstPage.pageInfo.hasNextPage).toBe(true);
 
-      const secondPage = dsl.expectFoundWallpapers(
-        await dsl.browseWallpapers({
-          profileId,
-          first: 1,
-          after: firstPage.pageInfo.endCursor ?? '',
-        })
-      );
-      expect(secondPage.wallpapers.map((item) => item.wallpaperId)).toEqual([secondId]);
+      const secondPage = await dsl.expectVisibleWallpapers([secondId], {
+        profileId,
+        first: 1,
+        after: firstPage.pageInfo.endCursor ?? '',
+      });
       expect(secondPage.pageInfo.hasNextPage).toBe(false);
     });
   });
@@ -69,14 +66,11 @@ export function catalogueDomainContract(
       await dsl.publishDeliverableWallpaper(wallpaperId, { profileId, assetId, sourceId });
       await dsl.measureColors(assetId, sourceId, { name: 'red' });
 
-      const page = dsl.expectFoundWallpapers(
-        await dsl.browseWallpapers({
-          profileId,
-          color: { targets: [{ color: '#ff0000' }] },
-          first: 10,
-        })
-      );
-      expect(page.wallpapers.map((item) => item.wallpaperId)).toEqual([wallpaperId]);
+      await dsl.expectVisibleWallpapers([wallpaperId], {
+        profileId,
+        color: { targets: [{ color: '#ff0000' }] },
+        first: 10,
+      });
     });
   });
 
@@ -93,14 +87,11 @@ export function catalogueDomainContract(
       });
       await dsl.measureColors(assetId, `source_other_${dsl.driver.kind}`, { name: 'red' });
 
-      const page = dsl.expectFoundWallpapers(
-        await dsl.browseWallpapers({
-          profileId,
-          color: { targets: [{ color: '#ff0000' }] },
-          first: 10,
-        })
-      );
-      expect(page.wallpapers).toEqual([]);
+      await dsl.expectVisibleWallpapers([], {
+        profileId,
+        color: { targets: [{ color: '#ff0000' }] },
+        first: 10,
+      });
     });
   });
 
@@ -124,21 +115,17 @@ export function catalogueDomainContract(
       await dsl.measureColors(`asset_${secondId}`, `source_${secondId}`, { name: 'red' });
 
       const color = { targets: [{ color: '#ff0000' }] };
-      const firstPage = dsl.expectFoundWallpapers(
-        await dsl.browseWallpapers({ profileId, color, first: 1 })
-      );
-      const secondPage = dsl.expectFoundWallpapers(
-        await dsl.browseWallpapers({
-          profileId,
-          color,
-          first: 1,
-          after: firstPage.pageInfo.endCursor ?? '',
-        })
-      );
-      expect([
-        ...firstPage.wallpapers.map((item) => item.wallpaperId),
-        ...secondPage.wallpapers.map((item) => item.wallpaperId),
-      ]).toEqual([firstId, secondId]);
+      const firstPage = await dsl.expectVisibleWallpapers([firstId], {
+        profileId,
+        color,
+        first: 1,
+      });
+      await dsl.expectVisibleWallpapers([secondId], {
+        profileId,
+        color,
+        first: 1,
+        after: firstPage.pageInfo.endCursor ?? '',
+      });
     });
   });
 
@@ -175,13 +162,12 @@ export function catalogueDomainContract(
       const assetId = `asset_contract_${dsl.driver.kind}_del`;
 
       await dsl.publishDeliverableWallpaper(wallpaperId, { profileId, assetId });
-      expect(dsl.expectValue(await dsl.getWallpaper(wallpaperId))).not.toBeNull();
+      await dsl.expectWallpaperVisible(wallpaperId);
 
       await dsl.deleteWallpaper(wallpaperId, { assetId });
 
-      expect(dsl.expectValue(await dsl.getWallpaper(wallpaperId))).toBeNull();
-      const page = dsl.expectFoundWallpapers(await dsl.browseWallpapers({ profileId, first: 10 }));
-      expect(page.wallpapers).toEqual([]);
+      await dsl.expectWallpaperAbsent(wallpaperId);
+      await dsl.expectVisibleWallpapers([], { profileId, first: 10 });
     });
   });
 
@@ -197,7 +183,7 @@ export function catalogueDomainContract(
 
       await dsl.publishProfile(profile);
 
-      expect(dsl.expectValue(await dsl.getProfile(profile.id))).toMatchObject({
+      await dsl.expectProfileVisible(profile.id, {
         id: profile.id,
         handle: profile.handle,
         displayName: profile.displayName,
@@ -221,19 +207,15 @@ export function catalogueDomainContract(
 
       await dsl.publishProfile(profile);
 
-      expect(
-        dsl.expectValue(await dsl.getProfileByHandle(profile.handle.toUpperCase()))
-      ).toMatchObject({
+      await dsl.expectHandleResolvesTo(profile.handle.toUpperCase(), {
         canonicalHandle: profile.handle,
         isAlias: false,
-        profile: { id: profile.id },
+        profileId: profile.id,
       });
-      expect(
-        dsl.expectValue(await dsl.getProfileByHandle(`FORMER-${suffix.toUpperCase()}`))
-      ).toMatchObject({
+      await dsl.expectHandleResolvesTo(`FORMER-${suffix.toUpperCase()}`, {
         canonicalHandle: profile.handle,
         isAlias: true,
-        profile: { id: profile.id },
+        profileId: profile.id,
       });
     });
   });
@@ -247,10 +229,7 @@ export function catalogueDomainContract(
 
       await dsl.publishProfile(profile);
 
-      const results = dsl.expectFoundProfiles(
-        await dsl.searchProfiles({ query: profile.handle, first: 10 })
-      );
-      expect(results.profiles.map((item) => item.id)).toContain(profile.id);
+      await dsl.expectProfileSearchContains({ query: profile.handle, first: 10 }, profile.id);
     });
   });
 
@@ -265,17 +244,14 @@ export function catalogueDomainContract(
       });
 
       await dsl.publishProfile(profile);
-      expect(dsl.expectValue(await dsl.getProfile(profile.id))).not.toBeNull();
+      await dsl.expectProfileVisible(profile.id);
 
       await dsl.eraseProfile(profile.id, 3);
 
-      expect(dsl.expectValue(await dsl.getProfile(profile.id))).toBeNull();
-      expect(dsl.expectValue(await dsl.getProfileByHandle(profile.handle))).toBeNull();
-      expect(dsl.expectValue(await dsl.getProfileByHandle(`old-${suffix}`))).toBeNull();
-      const results = dsl.expectFoundProfiles(
-        await dsl.searchProfiles({ query: profile.handle, first: 10 })
-      );
-      expect(results.profiles.map((item) => item.id)).not.toContain(profile.id);
+      await dsl.expectProfileAbsent(profile.id);
+      await dsl.expectHandleUnknown(profile.handle);
+      await dsl.expectHandleUnknown(`old-${suffix}`);
+      await dsl.expectProfileSearchExcludes({ query: profile.handle, first: 10 }, profile.id);
     });
   });
 }

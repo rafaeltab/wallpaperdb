@@ -192,9 +192,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         colorReady: COLOR_UTILITY_VERSION,
         utilities,
       });
-      expect(
-        await Effect.runPromise(Effect.flip(store.fixture.adapter.read.search(selection(color))))
-      ).toMatchObject({ _tag: 'CatalogueUnavailable' });
+      await store.expectCatalogueUnavailable(store.fixture.adapter.read.search(selection(color)));
     } finally {
       await store.deleteDocument(store.options.wallpaperIndex, id);
     }
@@ -266,9 +264,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
             : selectedFault.startsWith('first-skip-full')
               ? { ...orderedSelection, size: 3 }
               : orderedSelection;
-        expect(
-          await Effect.runPromise(Effect.flip(proxy.adapter.read.search(requested)))
-        ).toMatchObject({ _tag: 'CatalogueUnavailable' });
+        await store.expectCatalogueUnavailable(proxy.adapter.read.search(requested));
       } finally {
         proxy.reset();
       }
@@ -316,9 +312,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         ).toHaveLength(4);
         try {
           proxy.injectFault(`non-color-cursor-${omission}`);
-          expect(
-            await Effect.runPromise(Effect.flip(proxy.adapter.read.search(requested)))
-          ).toMatchObject({ _tag: 'CatalogueUnavailable' });
+          await store.expectCatalogueUnavailable(proxy.adapter.read.search(requested));
         } finally {
           proxy.reset();
         }
@@ -336,9 +330,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         };
         try {
           proxy.injectFault(selectedFault);
-          expect(
-            await Effect.runPromise(Effect.flip(proxy.adapter.read.search(uncolored)))
-          ).toMatchObject({ _tag: 'CatalogueUnavailable' });
+          await store.expectCatalogueUnavailable(proxy.adapter.read.search(uncolored));
         } finally {
           proxy.reset();
         }

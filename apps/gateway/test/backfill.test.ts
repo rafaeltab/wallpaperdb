@@ -32,28 +32,28 @@ describe('Catalogue backfill', capabilityTests, () => {
   it.effect('waits for the live events of a new catalogue that requires no backfill', () =>
     Effect.gen(function* () {
       const caughtUp = yield* Deferred.make<void>();
-      const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         required: [],
         read: () => Effect.die('nothing asks for this backfill'),
         live: { catchUp: () => Deferred.await(caughtUp) },
       });
 
-      expect(yield* backfills.catalogue()).toBe('catching-up');
-      yield* Effect.forkChild(backfills.advance());
+      yield* dsl.expectCatalogueState('catching-up');
+      yield* Effect.forkChild(dsl.backfills.advance());
       yield* TestClock.adjust('1 minute');
-      expect(yield* backfills.catalogue()).toBe('catching-up');
+      yield* dsl.expectCatalogueState('catching-up');
 
       yield* Deferred.succeed(caughtUp, undefined);
       yield* TestClock.adjust(1);
-      expect(yield* backfills.catalogue()).toBe('complete');
-      expect(yield* status).toEqual({ source: 'profiles', required: false });
+      yield* dsl.expectCatalogueState('complete');
+      expect(yield* dsl.status).toEqual({ source: 'profiles', required: false });
     })
   );
 
   it.effect('writes every page, then waits for the live events before it is complete', () =>
     Effect.gen(function* () {
       const caughtUp = yield* Deferred.make<void>();
-      const { backfills, catalogue, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         read: gatewayDsl.backfills.profilePagesOf(
           new Map(['a', 'b', 'c', 'd', 'e'].map((id) => [id, 1])),
           2
@@ -61,25 +61,22 @@ describe('Catalogue backfill', capabilityTests, () => {
         live: { catchUp: () => Deferred.await(caughtUp) },
       });
 
-      expect(yield* backfills.catalogue()).toBe('backfilling');
-      yield* backfills.advance();
+      yield* dsl.expectCatalogueState('backfilling');
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust(1);
       for (const id of ['a', 'b', 'c', 'd', 'e']) {
-        expect((yield* catalogue.read(id))?.version, id).toBe(1);
+        yield* dsl.expectProfileVersion(id, 1);
       }
-      expect(yield* backfills.catalogue()).toBe('backfilling');
-      expect(yield* status).toMatchObject({
-        required: true,
-        run: { state: 'completed', pages: 3, facts: 5 },
-      });
+      yield* dsl.expectCatalogueState('backfilling');
+      yield* dsl.expectBackfillCompleted({ required: true, pages: 3, facts: 5 });
 
-      const advancing = yield* Effect.forkChild(backfills.advance());
+      const advancing = yield* Effect.forkChild(dsl.backfills.advance());
       yield* TestClock.adjust(1);
-      expect(yield* backfills.catalogue()).toBe('catching-up');
+      yield* dsl.expectCatalogueState('catching-up');
       yield* Deferred.succeed(caughtUp, undefined);
       yield* TestClock.adjust(1);
       expect(advancing.pollUnsafe()).toBeDefined();
-      expect(yield* backfills.catalogue()).toBe('complete');
+      yield* dsl.expectCatalogueState('complete');
     })
   );
 
@@ -93,39 +90,39 @@ describe('Catalogue backfill', capabilityTests, () => {
       yield* first.backfills.advance();
       yield* TestClock.adjust(1);
       yield* first.backfills.advance();
-      expect(yield* first.backfills.catalogue()).toBe('complete');
+      yield* first.expectCatalogueState('complete');
 
       const second = yield* gatewayDsl.backfills.inProcess({
         store,
         read: () => Effect.die('completed before'),
         live: { catchUp: () => Effect.die('caught up before') },
       });
-      expect(yield* second.backfills.catalogue()).toBe('complete');
+      yield* second.expectCatalogueState('complete');
       yield* second.backfills.advance();
-      expect(yield* second.backfills.catalogue()).toBe('complete');
+      yield* second.expectCatalogueState('complete');
     })
   );
 
   it.effect('stays incomplete while the live events cannot be inspected', () =>
     Effect.gen(function* () {
-      const { backfills } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         read: gatewayDsl.backfills.profilePagesOf(new Map(), 2),
         live: {
           catchUp: () => Effect.fail(new LiveProjectionUnavailable({ cause: 'controlled' })),
         },
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust(1);
-      expect(yield* Effect.flip(backfills.advance())).toBeInstanceOf(LiveProjectionUnavailable);
-      expect(yield* backfills.catalogue()).toBe('catching-up');
+      expect(yield* Effect.flip(dsl.backfills.advance())).toBeInstanceOf(LiveProjectionUnavailable);
+      yield* dsl.expectCatalogueState('catching-up');
     })
   );
 
   it.effect('does not undo a newer live update or a deletion', () =>
     Effect.gen(function* () {
       const catalogue = new ControlledProfiles();
-      const { backfills } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         catalogue,
         read: () =>
           Effect.gen(function* () {
@@ -136,10 +133,10 @@ describe('Catalogue backfill', capabilityTests, () => {
           }),
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust(1);
-      expect((yield* catalogue.read('a'))?.version).toBe(3);
-      expect(yield* catalogue.read('b')).toBeNull();
+      yield* dsl.expectProfileVersion('a', 3);
+      yield* dsl.expectProfileAbsent('b');
     })
   );
 
@@ -171,7 +168,7 @@ describe('Catalogue backfill', capabilityTests, () => {
         const { catalogue, profiles, forget } = erasure();
         const read = gatewayDsl.backfills.profilePagesOf(profiles, 100);
         let reads = 0;
-        const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+        const dsl = yield* gatewayDsl.backfills.inProcess({
           catalogue,
           read: (cursor) =>
             Effect.gen(function* () {
@@ -181,11 +178,11 @@ describe('Catalogue backfill', capabilityTests, () => {
             }),
         });
 
-        yield* backfills.advance();
+        yield* dsl.backfills.advance();
         yield* TestClock.adjust('6 minutes');
-        expect((yield* status).run).toMatchObject({ state: 'completed', facts: 8 });
+        yield* dsl.expectBackfillCompleted({ facts: 8 });
         expect(reads).toBe(2);
-        expect(yield* catalogue.read('erased')).toBeNull();
+        yield* dsl.expectProfileAbsent('erased');
       })
     );
 
@@ -193,7 +190,7 @@ describe('Catalogue backfill', capabilityTests, () => {
       Effect.gen(function* () {
         const { catalogue, profiles, forget } = erasure();
         let paused = 0;
-        const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+        const dsl = yield* gatewayDsl.backfills.inProcess({
           catalogue,
           read: gatewayDsl.backfills.profilePagesOf(profiles, 100),
           beforeWrite: (change) =>
@@ -207,10 +204,10 @@ describe('Catalogue backfill', capabilityTests, () => {
             }),
         });
 
-        yield* backfills.advance();
+        yield* dsl.backfills.advance();
         yield* TestClock.adjust('6 minutes');
-        expect((yield* status).run).toMatchObject({ state: 'completed', facts: 8 });
-        expect(yield* catalogue.read('erased')).toBeNull();
+        yield* dsl.expectBackfillCompleted({ facts: 8 });
+        yield* dsl.expectProfileAbsent('erased');
       })
     );
 
@@ -218,7 +215,7 @@ describe('Catalogue backfill', capabilityTests, () => {
       Effect.gen(function* () {
         const { catalogue, profiles, forget } = erasure();
         let failed = false;
-        const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+        const dsl = yield* gatewayDsl.backfills.inProcess({
           catalogue,
           read: gatewayDsl.backfills.profilePagesOf(profiles, 100),
           beforeWrite: () =>
@@ -231,10 +228,10 @@ describe('Catalogue backfill', capabilityTests, () => {
             }),
         });
 
-        yield* backfills.advance();
+        yield* dsl.backfills.advance();
         yield* TestClock.adjust('1 minute');
-        expect((yield* status).run).toMatchObject({ state: 'completed', facts: 8 });
-        expect(yield* catalogue.read('erased')).toBeNull();
+        yield* dsl.expectBackfillCompleted({ facts: 8 });
+        yield* dsl.expectProfileAbsent('erased');
       })
     );
 
@@ -258,7 +255,7 @@ describe('Catalogue backfill', capabilityTests, () => {
 
         const cursors: (string | undefined)[] = [];
         const read = gatewayDsl.backfills.profilePagesOf(profiles, 100);
-        const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+        const dsl = yield* gatewayDsl.backfills.inProcess({
           store,
           catalogue,
           read: (cursor) => {
@@ -266,14 +263,14 @@ describe('Catalogue backfill', capabilityTests, () => {
             return read(cursor);
           },
         });
-        yield* backfills.advance();
+        yield* dsl.backfills.advance();
         expect(cursors).toEqual([]);
         yield* TestClock.adjust('30 seconds');
-        yield* backfills.advance();
+        yield* dsl.backfills.advance();
         yield* TestClock.adjust(1);
         expect(cursors).toEqual([undefined]);
-        expect((yield* status).run).toMatchObject({ state: 'completed', facts: 8 });
-        expect(yield* catalogue.read('erased')).toBeNull();
+        yield* dsl.expectBackfillCompleted({ facts: 8 });
+        yield* dsl.expectProfileAbsent('erased');
       })
     );
 
@@ -281,17 +278,17 @@ describe('Catalogue backfill', capabilityTests, () => {
       Effect.gen(function* () {
         const read = gatewayDsl.backfills.profilePagesOf(new Map([['a', 1]]), 100);
         let reads = 0;
-        const { backfills, catalogue } = yield* gatewayDsl.backfills.inProcess({
+        const dsl = yield* gatewayDsl.backfills.inProcess({
           read: (cursor) => {
             reads++;
             return Effect.sleep('4 minutes').pipe(Effect.andThen(read(cursor)));
           },
         });
 
-        yield* backfills.advance();
+        yield* dsl.backfills.advance();
         yield* TestClock.adjust('4 minutes');
         expect(reads).toBe(1);
-        expect((yield* catalogue.read('a'))?.version).toBe(1);
+        yield* dsl.expectProfileVersion('a', 1);
       })
     );
   });
@@ -300,16 +297,16 @@ describe('Catalogue backfill', capabilityTests, () => {
     Effect.gen(function* () {
       const read = gatewayDsl.backfills.profilePagesOf(new Map([['a', 1]]), 2);
       let outages = 3;
-      const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         read: (cursor) =>
           outages-- > 0
             ? Effect.fail(new BackfillSourceUnavailable({ cause: 'controlled' }))
             : read(cursor),
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust('1 minute');
-      expect((yield* status).run).toMatchObject({ state: 'completed', facts: 1 });
+      yield* dsl.expectBackfillCompleted({ facts: 1 });
     })
   );
 
@@ -317,30 +314,27 @@ describe('Catalogue backfill', capabilityTests, () => {
     Effect.gen(function* () {
       const read = gatewayDsl.backfills.profilePagesOf(new Map([['a', 1]]), 2);
       let available = false;
-      const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         read: (cursor) =>
           available
             ? read(cursor)
             : Effect.fail(new BackfillSourceUnavailable({ cause: 'controlled' })),
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust('5 minutes');
-      expect((yield* status).run).toMatchObject({
-        state: 'failed',
-        failure: 'source-unavailable',
-      });
-      expect(yield* backfills.catalogue()).toBe('backfilling');
+      yield* dsl.expectBackfillFailed('source-unavailable');
+      yield* dsl.expectCatalogueState('backfilling');
 
       available = true;
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust(1);
-      expect((yield* status).run?.state).toBe('failed');
+      yield* dsl.expectBackfillFailed();
 
       yield* TestClock.adjust('5 minutes');
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust(1);
-      expect((yield* status).run?.state).toBe('completed');
+      yield* dsl.expectBackfillCompleted();
     })
   );
 
@@ -349,7 +343,7 @@ describe('Catalogue backfill', capabilityTests, () => {
       const store = new ControlledBackfillStore(['profiles']);
       const read = gatewayDsl.backfills.profilePagesOf(new Map([['a', 1]]), 2);
       let reads = 0;
-      const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         store,
         read: (cursor) => {
           reads++;
@@ -357,18 +351,16 @@ describe('Catalogue backfill', capabilityTests, () => {
         },
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust('10 seconds');
       store.available = false;
       // The transfer ends during the outage, so its result can't be stored at once either.
       yield* TestClock.adjust('5 minutes');
       store.available = true;
-      yield* backfills.advance();
-      expect(yield* backfills.start(gatewayDsl.backfills.operator, 'profiles')).toEqual({
-        _tag: 'AlreadyRunning',
-      });
+      yield* dsl.backfills.advance();
+      yield* dsl.expectStartOutcome('profiles', 'AlreadyRunning');
       yield* TestClock.adjust('5 seconds');
-      expect((yield* status).run).toMatchObject({ state: 'completed', facts: 1 });
+      yield* dsl.expectBackfillCompleted({ facts: 1 });
       expect(reads).toBe(1);
     })
   );
@@ -376,17 +368,17 @@ describe('Catalogue backfill', capabilityTests, () => {
   it.effect('shows a run that ended in a defect as failed', () =>
     Effect.gen(function* () {
       let reads = 0;
-      const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         read: () => {
           reads++;
           return Effect.die(new Error('controlled defect'));
         },
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust('1 minute');
-      expect((yield* status).run).toMatchObject({ state: 'failed', failure: 'internal-error' });
-      yield* backfills.advance();
+      yield* dsl.expectBackfillFailed('internal-error');
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust(1);
       expect(reads).toBe(1);
     })
@@ -396,7 +388,7 @@ describe('Catalogue backfill', capabilityTests, () => {
     Effect.gen(function* () {
       let reads = 0;
       const page: BackfillPage = { changes: [published(profile('a', 1))] };
-      const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         read: () =>
           Effect.sync(() => {
             reads++;
@@ -405,53 +397,41 @@ describe('Catalogue backfill', capabilityTests, () => {
         beforeWrite: () => Effect.succeed({ _tag: 'Rejected' }),
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust('1 minute');
-      expect((yield* status).run).toMatchObject({ state: 'failed', failure: 'rejected-fact' });
+      yield* dsl.expectBackfillFailed('rejected-fact');
       expect(reads).toBe(1);
     })
   );
 
   it.effect('fails instead of reading the same pages forever', () =>
     Effect.gen(function* () {
-      const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         read: () => Effect.succeed({ changes: [], next: 'same' }),
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust('5 minutes');
-      expect((yield* status).run).toMatchObject({
-        state: 'failed',
-        failure: 'source-unavailable',
-        pages: 1,
-      });
+      yield* dsl.expectBackfillFailed('source-unavailable', { pages: 1 });
     })
   );
 
   it.effect('lets an operator start a source again, but only once at a time', () =>
     Effect.gen(function* () {
-      const { backfills, status } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         required: [],
         read: () => Effect.sleep('1 minute').pipe(Effect.as({ changes: [] })),
       });
 
-      expect(yield* backfills.start(gatewayDsl.backfills.operator, 'unknown')).toEqual({
-        _tag: 'UnknownSource',
-      });
-      expect(yield* backfills.start(gatewayDsl.backfills.operator, 'profiles')).toEqual({
-        _tag: 'Started',
-      });
-      yield* backfills.advance();
+      yield* dsl.expectStartOutcome('unknown', 'UnknownSource');
+      yield* dsl.expectStartOutcome('profiles', 'Started');
+      yield* dsl.backfills.advance();
       yield* TestClock.adjust('50 seconds');
-      expect(yield* backfills.start(gatewayDsl.backfills.operator, 'profiles')).toEqual({
-        _tag: 'AlreadyRunning',
-      });
-      expect(yield* backfills.catalogue()).toBe('complete');
+      yield* dsl.expectStartOutcome('profiles', 'AlreadyRunning');
+      yield* dsl.expectCatalogueState('complete');
       yield* TestClock.adjust('10 seconds');
-      expect((yield* status).run?.state).toBe('completed');
-      expect(yield* backfills.start(gatewayDsl.backfills.operator, 'profiles')).toEqual({
-        _tag: 'Started',
-      });
+      yield* dsl.expectBackfillCompleted();
+      yield* dsl.expectStartOutcome('profiles', 'Started');
     })
   );
 
@@ -459,7 +439,7 @@ describe('Catalogue backfill', capabilityTests, () => {
     Effect.gen(function* () {
       const store = new ControlledBackfillStore(['profiles']);
       let interrupted = false;
-      const { backfills } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         store,
         read: () =>
           Effect.never.pipe(
@@ -471,7 +451,7 @@ describe('Catalogue backfill', capabilityTests, () => {
           ),
       });
 
-      yield* backfills.advance();
+      yield* dsl.backfills.advance();
       yield* store.claim('profiles', {
         id: 'other',
         now: '2026-01-01T00:00:00.000Z',
@@ -487,7 +467,7 @@ describe('Backfill supervision', drivingAdapterUnitTests, () => {
   it.effect('works towards a complete catalogue without an operator', () =>
     Effect.gen(function* () {
       let attempts = 0;
-      const { startSupervisor, backfills, catalogue } = yield* gatewayDsl.backfills.inProcess({
+      const dsl = yield* gatewayDsl.backfills.inProcess({
         read: gatewayDsl.backfills.profilePagesOf(new Map([['a', 1]]), 2),
         live: {
           catchUp: () =>
@@ -497,10 +477,10 @@ describe('Backfill supervision', drivingAdapterUnitTests, () => {
         },
       });
 
-      yield* startSupervisor();
+      yield* dsl.startSupervisor();
       yield* TestClock.adjust('10 seconds');
-      expect(yield* backfills.catalogue()).toBe('complete');
-      expect((yield* catalogue.read('a'))?.version).toBe(1);
+      yield* dsl.expectCatalogueState('complete');
+      yield* dsl.expectProfileVersion('a', 1);
       expect(attempts).toBe(2);
     })
   );

@@ -10,8 +10,13 @@ import {
 import { Effect, ManagedRuntime } from 'effect';
 import { Redis } from 'ioredis';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
+import { expect } from 'vitest';
 import { redisQuotaLayer } from '../../../src/adapters/redis/index.js';
-import { Quota, QuotaUsage } from '../../../src/capabilities/admission/index.js';
+import {
+  Quota,
+  type QuotaUnavailable,
+  QuotaUsage,
+} from '../../../src/capabilities/admission/index.js';
 
 export class RedisQuotaClusterProtocol {
   private container: StartedTestContainer | undefined;
@@ -41,11 +46,94 @@ export class RedisQuotaClusterProtocol {
     );
     const quota = await runtime.runPromise(Quota);
     const usage = await runtime.runPromise(QuotaUsage);
+    const takeEffect = (...args: Parameters<Quota['take']>) =>
+      quota.take(...args).pipe(Effect.catchTag('QuotaUnavailable', Effect.succeed));
+    const take = (...args: Parameters<Quota['take']>) => Effect.runPromise(takeEffect(...args));
+    const readUsage = () => Effect.runPromise(usage.read());
     return {
       usage,
-      quota: {
-        take: (...args: Parameters<Quota['take']>) =>
-          quota.take(...args).pipe(Effect.catchTag('QuotaUnavailable', Effect.succeed)),
+      quota: { take: takeEffect },
+      take,
+      async expectAllowed(
+        visitor: string,
+        limit: number,
+        windowMs: number,
+        cost: number,
+        expected?: { readonly remaining?: number }
+      ) {
+        const result = await take(visitor, limit, windowMs, cost);
+        expect(result).toMatchObject({ _tag: 'Allowed', ...expected });
+        return result;
+      },
+      async expectRateLimited(visitor: string, limit: number, windowMs: number, cost: number) {
+        const result = await take(visitor, limit, windowMs, cost);
+        expect(result).toMatchObject({ _tag: 'Limited' });
+        if (result._tag !== 'Limited') throw new Error('Expected quota denial');
+        return result;
+      },
+      async expectSaturated(visitor: string, limit: number, windowMs: number, cost: number) {
+        expect(await take(visitor, limit, windowMs, cost)).toMatchObject({ _tag: 'Saturated' });
+      },
+      async expectUnavailable(
+        visitor: string,
+        limit: number,
+        windowMs: number,
+        cost: number,
+        reason?: QuotaUnavailable['reason']
+      ) {
+        expect(await take(visitor, limit, windowMs, cost)).toMatchObject({
+          _tag: 'QuotaUnavailable',
+          ...(reason !== undefined ? { reason } : {}),
+        });
+      },
+      async expectEventuallyAllowed(
+        visitor: string,
+        limit: number,
+        windowMs: number,
+        cost: number,
+        expected?: { readonly remaining?: number },
+        options?: { readonly timeout?: number }
+      ) {
+        await expect
+          .poll(() => take(visitor, limit, windowMs, cost), options)
+          .toMatchObject({ _tag: 'Allowed', ...expected });
+      },
+      async expectEventuallyRateLimited(
+        visitor: string,
+        limit: number,
+        windowMs: number,
+        cost: number,
+        options?: { readonly timeout?: number }
+      ) {
+        await expect
+          .poll(() => take(visitor, limit, windowMs, cost), options)
+          .toMatchObject({ _tag: 'Limited' });
+      },
+      async expectEventuallyUnavailable(
+        visitor: string,
+        limit: number,
+        windowMs: number,
+        cost: number,
+        options?: { readonly timeout?: number }
+      ) {
+        await expect
+          .poll(() => take(visitor, limit, windowMs, cost), options)
+          .toMatchObject({ _tag: 'QuotaUnavailable' });
+      },
+      async expectUsageAvailable(expected?: {
+        readonly points?: number;
+        readonly activeIps?: number;
+      }) {
+        expect(await readUsage()).toMatchObject({ _tag: 'Available', ...expected });
+      },
+      async expectUsageUnavailable() {
+        expect(await readUsage()).toEqual({ _tag: 'Unavailable' });
+      },
+      async expectUsageEventuallyAvailable(options?: { readonly timeout?: number }) {
+        await expect.poll(readUsage, options).toMatchObject({ _tag: 'Available' });
+      },
+      async expectUsageEventuallyUnavailable(options?: { readonly timeout?: number }) {
+        await expect.poll(readUsage, options).toEqual({ _tag: 'Unavailable' });
       },
       dispose: () => runtime.dispose(),
     };

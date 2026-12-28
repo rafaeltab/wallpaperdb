@@ -5,15 +5,6 @@ import { Redacted } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { expect } from 'vitest';
 import { type CatalogueBackfill, createApp } from '../../../src/app.js';
-import type {
-  ColorQuery,
-  Profile,
-  ProfileSearchOutcome,
-  RenditionFilter,
-  SearchProfiles,
-  SearchWallpapers,
-  Wallpaper,
-} from '../../../src/capabilities/catalogue/index.js';
 import type { Config } from '../../../src/config.js';
 import { createGatewayTester } from '../../setup.js';
 import {
@@ -27,163 +18,11 @@ import {
   buildCloudEvent,
   buildProfilePublished,
 } from '../domain/events.js';
-import {
-  browseAllWallpapersViaGraphql,
-  browseAllWallpaperSummariesViaGraphql,
-  browseWallpaperSummariesViaGraphql,
-  type GraphqlExecutor,
-  queryProfileByHandleViaGraphql,
-  queryProfileViaGraphql,
-  queryWallpaperSummaryViaGraphql,
-  searchProfilesViaGraphql,
-  type WallpaperSummary,
-  type WallpaperSummaryPage,
-} from '../drivers/graphql-codec.js';
-import type { CatalogueOutcome, ProfileByHandleLookup } from './catalogue-protocol.js';
+import { defaultGatewayOperatorToken, GatewayInstanceDsl } from '../gateway-instance-dsl.js';
+
+export { defaultGatewayOperatorToken, GatewayInstanceDsl };
 
 export const defaultGatewayBackfillToken = 'gateway-backfill-token-of-more-than-32-characters';
-export const defaultGatewayOperatorToken = 'gateway-operator-token-of-more-than-32-characters';
-
-type ProfileSearchPage = Extract<ProfileSearchOutcome, { _tag: 'Found' }>['value'];
-
-function unwrapCatalogueOutcome<A>(outcome: CatalogueOutcome<A>, operation: string): A {
-  if (outcome._tag === 'Unavailable') {
-    throw new Error(`Gateway ${operation} unavailable: ${String(outcome.cause)}`);
-  }
-  return outcome.value;
-}
-
-export class GatewayInstanceDsl {
-  private readonly executeGraphql: GraphqlExecutor;
-
-  constructor(
-    readonly app: FastifyInstance,
-    private readonly operatorToken = defaultGatewayOperatorToken
-  ) {
-    this.executeGraphql = (query, variables) => this.query(query, variables);
-  }
-
-  async query(document: string, variables?: Record<string, unknown>) {
-    const response = await this.app.inject({
-      method: 'POST',
-      url: '/graphql',
-      payload: variables ? { query: document, variables } : { query: document },
-    });
-    return {
-      status: response.statusCode,
-      // biome-ignore lint/suspicious/noExplicitAny: GraphQL response payloads vary by query shape
-      body: response.json() as any,
-    };
-  }
-
-  ready() {
-    return this.app.inject({ url: '/ready' });
-  }
-
-  health() {
-    return this.app.inject({ url: '/health' });
-  }
-
-  async expectEventuallyReady(timeout = 15_000, interval = 25) {
-    await expect.poll(async () => (await this.ready()).statusCode, { timeout, interval }).toBe(200);
-  }
-
-  operateBackfills(method: 'GET' | 'POST', path = '') {
-    return this.app.inject({
-      method,
-      url: `/internal/backfills${path}`,
-      headers: { authorization: `Bearer ${this.operatorToken}` },
-    });
-  }
-
-  async getWallpaper(id: string): Promise<WallpaperSummary | null> {
-    return unwrapCatalogueOutcome(
-      await queryWallpaperSummaryViaGraphql(this.executeGraphql, id),
-      'getWallpaper'
-    );
-  }
-
-  async browseWallpapers(query: SearchWallpapers = {}): Promise<WallpaperSummaryPage> {
-    return unwrapCatalogueOutcome(
-      await browseWallpaperSummariesViaGraphql(this.executeGraphql, query),
-      'browseWallpapers'
-    );
-  }
-
-  async browseAllWallpapers(
-    query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
-  ): Promise<WallpaperSummary[]> {
-    return unwrapCatalogueOutcome(
-      await browseAllWallpaperSummariesViaGraphql(this.executeGraphql, query),
-      'browseAllWallpapers'
-    );
-  }
-
-  async browseAllDetailedWallpapers(
-    query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
-  ): Promise<Wallpaper[]> {
-    return unwrapCatalogueOutcome(
-      await browseAllWallpapersViaGraphql(this.executeGraphql, query),
-      'browseAllDetailedWallpapers'
-    );
-  }
-
-  async rankWallpapersByColor(options: {
-    profileId?: string;
-    rendition?: RenditionFilter;
-    color: ColorQuery;
-    first?: number;
-  }): Promise<WallpaperSummary[]> {
-    return this.browseAllWallpapers(options);
-  }
-
-  async getProfile(id: string): Promise<Profile | null> {
-    return unwrapCatalogueOutcome(
-      await queryProfileViaGraphql(this.executeGraphql, id),
-      'getProfile'
-    );
-  }
-
-  async getProfileByHandle(handle: string): Promise<ProfileByHandleLookup> {
-    return unwrapCatalogueOutcome(
-      await queryProfileByHandleViaGraphql(this.executeGraphql, handle),
-      'getProfileByHandle'
-    );
-  }
-
-  async searchProfiles(query: SearchProfiles): Promise<ProfileSearchPage> {
-    const outcome = unwrapCatalogueOutcome(
-      await searchProfilesViaGraphql(this.executeGraphql, query),
-      'searchProfiles'
-    );
-    if (outcome._tag !== 'Found') {
-      throw new Error(`Gateway searchProfiles returned ${outcome._tag}`);
-    }
-    return outcome.value;
-  }
-
-  async getProfilePicture(
-    id: string
-  ): Promise<{ id: string; hdr: Profile['pictureHdr'] | null } | null> {
-    const profile = await this.getProfile(id);
-    if (!profile?.pictureAssetId) return null;
-    return { id: profile.pictureAssetId, hdr: profile.pictureHdr ?? null };
-  }
-
-  async hasProfile(id: string): Promise<boolean> {
-    return (await this.getProfile(id)) !== null;
-  }
-
-  async visibleWallpapers(
-    filter: { profileId?: string; rendition?: RenditionFilter } = {}
-  ): Promise<WallpaperSummary[]> {
-    return this.browseAllWallpapers(filter);
-  }
-
-  close() {
-    return this.app.close();
-  }
-}
 
 export class GatewayStackProtocol {
   readonly tester;
@@ -548,6 +387,19 @@ export class GatewayStackProtocol {
   async indexExists(index: string): Promise<boolean> {
     const { body } = await this.getManagedSearchClient().indices.exists({ index });
     return Boolean(body);
+  }
+
+  async expectColorRecordCount(
+    assetIds: readonly string[],
+    expectedCount: number,
+    index = this.tester.search.options.assetColorsIndex,
+    message?: string
+  ) {
+    expect(await this.countAssetColorRecords(assetIds, index), message).toBe(expectedCount);
+  }
+
+  async expectDocumentEventuallyAbsent(index: string, id: string, timeout = 10_000) {
+    await expect.poll(() => this.documentExists(index, id), { timeout }).toBe(false);
   }
 
   async createAndCloseIndex(index: string): Promise<void> {

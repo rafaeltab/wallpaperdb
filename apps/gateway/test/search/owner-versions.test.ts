@@ -50,7 +50,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
   ])('keeps the newest facts of every owner when they arrive %s', async (id, arrivals) => {
     await store.recordAll(arrivals(id));
     expect(await store.readWallpaperSource(id)).toMatchObject(newest(id));
-    expect(await store.readWallpaper(id)).toMatchObject({
+    await store.expectWallpaperVisible(id, {
       profileId: 'owner-2',
       asset: { capabilities: [{ kind: 'qualified' }, { kind: 'original-only' }] },
     });
@@ -69,7 +69,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     await store.recordAll(history(id).older);
     const before = await store.readWallpaperSource(id);
 
-    expect(await store.record(colors(id, 7))).toEqual({ _tag: 'Completed' });
+    await store.expectRecordedCompleted(colors(id, 7));
     expect(await store.readWallpaperSource(id)).toEqual({
       ...before,
       colorVer: 7,
@@ -78,7 +78,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     });
 
     const measured = await store.readWallpaperSource(id);
-    expect(await store.record(publication(id, 2))).toEqual({ _tag: 'Completed' });
+    await store.expectRecordedCompleted(publication(id, 2));
     expect(await store.readWallpaperSource(id)).toEqual({
       ...measured,
       userId: 'owner-2',
@@ -101,19 +101,14 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     const key = Object.keys(red).find((name) => red[name] > darkRed[name] && darkRed[name] > 0);
     if (!key) throw new Error('Expected a utility that ranks red first');
 
-    const ranked = async () => {
-      const { entries } = await store.searchWallpapers({
-        size: 10,
-        sortOrder: 'desc',
-        profileId: 'ranked-owner',
-        color: { targetCount: 1, utilities: [{ key, multiplicity: 1 }] },
-      });
-      return entries.map(({ wallpaper }) => wallpaper.wallpaperId);
+    const colorQuery = {
+      profileId: 'ranked-owner',
+      color: { targetCount: 1, utilities: [{ key, multiplicity: 1 }] },
     };
 
-    expect(await ranked()).toEqual([changed, steady]);
+    await store.expectRankedWallpapers([changed, steady], colorQuery);
     await store.record(colors(changed, 2, 'dark-red'));
-    expect(await ranked()).toEqual([steady, changed]);
+    await store.expectRankedWallpapers([steady, changed], colorQuery);
   });
 
   it('completes an interrupted join with the newest colors when older ones are redelivered', async () => {
@@ -123,7 +118,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     await store.record(colors(id, 2));
     await store.indexDocument(store.options.wallpaperIndex, id, before ?? {});
 
-    expect(await store.record(colors(id, 1))).toEqual({ _tag: 'Completed' });
+    await store.expectRecordedCompleted(colors(id, 1));
     expect(await store.readWallpaperSource(id)).toMatchObject({
       colorVer: 2,
       colorSnapshot: newest(id).colorSnapshot,
@@ -139,7 +134,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
       delivery(id, '10', originalOnlyDelivery),
       colors(id, 2, 'red'),
     ]) {
-      expect(await store.record(change)).toEqual({ _tag: 'Ignored' });
+      await store.expectRecordedIgnored(change);
     }
     expect(await store.readWallpaperSource(id)).toEqual(before);
   });
@@ -153,12 +148,12 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     expect(await store.removeAssetColorRevision(`asset-${id}`)).toBe(1);
 
     for (const change of [publication(id, 1, 'someone-else'), colors(id, 1, 'dark-red')]) {
-      expect(await store.record(change)).toEqual({ _tag: 'Ignored' });
+      await store.expectRecordedIgnored(change);
     }
     expect(await store.readWallpaperSource(id)).toEqual(unversioned);
 
     for (const change of history(id).newer) {
-      expect(await store.record(change)).toEqual({ _tag: 'Completed' });
+      await store.expectRecordedCompleted(change);
     }
     expect(await store.readWallpaperSource(id)).toMatchObject(newest(id));
   });
@@ -176,9 +171,8 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     ],
   ])('leaves and restores nothing after a %s, whatever its version', async (id, end) => {
     await store.recordAll([...history(id).older, end(id)]);
-    expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
-    const remains = { wallpaperId: id, deleted: true, deletedAt: expect.any(String) };
-    expect(await store.readWallpaperSource(id)).toEqual(remains);
+    await store.expectColorRecordCount(`asset-${id}`, 0);
+    await store.expectTombstonedWallpaper(id);
 
     const late = [
       ...history(id).older,
@@ -188,13 +182,13 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
       colors(id, 100),
     ];
     await store.recordAll(late);
-    expect(await store.readWallpaperSource(id)).toEqual(remains);
+    await store.expectTombstonedWallpaper(id);
 
     // The sweep removes the tombstone after 14 days.
     await store.deleteDocument(store.options.wallpaperIndex, id);
     await store.recordAll(late);
-    expect(await store.readWallpaperSource(id)).toBeUndefined();
-    expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
-    expect(await store.readWallpaper(id)).toBeNull();
+    await store.expectWallpaperSourceAbsent(id);
+    await store.expectColorRecordCount(`asset-${id}`, 0);
+    await store.expectWallpaperAbsent(id);
   });
 });

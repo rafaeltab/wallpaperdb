@@ -96,7 +96,7 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
         terminal: true,
       });
       await stack.waitForStreamsDrained(['WALLPAPER', 'ASSET'], waiting.timeout);
-      expect((await gateway.ready()).statusCode).toBe(503);
+      await gateway.expectNotReady();
 
       network.deliver();
       await gateway.expectEventuallyReady(waiting.timeout);

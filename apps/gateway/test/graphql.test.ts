@@ -324,11 +324,9 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     const gateway = await graphql.controlled();
     gateway.givenWallpaper(null).givenProfile(null);
 
-    expect((await gateway.getWallpaper('wlpr_missing')).body.data).toEqual({ getWallpaper: null });
-    expect((await gateway.getProfile('missing')).body.data).toEqual({ profile: null });
-    expect((await gateway.getProfileByHandle('missing')).body.data).toEqual({
-      profileByHandle: null,
-    });
+    gateway.expectNullField(await gateway.getWallpaper('wlpr_missing'), 'getWallpaper');
+    gateway.expectNullField(await gateway.getProfile('missing'), 'profile');
+    gateway.expectNullField(await gateway.getProfileByHandle('missing'), 'profileByHandle');
 
     gateway.givenProfile({ ...sampleGraphqlProfile, pictureAssetId: null });
     expect(
@@ -414,8 +412,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
 
     const response = await gateway.searchProfiles({ query: 'a' });
 
-    expect(response.body.data).toBeNull();
-    gateway.expectErrorCode(response, code);
+    gateway.expectError(response, code, { nullData: true });
     expect(JSON.stringify(response)).not.toContain('private search failure');
   });
 
@@ -497,9 +494,8 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
 
     const response = await read(gateway);
 
-    expect(response.body.errors[0]).toMatchObject({
+    gateway.expectError(response, 'SERVICE_UNAVAILABLE', {
       message: 'The catalogue is temporarily unavailable',
-      extensions: { code: 'SERVICE_UNAVAILABLE' },
     });
   });
 
@@ -509,9 +505,8 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
 
     const response = await gateway.getWallpaper('wlpr_a');
 
-    expect(response.body.errors[0]).toMatchObject({
+    gateway.expectError(response, 'INTERNAL_SERVER_ERROR', {
       message: 'An unexpected error occurred',
-      extensions: { code: 'INTERNAL_SERVER_ERROR' },
     });
     expect(JSON.stringify(response)).not.toContain('vendor secret');
   });

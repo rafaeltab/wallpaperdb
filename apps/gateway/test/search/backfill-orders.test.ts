@@ -46,7 +46,9 @@ describe('The three backfills of a Wallpaper', drivenAdapterIntegrationTests, ()
           }),
       ],
     ])
-  )('complete one Wallpaper with its newest facts in the order %s', async (id, order) => {
+  )('complete one Wallpaper with its newest facts in the order %s', async (_name, order) => {
+    const ids = store.aliases();
+    const id = ids.wallpaper('kept');
     for (const [, change] of order) await store.record(change(id));
     expect(await store.readWallpaperSource(id)).toMatchObject({
       userId: `owner-${id}`,
@@ -67,7 +69,9 @@ describe('The three backfills of a Wallpaper', drivenAdapterIntegrationTests, ()
         (id: string) => buildAssetCapabilitiesAnnounced(`asset-${id}`, '10', 'terminal'),
       ] as Step,
     ].flatMap((end) => named([...pages, end]))
-  )('never complete a deleted Wallpaper in the order %s', async (id, order) => {
+  )('never complete a deleted Wallpaper in the order %s', async (_name, order) => {
+    const ids = store.aliases();
+    const id = ids.wallpaper('deleted');
     for (const [, change] of order) await store.record(change(id));
     // The rest of what one owner knows can arrive once more, from a repeated run.
     for (const [, change] of pages) await store.record(change(id));

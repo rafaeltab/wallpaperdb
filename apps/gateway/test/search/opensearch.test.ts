@@ -70,15 +70,19 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     'date_optional_time',
     'epoch_millis||strict_date_optional_time',
   ])('accepts ISO-compatible date format %s for projected timestamps', async (format) => {
-    const index = store.search.index(`iso-dates-${format.replaceAll('|', '-').toLowerCase()}`);
+    const ids = store.aliases();
+    const index = store.search.index(ids.index('iso-dates'));
+    const probe = ids.wallpaper('probe');
+    const projected = ids.wallpaper('projected');
+    const owner = ids.profile('owner');
     try {
       await store.createWallpaperIndexWithDateFormat(index, ['uploadedAt', 'updatedAt'], format);
       await store.indexDocument(
         index,
-        'iso-date-probe',
+        probe,
         {
-          wallpaperId: 'iso-date-probe',
-          userId: 'owner',
+          wallpaperId: probe,
+          userId: owner,
           uploadedAt: DEFAULT_TIMESTAMP,
           updatedAt: DEFAULT_TIMESTAMP,
         },
@@ -88,14 +92,14 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       try {
         await Effect.runPromise(
           compatible.project.record(
-            buildWallpaperPublished('iso-date-projection', {
-              profileId: 'owner',
+            buildWallpaperPublished(projected, {
+              profileId: owner,
               source: 'wallpaperdb/test',
-              eventId: 'iso-date-upload',
+              eventId: ids.event('upload'),
             })
           )
         );
-        expect(await store.readSource(index, 'iso-date-projection')).toMatchObject({
+        expect(await store.readSource(index, projected)).toMatchObject({
           uploadedAt: DEFAULT_TIMESTAMP,
           updatedAt: DEFAULT_TIMESTAMP,
         });
@@ -110,16 +114,18 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   it.each(['uploadedAt', 'updatedAt'] as const)(
     'rejects an existing %s date mapping that cannot parse ISO timestamps',
     async (field) => {
-      const index = store.search.index(`epoch-millis-${field.toLowerCase()}`);
+      const ids = store.aliases();
+      const index = store.search.index(ids.index('epoch-millis'));
+      const probe = ids.wallpaper('probe');
       try {
         await store.createWallpaperIndexWithDateFormat(index, [field], 'epoch_millis');
         await expect(
           store.indexDocument(
             index,
-            'iso-date-probe',
+            probe,
             {
-              wallpaperId: 'iso-date-probe',
-              userId: 'owner',
+              wallpaperId: probe,
+              userId: ids.profile('owner'),
               uploadedAt: DEFAULT_TIMESTAMP,
               updatedAt: DEFAULT_TIMESTAMP,
             },
@@ -150,95 +156,108 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   );
 
   it('publishes a wallpaper and makes the completed write immediately readable', async () => {
-    store.expectCompleted(await publish('published'));
-    await store.expectWallpaperVisible('published', {
-      wallpaperId: 'published',
-      profileId: 'published',
-      asset: { id: 'asset-published' },
+    const ids = store.aliases();
+    const id = ids.wallpaper('published');
+    store.expectCompleted(await publish(id));
+    await store.expectWallpaperVisible(id, {
+      wallpaperId: id,
+      profileId: id,
+      asset: { id: `asset-${id}` },
       uploadedAt: DEFAULT_TIMESTAMP,
       updatedAt: DEFAULT_TIMESTAMP,
     });
   });
 
   it('keeps projection and read outcomes authoritative when metric recording fails', async () => {
+    const ids = store.aliases();
+    const id = ids.wallpaper('telemetry');
     metrics.setGlobalMeterProvider({
       getMeter() {
         throw new Error('Metrics unavailable');
       },
     });
     try {
-      store.expectCompleted(await publish('telemetry-failure'));
-      await store.expectWallpaperVisible('telemetry-failure', { wallpaperId: 'telemetry-failure' });
-      await store.expectVisibleWallpapers(['telemetry-failure'], {
-        profileId: 'telemetry-failure',
-      });
-      store.expectIgnored(await publish('telemetry-failure'));
+      store.expectCompleted(await publish(id));
+      await store.expectWallpaperVisible(id, { wallpaperId: id });
+      await store.expectVisibleWallpapers([id], { profileId: id });
+      store.expectIgnored(await publish(id));
     } finally {
       metrics.disable();
     }
   });
 
   it('retains enrichment when a publication is replayed', async () => {
-    await publish('replayed');
-    await addColors('replayed');
-    store.expectIgnored(await publish('replayed'));
-    const persisted = await store.readWallpaperSource('replayed');
+    const ids = store.aliases();
+    const id = ids.wallpaper('replayed');
+    await publish(id);
+    await addColors(id);
+    store.expectIgnored(await publish(id));
+    const persisted = await store.readWallpaperSource(id);
     expect((persisted?.colorSnapshot as { descriptor?: unknown } | undefined)?.descriptor).toEqual(
       colors
     );
   });
 
   it('durably retains enrichment arriving before publication and hides unfinished wallpapers from readers', async () => {
-    await addColors('out-of-order');
-    await store.expectWallpaperAbsent('out-of-order');
+    const ids = store.aliases();
+    const id = ids.wallpaper('out-of-order');
+    await addColors(id);
+    await store.expectWallpaperAbsent(id);
     const before = await search({ size: 100 });
     expect(before.entries).toHaveLength(before.total);
-    expect(before.entries.some((entry) => entry.wallpaper.wallpaperId === 'out-of-order')).toBe(
-      false
-    );
-    await publish('out-of-order');
-    await store.expectWallpaperVisible('out-of-order', { asset: { id: 'asset-out-of-order' } });
-    await store.expectVisibleWallpapers(['out-of-order'], { profileId: 'out-of-order' });
+    expect(before.entries.some((entry) => entry.wallpaper.wallpaperId === id)).toBe(false);
+    await publish(id);
+    await store.expectWallpaperVisible(id, { asset: { id: `asset-${id}` } });
+    await store.expectVisibleWallpapers([id], { profileId: id });
   });
 
   it('retains the first Default Source color snapshot when another measurement is replayed', async () => {
-    await publish('color-order');
-    const current = measured('color-order', DEFAULT_TIMESTAMP, 'dark-red').descriptor;
-    await addColors('color-order', current, '2026-02-01T00:00:00.000Z');
-    store.expectIgnored(await addColors('color-order'));
-    const persisted = await store.readWallpaperSource('color-order');
+    const ids = store.aliases();
+    const id = ids.wallpaper('color-order');
+    await publish(id);
+    const current = measured(id, DEFAULT_TIMESTAMP, 'dark-red').descriptor;
+    await addColors(id, current, '2026-02-01T00:00:00.000Z');
+    store.expectIgnored(await addColors(id));
+    const persisted = await store.readWallpaperSource(id);
     expect((persisted?.colorSnapshot as { descriptor?: unknown } | undefined)?.descriptor).toEqual(
       current
     );
   });
 
   it('preserves newer enrichment timestamp when publication arrives late', async () => {
-    await addColors('late-upload', colors, '2026-02-01T00:00:00.000Z');
-    await publish('late-upload');
-    await store.expectWallpaperVisible('late-upload', { updatedAt: '2026-02-01T00:00:00.000Z' });
+    const ids = store.aliases();
+    const id = ids.wallpaper('late-upload');
+    await addColors(id, colors, '2026-02-01T00:00:00.000Z');
+    await publish(id);
+    await store.expectWallpaperVisible(id, { updatedAt: '2026-02-01T00:00:00.000Z' });
   });
 
   it('returns null for a missing wallpaper', async () => {
-    await store.expectWallpaperAbsent('missing');
+    const ids = store.aliases();
+    await store.expectWallpaperAbsent(ids.wallpaper('missing'));
   });
 
   it('returns an empty page for unmatched filters', async () => {
-    expect(await search({ profileId: 'missing-profile' })).toEqual({ entries: [], total: 0 });
+    const ids = store.aliases();
+    expect(await search({ profileId: ids.profile('missing') })).toEqual({ entries: [], total: 0 });
   });
 
   it('paginates in both directions with stable search-after cursors', async () => {
-    for (let index = 0; index < 4; index++) await publish(`pagination-${index}`, 'pagination');
-    const first = await store.expectVisibleWallpapers(['pagination-0', 'pagination-1'], {
-      profileId: 'pagination',
+    const ids = store.aliases();
+    const owner = ids.profile('owner');
+    const items = [0, 1, 2, 3].map((index) => ids.wallpaper(`item-${index}`));
+    for (const id of items) await publish(id, owner);
+    const first = await store.expectVisibleWallpapers([items[0], items[1]], {
+      profileId: owner,
       size: 2,
     });
-    const second = await store.expectVisibleWallpapers(['pagination-2', 'pagination-3'], {
-      profileId: 'pagination',
+    const second = await store.expectVisibleWallpapers([items[2], items[3]], {
+      profileId: owner,
       size: 2,
       searchAfter: first.entries.at(-1)?.cursor,
     });
-    await store.expectVisibleWallpapers(['pagination-1', 'pagination-0'], {
-      profileId: 'pagination',
+    await store.expectVisibleWallpapers([items[1], items[0]], {
+      profileId: owner,
       size: 2,
       searchAfter: second.entries[0]?.cursor,
       sortOrder: 'desc',
@@ -249,7 +268,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     { mode: 'conflict' as const, attempts: 6 },
     { mode: 'unavailable' as const, attempts: 1 },
   ])('never marks rejected writes ready and bounds $mode attempts', async ({ mode, attempts }) => {
-    const id = `fault-${mode}`;
+    const ids = store.aliases();
+    const id = ids.wallpaper('fault');
     await publish(id);
     const fault = await store.startFaultyProjectionProxy(id, mode);
     try {
@@ -266,7 +286,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
 
   it('replays an ambiguously acknowledged complete write without another write', async () => {
-    const id = 'fault-ambiguous';
+    const ids = store.aliases();
+    const id = ids.wallpaper('ambiguous');
     await publish(id);
     const fault = await store.startFaultyProjectionProxy(id, 'ambiguous');
     try {
@@ -280,7 +301,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
 
   it('keeps interrupted work ineligible until a complete retry commits', async () => {
-    const id = 'fault-interrupted';
+    const ids = store.aliases();
+    const id = ids.wallpaper('interrupted');
     await publish(id);
     const fault = await store.startFaultyProjectionProxy(id, 'stall');
     try {
@@ -297,10 +319,12 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
 
   it('stores every complete utility as indexed float doc values without utility source', async () => {
-    await publish('bank-parity');
-    await addColors('bank-parity');
-    expect(await bank('bank-parity')).toEqual(colorFixture.utilities);
-    const stored = await store.readWallpaperSource('bank-parity');
+    const ids = store.aliases();
+    const id = ids.wallpaper('bank-parity');
+    await publish(id);
+    await addColors(id);
+    expect(await bank(id)).toEqual(colorFixture.utilities);
+    const stored = await store.readWallpaperSource(id);
     expect(stored?.utilities).toBeUndefined();
     expect(stored?.colorHistogram).toBeUndefined();
     expect(stored?.colorReady).toBe(COLOR_UTILITY_VERSION);
@@ -312,31 +336,37 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
 
   it('keeps the entire utility bank after interleaved metadata updates and duplicate colors', async () => {
-    await addColors('metadata-bank');
+    const ids = store.aliases();
+    const id = ids.wallpaper('metadata-bank');
+    await addColors(id);
     await Promise.all([
-      publish('metadata-bank'),
-      store.record(buildAssetCapabilitiesAnnounced('asset-metadata-bank', '2')),
+      publish(id),
+      store.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '2')),
     ]);
-    store.expectIgnored(await addColors('metadata-bank'));
-    expect(await bank('metadata-bank')).toEqual(colorFixture.utilities);
-    await store.expectWallpaperVisible('metadata-bank', { asset: { id: 'asset-metadata-bank' } });
+    store.expectIgnored(await addColors(id));
+    expect(await bank(id)).toEqual(colorFixture.utilities);
+    await store.expectWallpaperVisible(id, { asset: { id: `asset-${id}` } });
   });
 
   it('preserves valid stored timestamp representations and fractional precision', async () => {
+    const ids = store.aliases();
+    const id = ids.wallpaper('timestamp');
+    const assetId = ids.asset('timestamp');
+    const owner = ids.profile('owner');
     for (const uploadedAt of [
       '2024-02-29T12:34:56.123456Z',
       '2000-02-29T12:34Z',
       '2026-01-01T00:00:00Z',
     ]) {
-      await store.indexWallpaperDocument('timestamp-representation', {
-        wallpaperId: 'timestamp-representation',
-        userId: 'owner',
+      await store.indexWallpaperDocument(id, {
+        wallpaperId: id,
+        userId: owner,
         asset: {
-          assetId: 'asset-timestamp',
+          assetId,
           deliverable: true,
           revision: '1',
           snapshot: {
-            assetId: 'asset-timestamp',
+            assetId,
             revision: '1',
             terminal: false,
             ...originalOnlyDelivery,
@@ -345,12 +375,13 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
         uploadedAt,
         updatedAt: DEFAULT_TIMESTAMP,
       });
-      expect((await store.readWallpaper('timestamp-representation'))?.uploadedAt).toBe(uploadedAt);
+      expect((await store.readWallpaper(id))?.uploadedAt).toBe(uploadedAt);
     }
   });
 
   it('translates a rejected storage mutation into a permanent application outcome', async () => {
-    const strictIndex = store.search.index('strict-wallpapers');
+    const ids = store.aliases();
+    const strictIndex = store.search.index(ids.index('strict-wallpapers'));
     const strict = await acquireSearchFixture({ ...store.options, wallpaperIndex: strictIndex });
     await store.deleteIndex(strictIndex);
     await store.createIndex(strictIndex, { mappings: { dynamic: 'strict', properties: {} } });
@@ -358,10 +389,10 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       store.expectRejected(
         await Effect.runPromise(
           strict.project.record(
-            buildWallpaperPublished('rejected', {
-              profileId: 'profile',
+            buildWallpaperPublished(ids.wallpaper('rejected'), {
+              profileId: ids.profile('owner'),
               source: 'wallpaperdb/test',
-              eventId: 'rejected',
+              eventId: ids.event('rejected'),
             })
           )
         ),
@@ -373,28 +404,31 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   });
 
   it('retains typed projection and catalogue failures for unavailable storage', async () => {
-    const closedIndex = store.search.index('closed-wallpapers');
+    const ids = store.aliases();
+    const closedIndex = store.search.index(ids.index('closed-wallpapers'));
     const missing = await acquireSearchFixture({ ...store.options, wallpaperIndex: closedIndex });
+    const id = ids.wallpaper('retry');
     await store.closeIndex(closedIndex);
     try {
       await store.expectProjectionUnavailable(
         missing.project.record(
-          buildWallpaperPublished('retry', {
-            profileId: 'profile',
+          buildWallpaperPublished(id, {
+            profileId: ids.profile('owner'),
             source: 'wallpaperdb/test',
-            eventId: 'retry',
+            eventId: ids.event('retry'),
           })
         )
       );
-      await store.expectCatalogueUnavailable(missing.adapter.read.wallpaper('retry'));
+      await store.expectCatalogueUnavailable(missing.adapter.read.wallpaper(id));
     } finally {
       await missing.dispose();
     }
   });
 
   it('distinguishes an unavailable index from an absent catalogue record', async () => {
-    const absentWallpapers = store.search.index('absent-wallpapers');
-    const absentProfiles = store.search.index('absent-profiles');
+    const ids = store.aliases();
+    const absentWallpapers = store.search.index(ids.index('absent-wallpapers'));
+    const absentProfiles = store.search.index(ids.index('absent-profiles'));
     const missing = await acquireSearchFixture({
       ...store.options,
       wallpaperIndex: absentWallpapers,
@@ -402,8 +436,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     });
     await store.deleteIndex([absentWallpapers, absentProfiles]);
     try {
-      await store.expectCatalogueUnavailable(missing.adapter.read.wallpaper('missing'));
-      await store.expectCatalogueUnavailable(missing.adapter.read.profile('missing'));
+      await store.expectCatalogueUnavailable(missing.adapter.read.wallpaper(ids.wallpaper('missing')));
+      await store.expectCatalogueUnavailable(missing.adapter.read.profile(ids.profile('missing')));
     } finally {
       await missing.dispose();
     }

@@ -5,9 +5,12 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { serveEmptyOwners, startUserApplication } from '../dsl/protocols/owner-applications.js';
-import { slowNetwork } from '../dsl/protocols/slow-network.js';
 import { gatewayDsl } from '../dsl/index.js';
+import {
+  serveEmptyOwners,
+  slowNetwork,
+  startUserApplication,
+} from '../dsl/protocols/owner-applications.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const waiting = { timeout: 20_000 };

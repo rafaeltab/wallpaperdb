@@ -322,10 +322,13 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     header.write('WEBPVP8X', 8);
     header.writeUInt32LE(10, 16);
     header[20] = 2;
+    const filler = Buffer.alloc(128 * 1024, 1);
+    filler.write('JUNK', 0);
+    filler.writeUInt32LE(filler.length - 8, 4);
     const frame = Buffer.alloc(128 * 1024, 1);
     frame.write('ANMF', 0);
     frame.writeUInt32LE(frame.length - 8, 4);
-    const file = new CountedBlob([header, frame, frame], { type: 'image/webp' });
+    const file = new CountedBlob([header, filler, frame, frame], { type: 'image/webp' });
     expect(
       await openPicture(file, picturePolicy, limits, new AbortController().signal)
     ).toMatchObject({
@@ -373,6 +376,10 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
   });
 
   it('refuses a policy-admitted gain-map JPEG exceeding temporaryInput.maxPixels', async () => {
+    const worker = vi.fn();
+    const decode = vi.fn();
+    vi.stubGlobal('Worker', worker);
+    vi.stubGlobal('createImageBitmap', decode);
     const gainMap = new Blob([await fixture('profile-hdr/android-xmp.jpg')], {
       type: 'image/jpeg',
     });
@@ -388,6 +395,113 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
       ok: false,
       refusal: expect.stringContaining('more than 0 million pixels'),
     });
+    expect(worker).not.toHaveBeenCalled();
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it('refuses a JPEG whose first SOF segment is too short even when a valid SOF follows', async () => {
+    const bytes = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xc0, 0x00, 0x07, 0x01, 0x01, 0x01, 0x01, 0x01, 0xff, 0xc0, 0x00, 0x11,
+      0x08, 0x00, 0x40, 0x00, 0x40, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00,
+      0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xff, 0xd9,
+    ]);
+    expect(await open(bytes, 'image/jpeg')).toMatchObject({
+      ok: false,
+      error: 'Choose a picture with valid dimensions.',
+      retryable: true,
+    });
+  });
+
+  it('invokes onLocalDecode before container validation fails across JPEG, PNG, WebP, and unknown signatures', async () => {
+    class ObservedBlob extends Blob {
+      readonly onLateRead: () => void;
+      constructor(parts: BlobPart[], type: string, onLateRead: () => void) {
+        super(parts, { type });
+        this.onLateRead = onLateRead;
+      }
+      override slice(start = 0, end = this.size, type = '') {
+        if (start >= 65536) this.onLateRead();
+        return super.slice(start, end, type);
+      }
+    }
+
+    const unknownEvents: string[] = [];
+    const unknown = await openPicture(
+      new Blob(['<svg/>'], { type: 'image/png' }),
+      picturePolicy,
+      limits,
+      new AbortController().signal,
+      () => unknownEvents.push('local-decode')
+    );
+    unknownEvents.push('returned');
+    expect(unknown).toMatchObject({
+      ok: false,
+      error: 'Choose a valid JPEG, PNG, WebP, or GIF picture.',
+      retryable: true,
+    });
+    expect(unknownEvents).toEqual(['local-decode', 'returned']);
+
+    const jpeg = await fixture('profile-jpeg-colors/profile-sdr.jpg');
+    const badJpegBytes = Buffer.concat([jpeg.subarray(0, -2), Buffer.alloc(128 * 1024, 1)]);
+    const ihdr = Buffer.alloc(25);
+    ihdr.writeUInt32BE(13, 0);
+    ihdr.write('IHDR', 4);
+    ihdr.writeUInt32BE(64, 8);
+    ihdr.writeUInt32BE(64, 12);
+    const idat = Buffer.alloc(128 * 1024 + 12);
+    idat.writeUInt32BE(128 * 1024, 0);
+    idat.write('IDAT', 4);
+    const tailChunk = Buffer.alloc(12);
+    tailChunk.write('tEXt', 4);
+    const badPngBytes = Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      ihdr,
+      idat,
+      tailChunk,
+    ]);
+    const junk = Buffer.alloc(128 * 1024);
+    junk.write('JUNK', 0);
+    junk.writeUInt32LE(junk.length - 8, 4);
+    const truncatedChunk = Buffer.alloc(8);
+    truncatedChunk.write('VP8 ', 0);
+    truncatedChunk.writeUInt32LE(100, 4);
+    const webpHeader = Buffer.alloc(12);
+    webpHeader.write('RIFF', 0);
+    webpHeader.writeUInt32LE(4 + junk.length + truncatedChunk.length, 4);
+    webpHeader.write('WEBP', 8);
+    const badWebpBytes = Buffer.concat([webpHeader, junk, truncatedChunk]);
+
+    for (const { bytes, type, expectedError } of [
+      {
+        bytes: badJpegBytes,
+        type: 'image/jpeg',
+        expectedError: 'Choose a valid JPEG picture.',
+      },
+      {
+        bytes: badPngBytes,
+        type: 'image/png',
+        expectedError: 'Choose a valid PNG picture.',
+      },
+      {
+        bytes: badWebpBytes,
+        type: 'image/webp',
+        expectedError: 'Unable to decode this WebP picture.',
+      },
+    ]) {
+      const events: string[] = [];
+      const result = await openPicture(
+        new ObservedBlob([bytes], type, () => {
+          if (!events.includes('validate')) events.push('validate');
+        }),
+        picturePolicy,
+        limits,
+        new AbortController().signal,
+        () => events.push('local-decode')
+      );
+      events.push('returned');
+      expect(result).toMatchObject({ ok: false, error: expectedError, retryable: true });
+      expect(events).toEqual(['local-decode', 'validate', 'returned']);
+    }
   });
 
   it('refuses an HDR AVIF with missing or truncated ispe with the open-failure message', async () => {

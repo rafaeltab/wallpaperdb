@@ -50,6 +50,7 @@ interface JpegHeader {
   pictures: { readonly start: number; readonly length: number } | null;
   readonly profile: Uint8Array<ArrayBuffer>[];
   dimensions: PictureDimensions | null;
+  sawSof: boolean;
 }
 
 function readMetadata(
@@ -85,9 +86,12 @@ async function readSegmentPayload(
 ) {
   if (marker === 0xe1 || marker === 0xe2) {
     readMetadata(header, marker, await bytes.read(offset + 4, length - 2), offset + 4);
-  } else if (extractDimensions && !header.dimensions && sofMarkers.has(marker) && length >= 8) {
-    const frame = await bytes.read(offset + 4, 5);
-    header.dimensions = { width: frame.getUint16(3), height: frame.getUint16(1) };
+  } else if (extractDimensions && !header.sawSof && sofMarkers.has(marker)) {
+    header.sawSof = true;
+    if (length >= 8) {
+      const frame = await bytes.read(offset + 4, 5);
+      header.dimensions = { width: frame.getUint16(3), height: frame.getUint16(1) };
+    }
   }
 }
 
@@ -114,7 +118,13 @@ async function readSegmentLength(bytes: PictureBytes, marker: number, offset: nu
 
 /** Reads JPEG segments up to SOS or EOI in one pass, extracting metadata and SOF dimensions. */
 async function readHeader(bytes: PictureBytes, position: number, extractDimensions: boolean) {
-  const header: JpegHeader = { gainMaps: new Set(), pictures: null, profile: [], dimensions: null };
+  const header: JpegHeader = {
+    gainMaps: new Set(),
+    pictures: null,
+    profile: [],
+    dimensions: null,
+    sawSof: false,
+  };
   try {
     for (let offset = position + 2; ; ) {
       const next = await nextHeaderMarker(bytes, offset);

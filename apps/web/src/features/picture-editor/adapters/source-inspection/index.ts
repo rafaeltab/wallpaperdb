@@ -74,7 +74,10 @@ export async function inspectPictureSource(
       return localDecodeStarted
         ? invalidLocal('Unable to read this picture. Choose it again.')
         : refused('Unable to read this picture. Choose it again.');
-    if (cause instanceof DamagedPicture || cause instanceof UnclearRange) return unclearHdr;
+    if (cause instanceof DamagedPicture || cause instanceof UnclearRange)
+      return localDecodeStarted
+        ? invalidLocal('Unable to read this picture. Choose it again.')
+        : unclearHdr;
     throw cause;
   }
 }

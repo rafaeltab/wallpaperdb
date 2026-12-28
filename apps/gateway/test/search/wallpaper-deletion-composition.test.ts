@@ -11,37 +11,40 @@ describe('Wallpaper deletion with real adapters', () => {
     'removes a deleted wallpaper from GraphQL and keeps it out when its publication is redelivered',
     serviceCompositionTests,
     async () => {
-      const contributor = 'user_gateway_deletion';
+      const ids = gateway.aliases();
+      const contributor = ids.profile('owner');
+      const deleted = ids.wallpaper('deleted');
+      const kept = ids.wallpaper('kept');
 
       await gateway.publishDeliverableWallpaper({
-        wallpaperId: 'wlpr_deleted',
+        wallpaperId: deleted,
         profileId: contributor,
       });
-      await gateway.app.expectWallpaperEventuallyVisible('wlpr_deleted', {
-        wallpaperId: 'wlpr_deleted',
+      await gateway.app.expectWallpaperEventuallyVisible(deleted, {
+        wallpaperId: deleted,
       });
-      await gateway.app.expectEventuallyVisibleWallpapers(['wlpr_deleted'], {
+      await gateway.app.expectEventuallyVisibleWallpapers([deleted], {
         profileId: contributor,
       });
 
-      await gateway.deleteWallpaper({ wallpaperId: 'wlpr_deleted', version: 2 });
-      await gateway.app.expectWallpaperEventuallyAbsent('wlpr_deleted');
+      await gateway.deleteWallpaper({ wallpaperId: deleted, version: 2 });
+      await gateway.app.expectWallpaperEventuallyAbsent(deleted);
       await gateway.app.expectEventuallyVisibleWallpapers([], { profileId: contributor });
 
       // Publications are handled in order, so the last one shows that the redelivery was handled too.
       await gateway.publishDeliverableWallpaper({
-        wallpaperId: 'wlpr_deleted',
+        wallpaperId: deleted,
         profileId: contributor,
-        eventId: 'evt_redelivered',
+        eventId: ids.event('redelivered'),
       });
       await gateway.publishDeliverableWallpaper({
-        wallpaperId: 'wlpr_kept',
+        wallpaperId: kept,
         profileId: contributor,
       });
-      await gateway.app.expectEventuallyVisibleWallpapers(['wlpr_kept'], {
+      await gateway.app.expectEventuallyVisibleWallpapers([kept], {
         profileId: contributor,
       });
-      await gateway.app.expectWallpaperEventuallyAbsent('wlpr_deleted');
+      await gateway.app.expectWallpaperEventuallyAbsent(deleted);
     }
   );
 });

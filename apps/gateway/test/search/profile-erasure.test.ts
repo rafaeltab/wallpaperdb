@@ -9,23 +9,29 @@ describe('Profile erasure through Gateway', serviceCompositionTests, () => {
   afterAll(() => gateway.destroy());
 
   it('stops serving a Profile after its deletion is published', async () => {
-    const erased = buildProfile('erased', 'erased-handle', { displayName: 'Erased' });
-    await gateway.publishLegacyProfileEvent('profile.created', erased, { eventId: 'created' });
+    const ids = gateway.aliases();
+    const erased = buildProfile(ids.profile('erased'), ids.handle('erased'), {
+      displayName: 'Erased',
+    });
+    await gateway.publishLegacyProfileEvent('profile.created', erased, {
+      eventId: ids.event('created'),
+    });
     await gateway.app.expectHandleEventuallyResolvesTo(erased.handle, {
-      profile: { id: 'erased' },
+      profile: { id: erased.id },
     });
 
     await gateway.publishLegacyProfileEvent(
       'profile.deleted',
-      { id: 'erased', version: 2 },
-      { eventId: 'deleted' }
+      { id: erased.id, version: 2 },
+      { eventId: ids.event('deleted') }
     );
     await gateway.app.expectHandleEventuallyUnknown(erased.handle);
   });
 
   it('sweeps expired tombstones when it starts', async () => {
+    const ids = gateway.aliases();
     const index = gateway.search.options.profileIndex;
-    const id = 'long-erased';
+    const id = ids.profile('long-erased');
     await gateway.indexDocument(index, id, { id, version: 2, deletedAt: DEFAULT_TIMESTAMP });
     const restarted = await gateway.startGateway();
     try {

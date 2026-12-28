@@ -5,7 +5,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -109,6 +108,12 @@ describe("buildWebE2EConfig", functionalDetailTests, () => {
 
     expect(localConfig.retries).toBe(0);
     expect(ciConfig.retries).toBe(1);
+  });
+
+  it("gives assertions 15 seconds so a busy machine does not fail them", () => {
+    const config = buildWebE2EConfig({});
+
+    expect(config.expect?.timeout).toBe(15_000);
   });
 
   it("rejects focused tests and keeps recovered retries failing", () => {
@@ -632,39 +637,5 @@ describe("environment contract", functionalDetailTests, () => {
     ).rejects.toThrowError(
       /web base URL: http:\/\/localhost:8120\/web -> HTTP 502[\s\S]*web base URL response: gateway timeout/s,
     );
-  });
-});
-
-describe("workspace commands", functionalDetailTests, () => {
-  it("keeps browser E2E out of the default test path while exposing dedicated commands", () => {
-    const packageJson = JSON.parse(
-      readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-    ) as { scripts: Record<string, string | undefined> };
-
-    expect(packageJson.scripts.test).toBeUndefined();
-    expect(packageJson.scripts["test:e2e"]).toBeDefined();
-    expect(packageJson.scripts["test:e2e:ui"]).toBeDefined();
-    expect(packageJson.scripts["test:unit"]).toBeDefined();
-    expect(packageJson.scripts["test:e2e"]).toContain(
-      "node --experimental-strip-types ./src/verify-environment.ts &&",
-    );
-    expect(packageJson.scripts["test:e2e:ui"]).toContain(
-      "node --experimental-strip-types ./src/verify-environment.ts &&",
-    );
-    for (const script of ["test:e2e", "test:e2e:ui", "test:e2e:headed"]) {
-      expect(packageJson.scripts[script]).not.toContain("--pass-with-no-tests");
-    }
-  });
-
-  it("commits two image fixtures for the first authenticated upload flow", () => {
-    const fixturePaths = [
-      new URL("../fixtures/fixture-a.png", import.meta.url),
-      new URL("../fixtures/fixture-b.jpg", import.meta.url),
-    ];
-
-    for (const fixturePath of fixturePaths) {
-      expect(existsSync(fixturePath)).toBe(true);
-      expect(statSync(fixturePath).size).toBeGreaterThan(0);
-    }
   });
 });

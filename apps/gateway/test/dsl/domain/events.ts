@@ -6,23 +6,38 @@ import {
   ColorMeasurementsSchema,
 } from '@wallpaperdb/events';
 import { headers, type MsgHdrs } from 'nats';
-import type { Profile } from '../../../src/capabilities/catalogue/index.js';
+import type { ColorDescriptor, Profile } from '../../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import { type AssetDeliveryCapabilities, emptyDelivery, originalOnlyDelivery } from './assets.js';
 import { DEFAULT_TIMESTAMP } from './catalogue.js';
 import reference from './color-reference.js';
 
+export interface EventOccurrenceOptions {
+  readonly occurredAt?: string;
+  readonly eventId?: string;
+  readonly source?: string;
+}
+
+export interface PublishWallpaperOptions extends EventOccurrenceOptions {
+  readonly profileId?: string;
+  readonly assetId?: string;
+  readonly sourceId?: string;
+  readonly version?: number;
+}
+
+export interface DeleteWallpaperOptions extends EventOccurrenceOptions {
+  readonly assetId?: string;
+}
+
+export interface MeasureColorsOptions extends EventOccurrenceOptions {
+  readonly name?: string;
+  readonly revision?: number;
+  readonly descriptor?: ColorDescriptor;
+}
+
 export function buildWallpaperPublished(
   wallpaperId: string,
-  options: {
-    occurredAt?: string;
-    version?: number;
-    profileId?: string;
-    assetId?: string;
-    sourceId?: string;
-    eventId?: string;
-    source?: string;
-  } = {}
+  options: PublishWallpaperOptions = {}
 ): Extract<ProjectionChange, { _tag: 'WallpaperPublished' }> {
   return {
     _tag: 'WallpaperPublished',
@@ -41,12 +56,7 @@ export function buildWallpaperPublished(
 
 export function buildWallpaperDeleted(
   wallpaperId: string,
-  options: {
-    assetId?: string;
-    occurredAt?: string;
-    eventId?: string;
-    source?: string;
-  } = {}
+  options: DeleteWallpaperOptions = {}
 ): Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }> {
   return {
     _tag: 'WallpaperDeleted',
@@ -64,7 +74,7 @@ export function buildAssetCapabilitiesAnnounced(
   assetId: string,
   revision: string,
   delivery: AssetDeliveryCapabilities | 'terminal' = originalOnlyDelivery,
-  options: { occurredAt?: string; eventId?: string; source?: string } = {}
+  options: EventOccurrenceOptions = {}
 ): Extract<ProjectionChange, { _tag: 'AssetCapabilitiesAnnounced' }> {
   const terminal = delivery === 'terminal';
   return {
@@ -81,13 +91,7 @@ export function buildAssetCapabilitiesAnnounced(
 export function buildAssetColorsMeasured(
   assetId: string,
   sourceId: string,
-  options: {
-    occurredAt?: string;
-    name?: string;
-    revision?: number;
-    eventId?: string;
-    source?: string;
-  } = {}
+  options: MeasureColorsOptions = {}
 ): Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }> {
   const colorName = options.name ?? 'red';
   const occurredAt = options.occurredAt ?? DEFAULT_TIMESTAMP;
@@ -103,7 +107,7 @@ export function buildAssetColorsMeasured(
       id: options.eventId ?? `${assetId}-${colorName}-${occurredAt}`,
       occurredAt,
     },
-    descriptor: fixture.descriptor,
+    descriptor: options.descriptor ?? fixture.descriptor,
     provenance: {
       referenceCommit: COLOR_REFERENCE_COMMIT,
       anchorsSha256: COLOR_ANCHORS_SHA256,
@@ -114,7 +118,7 @@ export function buildAssetColorsMeasured(
 
 export function buildProfilePublished(
   profile: Profile,
-  options: { source?: string; eventId?: string; occurredAt?: string } = {}
+  options: EventOccurrenceOptions = {}
 ): Extract<ProjectionChange, { _tag: 'ProfilePublished' }> {
   return {
     _tag: 'ProfilePublished',
@@ -130,7 +134,7 @@ export function buildProfilePublished(
 export function buildProfileDeleted(
   profileId: string,
   version: number,
-  options: { source?: string; eventId?: string; occurredAt?: string } = {}
+  options: EventOccurrenceOptions = {}
 ): Extract<ProjectionChange, { _tag: 'ProfileDeleted' }> {
   return {
     _tag: 'ProfileDeleted',

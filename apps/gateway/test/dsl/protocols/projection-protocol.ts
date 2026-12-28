@@ -17,6 +17,19 @@ export type ProjectionResult =
   | { readonly _tag: 'Ok'; readonly outcome: ProjectionOutcome }
   | { readonly _tag: 'Unavailable'; readonly error: ProjectionUnavailable };
 
+export function captureProjection(
+  effect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable>
+): Promise<ProjectionResult> {
+  return Effect.runPromise(
+    effect.pipe(
+      Effect.map((outcome): ProjectionResult => ({ _tag: 'Ok', outcome })),
+      Effect.catchTag('ProjectionUnavailable', (error) =>
+        Effect.succeed<ProjectionResult>({ _tag: 'Unavailable', error })
+      )
+    )
+  );
+}
+
 class ControlledProjectionStore implements ProjectionStore {
   readonly changes: ProjectionChange[] = [];
 
@@ -48,13 +61,9 @@ export class InProcessProjectionProtocol {
   }
 
   record(change: ProjectionChange): Promise<ProjectionResult> {
-    return Effect.runPromise(
+    return captureProjection(
       ProjectCatalogue.use((projection) => projection.record(change)).pipe(
-        Effect.provide(this.layer),
-        Effect.map((outcome): ProjectionResult => ({ _tag: 'Ok', outcome })),
-        Effect.catchTag('ProjectionUnavailable', (error) =>
-          Effect.succeed<ProjectionResult>({ _tag: 'Unavailable', error })
-        )
+        Effect.provide(this.layer)
       )
     );
   }

@@ -1,0 +1,236 @@
+import { Schema } from 'effect';
+import type {
+  Profile,
+  ProfileSearchOutcome,
+  SearchOutcome,
+  SearchProfiles,
+  SearchWallpapers,
+  Wallpaper,
+} from '../../../src/capabilities/catalogue/index.js';
+import {
+  type CatalogueOutcome,
+  mapOutcome,
+  type ProfileByHandleLookup,
+} from '../protocols/catalogue-protocol.js';
+import {
+  decodeProfile,
+  encodeWallpaperSearch,
+  PAGE_INFO_FIELDS,
+  type PageInfo,
+  PageInfoSchema,
+  PROFILE_FIELDS,
+  ProfileNodeSchema,
+  type WallpaperDetail,
+  wallpaperDetails,
+} from './graphql-codec.js';
+import type { CatalogueQueryDriver } from './types.js';
+
+export type GraphqlExecutor = (
+  query: string,
+  variables?: Record<string, unknown>
+) => Promise<{ readonly status: number; readonly body: unknown }>;
+
+const EnvelopeSchema = Schema.Struct({
+  data: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+  errors: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        message: Schema.String,
+        extensions: Schema.optional(Schema.Struct({ code: Schema.optional(Schema.String) })),
+      })
+    )
+  ),
+});
+
+type SearchRejection = Exclude<SearchOutcome, { _tag: 'Found' }>;
+
+export interface WallpaperPage<A> {
+  readonly wallpapers: A[];
+  readonly pageInfo: PageInfo;
+}
+
+function connectionOf<Node>(node: Schema.Decoder<Node>) {
+  return Schema.Struct({
+    edges: Schema.Array(Schema.Struct({ node })),
+    pageInfo: PageInfoSchema,
+  });
+}
+
+function rejectSearch(code: string | undefined, reason: string): SearchRejection | undefined {
+  if (code === 'INVALID_CURSOR') return { _tag: 'InvalidCursor' };
+  if (code === 'BAD_USER_INPUT') return { _tag: 'InvalidSearch', reason };
+  return undefined;
+}
+
+/** Catalogue reads answered by a Gateway's GraphQL endpoint. */
+export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
+  constructor(private readonly execute: GraphqlExecutor) {}
+
+  private async request<A, R = never>(
+    field: string,
+    schema: Schema.Decoder<A>,
+    document: string,
+    variables: Record<string, unknown>,
+    reject: (code: string | undefined, message: string) => R | undefined = () => undefined
+  ): Promise<CatalogueOutcome<A | R>> {
+    const { body } = await this.execute(document, variables);
+    const { data, errors } = Schema.decodeUnknownSync(EnvelopeSchema)(body);
+    const error = errors?.[0];
+    if (error) {
+      const code = error.extensions?.code;
+      if (code === 'SERVICE_UNAVAILABLE') return { _tag: 'Unavailable', cause: error.message };
+      const rejection = reject(code, error.message);
+      if (rejection === undefined) throw new Error(`GraphQL ${field} failed: ${error.message}`);
+      return { _tag: 'Ok', value: rejection };
+    }
+    return { _tag: 'Ok', value: Schema.decodeUnknownSync(schema)(data?.[field] ?? null) };
+  }
+
+  async getWallpaperAs<Node, A>(
+    detail: WallpaperDetail<Node, A>,
+    id: string
+  ): Promise<CatalogueOutcome<A | null>> {
+    const outcome = await this.request(
+      'getWallpaper',
+      Schema.NullOr(detail.node),
+      `query ($wallpaperId: ID!) { getWallpaper(wallpaperId: $wallpaperId) { ${detail.fields} } }`,
+      { wallpaperId: id }
+    );
+    return mapOutcome(outcome, (node) => (node === null ? null : detail.decode(node)));
+  }
+
+  async browseWallpapersAs<Node, A>(
+    detail: WallpaperDetail<Node, A>,
+    query: SearchWallpapers = {}
+  ): Promise<CatalogueOutcome<{ _tag: 'Found'; value: WallpaperPage<A> } | SearchRejection>> {
+    const outcome = await this.request(
+      'searchWallpapers',
+      connectionOf(detail.node),
+      `query ($filter: WallpaperFilter, $sort: WallpaperSort, $first: Int, $after: String, $last: Int, $before: String) {
+        searchWallpapers(filter: $filter, sort: $sort, first: $first, after: $after, last: $last, before: $before) {
+          edges { node { ${detail.fields} } }
+          pageInfo { ${PAGE_INFO_FIELDS} }
+        }
+      }`,
+      encodeWallpaperSearch(query),
+      rejectSearch
+    );
+    return mapOutcome(outcome, (found) =>
+      '_tag' in found
+        ? found
+        : {
+            _tag: 'Found' as const,
+            value: {
+              wallpapers: found.edges.map((edge) => detail.decode(edge.node)),
+              pageInfo: found.pageInfo,
+            },
+          }
+    );
+  }
+
+  /** Follows every page, since the Gateway caps how many wallpapers one page may hold. */
+  async browseAllWallpapersAs<Node, A>(
+    detail: WallpaperDetail<Node, A>,
+    query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
+  ): Promise<CatalogueOutcome<A[]>> {
+    const wallpapers: A[] = [];
+    let after: string | undefined;
+    do {
+      const remaining = (query.first ?? Number.POSITIVE_INFINITY) - wallpapers.length;
+      if (remaining <= 0) break;
+      const outcome = await this.browseWallpapersAs(detail, {
+        ...query,
+        first: Math.min(detail.maxPageSize, remaining),
+        after,
+      });
+      if (outcome._tag === 'Unavailable') return outcome;
+      if (outcome.value._tag !== 'Found') {
+        throw new Error(`GraphQL searchWallpapers failed: ${outcome.value._tag}`);
+      }
+      const page = outcome.value.value;
+      wallpapers.push(...page.wallpapers);
+      after = page.pageInfo.hasNextPage ? (page.pageInfo.endCursor ?? undefined) : undefined;
+    } while (after);
+    return { _tag: 'Ok', value: wallpapers };
+  }
+
+  getWallpaper(id: string): Promise<CatalogueOutcome<Wallpaper | null>> {
+    return this.getWallpaperAs(wallpaperDetails.single, id);
+  }
+
+  browseWallpapers(query?: SearchWallpapers): Promise<CatalogueOutcome<SearchOutcome>> {
+    return this.browseWallpapersAs(wallpaperDetails.listed, query);
+  }
+
+  async getProfile(id: string): Promise<CatalogueOutcome<Profile | null>> {
+    const outcome = await this.request(
+      'profile',
+      Schema.NullOr(ProfileNodeSchema),
+      `query ($id: ID!) { profile(id: $id) { ${PROFILE_FIELDS} } }`,
+      { id }
+    );
+    return mapOutcome(outcome, (node) => (node === null ? null : decodeProfile(node)));
+  }
+
+  async getProfileByHandle(handle: string): Promise<CatalogueOutcome<ProfileByHandleLookup>> {
+    const outcome = await this.request(
+      'profileByHandle',
+      Schema.NullOr(
+        Schema.Struct({
+          requestedHandle: Schema.String,
+          isAlias: Schema.Boolean,
+          canonicalHandle: Schema.String,
+          profile: ProfileNodeSchema,
+        })
+      ),
+      `query ($handle: String!) {
+        profileByHandle(handle: $handle) {
+          requestedHandle isAlias canonicalHandle profile { ${PROFILE_FIELDS} }
+        }
+      }`,
+      { handle }
+    );
+    return mapOutcome(outcome, (found) =>
+      found === null ? null : { ...found, profile: decodeProfile(found.profile) }
+    );
+  }
+
+  async getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<Profile | null>>> {
+    const profiles: Array<Profile | null> = [];
+    for (const outcome of await Promise.all(ids.map((id) => this.getProfile(id)))) {
+      if (outcome._tag === 'Unavailable') return outcome;
+      profiles.push(outcome.value);
+    }
+    return { _tag: 'Ok', value: profiles };
+  }
+
+  async searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
+    const outcome = await this.request(
+      'searchProfiles',
+      connectionOf(ProfileNodeSchema),
+      `query ($query: String!, $first: Int, $after: String) {
+        searchProfiles(query: $query, first: $first, after: $after) {
+          edges { node { ${PROFILE_FIELDS} } }
+          pageInfo { ${PAGE_INFO_FIELDS} }
+        }
+      }`,
+      {
+        query: query.query,
+        ...(query.first !== undefined ? { first: query.first } : {}),
+        ...(query.after !== undefined ? { after: query.after } : {}),
+      },
+      rejectSearch
+    );
+    return mapOutcome(outcome, (found) =>
+      '_tag' in found
+        ? found
+        : {
+            _tag: 'Found' as const,
+            value: {
+              profiles: found.edges.map((edge) => decodeProfile(edge.node)),
+              pageInfo: found.pageInfo,
+            },
+          }
+    );
+  }
+}

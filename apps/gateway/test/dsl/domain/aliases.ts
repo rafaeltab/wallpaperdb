@@ -68,6 +68,7 @@ function slugifyToken(logical: string): string {
 
 export class AliasScope {
   readonly prefix: string;
+  private readonly compactedHandles = new Map<string, string>();
 
   constructor(prefix = createScopePrefix()) {
     if (!VALID_SCOPE_PREFIX.test(prefix) || prefix.length > 16) {
@@ -121,6 +122,7 @@ export class AliasScope {
     if (!VALID_HANDLE.test(compacted) || compacted.length > MAX_HANDLE_LENGTH) {
       throw new Error(`Generated invalid handle: ${compacted}`);
     }
+    this.compactedHandles.set(compacted, slug);
     return compacted;
   }
 
@@ -198,8 +200,15 @@ export class AliasScope {
   }
 
   unaliasHandle(physical: string): string {
+    const lower = physical.toLowerCase();
+    const restored = this.compactedHandles.get(lower);
+    if (restored !== undefined) {
+      return physical === lower.toUpperCase() && /[a-z]/.test(lower)
+        ? restored.toUpperCase()
+        : restored;
+    }
     const lowerPrefix = `${this.prefix}-`;
-    if (physical.toLowerCase().startsWith(lowerPrefix)) {
+    if (lower.startsWith(lowerPrefix)) {
       return physical.slice(lowerPrefix.length);
     }
     return physical;

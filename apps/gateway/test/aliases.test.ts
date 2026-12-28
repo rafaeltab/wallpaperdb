@@ -95,11 +95,12 @@ describe('AliasScope', functionalDetailTests, () => {
     expect(ids.handle('constellation-01') < ids.handle('constellation-02')).toBe(true);
   });
 
-  it('compacts oversized handles within the maximum handle length without collisions', () => {
+  it('compacts oversized handles within the maximum handle length and restores the logical handle on unalias', () => {
     const ids = createAliasScope();
-    const longA = `${'very-long-handle-segment-'.repeat(4)}a`;
-    const longB = `${'very-long-handle-segment-'.repeat(4)}b`;
+    const longA = `${'very-long-handle-segment-'.repeat(2)}alpha-handle`;
+    const longB = `${'very-long-handle-segment-'.repeat(2)}bravo-handle`;
 
+    expect(longA.length).toBe(62);
     const handleA = ids.handle(longA);
     const handleB = ids.handle(longB);
 
@@ -109,6 +110,9 @@ describe('AliasScope', functionalDetailTests, () => {
     expect(handleB.length).toBeLessThanOrEqual(MAX_HANDLE_LENGTH);
     expect(handleA).not.toBe(handleB);
     expect(ids.handle(longA)).toBe(handleA);
+    expect(ids.unaliasHandle(handleA)).toBe(longA);
+    expect(ids.unaliasHandle(handleB)).toBe(longB);
+    expect(ids.unaliasHandle(ids.handleQuery(longA.toUpperCase()))).toBe(longA.toUpperCase());
   });
 
   it('preserves uppercase and mixed-case lookup intent in handleQuery without slugifying invalid syntax', () => {
@@ -299,5 +303,61 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     expect(exhausted.pageInfo.hasNextPage).toBe(false);
     expect(exhausted.pageInfo.startCursor).toBeNull();
     expect(exhausted.pageInfo.endCursor).toBeNull();
+  });
+
+  it('round-trips a 60-64 character logical handle through publish, lookup, and search', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const dsl = raw.scoped();
+    const longHandle = `artist-${'long-handle-'.repeat(4)}tail-01`;
+    expect(longHandle.length).toBe(62);
+
+    await dsl.publishProfile(buildProfile('long', longHandle, { displayName: 'Long Handle' }));
+
+    await dsl.expectProfileVisible('long', { id: 'long', handle: longHandle });
+    await dsl.expectHandleResolvesTo(longHandle, {
+      canonicalHandle: longHandle,
+      isAlias: false,
+      profileId: 'long',
+    });
+    await dsl.expectHandleResolvesTo(longHandle.toUpperCase(), {
+      requestedHandle: longHandle.toUpperCase(),
+      canonicalHandle: longHandle,
+      isAlias: false,
+      profileId: 'long',
+    });
+    await dsl.expectProfileSearchContains({ query: longHandle, first: 10 }, 'long');
+  });
+
+  it('preserves both handle-prefix and display-name matches when a query overlaps both', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const foreign = raw.scoped();
+    const dsl = raw.scoped();
+
+    await foreign.publishProfile(buildProfile('foreign', 'museum', { displayName: 'Art Museum' }));
+    await dsl.publishProfile(buildProfile('artist', 'artist', { displayName: 'Painter' }));
+    await dsl.publishProfile(buildProfile('gallery', 'gallery', { displayName: 'Art Gallery' }));
+
+    const combined = dsl.expectFoundProfiles(await dsl.searchProfiles({ query: 'art', first: 10 }));
+    expect(combined.profiles.map((profile) => profile.id)).toEqual(['artist', 'gallery']);
+    expect(combined.pageInfo.hasNextPage).toBe(false);
+
+    const page1 = dsl.expectFoundProfiles(await dsl.searchProfiles({ query: 'art', first: 1 }));
+    expect(page1.profiles.map((profile) => profile.id)).toEqual(['artist']);
+    expect(page1.pageInfo.hasNextPage).toBe(true);
+
+    const page2 = dsl.expectFoundProfiles(
+      await dsl.searchProfiles({
+        query: 'art',
+        first: 1,
+        after: page1.pageInfo.endCursor ?? undefined,
+      })
+    );
+    expect(page2.profiles.map((profile) => profile.id)).toEqual(['gallery']);
+    expect(page2.pageInfo.hasNextPage).toBe(false);
+    expect(page2.pageInfo.hasPreviousPage).toBe(true);
+
+    dsl.expectInvalidCursor(
+      await dsl.searchProfiles({ query: 'art', first: 1, after: 'tampered' })
+    );
   });
 });

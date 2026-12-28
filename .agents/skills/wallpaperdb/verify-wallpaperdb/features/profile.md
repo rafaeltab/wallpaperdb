@@ -12,7 +12,7 @@ A signed-in user edits their Display name, Handle, Biography, and picture, then 
 ## How to get to it (user POV)
 
 - Open `/web/settings/profile`.
-- Choose `View profile` or `Open your profile` to reach the public page.
+- Choose `View profile`, then `Open your profile`, to reach the public page.
 
 ## Driving it with verify-drive
 
@@ -22,10 +22,19 @@ Preconditions:
 
 - **Open settings.** `await page.goto("/web/settings/profile")`.
 - **Read the current Biography.** Choose `Edit biography`. Save `await page.getByRole("textbox", { name: "Biography Markdown", exact: true }).inputValue()` for the restore.
-- **Edit it.** Fill that textbox with a unique marker, such as `Verified <timestamp>`, and choose `Save`. The settings page shows the marker.
-- **Public view.** Choose `View profile`. The public page shows the marker. Reload until it appears, with a deadline.
+- **Edit it.** Fill that textbox with a unique marker, such as `Verified <timestamp>`, and choose `Save biography`. The settings page shows the marker.
+- **Public view.** Choose `View profile`. The dialog named `Profile preview` has the link `Open your profile`. It opens a new tab, which `journey.webm` doesn't show, so pass its `href` to `page.goto`. Reload the public page until it shows the marker, with a deadline.
 - **Proof.** Capture the public page.
-- **Restore.** Return to settings, set the Biography back to the saved value, and choose `Save`.
+- **Restore.** Return to settings, set the Biography back to the saved value, and choose `Save biography`.
+
+For `profile-picture`:
+
+- **Open the editor.** On the settings page, choose `Edit profile picture`. The dialog named `Profile picture` opens. If it has a `Reset` button, the User already has a picture that you can't restore, so stop and report it.
+- **Choose a picture.** `await page.getByLabel("Choose picture", { exact: true }).setInputFiles(<absolute path>)`. The image named `Selected avatar` appears.
+- **Save it.** Choose `Apply`. The dialog closes, and the image named `<Display name>'s profile picture` in `main` shows the picture instead of initials.
+- **Public view.** Open the public page as above. Reload until the same image shows the picture, with a deadline.
+- **Proof.** Capture the public page.
+- **Restore.** Return to settings, choose `Edit profile picture`, `Reset`, then `Use generated avatar`. The dialog closes and the image shows initials.
 
 ## Gotchas
 

@@ -4,7 +4,11 @@
  * checkout into it, run commands there, forward its ingress, and stop it.
  * Make exposes it as the boat-* targets.
  */
-import { type SpawnSyncOptions, spawnSync } from "node:child_process";
+import {
+	type ChildProcess,
+	type SpawnSyncOptions,
+	spawnSync,
+} from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -12,6 +16,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { constants } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import {
@@ -104,7 +109,7 @@ function sandboxInfo(id: string) {
 	const state = field(sandbox, "state");
 	if (result.status !== 0 || typeof state !== "string")
 		throw new BoatError(
-			`boat info ${id} failed (${result.status}): ${printed(result)}`,
+			`boat info ${id} failed (${result.status}): ${printed(result)}\nCheck boat status, then try again.`,
 		);
 	return { state, type: String(field(sandbox, "type")) };
 }
@@ -117,15 +122,17 @@ function isLive(id: string) {
 	return liveStates.has(sandboxState(id) ?? "");
 }
 
-function requireLive(id: string) {
+function goneReason(id: string) {
 	const state = sandboxState(id);
-	if (liveStates.has(state ?? "")) return;
-	throw new BoatError(
-		`Sandbox ${id} ${state ? `is ${state}` : "no longer exists"}. Run ${makeTarget("boat-start")} to create a new one.`,
-	);
+	if (liveStates.has(state ?? "")) return undefined;
+	return `Sandbox ${id} ${state ? `is ${state}` : "no longer exists"}. Run ${makeTarget("boat-start")} to create a new one.`;
 }
 
-/** Waits until boat moves the sandbox out of these states. */
+function requireLive(id: string) {
+	const gone = goneReason(id);
+	if (gone) throw new BoatError(gone);
+}
+
 async function leaveStates(id: string, states: Set<string>) {
 	const deadline = Date.now() + 5 * 60_000;
 	let state = sandboxState(id);
@@ -207,7 +214,6 @@ function sandboxName() {
 		.slice(0, 120);
 }
 
-/** What is left of the account's limits, when one of them made boat refuse. */
 function limitsAfter(lines: Record<string, unknown>[]) {
 	if (!lines.some((line) => limitStatuses.has(line.status))) return "";
 	const [limits] = jsonLines(capture("boat", ["limits", "--json"]).stdout);
@@ -341,35 +347,56 @@ function sync(id: string) {
 	syncFiles(id);
 }
 
-/** Ends one command and everything it started; boat kills what ignores SIGTERM. */
-function killCommand(id: string, processId: number) {
+/** boat ends everything the command started, and kills what ignores SIGTERM. */
+async function killCommand(
+	id: string,
+	processId: number,
+	client: ChildProcess,
+) {
 	console.error(`Stopping the command in ${id}.`);
-	try {
-		check("boat", ["exec", id, "--kill", String(processId), "--json"], {
-			timeout: killTimeoutSeconds * 1000,
-		});
-	} catch (error) {
-		if (!(error instanceof BoatError)) throw error;
-		console.error(
-			`${error.message}\nProcess ${processId} may still be running in ${id}.`,
-		);
-	}
+	const lines: string[] = [];
+	const { status } = await stream(
+		["exec", id, "--kill", String(processId), "--json"],
+		(line) => lines.push(JSON.stringify(line)),
+		() => false,
+		killTimeoutSeconds * 1000,
+	);
+	if (status === 0) return;
+	const failure = new BoatError(
+		`boat exec --kill failed (${status}): ${lines.join("\n")}\nProcess ${processId} may still be running in ${id}.`,
+	);
+	console.error(failure.message);
+	client.kill();
 }
 
 function lostCommand(id: string, reason: string) {
-	let advice = `The command may still be running in ${id}; boat ps ${id} lists its processes.`;
+	let gone: string | undefined;
 	try {
-		requireLive(id);
+		gone = goneReason(id);
 	} catch (error) {
 		if (!(error instanceof BoatError)) throw error;
-		advice = error.message;
 	}
 	return new BoatError(
-		["Lost the command before it reported an exit code.", reason, advice]
+		[
+			"Lost the command before it reported an exit code.",
+			reason,
+			gone ??
+				`The command may still be running in ${id}; boat ps ${id} lists its processes.`,
+		]
 			.filter(Boolean)
 			.join("\n"),
 		sandboxFailure,
 	);
+}
+
+/** Undefined when the frame doesn't end the command, or boat doesn't know how it ended. */
+function exitCodeOf(frame: Record<string, unknown>) {
+	if (frame.type !== "exit") return undefined;
+	if (typeof frame.exitCode === "number") return frame.exitCode;
+	const signal = Object.entries(constants.signals).find(
+		([signalName]) => signalName === frame.signal,
+	);
+	return signal && 128 + signal[1];
 }
 
 /** Runs a script in the checkout, relaying its output; args become $1 and up. Resolves to its exit code. */
@@ -377,6 +404,7 @@ async function exec(id: string, script: string, ...args: string[]) {
 	let processId: number | undefined;
 	let exitCode: number | undefined;
 	let failure = "";
+	let ending: Promise<void> | undefined;
 	const { interrupted } = await stream(
 		[
 			"exec",
@@ -396,28 +424,38 @@ async function exec(id: string, script: string, ...args: string[]) {
 		(frame) => {
 			if (typeof frame.data === "string") process.stdout.write(frame.data);
 			if (typeof frame.processId === "number") processId = frame.processId;
-			if (typeof frame.exitCode === "number") exitCode = frame.exitCode;
+			exitCode ??= exitCodeOf(frame);
 			if (frame.error) failure = String(frame.message ?? frame.error);
 		},
-		() => {
+		(client) => {
 			if (processId === undefined) return false;
-			killCommand(id, processId);
+			ending = killCommand(id, processId, client);
 			return true;
 		},
 	);
+	await ending;
 	if (interrupted !== undefined) return interrupted;
 	if (exitCode !== undefined) return exitCode;
 	throw lostCommand(id, failure);
 }
 
-/** The recorded sandbox with a new lifetime, or undefined when it is gone. */
 async function reuse() {
 	const id = recordedId();
 	if (!id) return undefined;
 	await leaveStates(id, startingStates);
 	const info = sandboxInfo(id);
 	if (!info || !liveStates.has(info.state)) return undefined;
-	check("boat", ["extend", id, "--hours", String(hours), "--json"]);
+	const extended = capture("boat", [
+		"extend",
+		id,
+		"--hours",
+		String(hours),
+		"--json",
+	]);
+	if (extended.status !== 0)
+		throw new BoatError(
+			`boat extend failed (${extended.status}): ${printed(extended)}${limitsAfter(jsonLines(extended.stdout))}`,
+		);
 	console.log(`Reusing ${id} (${info.type}); it now stops in ${hours}h.`);
 	return id;
 }

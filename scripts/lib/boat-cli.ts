@@ -14,12 +14,17 @@ import { resolveSecretEnvPath } from "./user-secrets.ts";
 export const killTimeoutSeconds = 30;
 const endSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/** Hides the values in the user's secrets file. Shorter values are settings, not secrets. */
+// Shorter values are settings, not secrets.
 function withoutSecrets(text: string) {
 	const path = resolveSecretEnvPath();
 	if (!existsSync(path)) return text;
-	return Object.values(parseEnv(readFileSync(path, "utf8")))
+	const file = readFileSync(path, "utf8");
+	// The raw values cover what parseEnv takes for a comment, such as the end of a#b.
+	const raw = file.split("\n").map((line) => line.replace(/^[^=]*=/, ""));
+	return Object.values(parseEnv(file))
 		.flatMap((value) => value?.split("\n") ?? [])
+		.concat(raw)
+		.map((value) => value.trim())
 		.filter((value) => value.length >= 6)
 		.sort((a, b) => b.length - a.length)
 		.reduce((clean, value) => clean.replaceAll(value, "[secret]"), text);
@@ -45,7 +50,7 @@ export function capture(
 		result.error.code === "ETIMEDOUT"
 	)
 		throw new BoatError(
-			`${command} ${args[0]} did not answer within ${Number(options.timeout) / 1000}s.`,
+			`${command} ${args[0]} did not answer within ${Number(options.timeout) / 1000}s. Check boat status, then try again.`,
 		);
 	if (result.error) throw new BoatError(`${command}: ${result.error.message}`);
 	return {
@@ -96,12 +101,14 @@ export function stream(
 	args: string[],
 	onLine: (line: Record<string, unknown>) => void,
 	interrupt: (child: ChildProcess) => boolean,
+	timeout?: number,
 ) {
 	return new Promise<{ status: number; interrupted?: number }>(
 		(resolve, reject) => {
 			const child = spawn("boat", args, {
 				detached: true,
 				stdio: ["ignore", "pipe", "inherit"],
+				timeout,
 			});
 			let interrupted: number | undefined;
 			let handled = false;

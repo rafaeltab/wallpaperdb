@@ -64,7 +64,7 @@ SCRIPT ?=
 BOAT ?= default
 BOAT_TYPE ?= large
 BOAT_HOURS ?= 2
-BOAT_SCRIPT = BOAT_NAME="$(BOAT)" BOAT_TYPE="$(BOAT_TYPE)" BOAT_HOURS="$(BOAT_HOURS)" node scripts/boat.ts
+BOAT_SCRIPT = BOAT_NAME="$(BOAT)" BOAT_TYPE="$(BOAT_TYPE)" BOAT_HOURS="$(BOAT_HOURS)" exec node scripts/boat.ts
 ARGS ?=
 FORCE ?=
 AFFECTED ?=

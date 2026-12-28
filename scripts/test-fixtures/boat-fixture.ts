@@ -55,17 +55,18 @@ if (stopped && (command === "ssh" || command === "exec")) {
 	writeFileSync(join(state, "count"), String(count));
 	writeFileSync(live("bx_fake" + count), "idle");
 	if (!process.argv.includes("--no-snapshots")) writeFileSync(snapshot("bx_fake" + count), "");
+	if (process.env.FAKE_BOAT_NEW === "reports-late") spawnSync("sleep", ["1"]);
 	print({ event: "created", id: "bx_fake" + count });
 	if (process.env.FAKE_BOAT_NEW === "fails") {
 		writeFileSync(live("bx_fake" + count), "error");
 		fail({ code: "service_unavailable", error: "Your box could not start.", status: 503 });
 	}
-	if (process.env.FAKE_BOAT_NEW === "hangs") {
+	if (["hangs", "reports-late"].includes(process.env.FAKE_BOAT_NEW)) {
 		writeFileSync(live("bx_fake" + count), "starting");
 		hang();
 	} else print({ event: "ready", id: "bx_fake" + count });
 } else if (command === "info") {
-	if (process.env.FAKE_BOAT_OFFLINE) {
+	if (process.env.FAKE_BOAT_OFFLINE || existsSync(join(state, "offline"))) {
 		print({ error: "could not reach the API" });
 		process.exit(1);
 	}
@@ -108,11 +109,18 @@ if (stopped && (command === "ssh" || command === "exec")) {
 } else if (command === "forward") {
 	process.exit(0);
 } else if (command === "exec" && rest[0] === "--kill") {
+	spawnSync("sleep", [process.env.FAKE_BOAT_KILL_SECONDS || "0"]);
 	process.kill(-Number(rest[1]), "SIGTERM");
 	print({ processId: Number(rest[1]), running: false, signaled: true });
+} else if (command === "exec" && process.env.FAKE_BOAT_EXEC_SIGNAL) {
+	print({ type: "attached", processId: 1 });
+	print({ type: "exit", exitCode: null, signal: process.env.FAKE_BOAT_EXEC_SIGNAL });
+} else if (command === "extend" && process.env.FAKE_BOAT_EXTEND === "over-limit") {
+	fail({ code: "billing_required", error: "The wallet is empty.", status: 402 });
 } else if (command === "exec" && process.env.FAKE_BOAT_EXEC_LOSES) {
 	print({ type: "attached", processId: 1 });
-	writeFileSync(live(id), process.env.FAKE_BOAT_EXEC_LOSES);
+	if (process.env.FAKE_BOAT_EXEC_LOSES === "connection") writeFileSync(join(state, "offline"), "");
+	else writeFileSync(live(id), process.env.FAKE_BOAT_EXEC_LOSES);
 	print({ type: "error", error: "box_unresponsive", message: "Sandbox " + id + " did not answer." });
 	process.exit(1);
 } else if (command === "exec" && process.env.FAKE_BOAT_EXECUTES) {
@@ -190,13 +198,15 @@ export function boatFixture(t: TestContext) {
 			encoding: "utf8",
 			timeout: 60_000,
 		});
-	/** Leaves a boat.ts command running, in a process group of its own like a terminal's. */
-	const boatInBackground = (
+	/** Leaves a command running, in a process group of its own like a terminal's. */
+	const inBackground = (
 		command: string,
-		env: Record<string, string> = {},
+		args: string[],
+		env: NodeJS.ProcessEnv,
 	) => {
-		const child = spawn("node", [script, command], {
-			...options(command, env),
+		const child = spawn(command, args, {
+			cwd: checkout,
+			env,
 			detached: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
@@ -214,22 +224,33 @@ export function boatFixture(t: TestContext) {
 		return {
 			output,
 			ended,
+			signal: (signal: NodeJS.Signals) => child.kill(signal),
 			signalGroup: (signal: NodeJS.Signals) =>
 				process.kill(-(child.pid ?? Number.NaN), signal),
 		};
 	};
-	const makeBoatRun = (args: string) => {
+	const boatInBackground = (
+		command: string,
+		env: Record<string, string> = {},
+	) => inBackground("node", [script, command], options(command, env).env);
+	const makeBoatRunArgs = (args: string) => {
 		symlinkSync(script, join(checkout, "scripts", "boat.ts"));
-		return spawnSync(
-			"make",
-			["-f", makefile, "SHELL=/bin/sh", "boat-run", `ARGS=${args}`],
-			{
-				cwd: checkout,
-				encoding: "utf8",
-				env: { ...makeEnv, ...boatEnv, BOAT: "", FAKE_BOAT_EXECUTES: "1" },
-			},
-		);
+		return ["-f", makefile, "SHELL=/bin/sh", "boat-run", `ARGS=${args}`];
 	};
+	const makeBoatRunEnv = {
+		...makeEnv,
+		...boatEnv,
+		BOAT: "",
+		FAKE_BOAT_EXECUTES: "1",
+	};
+	const makeBoatRun = (args: string) =>
+		spawnSync("make", makeBoatRunArgs(args), {
+			cwd: checkout,
+			encoding: "utf8",
+			env: makeBoatRunEnv,
+		});
+	const makeBoatRunInBackground = (args: string) =>
+		inBackground("make", makeBoatRunArgs(args), makeBoatRunEnv);
 	const sandbox = join(state, "home");
 	return {
 		root,
@@ -245,6 +266,7 @@ export function boatFixture(t: TestContext) {
 		boat,
 		boatInBackground,
 		makeBoatRun,
+		makeBoatRunInBackground,
 		calls: () => readFileSync(join(state, "calls"), "utf8"),
 		scripts: () => readFileSync(join(state, "scripts"), "utf8"),
 		remoteStatus: () =>

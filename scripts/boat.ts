@@ -42,6 +42,9 @@ const remotePath = `export PATH=$HOME/.local/bin:$PATH WALLPAPERDB_WORKTREE_SLOT
 const bootstrap = [
 	"set -e",
 	remotePath,
+	// Knip's parser reserves a buffer larger than a small sandbox's memory, which
+	// the kernel refuses by default although Knip uses only a part of it.
+	"sudo -n sysctl -w vm.overcommit_memory=1 || true",
 	"command -v mise >/dev/null || curl -fsSL https://mise.run | sh",
 	"mise trust -q mise.toml",
 	"make install",

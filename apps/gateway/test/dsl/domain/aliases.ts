@@ -5,6 +5,7 @@ export const MAX_HANDLE_LENGTH = 64;
 const BASE36_FOUR_DIGITS = 36 ** 4;
 const VALID_SCOPE_PREFIX = /^[a-z][a-z0-9]+$/;
 const VALID_HANDLE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const VALID_LOGICAL_HANDLE_QUERY = /^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$/;
 const HASH_SUFFIX_LENGTH = 8;
 
 let nextScopeCounter = 0;
@@ -34,14 +35,6 @@ function slugifyHandle(logical: string): string {
     throw new Error(`Invalid logical handle: ${JSON.stringify(logical)}`);
   }
   return slug;
-}
-
-function slugifyMixedCaseHandle(logical: string): string {
-  return logical
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zA-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
 }
 
 function shortHash(value: string): string {
@@ -132,13 +125,15 @@ export class AliasScope {
   }
 
   handleQuery(logical: string): string {
+    if (!VALID_LOGICAL_HANDLE_QUERY.test(logical)) {
+      return `${this.prefix}-${logical}`;
+    }
     const canonical = this.handle(logical);
     const hasUpper = /[A-Z]/.test(logical);
     if (!hasUpper) return canonical;
     const hasLower = /[a-z]/.test(logical);
     if (!hasLower) return canonical.toUpperCase();
-    const mixedSlug = slugifyMixedCaseHandle(logical);
-    const direct = `${this.prefix}-${mixedSlug}`;
+    const direct = `${this.prefix}-${logical}`;
     if (direct.length === canonical.length && direct.toLowerCase() === canonical) {
       return direct;
     }

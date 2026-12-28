@@ -35,7 +35,7 @@ import {
   type UsableCrop,
   validRevision,
 } from './candidate-rules.js';
-import { maxHdrSourcePixels } from './hdr-qualification.js';
+import { maxHdrSourcePixels } from './processing-support.js';
 import { withoutHdrModels } from './policy.js';
 import { animationWithinLimits } from './rendition-motion.js';
 

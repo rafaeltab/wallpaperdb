@@ -24,8 +24,8 @@ import {
   tombstoneRetentionLayer,
 } from '../../../src/capabilities/tombstones/index.js';
 import { CatalogueServiceQueries, ControlledCursors } from '../protocols/catalogue-protocol.js';
+import { ControlledCatalogueStore } from '../protocols/controlled-catalogue.js';
 import { captureProjection, type ProjectionResult } from '../protocols/projection-protocol.js';
-import { ControlledCatalogueStore } from './in-process-store.js';
 import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './types.js';
 
 export class InProcessCatalogueDriver

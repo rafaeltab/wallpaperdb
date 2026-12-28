@@ -17,7 +17,7 @@ import {
 } from './dsl/domain/events.js';
 import { gatewayDsl } from './dsl/index.js';
 import { ControlledBackfillStore } from './dsl/protocols/controlled-backfills.js';
-import { ControlledProfiles } from './dsl/protocols/controlled-profiles.js';
+import { ControlledCatalogueStore } from './dsl/protocols/controlled-catalogue.js';
 import { capabilityTests, drivingAdapterUnitTests } from './tags.js';
 
 describe('Backfill operator contract (in-process driver)', capabilityTests, () => {
@@ -121,7 +121,7 @@ describe('Catalogue backfill', capabilityTests, () => {
 
   it.effect('does not undo a newer live update or a deletion', () =>
     Effect.gen(function* () {
-      const catalogue = new ControlledProfiles();
+      const catalogue = new ControlledCatalogueStore();
       const dsl = yield* gatewayDsl.backfills.inProcess({
         catalogue,
         read: () =>
@@ -143,7 +143,7 @@ describe('Catalogue backfill', capabilityTests, () => {
   describe('never writes a page that could be older than a tombstone', () => {
     /** `erased` is deleted right after the first read, and its tombstone is already gone. */
     const erasure = () => {
-      const catalogue = new ControlledProfiles();
+      const catalogue = new ControlledCatalogueStore();
       const profiles = new Map([
         ['blocks-1', 1],
         ['blocks-2', 1],

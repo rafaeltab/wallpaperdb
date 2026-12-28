@@ -3,7 +3,6 @@ import {
   type AssetCapability,
   type CatalogueRead,
   CatalogueUnavailable,
-  type CursorValue,
   type Profile,
   type ProfileSearchBatch,
   type ProfileSearchSelection,
@@ -18,6 +17,7 @@ import type {
   ProjectionWrite,
 } from '../../../src/capabilities/projection/index.js';
 import type { TombstoneStore } from '../../../src/capabilities/tombstones/index.js';
+import { pageProfiles, pageWallpapers, resolveHandle } from './controlled-catalogue-search.js';
 
 interface LiveWallpaperRecord {
   readonly kind: 'live';
@@ -87,67 +87,6 @@ function expandAssetCapabilities(snapshot: AssetSnapshot): AssetCapability[] {
 function profileVersion(record: ProfileRecord | undefined): number {
   if (record === undefined) return 0;
   return record.kind === 'live' ? record.profile.version : record.version;
-}
-
-function compareCodeUnits(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function compareWallpaperIds(left: string, right: string, sortOrder: 'asc' | 'desc'): number {
-  const order = compareCodeUnits(left, right);
-  return sortOrder === 'asc' ? order : -order;
-}
-
-function matchesSearchAfterId(
-  id: string,
-  searchAfter: readonly CursorValue[] | undefined,
-  sortOrder: 'asc' | 'desc'
-): boolean {
-  if (!searchAfter || searchAfter.length === 0) return true;
-  const cursorId = searchAfter.at(-1);
-  if (typeof cursorId !== 'string') return true;
-  return sortOrder === 'asc' ? id > cursorId : id < cursorId;
-}
-
-function matchesColorSearchAfter(
-  score: number,
-  id: string,
-  searchAfter: readonly CursorValue[] | undefined,
-  sortOrder: 'asc' | 'desc'
-): boolean {
-  if (searchAfter?.length !== 2) return true;
-  const [afterScore, afterId] = searchAfter;
-  if (typeof afterScore !== 'number' || typeof afterId !== 'string') return true;
-  if (sortOrder === 'desc') {
-    return score < afterScore || (score === afterScore && id > afterId);
-  }
-  return score > afterScore || (score === afterScore && id < afterId);
-}
-
-function profileSearchRank(profile: Profile, query: string, nowMs: number): number | undefined {
-  const normalized = query.toLowerCase();
-  const handle = profile.handle.toLowerCase();
-  const displayName = profile.displayName.toLowerCase();
-  const activeAliases = (profile.aliases ?? [])
-    .filter(
-      (alias) =>
-        !alias.expiresAt || DateTime.toEpochMillis(DateTime.makeUnsafe(alias.expiresAt)) > nowMs
-    )
-    .map((alias) => alias.handle.toLowerCase());
-
-  if (handle === normalized) return 6;
-  if (handle.startsWith(normalized)) return 5;
-  if (activeAliases.includes(normalized)) return 4;
-  if (activeAliases.some((alias) => alias.startsWith(normalized))) return 3;
-  if (displayName.startsWith(normalized)) return 2;
-  if (
-    handle.includes(normalized) ||
-    displayName.includes(normalized) ||
-    activeAliases.some((alias) => alias.includes(normalized))
-  ) {
-    return 1;
-  }
-  return undefined;
 }
 
 export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore, TombstoneStore {
@@ -317,52 +256,13 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
     this.selections.push(selection);
     if (this.responseOverride !== undefined) return this.read(this.responseOverride);
 
-    let all = this.allDeliverableWallpapers().filter(
-      (item) => selection.profileId === undefined || item.profileId === selection.profileId
-    );
-    if (selection.color !== undefined) {
-      all = all.filter((item) => {
-        const record = this.wallpapers.get(item.wallpaperId);
-        return record?.kind === 'live' && this.colors.has(`${record.assetId}:${record.sourceId}`);
-      });
-      const total = all.length;
-      const scored = all.map((wallpaper) => ({ wallpaper, score: 1 }));
-      scored.sort((left, right) => {
-        const scoreDiff =
-          selection.sortOrder === 'desc' ? right.score - left.score : left.score - right.score;
-        if (scoreDiff !== 0) return scoreDiff;
-        return selection.sortOrder === 'desc'
-          ? compareCodeUnits(left.wallpaper.wallpaperId, right.wallpaper.wallpaperId)
-          : compareCodeUnits(right.wallpaper.wallpaperId, left.wallpaper.wallpaperId);
-      });
-      const entries = scored
-        .filter(({ wallpaper, score }) =>
-          matchesColorSearchAfter(
-            score,
-            wallpaper.wallpaperId,
-            selection.searchAfter,
-            selection.sortOrder
-          )
-        )
-        .slice(0, selection.size)
-        .map(({ wallpaper, score }) => {
-          const cursor: CursorValue[] = [score, wallpaper.wallpaperId];
-          return { wallpaper, cursor };
-        });
-      return this.read({ entries, total });
-    }
-
-    const total = all.length;
-    const sorted = [...all].sort((left, right) =>
-      compareWallpaperIds(left.wallpaperId, right.wallpaperId, selection.sortOrder)
-    );
-    const entries = sorted
-      .filter((item) =>
-        matchesSearchAfterId(item.wallpaperId, selection.searchAfter, selection.sortOrder)
-      )
-      .slice(0, selection.size)
-      .map((wallpaper) => ({ wallpaper, cursor: [wallpaper.wallpaperId] }));
-    return this.read({ entries, total });
+    const candidates = this.allDeliverableWallpapers().filter((item) => {
+      if (selection.profileId !== undefined && item.profileId !== selection.profileId) return false;
+      if (selection.color === undefined) return true;
+      const record = this.wallpapers.get(item.wallpaperId);
+      return record?.kind === 'live' && this.colors.has(`${record.assetId}:${record.sourceId}`);
+    });
+    return this.read(pageWallpapers(candidates, selection));
   }
 
   readonly searchProfiles = Effect.fnUntraced(function* (
@@ -375,28 +275,7 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
     }
 
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const ranked = this.liveProfiles()
-      .flatMap((profile) => {
-        const rank = profileSearchRank(profile, selection.query, nowMs);
-        return rank === undefined ? [] : [{ profile, rank }];
-      })
-      .sort(
-        (left, right) =>
-          right.rank - left.rank || compareCodeUnits(left.profile.id, right.profile.id)
-      );
-
-    const filtered = ranked.filter(({ profile, rank }) => {
-      if (selection.searchAfter?.length !== 2) return true;
-      const [afterRank, afterId] = selection.searchAfter;
-      if (typeof afterRank !== 'number' || typeof afterId !== 'string') return true;
-      return rank < afterRank || (rank === afterRank && profile.id > afterId);
-    });
-
-    const entries = filtered.slice(0, selection.size).map(({ profile, rank }) => {
-      const cursor: [number, string] = [rank, profile.id];
-      return { profile, cursor };
-    });
-    return yield* this.read({ entries });
+    return yield* this.read(pageProfiles(this.liveProfiles(), selection, nowMs));
   });
 
   wallpaper(id: string) {
@@ -412,25 +291,8 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
     this: ControlledCatalogueStore,
     handle: string
   ) {
-    const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const normalized = handle.toLowerCase();
-    const matches = this.liveProfiles().flatMap((profile) => [
-      ...(profile.handle.toLowerCase() === normalized
-        ? [{ profile, generation: profile.claimGeneration, current: true }]
-        : []),
-      ...(profile.aliases ?? [])
-        .filter(
-          (alias) =>
-            alias.handle.toLowerCase() === normalized &&
-            (!alias.expiresAt || DateTime.toEpochMillis(DateTime.makeUnsafe(alias.expiresAt)) > now)
-        )
-        .map((alias) => ({ profile, generation: alias.claimGeneration, current: false })),
-    ]);
-    matches.sort(
-      (left, right) =>
-        right.generation - left.generation || Number(right.current) - Number(left.current)
-    );
-    return yield* this.read(matches[0]?.profile ?? null);
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    return yield* this.read(resolveHandle(this.liveProfiles(), handle, nowMs));
   });
 
   profiles(ids: string[]) {

@@ -30,7 +30,7 @@ import { buildVersionedProfile } from '../domain/catalogue.js';
 import { buildProfilePublished } from '../domain/events.js';
 import type { CatalogueReadinessState } from './availability-protocol.js';
 import { ControlledBackfillStore } from './controlled-backfills.js';
-import { ControlledProfiles } from './controlled-profiles.js';
+import { ControlledCatalogueStore } from './controlled-catalogue.js';
 import { createTestHttpApp, httpConfig, noBackfills } from './http-fixture.js';
 
 export const backfillOperator = { operator: 'operator' };
@@ -58,14 +58,14 @@ export function profilePagesOf(
 export const createInProcessBackfill = Effect.fnUntraced(function* (options: {
   readonly read: BackfillSource['read'];
   readonly required?: readonly string[];
-  readonly catalogue?: ControlledProfiles;
+  readonly catalogue?: ControlledCatalogueStore;
   readonly store?: BackfillStoreService;
   readonly live?: LiveProjection;
   readonly beforeWrite?: (
     change: ProjectionChange
   ) => Effect.Effect<ProjectionWrite | undefined, ProjectionUnavailable>;
 }) {
-  const catalogue = options.catalogue ?? new ControlledProfiles();
+  const catalogue = options.catalogue ?? new ControlledCatalogueStore();
   const store = options.store ?? new ControlledBackfillStore(options.required ?? ['profiles']);
   const projectionStore: ProjectionStore = {
     apply: (change) =>
@@ -131,11 +131,11 @@ export const createInProcessBackfill = Effect.fnUntraced(function* (options: {
         expect(outcome).toEqual({ _tag: expected });
       }),
     expectProfileVersion: (id: string, version: number) =>
-      Effect.map(catalogue.read(id), (found) => {
+      Effect.map(catalogue.profile(id), (found) => {
         expect(found?.version, id).toBe(version);
       }),
     expectProfileAbsent: (id: string) =>
-      Effect.map(catalogue.read(id), (found) => {
+      Effect.map(catalogue.profile(id), (found) => {
         expect(found, id).toBeNull();
       }),
   };

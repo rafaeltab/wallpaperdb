@@ -1,0 +1,213 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import {
+	driveJourney,
+	fixture,
+	recordStack,
+	runJourney,
+	startReadyServer,
+} from "./test-fixtures/verify-stack.ts";
+import { commandTests } from "./test-tags.ts";
+
+describe("verification evidence", commandTests, () => {
+	test("drive logs failed requests and responses from status 400", async (t) => {
+		const f = await fixture(t);
+
+		const { log } = await driveJourney(
+			t,
+			f,
+			`const request = (method, url, errorText) => ({
+				method: () => method, url: () => url, failure: () => ({ errorText }),
+			});
+			const response = (status, url) => ({
+				status: () => status, url: () => url, request: () => request("GET", url),
+			});
+			export default async ({ context }) => {
+				context.emit("requestfailed", request("PUT", "https://ada:pw@storage.example/upload?signature=abc#part", "net::ERR_FAILED"));
+				context.emit("response", response(400, "http://localhost/user/erasure-status/receipt?page=1"));
+				context.emit("response", response(399, "http://localhost/redirected"));
+			};`,
+		);
+
+		expect(log).toContain(
+			" request failed PUT https://storage.example/upload net::ERR_FAILED\n",
+		);
+		expect(log).toContain(
+			" response 400 GET http://localhost/user/erasure-status/<redacted>\n",
+		);
+		expect(log).not.toContain("redirected");
+	});
+
+	test("drive keeps email addresses and secret URL parts out of its text evidence", async (t) => {
+		const f = await fixture(t);
+
+		const { log, result } = await driveJourney(
+			t,
+			f,
+			`const text = "Rejected ada@example.com at https://api.example/me?token=abc";
+			export default async ({ page, step }) => {
+				page.emit("console", { type: () => "error", text: () => text });
+				page.emit("pageerror", new Error(text));
+				await step("fail", async () => { throw new Error(text); });
+			};`,
+		);
+
+		const cleaned = "Rejected <email> at https://api.example/me";
+		expect(log).toContain(` console.error ${cleaned}\n`);
+		expect(log).toContain(` pageerror ${cleaned}\n`);
+		expect(log).toContain(` FAIL ${cleaned}\n`);
+		expect(result.error).toBe(cleaned);
+		expect(result.journey).toBe("journey.mjs");
+	});
+
+	test("drive --anonymous runs a passing journey and records evidence", async (t) => {
+		const { run, directory, log, result } = await driveJourney(
+			t,
+			await fixture(t),
+			`export default async ({ page, step, capture }) => {
+				page.emit("console", { type: () => "error", text: () => "boom" });
+				page.emit("pageerror", new Error("page boom"));
+				await step("open page", async () => {});
+				await capture("opened");
+			};`,
+		);
+
+		expect(run.status, run.stderr).toBe(0);
+		expect(run.stdout).toContain("PASSED evidence:");
+		expect(existsSync(join(directory, "journey.webm"))).toBe(true);
+		expect(existsSync(join(directory, "opened.png"))).toBe(true);
+		expect(existsSync(join(directory, "opened.aria.yml"))).toBe(true);
+		expect(existsSync(join(directory, "final.png"))).toBe(true);
+		expect(existsSync(join(directory, "trace.zip"))).toBe(false);
+		expect(log).toContain("console.error boom");
+		expect(log).toContain("pageerror page boom");
+		expect(result.status).toBe("passed");
+		expect(result.anonymous).toBe(true);
+	});
+
+	test("drive keeps a trace only on request, and never with the evidence", async (t) => {
+		const f = await fixture(t);
+
+		const { run, directory } = await driveJourney(
+			t,
+			f,
+			"export default async () => {};",
+			["--trace"],
+		);
+
+		expect(readdirSync(f.traces)).toHaveLength(1);
+		expect(run.stdout).toContain("Never attach or share this trace");
+		expect(
+			readdirSync(directory).filter((name) => name.endsWith(".zip")),
+		).toEqual([]);
+	});
+
+	test("drive --anonymous captures failure evidence and exits 1 when a journey throws", async (t) => {
+		const { run, directory, result } = await driveJourney(
+			t,
+			await fixture(t),
+			`export default async ({ step }) => {
+				await step("explode", async () => { throw new Error("assertion failed"); });
+			};`,
+		);
+
+		expect(run.status).toBe(1);
+		expect(run.stdout).toContain("FAILED evidence:");
+		expect(existsSync(join(directory, "failure.png"))).toBe(true);
+		expect(existsSync(join(directory, "journey.webm"))).toBe(true);
+		expect(result.status).toBe("failed");
+		expect(result.error).toContain("assertion failed");
+	});
+});
+
+// Monospace text and equal lengths, so only readable text can change the picture.
+const privatePage = `<!doctype html><style>* { font: 16px monospace }</style>
+<input id="public" aria-label="Title">
+<input id="email" type="email" aria-label="Email">
+<input id="password" type="password" aria-label="Password">
+<input id="shown-password" type="text" autocomplete="new-password" aria-label="Shown password">
+<input id="code" autocomplete="one-time-code" aria-label="Code">
+<div id="receipt"></div>
+<p id="sent"></p>
+<a id="link" href="/">link</a>`;
+
+describe("private data in a real browser", {
+	...commandTests,
+	timeout: 60_000,
+}, () => {
+	test("recorded frames look the same whatever private value the page shows", async (t) => {
+		const f = await fixture(t);
+		recordStack(f.stateFile);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0], privatePage);
+
+		const { result } = await runJourney(
+			f,
+			`export default async ({ page, expect }) => {
+				const show = async (title, letter) => {
+					const receipt = "http://localhost/web/erasure-status/" + letter.repeat(43);
+					await page.locator("#public").fill(title);
+					await page.locator("#email").fill(letter + "@example.com");
+					await page.locator("#password").fill(letter.repeat(9));
+					await page.locator("#shown-password").fill(letter.repeat(9));
+					await page.locator("#code").fill(letter.repeat(6));
+					await page.evaluate(([letter, receipt]) => {
+						document.querySelector("#receipt").innerHTML = '<input size="90" value="' + receipt + '">';
+						document.querySelector("#sent").textContent = "Sent to " + letter + "@example.com. Enter it";
+						document.querySelector("#link").textContent = receipt;
+					}, [letter, receipt]);
+					return page.screenshot();
+				};
+				await page.goto("/web/");
+				const first = await show("Title", "a");
+				expect((await show("Title", "b")).equals(first)).toBe(true);
+				expect((await show("Other", "b")).equals(first)).toBe(false);
+			};`,
+		);
+
+		expect(result.error).toBeUndefined();
+		expect(result.status).toBe("passed");
+	});
+
+	test("text evidence of a failed sign-in holds none of the typed values", async (t) => {
+		const f = await fixture(t);
+		recordStack(f.stateFile);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0], privatePage);
+
+		const { log, result, snapshot, directory } = await runJourney(
+			f,
+			`export default async ({ page, step }) => {
+				await page.goto("/web/");
+				await page.locator("#email").fill("ada@example.com");
+				await page.locator("#password").fill("hunter two");
+				await page.locator("#code").fill("493817");
+				await page.locator("#link").evaluate((link) => {
+					link.href = "/web/erasure-status/receipt-token";
+				});
+				await step("sign in", async () => {
+					await page.locator("#public").evaluate((field) => { field.disabled = true; });
+					await page.evaluate(() => console.error("Rejected hunter two for Bearer opaque"));
+					await page.locator("#public").fill("typed too early", { timeout: 200 });
+				});
+			};`,
+		);
+
+		expect(result.status).toBe("failed");
+		expect(snapshot).toContain('textbox "Password": <redacted>');
+		expect(snapshot).toContain("- /url: /web/erasure-status/<redacted>");
+		const evidence = log + JSON.stringify(result) + snapshot;
+		expect(evidence).not.toMatch(
+			/ada@|hunter|493817|receipt-token|opaque|typed too early/,
+		);
+		expect(evidence).not.toContain(f.root);
+		expect(readdirSync(directory).sort()).toEqual([
+			"failure.aria.yml",
+			"failure.png",
+			"journey.webm",
+			"result.json",
+			"steps.log",
+		]);
+	});
+});

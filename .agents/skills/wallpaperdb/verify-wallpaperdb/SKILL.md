@@ -1,6 +1,6 @@
 ---
 name: verify-wallpaperdb
-description: Prove a WallpaperDB change works by driving the web app in a real browser against a disposable stack, and keep a video, screenshots, and a trace as evidence. Use to show your work on user-visible behavior of the web app or the services behind it, before a review or PR. Not for the Factory apps.
+description: Prove a WallpaperDB change works by driving the web app in a real browser against a disposable stack, and keep a video, screenshots, and a log as evidence. Use to show your work on user-visible behavior of the web app or the services behind it, before a review or PR. Not for the Factory apps.
 ---
 
 # Verify WallpaperDB
@@ -18,7 +18,7 @@ A new stack has no wallpapers. Each recipe in the feature map says how to arrang
 
 ## Doctor
 
-Run `make verify-doctor` first whenever something looks off. It is read-only. It prints `HEALTHY` only when the stack was started by this skill, its ingress port belongs to the verification project, every service is ready, and `HEAD` has not moved since the build. Otherwise it lists each problem.
+Run `make verify-doctor` first whenever something looks off. It is read-only. It prints `HEALTHY` only when the stack was started by this skill, its ingress port belongs to the verification project, every service is ready, and neither `HEAD` nor uncommitted code has changed since the build. Otherwise it lists each problem.
 
 ## Drive
 
@@ -49,8 +49,9 @@ Each drive writes a folder under `$TMPDIR/wallpaperdb-verify/<project>/evidence/
 - `journey.webm`: the recording of the whole journey.
 - `<name>.png` and `<name>.aria.yml` for each `capture`, plus `final` or `failure`.
 - `steps.log`: each step, console errors, page errors, failed requests, and responses with status 400 or higher.
-- `trace.zip`: open it with `pnpm --filter @wallpaperdb/web-e2e exec playwright show-trace <path>`.
 - `result.json`: the status, the journey, and the commit the stack was built from.
+
+To debug a journey, add `--trace` and open the printed file with `pnpm --filter @wallpaperdb/web-e2e exec playwright show-trace <path>`. Never attach or share a trace, least of all from a run that signs in. It contains passwords, sessions, and responses.
 
 A proof meets these standards:
 

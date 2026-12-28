@@ -26,3 +26,4 @@ export {
   privateError,
   requestLogSerializers,
 } from "./privacy.js";
+export { shutdownTelemetry, telemetryDiagnostic } from "./shutdown.js";

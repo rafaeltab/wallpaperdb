@@ -183,11 +183,15 @@ describe("make test-repeat", commandTests, () => {
 			`-t "costs \\$5 or \\$\\{HOME\\} \\$\\(id\\) \\$\\$ \`id\`  \\"net\\""`,
 		],
 		[`isn't apps/scripts/a.test.ts`, `-t "isn't apps/scripts/a.test.ts"`],
+		["named", `-t "^suite > named$"`],
 	])("selects the test named %s", ([name, args], t) => {
 		const f = fixture(
 			t,
-			`test(${JSON.stringify(name)}, () => { visit("named"); });
-test("other", () => { visit("other"); });`,
+			`import { describe } from "vitest";
+describe("suite", () => {
+	test(${JSON.stringify(name)}, () => { visit("named"); });
+	test("other", () => { visit("other"); });
+});`,
 		);
 
 		const result = f.repeat(`ARGS=a.test.js ${args}`, "RUNS=1");
@@ -427,4 +431,26 @@ test("hangs", async () => {
 			expect(stdout).not.toMatch(/PASSED|PROVEN/);
 		},
 	);
+
+	test("stops a command that ignores the interrupt", async (t) => {
+		const f = fixture(t, "");
+		f.write(
+			"Makefile",
+			`test-focused: ; @trap '' TERM; echo $$$$ > pid; while :; do sleep 1; done\n`,
+		);
+		const make = f.start("ARGS=a.test.js", "RUNS=1");
+		const closed = new Promise((resolve) => make.on("close", resolve));
+		const pidFile = join(f.checkout, "pid");
+		await vi.waitFor(
+			() => expect(readFileSync(pidFile, "utf8")).toMatch(/\d+\n/),
+			10_000,
+		);
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		expect(isAlive(pid)).toBe(true);
+
+		process.kill(-Number(make.pid), "SIGINT");
+		await closed;
+
+		await vi.waitFor(() => expect(isAlive(pid)).toBe(false), 10_000);
+	}, 40_000);
 });

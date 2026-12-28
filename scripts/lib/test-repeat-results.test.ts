@@ -11,8 +11,18 @@ import {
 import { functionalDetailTests } from "../test-tags.ts";
 
 const report = (
-	...tests: { fullName: string; status: string; failureMessages?: string[] }[]
-) => JSON.stringify({ testResults: [{ assertionResults: tests }] });
+	...tests: { title: string; status: string; failureMessages?: string[] }[]
+) =>
+	JSON.stringify({
+		testResults: [
+			{
+				assertionResults: tests.map((reported) => ({
+					ancestorTitles: ["suite"],
+					...reported,
+				})),
+			},
+		],
+	});
 
 describe("test-repeat statistics", functionalDetailTests, () => {
 	// Published Wilson score intervals at 95%, e.g. 1 of 10 is (0.0179, 0.4042).
@@ -70,8 +80,8 @@ describe("test-repeat arguments", functionalDetailTests, () => {
 });
 
 describe("test-repeat run classification", functionalDetailTests, () => {
-	const passed = { fullName: "suite one", status: "passed" };
-	const skipped = { fullName: "suite two", status: "skipped" };
+	const passed = { title: "one", status: "passed" };
+	const skipped = { title: "two", status: "skipped" };
 
 	test("passes when every selected test passed", () => {
 		expect(classifyRun(report(passed), 0)).toEqual({
@@ -81,7 +91,7 @@ describe("test-repeat run classification", functionalDetailTests, () => {
 	});
 
 	test("ignores tests the name filter left out", () => {
-		expect(classifyRun(report(passed, skipped), 0, /one/)).toEqual({
+		expect(classifyRun(report(passed, skipped), 0, /^suite > one$/)).toEqual({
 			kind: "passed",
 			tests: 1,
 		});
@@ -89,14 +99,14 @@ describe("test-repeat run classification", functionalDetailTests, () => {
 
 	test("fails with each failed test and its first error", () => {
 		const failed = {
-			fullName: "suite two",
+			title: "two",
 			status: "failed",
 			failureMessages: ["Error: boom\n    at x.ts:1:1"],
 		};
 		expect(classifyRun(report(passed, failed), 1)).toEqual({
 			kind: "failed",
 			tests: 2,
-			failures: [{ test: "suite two", error: "Error: boom" }],
+			failures: [{ test: "suite > two", error: "Error: boom" }],
 		});
 	});
 
@@ -106,9 +116,9 @@ describe("test-repeat run classification", functionalDetailTests, () => {
 		["an unknown report", "{}", 0, undefined, /report/],
 		["no tests", report(), 1, undefined, /no selected test ran/i],
 		["a name typo", report(passed), 0, /oen/, /no selected test ran/i],
-		["only skipped tests", report(skipped), 0, undefined, /suite two/],
-		["a skipped test", report(passed, skipped), 0, undefined, /suite two/],
-		["a skipped match", report(passed, skipped), 0, /suite/, /suite two/],
+		["only skipped tests", report(skipped), 0, undefined, /suite > two/],
+		["a skipped test", report(passed, skipped), 0, undefined, /suite > two/],
+		["a skipped match", report(passed, skipped), 0, /suite/, /suite > two/],
 		["a crash after passing", report(passed), 1, undefined, /exited with 1/],
 	])("marks %s INVALID", (_, text, exitCode, pattern, reason) => {
 		expect(classifyRun(text, exitCode, pattern)).toEqual({

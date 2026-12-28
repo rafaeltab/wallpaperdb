@@ -7,19 +7,22 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
   const stack = gatewayDsl.withRealStack({ app: false });
   beforeAll(() => stack.setup(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => stack.destroy());
-  afterEach(async () => {
-    await stack.closeManagedApps();
-    // Consumers outlive their Gateway, so a later one of the same version would replay these events.
-    await stack.nats.purgeAllStreams();
-  });
+  afterEach(() => stack.closeManagedApps());
 
   it('opens a new version once it is complete and rolls back without restoring erased Profiles', async () => {
-    const v1 = await stack.startGateway(stack.versionConfig(1, 'old'), { backfills: [] });
+    const ids = stack.aliases();
+    const kept = ids.profile('kept');
+    const erased = ids.profile('erased');
+    const fresh = ids.profile('new');
+
+    const v1 = await stack.startGateway(stack.versionConfig(1, ids.index('old')), {
+      backfills: [],
+    });
     await v1.expectEventuallyReady();
-    await stack.publishLegacyProfileEvent('profile.created', profile('kept', 1));
-    await stack.publishLegacyProfileEvent('profile.created', profile('erased', 1));
-    await v1.expectProfileEventuallyVisible('kept');
-    await v1.expectProfileEventuallyVisible('erased');
+    await stack.publishLegacyProfileEvent('profile.created', profile(kept, 1));
+    await stack.publishLegacyProfileEvent('profile.created', profile(erased, 1));
+    await v1.expectProfileEventuallyVisible(kept);
+    await v1.expectProfileEventuallyVisible(erased);
     // The events have expired: only the owning service still knows both Profiles.
     await stack.nats.purgeAllStreams();
 
@@ -29,12 +32,12 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     });
     const owner = await stack.serveProfileBackfillOwner(
       new Map([
-        ['erased', 1],
-        ['kept', 1],
+        [erased, 1],
+        [kept, 1],
       ]),
       () => answered
     );
-    const v2Config = stack.versionConfig(2, 'new');
+    const v2Config = stack.versionConfig(2, ids.index('new'));
     const v2 = await stack.startGateway(v2Config, { backfills: [owner.collection] });
     await expect.poll(owner.reads, { timeout: 10_000 }).toBe(1);
 
@@ -42,8 +45,8 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     await v1.expectReady();
 
     // The owner has read `erased` for its answer; the deletion overtakes that answer.
-    await stack.publishLegacyProfileEvent('profile.deleted', { id: 'erased', version: 2 });
-    await v1.expectProfileEventuallyAbsent('erased');
+    await stack.publishLegacyProfileEvent('profile.deleted', { id: erased, version: 2 });
+    await v1.expectProfileEventuallyAbsent(erased);
     const manager = await (await stack.nats.getConnection()).jetstreamManager();
     await expect
       .poll(
@@ -57,8 +60,8 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     answer();
 
     await v2.expectEventuallyReady();
-    await v2.expectProfileVisible('kept');
-    await v2.expectProfileAbsent('erased');
+    await v2.expectProfileVisible(kept);
+    await v2.expectProfileAbsent(erased);
     await v2.expectBackfillStatus({
       projectionVersion: 2,
       catalogue: 'complete',
@@ -66,13 +69,13 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
     });
 
     // Both versions kept receiving events, so traffic can go back to version 1.
-    await stack.publishLegacyProfileEvent('profile.created', profile('new', 1));
+    await stack.publishLegacyProfileEvent('profile.created', profile(fresh, 1));
     for (const gateway of [v1, v2]) {
-      await gateway.expectProfileEventuallyVisible('new');
+      await gateway.expectProfileEventuallyVisible(fresh);
     }
     await v1.expectReady();
-    await v1.expectProfileVisible('kept');
-    await v1.expectProfileAbsent('erased');
+    await v1.expectProfileVisible(kept);
+    await v1.expectProfileAbsent(erased);
 
     await v2.close();
     const restarted = await stack.startGateway(v2Config, { backfills: [owner.collection] });
@@ -81,39 +84,43 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
   });
 
   it('opens a new version without backfills only after it handled the retained events', async () => {
-    const ids = Array.from({ length: 20 }, (_, index) => `retained-${index}`);
+    const ids = stack.aliases();
+    const retained = Array.from({ length: 20 }, (_, index) => ids.profile(`retained-${index}`));
     await Promise.all(
-      ids.map((id) => stack.publishLegacyProfileEvent('profile.created', profile(id, 1)))
+      retained.map((id) => stack.publishLegacyProfileEvent('profile.created', profile(id, 1)))
     );
-    const gateway = await stack.startGateway(stack.versionConfig(3, 'no_backfills'), {
+    const gateway = await stack.startGateway(stack.versionConfig(3, ids.index('no-backfills')), {
       backfills: [],
     });
     await gateway.expectEventuallyReady(15_000, 10);
-    for (const id of ids.slice(-5)) await gateway.expectProfileVisible(id, undefined, id);
+    for (const id of retained.slice(-5)) await gateway.expectProfileVisible(id, undefined, id);
   });
 
   it('opens a fresh first version without an operator', async () => {
+    const ids = stack.aliases();
     const { collection } = await stack.serveProfileBackfillOwner(new Map());
-    const gateway = await stack.startGateway(stack.versionConfig(1, 'fresh'), {
+    const gateway = await stack.startGateway(stack.versionConfig(1, ids.index('fresh')), {
       backfills: [collection],
     });
     await gateway.expectEventuallyReady();
   });
 
   it('stays ready when a backfill is registered for its existing index', async () => {
-    const config = stack.versionConfig(1, 'existing');
+    const ids = stack.aliases();
+    const missed = ids.profile('missed');
+    const config = stack.versionConfig(1, ids.index('existing'));
     const first = await stack.startGateway(config, { backfills: [] });
     await first.expectEventuallyReady();
     await first.close();
 
-    const { collection, reads } = await stack.serveProfileBackfillOwner(new Map([['missed', 1]]));
+    const { collection, reads } = await stack.serveProfileBackfillOwner(new Map([[missed, 1]]));
     const gateway = await stack.startGateway(config, { backfills: [collection] });
     await gateway.expectReady();
     expect(reads()).toBe(0);
-    await gateway.expectProfileAbsent('missed');
+    await gateway.expectProfileAbsent(missed);
 
     expect((await gateway.operateBackfills('POST', '/profiles')).statusCode).toBe(202);
-    await gateway.expectProfileEventuallyVisible('missed');
+    await gateway.expectProfileEventuallyVisible(missed);
     await gateway.expectReady();
   });
 });

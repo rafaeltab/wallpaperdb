@@ -35,6 +35,16 @@ export interface MeasureColorsOptions extends EventOccurrenceOptions {
   readonly descriptor?: ColorDescriptor;
 }
 
+/** The default ID names the whole fact, so only a redelivery repeats one. */
+function occurrenceOf(source: string, fact: string, options: EventOccurrenceOptions) {
+  const occurredAt = options.occurredAt ?? DEFAULT_TIMESTAMP;
+  return {
+    source: options.source ?? source,
+    id: options.eventId ?? `${fact}-${occurredAt}`,
+    occurredAt,
+  };
+}
+
 export function buildWallpaperPublished(
   wallpaperId: string,
   options: PublishWallpaperOptions = {}
@@ -47,11 +57,11 @@ export function buildWallpaperPublished(
     profileId: options.profileId ?? `owner-${wallpaperId}`,
     assetId: options.assetId ?? `asset-${wallpaperId}`,
     sourceId: options.sourceId ?? `source-${wallpaperId}`,
-    occurrence: {
-      source: options.source ?? 'https://wallpaperdb/wallpaper',
-      id: options.eventId ?? `published-${wallpaperId}-${version}`,
-      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
-    },
+    occurrence: occurrenceOf(
+      'https://wallpaperdb/wallpaper',
+      `published-${wallpaperId}-${version}`,
+      options
+    ),
   };
 }
 
@@ -63,11 +73,7 @@ export function buildWallpaperDeleted(
     _tag: 'WallpaperDeleted',
     wallpaperId,
     assetId: options.assetId ?? `asset-${wallpaperId}`,
-    occurrence: {
-      source: options.source ?? 'https://wallpaperdb/wallpaper',
-      id: options.eventId ?? `deleted-${wallpaperId}`,
-      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
-    },
+    occurrence: occurrenceOf('https://wallpaperdb/wallpaper', `deleted-${wallpaperId}`, options),
   };
 }
 
@@ -81,11 +87,11 @@ export function buildAssetCapabilitiesAnnounced(
   return {
     _tag: 'AssetCapabilitiesAnnounced',
     snapshot: { assetId, revision, terminal, ...(terminal ? emptyDelivery : delivery) },
-    occurrence: {
-      source: options.source ?? 'https://wallpaperdb/asset',
-      id: options.eventId ?? `${terminal ? 'ended' : 'announced'}-${assetId}-${revision}`,
-      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
-    },
+    occurrence: occurrenceOf(
+      'https://wallpaperdb/asset',
+      `${terminal ? 'ended' : 'announced'}-${assetId}-${revision}`,
+      options
+    ),
   };
 }
 
@@ -95,7 +101,6 @@ export function buildAssetColorsMeasured(
   options: MeasureColorsOptions = {}
 ): Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }> {
   const colorName = options.name ?? 'red';
-  const occurredAt = options.occurredAt ?? DEFAULT_TIMESTAMP;
   const revision = options.revision ?? 1;
   const fixture = reference.cases.find((value) => value.name === colorName);
   if (!fixture) throw new Error(`Unknown color fixture: ${colorName}`);
@@ -104,12 +109,11 @@ export function buildAssetColorsMeasured(
     assetId,
     sourceId,
     revision,
-    occurrence: {
-      source: options.source ?? 'https://wallpaperdb/color-extractor',
-      id:
-        options.eventId ?? `measured-${assetId}-${sourceId}-${colorName}-${revision}-${occurredAt}`,
-      occurredAt,
-    },
+    occurrence: occurrenceOf(
+      'https://wallpaperdb/color-extractor',
+      `measured-${assetId}-${sourceId}-${colorName}-${revision}`,
+      options
+    ),
     descriptor: options.descriptor ?? fixture.descriptor,
     provenance: {
       referenceCommit: COLOR_REFERENCE_COMMIT,
@@ -126,11 +130,11 @@ export function buildProfilePublished(
   return {
     _tag: 'ProfilePublished',
     profile,
-    occurrence: {
-      source: options.source ?? 'wallpaperdb/profile',
-      id: options.eventId ?? `published-${profile.id}-${profile.version}`,
-      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
-    },
+    occurrence: occurrenceOf(
+      'wallpaperdb/profile',
+      `published-${profile.id}-${profile.version}`,
+      options
+    ),
   };
 }
 
@@ -143,11 +147,7 @@ export function buildProfileDeleted(
     _tag: 'ProfileDeleted',
     profileId,
     version,
-    occurrence: {
-      source: options.source ?? 'wallpaperdb/profile',
-      id: options.eventId ?? `deleted-${profileId}-${version}`,
-      occurredAt: options.occurredAt ?? DEFAULT_TIMESTAMP,
-    },
+    occurrence: occurrenceOf('wallpaperdb/profile', `deleted-${profileId}-${version}`, options),
   };
 }
 

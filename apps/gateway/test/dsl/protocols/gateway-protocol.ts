@@ -252,7 +252,7 @@ export class GatewayStackProtocol {
         options.assetId,
         revision,
         terminal ? 'terminal' : options.delivery,
-        { eventId: options.eventId }
+        { eventId: options.eventId, occurredAt: options.time }
       ).occurrence.id,
       data,
       options
@@ -273,7 +273,10 @@ export class GatewayStackProtocol {
     await this.publishCloudEvent(
       'wallpaper',
       'wallpaper.published',
-      buildWallpaperPublished(options.wallpaperId, options).occurrence.id,
+      buildWallpaperPublished(options.wallpaperId, {
+        ...options,
+        occurredAt: options.time,
+      }).occurrence.id,
       {
         wallpaperId: options.wallpaperId,
         contributorId: options.profileId,
@@ -314,14 +317,15 @@ export class GatewayStackProtocol {
       version?: number;
     }
   ) {
+    const version = options.version ?? 2;
     await this.publishCloudEvent(
       'wallpaper',
       'wallpaper.deleted',
-      options.eventId ?? `evt_deleted_${options.wallpaperId}`,
+      options.eventId ?? `deleted-${options.wallpaperId}-${version}`,
       {
         wallpaperId: options.wallpaperId,
         assetId: options.assetId ?? `asset_${options.wallpaperId}`,
-        version: options.version ?? 2,
+        version,
       },
       options
     );
@@ -340,6 +344,7 @@ export class GatewayStackProtocol {
       name: options.colorName ?? 'red',
       revision: options.revision ?? 1,
       eventId: options.eventId,
+      occurredAt: options.time,
     });
     await this.publishCloudEvent(
       'color-extractor',

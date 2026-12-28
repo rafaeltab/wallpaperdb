@@ -15,9 +15,12 @@ When exploring the codebase, read `GLOSSARY.md` (if it exists) so test names and
 
 A **seam** is the public boundary you test at: the interface where you observe behavior without reaching inside. Tests live at seams, never against internals.
 
-**Test only at pre-agreed seams.** Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
+**Test only at pre-agreed seams.** Before writing any test, write down the seams under test and get them confirmed:
 
-When no user is available to confirm them, seams named in the issue or spec count as confirmed, and so do existing public interfaces that already have tests. List the seams you used in your report. Ask only if you must invent a new seam.
+- **User available:** confirm the seams with them.
+- **Working unattended:** seams named in the issue or spec count as confirmed, and so do existing public interfaces that already have tests. List the seams you used in your report. Ask only if you must invent a new seam.
+
+No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
 
 Before proposing or confirming seams, load $testing.
 

@@ -22,9 +22,8 @@ import type {
 
 const HAS_ALPHANUMERIC = /[a-zA-Z0-9]/;
 
-export class AliasedCatalogueDriver<
-  D extends CatalogueDomainDriver = CatalogueDomainDriver,
-> implements CatalogueDomainDriver
+export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueDomainDriver>
+  implements CatalogueDomainDriver
 {
   readonly kind: CatalogueDriverKind;
 
@@ -67,9 +66,7 @@ export class AliasedCatalogueDriver<
       id: this.aliases.unaliasProfile(profile.id),
       handle: this.aliases.unaliasHandle(profile.handle),
       pictureAssetId:
-        profile.pictureAssetId === null
-          ? null
-          : this.aliases.unaliasAsset(profile.pictureAssetId),
+        profile.pictureAssetId === null ? null : this.aliases.unaliasAsset(profile.pictureAssetId),
       ...(profile.aliases !== undefined
         ? {
             aliases: profile.aliases.map((alias) => ({
@@ -276,7 +273,9 @@ export class AliasedCatalogueDriver<
     if (outcome._tag !== 'Ok') return outcome;
     return {
       _tag: 'Ok',
-      value: outcome.value.map((profile) => (profile === null ? null : this.unaliasProfile(profile))),
+      value: outcome.value.map((profile) =>
+        profile === null ? null : this.unaliasProfile(profile)
+      ),
     };
   }
 

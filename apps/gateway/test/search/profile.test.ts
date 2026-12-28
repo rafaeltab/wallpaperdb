@@ -118,7 +118,11 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
           createdAt: DEFAULT_TIMESTAMP,
           expiresAt: null,
         },
-        { handle: ids.handle('scheduled'), claimGeneration: 3, expiresAt: '2099-01-01T00:00:00.000Z' },
+        {
+          handle: ids.handle('scheduled'),
+          claimGeneration: 3,
+          expiresAt: '2099-01-01T00:00:00.000Z',
+        },
       ],
     });
     await publish(snapshot);

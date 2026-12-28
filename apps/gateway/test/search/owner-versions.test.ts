@@ -17,8 +17,12 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
   beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
-  const publication = (ids: AliasScope, id: string, version: number, profileId = ids.profile(`owner-${version}`)) =>
-    buildWallpaperPublished(id, { version, profileId });
+  const publication = (
+    ids: AliasScope,
+    id: string,
+    version: number,
+    profileId = ids.profile(`owner-${version}`)
+  ) => buildWallpaperPublished(id, { version, profileId });
   const colors = (id: string, revision: number, name = revision === 1 ? 'red' : 'dark-red') =>
     buildAssetColorsMeasured(`asset-${id}`, `source-${id}`, { name, revision });
   const delivery = (id: string, revision: string, facts = originalOnlyDelivery) =>

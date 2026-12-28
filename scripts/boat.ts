@@ -280,7 +280,7 @@ function sync(id: string) {
 	syncFiles(id);
 }
 
-/** Runs a script in the checkout, with args as $1 and up, relaying its output; resolves to its exit code. */
+/** Runs a script in the checkout, relaying its output; args become $1 and up. Resolves to its exit code. */
 function exec(id: string, script: string, ...args: string[]) {
 	return new Promise<number>((resolve, reject) => {
 		const child = spawn(
@@ -335,10 +335,14 @@ async function run(command: string) {
 	if (!command.trim()) throw new BoatError("Nothing to run.");
 	const id = requireId();
 	sync(id);
-	// As an argument, the command reaches the inner shell without being parsed on the way.
 	return exec(
 		id,
-		`${remotePath}\nexec scripts/project-mise.sh exec -- bash -c "$1"`,
+		[
+			remotePath,
+			// Like Make recipes: without these, mise installs a tool that mise.lock lacks and adds it there.
+			"export MISE_AUTO_INSTALL=false MISE_LOCKED=true",
+			'exec scripts/project-mise.sh exec -- bash -c "$1"',
+		].join("\n"),
 		command,
 	);
 }

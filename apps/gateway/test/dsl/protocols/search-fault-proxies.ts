@@ -4,6 +4,7 @@ import type { OpenSearchGatewayOptions } from '../../../src/adapters/opensearch/
 import { acquireSearchFixture } from '../../search-fixture.js';
 import { deliverableAssetDocument as assetFor } from '../domain/assets.js';
 import { rankingCases as references } from '../domain/color-ranking.js';
+import { Tally } from './change-signal.js';
 
 async function connectThroughProxy(
   options: OpenSearchGatewayOptions,
@@ -38,11 +39,11 @@ export async function startFaultyProjectionProxy(
   id: string,
   mode: 'stall' | 'conflict' | 'ambiguous' | 'unavailable'
 ) {
-  let writes = 0;
+  const writes = new Tally('targeted writes');
   const { fixture, close } = await connectThroughProxy(options, (incoming, outgoing) => {
     const targeted = incoming.method === 'PUT' && incoming.url?.includes(`/_doc/${id}`);
     if (targeted) {
-      writes++;
+      writes.add();
       if (mode === 'stall') return;
       if (mode === 'conflict' || mode === 'unavailable') {
         const status = mode === 'conflict' ? 409 : 503;
@@ -78,7 +79,7 @@ export async function startFaultyProjectionProxy(
     forwarded.on('error', () => outgoing.destroy());
     incoming.pipe(forwarded);
   });
-  return { project: fixture.project, writes: () => writes, dispose: close };
+  return { project: fixture.project, writes, dispose: close };
 }
 
 export async function startRankingFaultProxy(options: OpenSearchGatewayOptions) {

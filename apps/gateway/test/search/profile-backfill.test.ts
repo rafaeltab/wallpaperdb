@@ -62,16 +62,17 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
       backfillServiceToken: Redacted.make(gatewayDsl.backfillToken),
     });
     try {
-      await expect.poll(network.answers, waiting).toBe(1);
+      await network.answers.waitFor(1, waiting.timeout);
       const changed = await user.changeDetails('user_changed', 'Newer', stale.version);
       const appeared = await user.ensure('user_appeared');
       await user.erase('user_erased');
-      await expect
-        .poll(async () => {
-          const consumer = await manager.consumers.info('PROFILE', 'gateway-profiles-v2');
-          return [consumer.delivered.consumer_seq, consumer.num_pending, consumer.num_ack_pending];
-        }, waiting)
-        .toEqual([3, 0, 0]);
+      const consumer = 'gateway-profiles-v2';
+      await stack.waitForAcknowledgements('PROFILE', consumer, 3, waiting.timeout);
+      expect(await manager.consumers.info('PROFILE', consumer)).toMatchObject({
+        delivered: { consumer_seq: 3 },
+        num_pending: 0,
+        num_ack_pending: 0,
+      });
       await gateway.expectNotReady();
 
       network.deliver();

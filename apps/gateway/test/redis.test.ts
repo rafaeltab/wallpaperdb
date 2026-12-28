@@ -9,6 +9,7 @@ import {
   type QuotaUnavailable,
 } from '../src/capabilities/admission/index.js';
 import { gatewayDsl } from './dsl/index.js';
+import { Tally } from './dsl/protocols/change-signal.js';
 import { EmptyCatalogue } from './dsl/protocols/http-fixture.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from './tags.js';
 
@@ -326,7 +327,7 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
       bridge.restore();
       await adapter.expectEventuallyRateLimited('reconnect', 1, 60000, 1, { timeout: 5000 });
       await adapter.dispose();
-      await expect.poll(() => bridge.sockets).toBe(0);
+      await bridge.openSockets.waitFor(0);
     } finally {
       await adapter.dispose();
       await bridge.close();
@@ -384,7 +385,7 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
       );
       expect(500 - Number(await control.hget('graphql:quota:stalled', 'tokens'))).toBe(committed);
       await adapter.dispose();
-      await expect.poll(() => bridge.sockets).toBe(0);
+      await bridge.openSockets.waitFor(0);
     } finally {
       control.disconnect();
       await adapter.dispose();
@@ -422,12 +423,13 @@ it(
       })
     );
     const release = Deferred.makeUnsafe<void>();
-    let entered = false;
+    const searches = new Tally('started searches');
     class SlowCatalogue extends EmptyCatalogue {
       override search() {
-        return Effect.sync(() => {
-          entered = true;
-        }).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(super.search()));
+        return Effect.sync(() => searches.add()).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(super.search())
+        );
       }
     }
     const [a, b] = replicas;
@@ -462,9 +464,9 @@ it(
       expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
       expect((await invalid(second)).statusCode).toBe(400);
       const pending = first.searchWallpapers({ first: 1, remoteAddress: '192.0.2.10' });
-      // Start injection before polling the controlled backend.
+      // Start injection before waiting for the controlled backend.
       const response = pending.then((value) => value);
-      await expect.poll(() => entered).toBe(true);
+      await searches.waitFor(1);
       expect((await invalid(first)).statusCode).toBe(503);
       await Effect.runPromise(Deferred.succeed(release, undefined));
       expect((await response).statusCode).toBe(200);

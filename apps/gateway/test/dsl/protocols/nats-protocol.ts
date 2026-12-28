@@ -20,22 +20,29 @@ import {
   type ProjectionOutcome,
   ProjectionUnavailable,
 } from '../../../src/capabilities/projection/index.js';
+import { ChangeSignal, Tally } from './change-signal.js';
+import { ConsumerSignals } from './consumer-signals.js';
 
 export class ControlledNatsProjection implements ProjectCatalogue {
   readonly changes: ProjectionChange[] = [];
   outcomes: Array<ProjectionOutcome | ProjectionUnavailable> = [];
   nextEffect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable> | undefined;
-  everyEffect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable> | undefined;
+  /** Answers every change. */
+  respond:
+    | ((change: ProjectionChange) => Effect.Effect<ProjectionOutcome, ProjectionUnavailable>)
+    | undefined;
   defectNext = false;
+  private readonly recorded = new ChangeSignal();
 
   record(change: ProjectionChange): Effect.Effect<ProjectionOutcome, ProjectionUnavailable> {
     return Effect.suspend(() => {
       this.changes.push(change);
+      this.recorded.notify();
       if (this.defectNext) {
         this.defectNext = false;
         return Effect.die(new Error('controlled unexpected defect'));
       }
-      if (this.everyEffect) return this.everyEffect;
+      if (this.respond) return this.respond(change);
       if (this.nextEffect) {
         const effect = this.nextEffect;
         this.nextEffect = undefined;
@@ -47,14 +54,28 @@ export class ControlledNatsProjection implements ProjectCatalogue {
         : Effect.succeed(outcome);
     });
   }
+
+  /** Waits for at least this many changes, or only for those that match. */
+  waitForChanges(
+    count: number,
+    matches: (change: ProjectionChange) => boolean = () => true
+  ): Promise<void> {
+    const seen = () => this.changes.filter(matches).length;
+    return this.recorded.waitUntil(
+      () => seen() >= count,
+      () => `${count} projected changes, but it saw ${seen()}`
+    );
+  }
 }
 
 export async function startNatsBrokerProxy(url: string) {
   const target = new URL(url);
   const sockets = new Set<Socket>();
+  const connections = new Tally('open connections');
   let forwardsReplies = true;
   const server = createServer((socket) => {
     sockets.add(socket);
+    connections.add();
     const upstream = connect(Number(target.port), target.hostname);
     socket.pipe(upstream);
     upstream.on('data', (chunk) => {
@@ -64,6 +85,7 @@ export async function startNatsBrokerProxy(url: string) {
     socket.on('error', () => upstream.destroy());
     socket.on('close', () => {
       sockets.delete(socket);
+      connections.add(-1);
       upstream.destroy();
     });
     upstream.on('close', () => socket.destroy());
@@ -74,9 +96,7 @@ export async function startNatsBrokerProxy(url: string) {
   if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
   return {
     url: `nats://127.0.0.1:${address.port}`,
-    get connections() {
-      return sockets.size;
-    },
+    connections,
     stallReplies() {
       forwardsReplies = false;
     },
@@ -90,6 +110,7 @@ export async function startNatsBrokerProxy(url: string) {
 
 export class NatsBrokerProtocol {
   private readonly tester;
+  private observed: ConsumerSignals | undefined;
   private readonly runtimes: Array<
     ManagedRuntime.ManagedRuntime<NatsProjectionConsumer | LiveProjection, unknown>
   > = [];
@@ -114,8 +135,15 @@ export class NatsBrokerProtocol {
     return this.tester.nats.config.endpoints.fromHost;
   }
 
-  setup() {
-    return this.tester.setup();
+  /** What consumers told the broker since the streams were last reset. */
+  get signals(): ConsumerSignals {
+    if (!this.observed) throw new Error('Call setup() before reading the consumer signals.');
+    return this.observed;
+  }
+
+  async setup() {
+    await this.tester.setup();
+    this.observed = await ConsumerSignals.observe(await this.connection());
   }
 
   destroy() {
@@ -204,20 +232,26 @@ export class NatsBrokerProtocol {
     return { waiting: info.num_pending, unacknowledged: info.num_ack_pending };
   }
 
-  async expectAcknowledged(stream: string, consumerName: string, timeout = 10_000) {
-    await expect
-      .poll(() => this.consumerPending(stream, consumerName), { timeout, interval: 20 })
-      .toEqual({ waiting: 0, unacknowledged: 0 });
+  /** Waits until the consumer handled every event of its stream. */
+  async expectAcknowledged(stream: string, consumerName: string) {
+    await this.signals.waitForBrokerState(
+      async () => {
+        const { waiting, unacknowledged } = await this.consumerPending(stream, consumerName);
+        return waiting + unacknowledged === 0;
+      },
+      () => `${consumerName} to acknowledge every event of ${stream}`
+    );
   }
 
   async readQuarantine(count = 1) {
     const manager = await this.manager();
-    await expect
-      .poll(async () => (await manager.streams.info('GATEWAY_QUARANTINE')).state.messages, {
-        timeout: 10_000,
-        interval: 20,
-      })
-      .toBe(count);
+    const quarantined = async () =>
+      (await manager.streams.info('GATEWAY_QUARANTINE')).state.messages;
+    await this.signals.waitForBrokerState(
+      async () => (await quarantined()) >= count,
+      () => `${count} quarantined events`
+    );
+    expect(await quarantined()).toBe(count);
     const message = await manager.streams.getMessage('GATEWAY_QUARANTINE', {
       last_by_subj: 'gateway.quarantine',
     });
@@ -237,5 +271,6 @@ export class NatsBrokerProtocol {
     } catch {
       /* May not exist. */
     }
+    this.signals.clear();
   }
 }

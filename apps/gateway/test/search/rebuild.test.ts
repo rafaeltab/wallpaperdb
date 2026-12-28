@@ -17,6 +17,7 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
       assetId: `asset_${name}`,
       sourceId: `source_${name}`,
       eventId: `published-${name}`,
+      awaitProjection: false,
     });
 
   const announce = (name: string, revision: string, terminal = false) =>
@@ -25,6 +26,7 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
       revision,
       terminal,
       eventId: `announced-${name}-${revision}`,
+      awaitProjection: false,
     });
 
   it('restores publications that an earlier version consumed, with their filters, and keeps ended Assets out', async () => {

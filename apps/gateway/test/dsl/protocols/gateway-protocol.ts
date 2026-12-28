@@ -2,7 +2,7 @@ import { Client } from '@opensearch-project/opensearch';
 import { type BackfillEntity, registerBackfillRoute } from '@wallpaperdb/backfill';
 import type { AssetCapabilities } from '@wallpaperdb/events';
 import { Redacted } from 'effect';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify from 'fastify';
 import { expect } from 'vitest';
 import { type CatalogueBackfill, createApp } from '../../../src/app.js';
 import type { Config } from '../../../src/config.js';
@@ -21,14 +21,33 @@ import {
 } from '../domain/events.js';
 import { defaultGatewayOperatorToken, GatewayInstanceDsl } from '../gateway-instance-dsl.js';
 import { defaultBackfillSourceToken } from './backfill-protocol.js';
+import { Tally } from './change-signal.js';
+import { ConsumerSignals } from './consumer-signals.js';
+
+export interface PublishOptions {
+  /** Whether to wait until every running Gateway handled the event. This is the default. */
+  readonly awaitProjection?: boolean;
+}
+
+interface OccurrenceOptions extends PublishOptions {
+  readonly eventId?: string;
+  readonly time?: string;
+}
+
+function selects(filter: string | undefined, subject: string) {
+  return filter?.endsWith('.>') ? subject.startsWith(filter.slice(0, -1)) : filter === subject;
+}
 
 export class GatewayStackProtocol {
   readonly tester;
-  private readonly managedApps: FastifyInstance[] = [];
+  private readonly managedApps: Array<{ close(): Promise<unknown> }> = [];
+  private readonly gateways: Array<{ instance: GatewayInstanceDsl; projectionVersion: number }> =
+    [];
+  private observed: ConsumerSignals | undefined;
   private defaultInstance: GatewayInstanceDsl | undefined;
   private managedSearchClient: Client | undefined;
 
-  constructor(options: { app?: boolean; configOverrides?: Partial<Config> } = {}) {
+  constructor(private readonly options: { app?: boolean; configOverrides?: Partial<Config> } = {}) {
     this.tester = createGatewayTester(options);
   }
 
@@ -59,8 +78,18 @@ export class GatewayStackProtocol {
     return createAliasScope(prefix);
   }
 
-  setup() {
-    return this.tester.setup();
+  async setup() {
+    await this.tester.setup();
+    this.observed = await ConsumerSignals.observe(await this.nats.getConnection());
+    if (this.options.app !== false) {
+      const { projectionVersion } = this.getGatewayConfig();
+      this.gateways.push({ instance: this.app, projectionVersion });
+    }
+  }
+
+  private get signals(): ConsumerSignals {
+    if (!this.observed) throw new Error('Call setup() before publishing events.');
+    return this.observed;
   }
 
   async closeManagedApps() {
@@ -97,8 +126,10 @@ export class GatewayStackProtocol {
       enableOtel: false,
       ...(options.backfills !== undefined ? { backfills: options.backfills } : {}),
     });
-    this.managedApps.push(app);
-    return new GatewayInstanceDsl(app);
+    const instance = new GatewayInstanceDsl(app);
+    this.managedApps.push(instance);
+    this.gateways.push({ instance, projectionVersion: config.projectionVersion });
+    return instance;
   }
 
   async serveProfileBackfillOwner(
@@ -107,12 +138,12 @@ export class GatewayStackProtocol {
   ) {
     const owner = Fastify();
     this.managedApps.push(owner);
-    let reads = 0;
+    const reads = new Tally('owner reads');
     registerBackfillRoute(owner, {
       collection: 'profiles',
       token: defaultBackfillSourceToken,
       read: async ({ after, limit }) => {
-        reads++;
+        reads.add();
         const entities: BackfillEntity[] = [...profiles]
           .filter(([id]) => after === undefined || id > after)
           .slice(0, limit)
@@ -130,7 +161,38 @@ export class GatewayStackProtocol {
       toChange: ({ id, revision }) =>
         buildProfilePublished(buildVersionedProfile(id, Number(revision))),
     };
-    return { owner, collection, reads: () => reads };
+    return { owner, collection, reads };
+  }
+
+  /** The consumers through which running Gateways receive events with this subject. */
+  private async projectingConsumers(subject: string): Promise<string[]> {
+    const manager = await (await this.nats.getConnection()).jetstreamManager();
+    const versions = this.gateways
+      .filter(({ instance }) => !instance.closed)
+      .map(({ projectionVersion }) => `-v${projectionVersion}`);
+    const names: string[] = [];
+    for await (const { name, config } of manager.consumers.list(
+      await manager.streams.find(subject)
+    )) {
+      const running = versions.some((version) => name.endsWith(version));
+      if (running && selects(config.filter_subject, subject)) names.push(name);
+    }
+    if (names.length === 0)
+      throw new Error(
+        `No running Gateway consumes ${subject}. Start one, or publish with awaitProjection: false.`
+      );
+    return names;
+  }
+
+  /** Publishes an event. What it changes can be read as soon as this resolves. */
+  async publish(subject: string, event: object, { awaitProjection = true }: PublishOptions = {}) {
+    const payload = JSON.stringify(event);
+    if (awaitProjection) {
+      const consumers = await this.projectingConsumers(subject);
+      await this.signals.publishProjected(subject, payload, consumers);
+    } else {
+      await (await this.nats.getJsClient()).publish(subject, payload);
+    }
   }
 
   async publishCloudEvent(
@@ -138,32 +200,30 @@ export class GatewayStackProtocol {
     type: string,
     id: string,
     data: object,
-    time = '2026-09-15T12:00:00.000Z'
+    { time = '2026-09-15T12:00:00.000Z', awaitProjection }: OccurrenceOptions = {}
   ) {
-    const js = await this.tester.nats.getJsClient();
-    await js.publish(
+    await this.publish(
       type,
-      JSON.stringify(
-        buildCloudEvent({
-          source: `https://wallpaperdb/${service}`,
-          id,
-          type,
-          time,
-          datacontenttype: 'application/json',
-          data,
-        })
-      )
+      buildCloudEvent({
+        source: `https://wallpaperdb/${service}`,
+        id,
+        type,
+        time,
+        datacontenttype: 'application/json',
+        data,
+      }),
+      { awaitProjection }
     );
   }
 
-  async publishCapabilities(options: {
-    assetId: string;
-    revision?: string;
-    terminal?: boolean;
-    delivery?: AssetDeliveryCapabilities;
-    eventId?: string;
-    time?: string;
-  }) {
+  async publishCapabilities(
+    options: OccurrenceOptions & {
+      assetId: string;
+      revision?: string;
+      terminal?: boolean;
+      delivery?: AssetDeliveryCapabilities;
+    }
+  ) {
     const revision = options.revision ?? '1';
     const terminal = options.terminal ?? false;
     const data: AssetCapabilities = {
@@ -177,19 +237,19 @@ export class GatewayStackProtocol {
       'asset.capabilities',
       options.eventId ?? `announced-${options.assetId}-${revision}`,
       data,
-      options.time
+      options
     );
   }
 
-  async publishWallpaper(options: {
-    wallpaperId: string;
-    profileId: string;
-    assetId?: string;
-    sourceId?: string;
-    version?: number;
-    eventId?: string;
-    time?: string;
-  }) {
+  async publishWallpaper(
+    options: OccurrenceOptions & {
+      wallpaperId: string;
+      profileId: string;
+      assetId?: string;
+      sourceId?: string;
+      version?: number;
+    }
+  ) {
     const assetId = options.assetId ?? `asset_${options.wallpaperId}`;
     const sourceId = options.sourceId ?? `src_${options.wallpaperId}`;
     await this.publishCloudEvent(
@@ -204,20 +264,20 @@ export class GatewayStackProtocol {
         initialAnalysisSourceId: sourceId,
         ...(options.version !== undefined ? { version: options.version } : {}),
       },
-      options.time
+      options
     );
   }
 
-  async publishDeliverableWallpaper(options: {
-    wallpaperId: string;
-    profileId: string;
-    assetId?: string;
-    sourceId?: string;
-    revision?: string;
-    version?: number;
-    eventId?: string;
-    time?: string;
-  }) {
+  async publishDeliverableWallpaper(
+    options: OccurrenceOptions & {
+      wallpaperId: string;
+      profileId: string;
+      assetId?: string;
+      sourceId?: string;
+      revision?: string;
+      version?: number;
+    }
+  ) {
     const assetId = options.assetId ?? `asset_${options.wallpaperId}`;
     const eventId = options.eventId ?? `evt_publish_${options.wallpaperId}`;
     await this.publishCapabilities({
@@ -225,17 +285,18 @@ export class GatewayStackProtocol {
       revision: options.revision ?? '1',
       eventId: `evt_cap_${eventId}`,
       time: options.time,
+      awaitProjection: options.awaitProjection,
     });
     await this.publishWallpaper({ ...options, assetId, eventId });
   }
 
-  async deleteWallpaper(options: {
-    wallpaperId: string;
-    assetId?: string;
-    version?: number;
-    eventId?: string;
-    time?: string;
-  }) {
+  async deleteWallpaper(
+    options: OccurrenceOptions & {
+      wallpaperId: string;
+      assetId?: string;
+      version?: number;
+    }
+  ) {
     await this.publishCloudEvent(
       'wallpaper',
       'wallpaper.deleted',
@@ -245,19 +306,19 @@ export class GatewayStackProtocol {
         assetId: options.assetId ?? `asset_${options.wallpaperId}`,
         version: options.version ?? 2,
       },
-      options.time
+      options
     );
   }
 
-  async publishAssetColors(options: {
-    assetId: string;
-    sourceId: string;
-    colorName?: string;
-    descriptor?: import('../../../src/capabilities/catalogue/index.js').ColorDescriptor;
-    revision?: number;
-    eventId?: string;
-    time?: string;
-  }) {
+  async publishAssetColors(
+    options: OccurrenceOptions & {
+      assetId: string;
+      sourceId: string;
+      colorName?: string;
+      descriptor?: import('../../../src/capabilities/catalogue/index.js').ColorDescriptor;
+      revision?: number;
+    }
+  ) {
     const measured = buildAssetColorsMeasured(options.assetId, options.sourceId, {
       name: options.colorName ?? 'red',
       revision: options.revision ?? 1,
@@ -274,47 +335,54 @@ export class GatewayStackProtocol {
         provenance: measured.provenance,
         measurements: options.descriptor ?? measured.descriptor,
       },
-      options.time
+      options
     );
   }
 
   async publishLegacyProfileEvent(
     eventType: 'profile.created' | 'profile.deleted',
     body: object,
-    options: { eventId?: string; timestamp?: string } = {}
+    options: PublishOptions & { eventId?: string; timestamp?: string } = {}
   ) {
-    const js = await this.tester.nats.getJsClient();
     const eventId =
       options.eventId ?? `${eventType}-${JSON.stringify(body).length}-${crypto.randomUUID()}`;
-    await js.publish(
+    await this.publish(
       eventType,
-      JSON.stringify({
+      {
         eventId,
         eventType,
         timestamp: options.timestamp ?? DEFAULT_TIMESTAMP,
         profile: body,
-      })
+      },
+      options
     );
   }
 
+  /** Waits until consumers handled every event, including those that owners published. */
   async waitForStreamsDrained(
     streams: readonly string[] = ['WALLPAPER', 'ASSET', 'PROFILE'],
-    timeout = 20_000
+    options: { readonly timeout?: number; readonly projectionVersion?: number } = {}
   ) {
-    const manager = await (await this.tester.nats.getConnection()).jetstreamManager();
-    await expect
-      .poll(
-        async () => {
-          const infos = await Promise.all(
-            streams.map((stream) => manager.consumers.list(stream).next())
-          );
-          return infos
-            .flat()
-            .reduce((sum, info) => sum + info.num_pending + info.num_ack_pending, 0);
-        },
-        { timeout, interval: 50 }
-      )
-      .toBe(0);
+    const manager = await (await this.nats.getConnection()).jetstreamManager();
+    const suffix = options.projectionVersion === undefined ? '' : `-v${options.projectionVersion}`;
+    await this.signals.waitForBrokerState(
+      async () => {
+        const infos = await Promise.all(
+          streams.map((stream) => manager.consumers.list(stream).next())
+        );
+        return infos
+          .flat()
+          .filter(({ name }) => name.endsWith(suffix))
+          .every((info) => info.num_pending + info.num_ack_pending === 0);
+      },
+      () => `consumers of ${streams.join(', ')} to handle every event`,
+      options.timeout ?? 20_000
+    );
+  }
+
+  /** Waits for events that owners publish on their own. Publishing through the stack waits itself. */
+  async waitForAcknowledgements(stream: string, consumer: string, count: number, timeout?: number) {
+    await this.signals.waitForCount('Acknowledged', stream, consumer, count, timeout);
   }
 
   private getManagedSearchClient(): Client {

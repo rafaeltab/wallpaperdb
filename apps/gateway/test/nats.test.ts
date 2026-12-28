@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { connect } from 'node:net';
 import { metrics } from '@opentelemetry/api';
 import { Deferred, Effect, Layer } from 'effect';
-import { DiscardPolicy, headers, StorageType } from 'nats';
+import { createInbox, DiscardPolicy, headers, StorageType } from 'nats';
 import { JsMsgImpl } from 'nats/lib/jetstream/jsmsg.js';
 import { GenericContainer, Wait } from 'testcontainers';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -97,8 +97,9 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       });
       await broker.publish('wallpaper.colors.extracted', payload);
       await broker.publish('wallpaper.colors.extracted', payload);
-      await expect.poll(() => store.changes.length, { timeout: 10000 }).toBe(2);
-      await broker.expectAcknowledged('WALLPAPER', 'gateway-wallpaper-colors-extracted-v1');
+      const consumer = 'gateway-wallpaper-colors-extracted-v1';
+      await broker.signals.waitForCount('Acknowledged', 'WALLPAPER', consumer, 2);
+      await broker.expectAcknowledged('WALLPAPER', consumer);
       expect(store.occurrences.size).toBe(1);
       expect(store.changes).toEqual(Array(2).fill(change));
       const manager = await broker.manager();
@@ -151,13 +152,13 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
         url: proxy.url,
         shutdownTimeoutMs: 30,
       });
-      expect(proxy.connections).toBe(1);
+      expect(proxy.connections.value).toBe(1);
       proxy.stallReplies();
       const started = performance.now();
       await runtime.dispose();
       expect(performance.now() - started).toBeLessThan(1000);
       expect(await Effect.runPromise(adapter.check())).toBe(false);
-      await expect.poll(() => proxy.connections, { timeout: 1000 }).toBe(0);
+      await proxy.connections.waitFor(0, 1000);
     } finally {
       await proxy.close();
     }
@@ -186,7 +187,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       rejection.unsubscribe();
       await connection.flush();
       const restarted = await broker.startConsumer(project);
-      await expect.poll(() => project.changes.length, { timeout: 10000, interval: 20 }).toBe(1);
+      await project.waitForChanges(1);
       await acknowledged();
       expect(project.changes[0]?.occurrence.id).toBe('evt_terminated_subscription');
       expect(await Effect.runPromise(restarted.adapter.check())).toBe(true);
@@ -203,11 +204,9 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     );
     const { runtime, adapter } = await broker.startConsumer(project);
     await publish(publishedEvent('evt_drain'));
-    await expect.poll(() => project.changes.length, { timeout: 10000, interval: 20 }).toBe(1);
+    await project.waitForChanges(1);
     const stopped = runtime.dispose();
-    await expect
-      .poll(() => Effect.runPromise(adapter.check()), { timeout: 10000, interval: 20 })
-      .toBe(false);
+    expect(await Effect.runPromise(adapter.check())).toBe(false);
     await Effect.runPromise(Deferred.succeed(release, undefined));
     await stopped;
     await acknowledged();
@@ -225,14 +224,14 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     );
     const { runtime, adapter } = await broker.startConsumer(project, { shutdownTimeoutMs: 30 });
     await publish(publishedEvent('evt_interrupted'));
-    await expect.poll(() => project.changes.length, { timeout: 10000, interval: 20 }).toBe(1);
+    await project.waitForChanges(1);
     await runtime.dispose();
     expect(interrupted).toBe(true);
     expect(await Effect.runPromise(adapter.check())).toBe(false);
     const manager = await broker.manager();
     expect((await manager.consumers.info('WALLPAPER', publishedConsumer)).num_ack_pending).toBe(1);
     await broker.startConsumer(project);
-    await expect.poll(() => project.changes.length, { timeout: 10000, interval: 20 }).toBe(2);
+    await project.waitForChanges(2);
     await acknowledged();
     expect(project.changes.map((change) => change.occurrence.id)).toEqual([
       'evt_interrupted',
@@ -246,7 +245,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     await broker.startConsumer(project);
     await publish(publishedEvent('evt_completed'));
     await publish(publishedEvent('evt_ignored'));
-    await expect.poll(() => project.changes.length, { timeout: 10000, interval: 20 }).toBe(2);
+    await project.waitForChanges(2);
     await acknowledged();
     expect(project.changes.map((change) => change.occurrence.id)).toEqual([
       'evt_completed',
@@ -264,7 +263,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     ];
     await broker.startConsumer(project);
     await publish(publishedEvent('evt_retry'));
-    await expect.poll(() => project.changes.length, { timeout: 10000, interval: 20 }).toBe(2);
+    await project.waitForChanges(2);
     await acknowledged();
     expect(project.changes.map((change) => change.occurrence.id)).toEqual([
       'evt_retry',
@@ -561,21 +560,22 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     );
     const url = new URL(broker.url);
     const socket = connect(Number(url.port), url.hostname);
+    const reply = createInbox();
+    const stored = connection.subscribe(reply, { max: 1, timeout: 10_000 });
     try {
       await once(socket, 'connect');
       socket.write(
         Buffer.concat([
           Buffer.from(
-            `CONNECT {"verbose":false,"headers":true}\r\nHPUB wallpaper.published ${wireHeaders.byteLength} 65537\r\n`
+            `CONNECT {"verbose":false,"headers":true}\r\nHPUB wallpaper.published ${reply} ${wireHeaders.byteLength} 65537\r\n`
           ),
           wireHeaders,
           original,
           Buffer.from('\r\n'),
         ])
       );
-      await expect
-        .poll(async () => (await manager.streams.info('WALLPAPER')).state.messages)
-        .toBe(1);
+      for await (const ack of stored) expect(ack.json()).toMatchObject({ stream: 'WALLPAPER' });
+      expect((await manager.streams.info('WALLPAPER')).state.messages).toBe(1);
     } finally {
       socket.destroy();
     }
@@ -592,13 +592,13 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     });
     expect(retained.header.get('X-Audit')).toBe('x');
     expect(Buffer.from(retained.data).equals(original)).toBe(true);
-    const reply = await connection.request(
+    const response = await connection.request(
       '$JS.API.STREAM.MSG.GET.WALLPAPER',
       JSON.stringify({ seq: snapshot.state.last_seq })
     );
-    expect(Buffer.from(JSON.parse(reply.string()).message.hdrs, 'base64').equals(wireHeaders)).toBe(
-      true
-    );
+    expect(
+      Buffer.from(JSON.parse(response.string()).message.hdrs, 'base64').equals(wireHeaders)
+    ).toBe(true);
     expect((await manager.streams.info('GATEWAY_QUARANTINE')).state.messages).toBe(0);
   });
 
@@ -800,8 +800,10 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     project.defectNext = true;
     await broker.startConsumer(project);
     await publish(publishedEvent('evt_defect'));
-    await expect.poll(() => project.changes.length, { timeout: 10000, interval: 20 }).toBe(2);
+    await project.waitForChanges(2);
     await acknowledged();
+    const handled = project.changes.map(({ occurrence }) => occurrence.id);
+    expect(handled).toEqual(['evt_defect', 'evt_defect']);
   });
 
   it('retries an unavailable quarantine and only acknowledges after its durable recovery', async () => {
@@ -810,12 +812,10 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     const manager = await broker.manager();
     await manager.streams.delete('GATEWAY_QUARANTINE');
     await publish('{invalid json');
-    await expect
-      .poll(
-        async () => (await manager.consumers.info('WALLPAPER', publishedConsumer)).num_redelivered,
-        { timeout: 10000, interval: 20 }
-      )
-      .toBeGreaterThan(0);
+    // Returning the event a second time means that the redelivery failed too.
+    await broker.signals.waitForCount('Returned', 'WALLPAPER', publishedConsumer, 2);
+    const { num_redelivered } = await manager.consumers.info('WALLPAPER', publishedConsumer);
+    expect(num_redelivered).toBeGreaterThan(0);
     await manager.streams.add({
       name: 'GATEWAY_QUARANTINE',
       subjects: ['gateway.quarantine'],

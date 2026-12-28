@@ -21,9 +21,7 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       const ids = Array.from({ length: 16 }, (_, index) => `burst-${index}`);
       const release = server.hold('refresh');
       const writes = ids.map((id) => openSearch.apply(gateway, buildWallpaperPublished(id)));
-      const written = () =>
-        server.count('write wallpapers') + server.count('write-refresh wallpapers');
-      await expect.poll(written).toBe(16);
+      await server.waitFor(['write wallpapers', 'write-refresh wallpapers'], 16);
       release();
       openSearch.expectAllApplied(await Promise.all(writes));
       expect(server.count('refresh') + server.count('write-refresh')).toBeLessThanOrEqual(4);
@@ -45,19 +43,19 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
     await openSearch.withSearchServer(async (server, gateway) => {
       const releaseFirst = server.hold('write-refresh wallpapers/first');
       const first = openSearch.apply(gateway, buildWallpaperPublished('first'));
-      await expect.poll(() => server.count('write-refresh')).toBe(1);
+      await server.waitFor('write-refresh', 1);
       const release = server.hold('refresh');
       const second = openSearch.apply(gateway, buildWallpaperPublished('second'));
-      await expect.poll(() => server.count('refresh')).toBe(1);
+      await server.waitFor('refresh', 1);
       let reported = false;
       const third = openSearch.apply(gateway, buildWallpaperPublished('third')).finally(() => {
         reported = true;
       });
-      await expect.poll(() => server.count('write wallpapers/third')).toBe(1);
+      await server.waitFor('write wallpapers/third', 1);
       const releaseLater = server.hold('refresh');
       release();
       openSearch.expectApplied(await second);
-      await expect.poll(() => server.count('refresh')).toBe(2);
+      await server.waitFor('refresh', 2);
       expect(reported).toBe(false);
       releaseLater();
       openSearch.expectApplied(await third);
@@ -75,7 +73,7 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       await openSearch.withSearchServer(async (server, gateway) => {
         const release = server.hold('write-refresh wallpapers/other');
         const other = openSearch.apply(gateway, buildWallpaperPublished('other'));
-        await expect.poll(() => server.count('write-refresh')).toBe(1);
+        await server.waitFor('write-refresh', 1);
         server.failedShards = 1;
         openSearch.expectUnavailable(await openSearch.apply(gateway, change(id)));
         expect(server.count(`write wallpapers/${id}`)).toBe(1);
@@ -96,19 +94,19 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       openSearch.expectApplied(await openSearch.apply(gateway, buildWallpaperPublished(id)));
       const releaseOther = server.hold('write-refresh wallpapers/other');
       const other = openSearch.apply(gateway, buildWallpaperPublished('other'));
-      await expect.poll(() => server.count('write-refresh wallpapers/other')).toBe(1);
+      await server.waitFor('write-refresh wallpapers/other', 1);
       const release = server.hold('refresh wallpapers');
       const publication = openSearch.apply(gateway, buildWallpaperPublished(id, { version: 2 }));
-      await expect.poll(() => server.count('refresh wallpapers')).toBe(1);
+      await server.waitFor('refresh wallpapers', 1);
       let reported = false;
       const deletion = openSearch.apply(gateway, buildWallpaperDeleted(id)).finally(() => {
         reported = true;
       });
-      await expect.poll(() => server.count(`write wallpapers/${id}`)).toBe(2);
+      await server.waitFor(`write wallpapers/${id}`, 2);
       const releaseLater = server.hold('refresh wallpapers');
       release();
       openSearch.expectApplied(await publication);
-      await expect.poll(() => server.count('refresh wallpapers')).toBe(2);
+      await server.waitFor('refresh wallpapers', 2);
       expect(reported).toBe(false);
       expect(server.count('write asset-capabilities/asset-republished')).toBe(1);
       releaseLater();
@@ -139,8 +137,8 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       const reads = server.count('read wallpapers/colored');
       const release = server.hold('write-refresh wallpapers/colored');
       const writes = ids.map((id) => openSearch.apply(gateway, colors(id)));
-      await expect.poll(() => server.count('read wallpapers/colored')).toBe(reads + 2);
-      await expect.poll(() => server.count('write-refresh wallpapers/colored')).toBe(banks + 1);
+      await server.waitFor('read wallpapers/colored', reads + 2);
+      await server.waitFor('write-refresh wallpapers/colored', banks + 1);
       openSearch.expectApplied(await openSearch.apply(gateway, buildWallpaperPublished('plain')));
       expect(server.count('write-refresh wallpapers/colored')).toBe(banks + 1);
       release();
@@ -158,9 +156,11 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       const reads = server.count('read wallpapers/waiting');
       const release = server.hold('write-refresh wallpapers/active');
       const active = openSearch.apply(gateway, colors('active'));
-      await expect.poll(() => server.count('write-refresh')).toBe(writes + 1);
+      await server.waitFor('write-refresh', writes + 1);
       const waiting = Effect.runFork(gateway.projectionStore.apply(colors('waiting')));
-      await expect.poll(() => server.count('read wallpapers/waiting')).toBe(reads + 1);
+      await server.waitFor('read wallpapers/waiting', reads + 1);
+      // By the end of a whole publication, `waiting` has its answer and queues for the bank.
+      openSearch.expectApplied(await openSearch.apply(gateway, buildWallpaperPublished('plain')));
       await Effect.runPromise(Fiber.interrupt(waiting));
       release();
       openSearch.expectApplied(await active);
@@ -194,9 +194,7 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       const held = [buildWallpaperPublished('failed'), buildWallpaperPublished('held')].map(
         (change) => openSearch.apply(gateway, change)
       );
-      await expect
-        .poll(() => server.count('read wallpapers/availability'), { timeout: 5000 })
-        .toBe(2);
+      await server.waitFor('read wallpapers/availability', 2);
       expect(server.count('read asset-capabilities/asset-held')).toBe(0);
       server.failing.clear();
       openSearch.expectAllApplied(await Promise.all(held));

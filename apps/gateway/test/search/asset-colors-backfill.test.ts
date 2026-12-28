@@ -7,6 +7,7 @@ import {
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gatewayDsl } from '../dsl/index.js';
+import type { PublishOptions } from '../dsl/protocols/gateway-protocol.js';
 import {
   serveEmptyOwners,
   slowNetwork,
@@ -46,8 +47,9 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
     image,
   });
 
-  const publishWallpaper = (name: string) =>
+  const publishWallpaper = (name: string, options?: PublishOptions) =>
     stack.publishDeliverableWallpaper({
+      ...options,
       wallpaperId: name,
       profileId: contributor,
       assetId: `asset-${name}`,
@@ -69,7 +71,7 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
     // The events have expired: only Color Extractor still knows these colors.
     await manager.streams.purge('WALLPAPER');
     for (const name of ['a-deleted', 'a-kept', 'a-remeasured', 'z-kept']) {
-      await publishWallpaper(name);
+      await publishWallpaper(name, { awaitProjection: false });
     }
 
     const network = await slowNetwork(owner.url);
@@ -84,7 +86,7 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
       backfillServiceToken: Redacted.make(gatewayDsl.backfillToken),
     });
     try {
-      await expect.poll(network.answers, waiting).toBe(1);
+      await network.answers.waitFor(1, waiting.timeout);
       await stack.publishAssetColors({
         assetId: 'asset-a-remeasured',
         sourceId: 'source-a-remeasured',
@@ -96,7 +98,7 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
       await publishWallpaper('b-appeared');
       await deleteWallpaper('a-deleted');
       await deleteWallpaper('a-unknown');
-      await stack.waitForStreamsDrained(['WALLPAPER', 'ASSET'], waiting.timeout);
+      await stack.waitForStreamsDrained(['WALLPAPER', 'ASSET'], waiting);
       await gateway.expectRankedWallpapers(['b-appeared', 'a-remeasured'], redQuery);
       await gateway.expectNotReady();
 
@@ -122,10 +124,9 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
       );
 
       await publishWallpaper('a-late');
-      await gateway.expectEventuallyRankedWallpapers(
+      await gateway.expectRankedWallpapers(
         ['a-kept', 'a-late', 'b-appeared', 'z-kept', 'a-remeasured'],
-        redQuery,
-        waiting
+        redQuery
       );
     } finally {
       network.deliver();

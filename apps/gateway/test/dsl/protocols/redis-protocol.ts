@@ -7,17 +7,22 @@ import {
   MeterProvider,
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
-import { Effect, ManagedRuntime } from 'effect';
+import { Effect, Layer, ManagedRuntime } from 'effect';
 import { Redis } from 'ioredis';
 import { GenericContainer, type StartedTestContainer } from 'testcontainers';
 import { expect } from 'vitest';
+import { admissionTelemetryLayer } from '../../../src/adapters/admission-telemetry/index.js';
 import { redisQuotaLayer } from '../../../src/adapters/redis/index.js';
 import {
+  Admission,
+  admissionLayer,
   Quota,
   type QuotaUnavailable,
   QuotaUsage,
 } from '../../../src/capabilities/admission/index.js';
+import type { AdmissionPolicy } from './admission-protocol.js';
 import { Tally } from './change-signal.js';
+import type { CallOptions } from './search-client.js';
 
 export class RedisQuotaClusterProtocol {
   private container: StartedTestContainer | undefined;
@@ -47,13 +52,21 @@ export class RedisQuotaClusterProtocol {
     );
     const quota = await runtime.runPromise(Quota);
     const usage = await runtime.runPromise(QuotaUsage);
-    const takeEffect = (...args: Parameters<Quota['take']>) =>
-      quota.take(...args).pipe(Effect.catchTag('QuotaUnavailable', Effect.succeed));
-    const take = (...args: Parameters<Quota['take']>) => Effect.runPromise(takeEffect(...args));
+    const take = (
+      visitor: string,
+      limit: number,
+      windowMs: number,
+      cost: number,
+      options?: CallOptions
+    ) =>
+      Effect.runPromise(
+        quota
+          .take(visitor, limit, windowMs, cost)
+          .pipe(Effect.catchTag('QuotaUnavailable', Effect.succeed)),
+        options
+      );
     const readUsage = () => Effect.runPromise(usage.read());
     return {
-      usage,
-      quota: { take: takeEffect },
       take,
       async expectAllowed(
         visitor: string,
@@ -136,6 +149,25 @@ export class RedisQuotaClusterProtocol {
       async expectUsageEventuallyUnavailable(options?: { readonly timeout?: number }) {
         await expect.poll(readUsage, options).toEqual({ _tag: 'Unavailable' });
       },
+      dispose: () => runtime.dispose(),
+    };
+  }
+
+  /** Admission of one Gateway replica, which falls back to its own budget without Redis. */
+  async startAdmission(policy: AdmissionPolicy, port = this.port) {
+    const runtime = ManagedRuntime.make(
+      admissionLayer(policy).pipe(
+        Layer.provide(admissionTelemetryLayer),
+        Layer.provide(
+          redisQuotaLayer({ redisEnabled: true, redisHost: '127.0.0.1', redisPort: port })
+        )
+      )
+    );
+    const admission = await runtime.runPromise(Admission);
+    return {
+      admission,
+      admit: (visitor: string, cost: number) =>
+        Effect.runPromise(admission.admit(visitor, { _tag: 'Valid', cost })),
       dispose: () => runtime.dispose(),
     };
   }

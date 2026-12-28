@@ -18,19 +18,24 @@ import {
   ProjectCatalogue,
   type ProjectionChange,
   type ProjectionOutcome,
+  ProjectionStore,
   ProjectionUnavailable,
+  projectionLayer,
 } from '../../../src/capabilities/projection/index.js';
 import { ChangeSignal, Tally } from './change-signal.js';
 import { ConsumerSignals } from './consumer-signals.js';
+import { Gate } from './gate.js';
 
 export class ControlledNatsProjection implements ProjectCatalogue {
   readonly changes: ProjectionChange[] = [];
+  /** Changes whose delivery was interrupted while they were held. */
+  readonly interrupted: ProjectionChange[] = [];
   outcomes: Array<ProjectionOutcome | ProjectionUnavailable> = [];
-  nextEffect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable> | undefined;
   respond:
     | ((change: ProjectionChange) => Effect.Effect<ProjectionOutcome, ProjectionUnavailable>)
     | undefined;
   defectNext = false;
+  private nextGate: Gate | undefined;
   private readonly recorded = new ChangeSignal();
 
   record(change: ProjectionChange): Effect.Effect<ProjectionOutcome, ProjectionUnavailable> {
@@ -42,16 +47,54 @@ export class ControlledNatsProjection implements ProjectCatalogue {
         return Effect.die(new Error('controlled unexpected defect'));
       }
       if (this.respond) return this.respond(change);
-      if (this.nextEffect) {
-        const effect = this.nextEffect;
-        this.nextEffect = undefined;
-        return effect;
+      if (this.nextGate) {
+        const gate = this.nextGate;
+        this.nextGate = undefined;
+        return this.completeBehind(gate, change);
       }
       const outcome = this.outcomes.shift() ?? { _tag: 'Completed' };
       return outcome instanceof ProjectionUnavailable
         ? Effect.fail(outcome)
         : Effect.succeed(outcome);
     });
+  }
+
+  /** Holds the next change until the returned function is called. */
+  holdNext(): () => void {
+    this.nextGate = new Gate();
+    return this.nextGate.open;
+  }
+
+  /** Holds every change until the returned function is called. */
+  holdAll(): () => void {
+    const gate = new Gate();
+    this.respond = (change) => this.completeBehind(gate, change);
+    return gate.open;
+  }
+
+  /**
+   * Holds each Profile deletion until the returned function is called with its Profile, before or
+   * after the deletion arrives. Ignores other changes.
+   */
+  holdProfileDeletions(): (profileId: string) => void {
+    const gates = new Map<string, Gate>();
+    const gateOf = (profileId: string) => {
+      const gate = gates.get(profileId) ?? new Gate();
+      gates.set(profileId, gate);
+      return gate;
+    };
+    this.respond = (change) =>
+      change._tag === 'ProfileDeleted'
+        ? this.completeBehind(gateOf(change.profileId), change)
+        : Effect.succeed({ _tag: 'Ignored' });
+    return (profileId) => gateOf(profileId).open();
+  }
+
+  private completeBehind(gate: Gate, change: ProjectionChange): Effect.Effect<ProjectionOutcome> {
+    return gate.passed.pipe(
+      Effect.onInterrupt(() => Effect.sync(() => void this.interrupted.push(change))),
+      Effect.as({ _tag: 'Completed' })
+    );
   }
 
   /** Waits for at least this many changes, or only for those that match. */
@@ -65,6 +108,28 @@ export class ControlledNatsProjection implements ProjectCatalogue {
       () => `${count} projected changes, but it saw ${seen()}`
     );
   }
+}
+
+/** The real projection capability over a store that applies each occurrence once. */
+export async function projectOccurrences() {
+  const changes: ProjectionChange[] = [];
+  const occurrences = new Set<string>();
+  const store = ProjectionStore.of({
+    apply: (change) =>
+      Effect.sync(() => {
+        changes.push(change);
+        const identity = JSON.stringify([change.occurrence.source, change.occurrence.id]);
+        if (occurrences.has(identity)) return { _tag: 'Unchanged' };
+        occurrences.add(identity);
+        return { _tag: 'Applied' };
+      }),
+  });
+  const project = await Effect.runPromise(
+    ProjectCatalogue.pipe(
+      Effect.provide(projectionLayer.pipe(Layer.provide(Layer.succeed(ProjectionStore, store))))
+    )
+  );
+  return { project, changes, occurrences };
 }
 
 export async function startNatsBrokerProxy(url: string) {
@@ -199,7 +264,7 @@ export class NatsBrokerProtocol {
     const runtime = ManagedRuntime.make(layer);
     this.runtimes.push(runtime);
     const adapter = await runtime.runPromise(NatsProjectionConsumer);
-    return { runtime, adapter };
+    return { runtime, isHealthy: () => Effect.runPromise(adapter.check()) };
   }
 
   startLiveProjection(project: ProjectCatalogue, options: Partial<NatsProjectionOptions> = {}) {
@@ -215,7 +280,7 @@ export class NatsBrokerProtocol {
     return {
       runtime,
       ready: () => runtime.runPromise(LiveProjection),
-      catchUp: () => runtime.runFork(LiveProjection.use((live) => live.catchUp())),
+      catchUp: () => runtime.runPromise(LiveProjection.use((live) => live.catchUp())),
     };
   }
 

@@ -9,7 +9,7 @@ import {
   availabilityLayer,
 } from '../../../src/capabilities/availability/index.js';
 import { Backfills } from '../../../src/capabilities/backfill/index.js';
-import { Catalogue } from '../../../src/capabilities/catalogue/index.js';
+import { Catalogue, type Profile } from '../../../src/capabilities/catalogue/index.js';
 import { createHttpApp, type HttpConfig } from '../../../src/http/index.js';
 import { memoryQuotaLayer, quietAdmissionTelemetry } from './quota.js';
 
@@ -76,7 +76,7 @@ export class EmptyCatalogue implements Catalogue {
   wallpaper() {
     return Effect.succeed(null);
   }
-  profile() {
+  profile(): Effect.Effect<Profile | null> {
     return this.wallpaper();
   }
   profileByHandle() {

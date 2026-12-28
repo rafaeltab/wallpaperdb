@@ -252,8 +252,6 @@ describe('OpenSearch Profile discovery port contract', drivenAdapterIntegrationT
       id,
       handle: scope.aliases.handle('malformed'),
     });
-    await scope.expectCatalogueUnavailable(
-      scope.read.searchProfiles({ query: 'malformed', size: 10 })
-    );
+    await scope.expectCatalogueUnavailable(scope.searchProfiles('malformed', { size: 10 }));
   });
 });

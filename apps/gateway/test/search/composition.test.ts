@@ -1,7 +1,5 @@
 import type { ProfileUpdatedEvent } from '@wallpaperdb/events';
-import { Effect } from 'effect';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { OpenSearchGateway } from '../../src/adapters/opensearch/index.js';
 import { createApp } from '../../src/app.js';
 import { catalogueDomainContract } from '../dsl/contracts/catalogue-domain-contract.js';
 import { buildProfile } from '../dsl/domain/catalogue.js';
@@ -32,14 +30,14 @@ describe('Gateway composition with real adapters', () => {
     catalogueDomainContract(async () => catalogue, { release: async () => {} });
   });
 
-  async function adapter(wallpaperIndex: string, profileIndex: string) {
+  async function startSearch(wallpaperIndex: string, profileIndex: string) {
     const value = await acquireSearchFixture({
       url: stack.search.options.url,
       wallpaperIndex,
       profileIndex,
     });
     adapters.push(value);
-    return value.adapter;
+    return value.client;
   }
 
   it(
@@ -228,10 +226,10 @@ describe('Gateway composition with real adapters', () => {
       const { aliases } = stack.scoped();
       const wallpaperIndex = stack.search.index(aliases.index('lifecycle-wallpapers'));
       const profileIndex = stack.search.index(aliases.index('lifecycle-profiles'));
-      const search = await adapter(wallpaperIndex, profileIndex);
-      const repeated = await adapter(wallpaperIndex, profileIndex);
-      expect(await Effect.runPromise(search.check())).toBe(true);
-      expect(await Effect.runPromise(repeated.check())).toBe(true);
+      const search = await startSearch(wallpaperIndex, profileIndex);
+      const repeated = await startSearch(wallpaperIndex, profileIndex);
+      expect(await search.isHealthy()).toBe(true);
+      expect(await repeated.isHealthy()).toBe(true);
 
       const mappings = await stack.getIndexMapping([wallpaperIndex, profileIndex]);
       expect(mappings).toMatchObject({
@@ -272,11 +270,11 @@ describe('Gateway composition with real adapters', () => {
       const wallpaperIndex = stack.search.index(aliases.index('concurrent-wallpapers'));
       const profileIndex = stack.search.index(aliases.index('concurrent-profiles'));
       const [first, second] = await Promise.all([
-        adapter(wallpaperIndex, profileIndex),
-        adapter(wallpaperIndex, profileIndex),
+        startSearch(wallpaperIndex, profileIndex),
+        startSearch(wallpaperIndex, profileIndex),
       ]);
-      expect(await Effect.runPromise(first.check())).toBe(true);
-      expect(await Effect.runPromise(second.check())).toBe(true);
+      expect(await first.isHealthy()).toBe(true);
+      expect(await second.isHealthy()).toBe(true);
     }
   );
 
@@ -315,60 +313,52 @@ describe('Gateway composition with real adapters', () => {
         acquireSearchFixture(secondFixture.options),
       ]);
       adapters.push(firstResource, secondResource);
-      const first = firstResource.adapter;
-      const second = secondResource.adapter;
+      const first = firstResource.client;
+      const second = secondResource.client;
       try {
         for (const [search, name] of [
           [first, 'first'],
           [second, 'second'],
-        ] satisfies [OpenSearchGateway, string][]) {
+        ] as const) {
           expect(
-            await Effect.runPromise(
-              search.projectionStore.apply(
-                buildWallpaperPublished('shared-wallpaper', {
-                  profileId: name,
-                  occurredAt: timestamp,
-                })
-              )
+            await search.apply(
+              buildWallpaperPublished('shared-wallpaper', {
+                profileId: name,
+                occurredAt: timestamp,
+              })
             )
           ).toEqual({ _tag: 'Applied' });
           expect(
-            await Effect.runPromise(
-              search.projectionStore.apply(
-                buildAssetCapabilitiesAnnounced('asset-shared-wallpaper', '1')
-              )
-            )
+            await search.apply(buildAssetCapabilitiesAnnounced('asset-shared-wallpaper', '1'))
           ).toEqual({ _tag: 'Applied' });
           expect(
-            await Effect.runPromise(
-              search.projectionStore.apply(
-                buildProfilePublished(
-                  buildProfile('shared-profile', name, {
-                    displayName: name,
-                    createdAt: timestamp,
-                    updatedAt: timestamp,
-                  }),
-                  { source: 'test', eventId: `profile-${name}`, occurredAt: timestamp }
-                )
+            await search.apply(
+              buildProfilePublished(
+                buildProfile('shared-profile', name, {
+                  displayName: name,
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                }),
+                { source: 'test', eventId: `profile-${name}`, occurredAt: timestamp }
               )
             )
           ).toEqual({ _tag: 'Applied' });
         }
 
-        expect(await Effect.runPromise(first.read.wallpaper('shared-wallpaper'))).toMatchObject({
+        expect(await first.readWallpaper('shared-wallpaper')).toMatchObject({
           profileId: 'first',
         });
-        expect(await Effect.runPromise(second.read.wallpaper('shared-wallpaper'))).toMatchObject({
+        expect(await second.readWallpaper('shared-wallpaper')).toMatchObject({
           profileId: 'second',
         });
-        expect(await Effect.runPromise(first.read.profile('shared-profile'))).toMatchObject({
+        expect(await first.readProfile('shared-profile')).toMatchObject({
           displayName: 'first',
         });
-        expect(await Effect.runPromise(second.read.profile('shared-profile'))).toMatchObject({
+        expect(await second.readProfile('shared-profile')).toMatchObject({
           displayName: 'second',
         });
-        expect(await Effect.runPromise(first.read.profileByHandle('second'))).toBeNull();
-        expect(await Effect.runPromise(second.read.profileByHandle('first'))).toBeNull();
+        expect(await first.readProfileByHandle('second')).toBeNull();
+        expect(await second.readProfileByHandle('first')).toBeNull();
 
         const closedIndex = firstFixture.index('closed');
         await stack.createAndCloseIndex(closedIndex);
@@ -377,10 +367,10 @@ describe('Gateway composition with real adapters', () => {
         expect(await stack.indexExists(firstFixture.options.wallpaperIndex)).toBe(false);
         expect(await stack.indexExists(firstFixture.options.profileIndex)).toBe(false);
         expect(await stack.indexExists(closedIndex)).toBe(false);
-        expect(await Effect.runPromise(second.read.wallpaper('shared-wallpaper'))).toMatchObject({
+        expect(await second.readWallpaper('shared-wallpaper')).toMatchObject({
           profileId: 'second',
         });
-        expect(await Effect.runPromise(second.read.profile('shared-profile'))).toMatchObject({
+        expect(await second.readProfile('shared-profile')).toMatchObject({
           displayName: 'second',
         });
       } finally {

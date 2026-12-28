@@ -1,17 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from '@opensearch-project/opensearch';
+import { Effect, Layer, ManagedRuntime } from 'effect';
 import { inject } from 'vitest';
-import { Layer, ManagedRuntime } from 'effect';
 import {
   OpenSearchGateway,
-  openSearchLayer,
   type OpenSearchGatewayOptions,
+  openSearchLayer,
 } from '../src/adapters/opensearch/index.js';
-import { ProjectCatalogue, projectionLayer } from '../src/capabilities/projection/index.js';
+import {
+  ProjectCatalogue,
+  type ProjectionChange,
+  projectionLayer,
+} from '../src/capabilities/projection/index.js';
 import {
   TombstoneRetention,
   tombstoneRetentionLayer,
 } from '../src/capabilities/tombstones/index.js';
+import { SearchAdapterClient } from './dsl/protocols/search-client.js';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -124,7 +129,14 @@ export async function acquireSearchFixture(options: OpenSearchGatewayOptions) {
     const adapter = await runtime.runPromise(OpenSearchGateway);
     const project = await runtime.runPromise(ProjectCatalogue);
     const retention = await runtime.runPromise(TombstoneRetention);
-    return { adapter, project, retention, dispose: () => runtime.dispose() };
+    return {
+      adapter,
+      client: new SearchAdapterClient(adapter),
+      project,
+      record: (change: ProjectionChange) => Effect.runPromise(project.record(change)),
+      retention,
+      dispose: () => runtime.dispose(),
+    };
   } catch (error) {
     await runtime.dispose();
     throw error;

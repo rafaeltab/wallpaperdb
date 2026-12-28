@@ -1,16 +1,7 @@
-import { Deferred, Effect, Layer, ManagedRuntime } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { admissionTelemetryLayer } from '../src/adapters/admission-telemetry/index.js';
-import { redisQuotaLayer } from '../src/adapters/redis/index.js';
-import {
-  Admission,
-  type AdmissionResult,
-  admissionLayer,
-  type QuotaUnavailable,
-} from '../src/capabilities/admission/index.js';
+import type { AdmissionResult, QuotaUnavailable } from '../src/capabilities/admission/index.js';
 import { gatewayDsl } from './dsl/index.js';
-import { Tally } from './dsl/protocols/change-signal.js';
-import { EmptyCatalogue } from './dsl/protocols/http-fixture.js';
+import { within } from './dsl/protocols/change-signal.js';
 import { drivenAdapterIntegrationTests, serviceCompositionTests } from './tags.js';
 
 const redis = gatewayDsl.redis.cluster();
@@ -28,12 +19,9 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
         'graphql:quota:usage:ips',
         'graphql:quota:usage:invalid'
       );
-      const results = await Effect.runPromise(
-        Effect.all(
-          Array.from({ length: 8 }, (_, i) =>
-            (i % 2 ? a : b).quota.take('usage-shared', 300, 60000000, 100)
-          ),
-          { concurrency: 'unbounded' }
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          (i % 2 ? a : b).take('usage-shared', 300, 60000000, 100)
         )
       );
       expect(results.filter((result) => result._tag === 'Allowed')).toHaveLength(3);
@@ -132,13 +120,8 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const a = await redis.startReplica();
     const b = await redis.startReplica();
     try {
-      const results = await Effect.runPromise(
-        Effect.all(
-          Array.from({ length: 8 }, (_, i) =>
-            (i % 2 ? a : b).quota.take('shared', 300, 60000000, 100)
-          ),
-          { concurrency: 'unbounded' }
-        )
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, i) => (i % 2 ? a : b).take('shared', 300, 60000000, 100))
       );
       expect(results.filter((r) => r._tag === 'Allowed')).toHaveLength(3);
       expect(results.filter((r) => r._tag === 'Limited')).toHaveLength(5);
@@ -182,11 +165,8 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     try {
       await control.ping();
       bridge.holdReplies();
-      pending = Effect.runPromise(
-        Effect.all(
-          Array.from({ length: 64 }, () => adapter.quota.take('healthy-saturation', 100, 60000, 1)),
-          { concurrency: 'unbounded' }
-        )
+      pending = Promise.all(
+        Array.from({ length: 64 }, () => adapter.take('healthy-saturation', 100, 60000, 1))
       );
       await expect
         .poll(
@@ -226,16 +206,14 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const control = redis.controlClient();
     const observed = redis.observeQuotaMetrics();
     const controller = new AbortController();
-    let pending: Promise<unknown> | undefined;
+    let pending: Promise<PromiseSettledResult<unknown>[]> | undefined;
     try {
       await adapter.expectAllowed('cancel-other', 1, 60000, 1, { remaining: 0 });
       bridge.holdReplies();
-      pending = Effect.runPromiseExit(
-        Effect.all(
-          Array.from({ length: 64 }, () => adapter.quota.take('cancel-held', 100, 60000, 1)),
-          { concurrency: 'unbounded' }
-        ),
-        { signal: controller.signal }
+      pending = Promise.allSettled(
+        Array.from({ length: 64 }, () =>
+          adapter.take('cancel-held', 100, 60000, 1, { signal: controller.signal })
+        )
       );
       await expect
         .poll(async () => Number(await control.hget('graphql:quota:cancel-held', 'tokens')), {
@@ -248,7 +226,8 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
       expect(await observed.read()).toEqual([{ attributes: { reason: 'saturated' }, value: 1 }]);
       expect(Number(await control.hget('graphql:quota:cancel-held', 'tokens'))).toBeCloseTo(36, 0);
       bridge.releaseReplies();
-      expect(await pending).toMatchObject({ _tag: 'Failure' });
+      const cancelled = await pending;
+      expect(cancelled.filter(({ status }) => status === 'rejected')).toHaveLength(64);
       await adapter.expectRateLimited('cancel-other', 1, 60000, 1);
       expect(bridge.connections).toBe(1);
     } finally {
@@ -362,11 +341,9 @@ describe('quota storage contract', drivenAdapterIntegrationTests, () => {
     const control = redis.controlClient();
     try {
       bridge.stall();
-      const decisions = await Effect.runPromise(
-        Effect.all(
-          Array.from({ length: 256 }, () => adapter.quota.take('stalled', 500, 60000, 1)),
-          { concurrency: 'unbounded' }
-        ).pipe(Effect.timeout('3 seconds'))
+      const decisions = await within(
+        3000,
+        Promise.all(Array.from({ length: 256 }, () => adapter.take('stalled', 500, 60000, 1)))
       );
       expect(decisions.filter((decision) => decision._tag === 'Saturated')).toHaveLength(192);
       expect(decisions.filter((decision) => decision._tag === 'QuotaUnavailable')).toHaveLength(64);
@@ -399,60 +376,30 @@ it(
   serviceCompositionTests,
   async () => {
     const bridge = await redis.startProxy();
-    const replicas = await Promise.all(
-      [0, 1].map(async () => {
-        const runtime = ManagedRuntime.make(
-          admissionLayer({
-            enabled: true,
-            limit: 1000,
-            windowMs: 60000000,
-            fallback: { capacity: 100, refillMs: 60000000, maxVisitors: 10 },
-          }).pipe(
-            Layer.provide(admissionTelemetryLayer),
-            Layer.provide(
-              redisQuotaLayer({
-                redisEnabled: true,
-                redisHost: '127.0.0.1',
-                redisPort: bridge.port,
-              })
-            )
-          )
-        );
-        const admission = await runtime.runPromise(Admission);
-        return { runtime, admission };
-      })
-    );
-    const release = Deferred.makeUnsafe<void>();
-    const searches = new Tally('started searches');
-    class SlowCatalogue extends EmptyCatalogue {
-      override search() {
-        return Effect.sync(() => searches.add()).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.andThen(super.search())
-        );
-      }
-    }
-    const [a, b] = replicas;
-    if (!a || !b) throw new Error('Expected two replicas');
-    const apps = await Promise.all(
-      replicas.map(({ admission }) =>
+    const policy = {
+      enabled: true,
+      limit: 1000,
+      windowMs: 60000000,
+      fallback: { capacity: 100, refillMs: 60000000, maxVisitors: 10 },
+    };
+    const a = await redis.startAdmission(policy, bridge.port);
+    const b = await redis.startAdmission(policy, bridge.port);
+    const catalogue = gatewayDsl.http.heldCatalogue();
+    const release = catalogue.holdSearches();
+    const [first, second] = await Promise.all(
+      [a, b].map(({ admission }) =>
         gatewayDsl.http.security(
           { quotaCapacity: 1000, graphqlMaxActive: 1 },
-          { admission, catalogue: new SlowCatalogue() }
+          { admission, catalogue }
         )
       )
     );
-    const [first, second] = apps;
     if (!first || !second) throw new Error('Expected two HTTP adapters');
     const invalid = (client: typeof first) => client.query('invalid');
     try {
       bridge.disconnect();
-      await expect
-        .poll(() => Effect.runPromise(a.admission.admit('probe', { _tag: 'Valid', cost: 0 })))
-        .toMatchObject({ limit: 100 });
-      await expect
-        .poll(() => Effect.runPromise(b.admission.admit('probe', { _tag: 'Valid', cost: 0 })))
-        .toMatchObject({ limit: 100 });
+      await expect.poll(() => a.admit('probe', 0)).toMatchObject({ limit: 100 });
+      await expect.poll(() => b.admit('probe', 0)).toMatchObject({ limit: 100 });
       const admitted = await invalid(first);
       expect(admitted.statusCode).toBe(400);
       expect(admitted.headers['x-ratelimit-cost-limit']).toBe('100');
@@ -466,22 +413,20 @@ it(
       const pending = first.searchWallpapers({ first: 1, remoteAddress: '192.0.2.10' });
       // Start injection before waiting for the controlled backend.
       const response = pending.then((value) => value);
-      await searches.waitFor(1);
+      await catalogue.searches.waitFor(1);
       expect((await invalid(first)).statusCode).toBe(503);
-      await Effect.runPromise(Deferred.succeed(release, undefined));
+      release();
       expect((await response).statusCode).toBe(200);
       bridge.restore();
       await expect
-        .poll(() => Effect.runPromise(a.admission.admit('probe', { _tag: 'Valid', cost: 0 })), {
-          timeout: 5000,
-        })
+        .poll(() => a.admit('probe', 0), { timeout: 5000 })
         .not.toMatchObject({ limit: 100 });
       // The first shared reservation for this HTTP identity can spend the full shared budget.
       expect((await invalid(first)).statusCode).toBe(400);
     } finally {
-      await Effect.runPromise(Deferred.succeed(release, undefined));
+      release();
       await gatewayDsl.http.closeAll();
-      await Promise.all(replicas.map(({ runtime }) => runtime.dispose()));
+      await Promise.all([a.dispose(), b.dispose()]);
       await bridge.close();
     }
   }

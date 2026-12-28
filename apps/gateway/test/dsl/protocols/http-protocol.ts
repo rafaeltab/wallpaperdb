@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { Admission } from '../../../src/capabilities/admission/index.js';
 import { Availability } from '../../../src/capabilities/availability/index.js';
 import { Backfills } from '../../../src/capabilities/backfill/index.js';
-import { Catalogue, type Profile } from '../../../src/capabilities/catalogue/index.js';
+import { Catalogue } from '../../../src/capabilities/catalogue/index.js';
 import { createHttpApp, type HttpConfig } from '../../../src/http/index.js';
 import { HttpExecution, httpExecutionLayer } from '../../../src/runtime.js';
 import {
@@ -41,21 +41,6 @@ export class ObservedCatalogue extends EmptyCatalogue {
   resetCalls() {
     this.calls.length = 0;
   }
-}
-
-export function createControlledProfileCatalogue(
-  read: Effect.Effect<Profile | null>,
-  onSearch = () => {}
-): Catalogue {
-  const empty = new EmptyCatalogue();
-  return Catalogue.of({
-    wallpaper: () => empty.wallpaper(),
-    profile: () => read,
-    profileByHandle: () => empty.profileByHandle(),
-    profiles: (ids) => empty.profiles(ids),
-    search: () => Effect.sync(onSearch).pipe(Effect.andThen(empty.search())),
-    searchProfiles: () => empty.searchProfiles(),
-  });
 }
 
 const activeApps: FastifyInstance[] = [];

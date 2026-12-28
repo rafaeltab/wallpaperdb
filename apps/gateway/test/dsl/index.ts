@@ -1,7 +1,7 @@
 import { Effect, Layer, type Scope } from 'effect';
 import { Admission, type Quota } from '../../src/capabilities/admission/index.js';
 import { AvailabilityProbe } from '../../src/capabilities/availability/index.js';
-import type { Catalogue } from '../../src/capabilities/catalogue/index.js';
+import type { Catalogue, Profile } from '../../src/capabilities/catalogue/index.js';
 import type {
   ProjectionOutcome,
   ProjectionUnavailable,
@@ -54,6 +54,13 @@ import type {
   BackfillOperatorDriver,
 } from './drivers/types.js';
 import { defaultGatewayOperatorToken } from './gateway-instance-dsl.js';
+import {
+  expectAllWritesApplied,
+  expectWriteApplied,
+  expectWriteSucceeded,
+  expectWriteUnavailable,
+  expectWriteUnchanged,
+} from './expectations.js';
 import { GraphqlGatewayDsl } from './graphql-dsl.js';
 import { acquireScopedOpenSearchDsl, LiveOpenSearchDsl } from './opensearch-dsl.js';
 import { EventDeliveryDsl, ProjectionDsl } from './projection-dsl.js';
@@ -80,15 +87,20 @@ import {
   BackfillOwnerServerProtocol,
   backfillCollections,
   backfillOperator,
+  backfillReadFailure,
   callBackfillHttp,
   createInProcessBackfill,
   defaultBackfillSourceToken,
   defaultOperatorToken,
   profilePagesOf,
+  readBackfillPage,
 } from './protocols/backfill-protocol.js';
 import { ControlledBackfillStore } from './protocols/controlled-backfills.js';
 import {
+  searchStartupFailure,
+  tombstoneSweepFailure,
   wallpaperMapping,
+  withBackfillRecords,
   withControlledSearch,
   withSearchEndpoint,
   json as writeJsonResponse,
@@ -103,9 +115,9 @@ import {
 import { GatewayStackProtocol } from './protocols/gateway-protocol.js';
 import { closeGraphqlApps, graphqlHarness } from './protocols/graphql-protocol.js';
 import type { HttpTestServices } from './protocols/http-fixture.js';
+import { ControlledStartup, HeldCatalogue } from './protocols/http-lifecycle-protocol.js';
 import {
   closeHttpApps,
-  createControlledProfileCatalogue,
   createHttpExecutionRuntime,
   createHttpSecurityProtocol,
   createMinimalHttpServicesLayer,
@@ -115,6 +127,7 @@ import {
 import {
   ControlledNatsProjection,
   NatsBrokerProtocol,
+  projectOccurrences,
   startNatsBrokerProxy,
 } from './protocols/nats-protocol.js';
 import {
@@ -126,17 +139,10 @@ import {
   resetOtelGlobals,
   runTelemetryPrivacyProbe,
   startOtlpCollector,
+  withTelemetry,
 } from './protocols/otel-protocol.js';
 import { RedisQuotaClusterProtocol } from './protocols/redis-protocol.js';
-import {
-  apply,
-  expectAllWritesApplied,
-  expectWriteApplied,
-  expectWriteSucceeded,
-  expectWriteUnavailable,
-  expectWriteUnchanged,
-  withSearchServer,
-} from './protocols/search-server.js';
+import { apply, withSearchServer } from './protocols/search-server.js';
 
 export { gatewayEnvironment };
 
@@ -294,6 +300,8 @@ export const gatewayDsl = {
       Effect.sync(() => new ControlledBackfillStore(required)),
     http: callBackfillHttp,
     ownerServer: () => new BackfillOwnerServerProtocol(),
+    readPage: readBackfillPage,
+    readFailure: backfillReadFailure,
     collections: backfillCollections,
   },
 
@@ -313,6 +321,9 @@ export const gatewayDsl = {
     wallpaperMapping,
     withControlledEndpoint: withSearchEndpoint,
     withControlledAdapter: withControlledSearch,
+    startupFailure: searchStartupFailure,
+    withBackfillRecords,
+    tombstoneSweepFailure,
     withSearchServer,
     apply,
     expectApplied: expectWriteApplied,
@@ -325,7 +336,8 @@ export const gatewayDsl = {
 
   http: {
     observedCatalogue: () => new ObservedCatalogue(),
-    controlledProfileCatalogue: createControlledProfileCatalogue,
+    heldCatalogue: (profile?: Profile) => new HeldCatalogue(profile),
+    controlledStartup: () => new ControlledStartup(),
     security(overrides: Partial<HttpConfig> = {}, ports: Partial<HttpTestServices> = {}) {
       return createHttpSecurityProtocol(overrides, ports);
     },
@@ -343,6 +355,7 @@ export const gatewayDsl = {
   nats: {
     broker: (options?: { defaultStreams?: boolean }) => new NatsBrokerProtocol(options),
     controlledProjection: () => new ControlledNatsProjection(),
+    projectOccurrences,
     proxy: startNatsBrokerProxy,
   },
 
@@ -352,6 +365,7 @@ export const gatewayDsl = {
 
   otel: {
     startCollector: startOtlpCollector,
+    withTelemetry,
     inMemoryTracer: createInMemoryTracer,
     runPrivacyProbe: runTelemetryPrivacyProbe,
     resetGlobals: resetOtelGlobals,

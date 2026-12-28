@@ -5,6 +5,8 @@ import { context, metrics, propagation, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+import { Effect } from 'effect';
+import { initializeOtel, type OtelStatus } from '../../../src/otel-init.js';
 import { ChangeSignal, Tally } from './change-signal.js';
 
 export interface ExportedOtlpSpan {
@@ -32,6 +34,28 @@ export function resetOtelGlobals() {
   metrics.disable();
   context.disable();
   propagation.disable();
+}
+
+/**
+ * Works while telemetry runs, and settles once telemetry has stopped. Rejects if the work fails, or
+ * if `cleanupFailure` breaks the scope that both share.
+ */
+export function withTelemetry<A>(
+  config: Parameters<typeof initializeOtel>[0],
+  work: (status: OtelStatus) => Promise<A> | A,
+  options: { readonly cleanupFailure?: Error } = {}
+): Promise<A> {
+  const { cleanupFailure } = options;
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const status = yield* initializeOtel(config);
+      if (cleanupFailure) yield* Effect.addFinalizer(() => Effect.die(cleanupFailure));
+      return yield* Effect.tryPromise({
+        try: async () => work(status),
+        catch: (error) => error,
+      });
+    }).pipe(Effect.scoped)
+  );
 }
 
 export class OtlpCollectorProtocol {

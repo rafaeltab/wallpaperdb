@@ -163,6 +163,15 @@ export async function callBackfillHttp(
   }
 }
 
+export function readBackfillPage({ read }: BackfillSource, cursor?: string) {
+  return Effect.runPromise(read(cursor));
+}
+
+/** Why the first page cannot be read. Rejects if it can. */
+export function backfillReadFailure({ read }: BackfillSource) {
+  return Effect.runPromise(read(undefined).pipe(Effect.flip));
+}
+
 export class BackfillOwnerServerProtocol {
   private readonly owners: FastifyInstance[] = [];
 
@@ -194,9 +203,7 @@ export class BackfillOwnerServerProtocol {
   }
 
   readFailure(origin: string, presented?: string) {
-    return Effect.runPromise(
-      this.createProfileSource(origin, presented).read(undefined).pipe(Effect.flip)
-    );
+    return backfillReadFailure(this.createProfileSource(origin, presented));
   }
 
   async closeAll(): Promise<void> {

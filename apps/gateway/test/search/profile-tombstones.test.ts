@@ -95,8 +95,8 @@ describe('OpenSearch restart after a Profile deletion', drivenAdapterIntegration
   it('still rejects an older snapshot after a flush and a restart', async () => {
     const before = await acquireSearchFixture(options());
     try {
-      await Effect.runPromise(before.project.record(published(profile('erased', 1))));
-      await Effect.runPromise(before.project.record(deleted('erased', 3)));
+      await before.record(published(profile('erased', 1)));
+      await before.record(deleted('erased', 3));
     } finally {
       await before.dispose();
     }
@@ -106,10 +106,8 @@ describe('OpenSearch restart after a Profile deletion', drivenAdapterIntegration
 
     const after = await acquireSearchFixture(options());
     try {
-      expect(
-        await Effect.runPromise(after.project.record(published(profile('erased', 2))))
-      ).toEqual({ _tag: 'Ignored' });
-      expect(await Effect.runPromise(after.adapter.read.profile('erased'))).toBeNull();
+      expect(await after.record(published(profile('erased', 2)))).toEqual({ _tag: 'Ignored' });
+      expect(await after.client.readProfile('erased')).toBeNull();
     } finally {
       await after.dispose();
     }

@@ -250,7 +250,7 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
       updatedAt: DEFAULT_TIMESTAMP,
       colorReady: 'superseded-utility-version',
     });
-    await scope.expectProjectionUnavailable(scope.project.record(buildWallpaperPublished(id)));
+    await scope.expectProjectionUnavailable(scope.record(buildWallpaperPublished(id)));
     await scope.expectRecordedCompleted(buildWallpaperDeleted(id));
     await scope.expectTombstonedWallpaper(id);
     await scope.expectWallpaperAbsent(id);
@@ -279,9 +279,7 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
         deleted: { type: 'boolean' },
         deletedAt: { type: 'date' },
       });
-      expect(
-        await Effect.runPromise(scope.through(upgraded).read.wallpaper('existing'))
-      ).toMatchObject({
+      expect(await scope.through(upgraded).readWallpaper('existing')).toMatchObject({
         wallpaperId: 'existing',
         profileId: 'owner',
       });

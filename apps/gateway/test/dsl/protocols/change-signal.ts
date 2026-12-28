@@ -1,4 +1,13 @@
+import { Effect } from 'effect';
+
 const defaultTimeoutMs = 10_000;
+
+/** Settles like the work, or rejects if that takes too long. */
+export function within<T>(timeoutMs: number, work: Promise<T>): Promise<T> {
+  return Effect.runPromise(
+    Effect.tryPromise({ try: () => work, catch: (error) => error }).pipe(Effect.timeout(timeoutMs))
+  );
+}
 
 export class ChangeSignal {
   private readonly checks = new Set<() => void>();

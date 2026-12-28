@@ -1,11 +1,10 @@
 import type { IncomingMessage } from 'node:http';
 import { text } from 'node:stream/consumers';
 import { Effect } from 'effect';
-import { expect } from 'vitest';
-import type { OpenSearchGateway } from '../../../src/adapters/opensearch/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import { ChangeSignal } from './change-signal.js';
 import { json, withControlledSearch } from './controlled-search.js';
+import type { CallOptions, SearchAdapterClient } from './search-client.js';
 
 /** Stores documents like the search server, and lets a test hold or fail each kind of request. */
 export class SearchServer {
@@ -92,7 +91,7 @@ export class SearchServer {
 }
 
 export async function withSearchServer(
-  use: (server: SearchServer, gateway: OpenSearchGateway) => Promise<void>
+  use: (server: SearchServer, gateway: SearchAdapterClient) => Promise<void>
 ) {
   const server = new SearchServer();
   await withControlledSearch(
@@ -106,32 +105,15 @@ export async function withSearchServer(
   );
 }
 
-export function apply(gateway: OpenSearchGateway, change: ProjectionChange) {
-  return Effect.runPromise(gateway.projectionStore.apply(change).pipe(Effect.result));
+export function apply(
+  gateway: SearchAdapterClient,
+  change: ProjectionChange,
+  options?: CallOptions
+) {
+  return Effect.runPromise(
+    gateway.adapter.projectionStore.apply(change).pipe(Effect.result),
+    options
+  );
 }
 
 export type SearchWriteOutcome = Awaited<ReturnType<typeof apply>>;
-
-const applied = { _tag: 'Success', success: { _tag: 'Applied' } };
-const unchanged = { _tag: 'Success', success: { _tag: 'Unchanged' } };
-const unavailable = { _tag: 'Failure', failure: { _tag: 'ProjectionUnavailable' } };
-
-export function expectWriteApplied(outcome: SearchWriteOutcome) {
-  expect(outcome).toMatchObject(applied);
-}
-
-export function expectAllWritesApplied(outcomes: readonly SearchWriteOutcome[]) {
-  expect(outcomes).toEqual(outcomes.map(() => expect.objectContaining(applied)));
-}
-
-export function expectWriteUnchanged(outcome: SearchWriteOutcome) {
-  expect(outcome).toMatchObject(unchanged);
-}
-
-export function expectWriteUnavailable(outcome: SearchWriteOutcome) {
-  expect(outcome).toMatchObject(unavailable);
-}
-
-export function expectWriteSucceeded(outcome: SearchWriteOutcome) {
-  expect(outcome).toMatchObject({ _tag: 'Success' });
-}

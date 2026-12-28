@@ -8,15 +8,11 @@ import {
   unaliasWallpaper,
 } from '../domain/alias-translation.js';
 import type { AliasScope } from '../domain/aliases.js';
+import type { ProjectedStore } from '../protocols/search-client.js';
 import { HANDLE_FRAGMENT } from './scoped-profile-search.js';
 
 export interface SearchStore {
   readonly adapter: { readonly read: CatalogueRead };
-  readonly project: ProjectCatalogue;
-}
-
-export interface AliasedSearchStore {
-  readonly read: CatalogueRead;
   readonly project: ProjectCatalogue;
 }
 
@@ -32,7 +28,7 @@ function handleQuery(aliases: AliasScope, query: string): string {
 export function aliasSearchStore(
   { adapter: { read }, project }: SearchStore,
   aliases: AliasScope
-): AliasedSearchStore {
+): ProjectedStore {
   return {
     project: { record: (change) => project.record(aliasChange(aliases, change)) },
     read: {

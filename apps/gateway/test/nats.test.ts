@@ -1,20 +1,11 @@
 import { once } from 'node:events';
 import { connect } from 'node:net';
 import { metrics } from '@opentelemetry/api';
-import { Deferred, Effect, Layer } from 'effect';
 import { createInbox, DiscardPolicy, headers, StorageType } from 'nats';
 import { JsMsgImpl } from 'nats/lib/jetstream/jsmsg.js';
 import { GenericContainer, Wait } from 'testcontainers';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  ProjectCatalogue,
-  type ProjectionChange,
-  type ProjectionOutcome,
-  ProjectionStore,
-  ProjectionUnavailable,
-  type ProjectionWrite,
-  projectionLayer,
-} from '../src/capabilities/projection/index.js';
+import { ProjectionUnavailable } from '../src/capabilities/projection/index.js';
 import { buildAssetColorsMeasured, buildBinaryCloudEventHeaders } from './dsl/domain/events.js';
 import { gatewayDsl } from './dsl/index.js';
 
@@ -47,25 +38,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   it.each([10000, 0])(
     'retains monochromatic coverage %i and duplicate occurrence identity through projection',
     async (coverage) => {
-      class Store implements ProjectionStore {
-        readonly changes: ProjectionChange[] = [];
-        readonly occurrences = new Set<string>();
-        apply(mutation: ProjectionChange): Effect.Effect<ProjectionWrite> {
-          return Effect.sync(() => {
-            this.changes.push(mutation);
-            const identity = JSON.stringify([mutation.occurrence.source, mutation.occurrence.id]);
-            if (this.occurrences.has(identity)) return { _tag: 'Unchanged' };
-            this.occurrences.add(identity);
-            return { _tag: 'Applied' };
-          });
-        }
-      }
-      const store = new Store();
-      const project = await Effect.runPromise(
-        ProjectCatalogue.pipe(
-          Effect.provide(projectionLayer.pipe(Layer.provide(Layer.succeed(ProjectionStore, store))))
-        )
-      );
+      const { project, changes, occurrences } = await nats.projectOccurrences();
       await broker.startConsumer(project);
       const measured = buildAssetColorsMeasured('duplicate-asset', 'duplicate-source', {
         occurredAt: timestamp,
@@ -100,8 +73,8 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       const consumer = 'gateway-wallpaper-colors-extracted-v1';
       await broker.signals.waitForCount('Acknowledged', 'WALLPAPER', consumer, 2);
       await broker.expectAcknowledged('WALLPAPER', consumer);
-      expect(store.occurrences.size).toBe(1);
-      expect(store.changes).toEqual(Array(2).fill(change));
+      expect(occurrences.size).toBe(1);
+      expect(changes).toEqual(Array(2).fill(change));
       const manager = await broker.manager();
       const retained = await manager.streams.getMessage('WALLPAPER', {
         last_by_subj: 'wallpaper.colors.extracted',
@@ -112,7 +85,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
 
   it('continues acknowledging subsequent deliveries when metric recording fails', async () => {
     const project = nats.controlledProjection();
-    const { adapter } = await broker.startConsumer(project);
+    const { isHealthy } = await broker.startConsumer(project);
     metrics.setGlobalMeterProvider({
       getMeter() {
         throw new Error('Metrics unavailable');
@@ -124,22 +97,22 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       await publish(publishedEvent('metrics-second'));
       await acknowledged();
       expect(project.changes).toHaveLength(2);
-      expect(await Effect.runPromise(adapter.check())).toBe(true);
+      expect(await isHealthy()).toBe(true);
     } finally {
       metrics.disable();
     }
   });
 
   it('owns connection lifecycle and recovers existing durable subscriptions on restart', async () => {
-    const { runtime, adapter } = await broker.startConsumer(nats.controlledProjection());
-    expect(await Effect.runPromise(adapter.check())).toBe(true);
+    const { runtime, isHealthy } = await broker.startConsumer(nats.controlledProjection());
+    expect(await isHealthy()).toBe(true);
     await runtime.dispose();
-    expect(await Effect.runPromise(adapter.check())).toBe(false);
+    expect(await isHealthy()).toBe(false);
 
     const manager = await broker.manager();
     await manager.consumers.update('WALLPAPER', publishedConsumer, { max_ack_pending: 1 });
     const restarted = await broker.startConsumer(nats.controlledProjection());
-    expect(await Effect.runPromise(restarted.adapter.check())).toBe(true);
+    expect(await restarted.isHealthy()).toBe(true);
     expect(
       (await manager.consumers.info('WALLPAPER', publishedConsumer)).config.max_ack_pending
     ).toBe(1000);
@@ -148,7 +121,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
   it('closes the broker socket within the shutdown deadline when drain cannot receive replies', async () => {
     const proxy = await nats.proxy(broker.url);
     try {
-      const { runtime, adapter } = await broker.startConsumer(nats.controlledProjection(), {
+      const { runtime, isHealthy } = await broker.startConsumer(nats.controlledProjection(), {
         url: proxy.url,
         shutdownTimeoutMs: 30,
       });
@@ -157,7 +130,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       const started = performance.now();
       await runtime.dispose();
       expect(performance.now() - started).toBeLessThan(1000);
-      expect(await Effect.runPromise(adapter.check())).toBe(false);
+      expect(await isHealthy()).toBe(false);
       await proxy.connections.waitFor(0, 1000);
     } finally {
       await proxy.close();
@@ -177,10 +150,8 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
     await connection.flush();
     const project = nats.controlledProjection();
     try {
-      const { runtime, adapter } = await broker.startConsumer(project);
-      await expect
-        .poll(() => Effect.runPromise(adapter.check()), { timeout: 10000, interval: 20 })
-        .toBe(false);
+      const { runtime, isHealthy } = await broker.startConsumer(project);
+      await expect.poll(isHealthy, { timeout: 10000, interval: 20 }).toBe(false);
       await publish(publishedEvent('evt_terminated_subscription'));
       expect(project.changes).toEqual([]);
       await runtime.dispose();
@@ -190,7 +161,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       await project.waitForChanges(1);
       await acknowledged();
       expect(project.changes[0]?.occurrence.id).toBe('evt_terminated_subscription');
-      expect(await Effect.runPromise(restarted.adapter.check())).toBe(true);
+      expect(await restarted.isHealthy()).toBe(true);
     } finally {
       rejection.unsubscribe();
     }
@@ -198,36 +169,26 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
 
   it('allows an active delivery to finish before releasing the broker connection', async () => {
     const project = nats.controlledProjection();
-    const release = Effect.runSync(Deferred.make<void>());
-    project.nextEffect = Deferred.await(release).pipe(
-      Effect.as({ _tag: 'Completed' } satisfies ProjectionOutcome)
-    );
-    const { runtime, adapter } = await broker.startConsumer(project);
+    const release = project.holdNext();
+    const { runtime, isHealthy } = await broker.startConsumer(project);
     await publish(publishedEvent('evt_drain'));
     await project.waitForChanges(1);
     const stopped = runtime.dispose();
-    expect(await Effect.runPromise(adapter.check())).toBe(false);
-    await Effect.runPromise(Deferred.succeed(release, undefined));
+    expect(await isHealthy()).toBe(false);
+    release();
     await stopped;
     await acknowledged();
   });
 
   it('bounds shutdown of blocked delivery and leaves unfinished work available for redelivery', async () => {
     const project = nats.controlledProjection();
-    let interrupted = false;
-    project.nextEffect = Effect.never.pipe(
-      Effect.onInterrupt(() =>
-        Effect.sync(() => {
-          interrupted = true;
-        })
-      )
-    );
-    const { runtime, adapter } = await broker.startConsumer(project, { shutdownTimeoutMs: 30 });
+    project.holdNext();
+    const { runtime, isHealthy } = await broker.startConsumer(project, { shutdownTimeoutMs: 30 });
     await publish(publishedEvent('evt_interrupted'));
     await project.waitForChanges(1);
     await runtime.dispose();
-    expect(interrupted).toBe(true);
-    expect(await Effect.runPromise(adapter.check())).toBe(false);
+    expect(project.interrupted).toHaveLength(1);
+    expect(await isHealthy()).toBe(false);
     const manager = await broker.manager();
     expect((await manager.consumers.info('WALLPAPER', publishedConsumer)).num_ack_pending).toBe(1);
     await broker.startConsumer(project);
@@ -464,7 +425,7 @@ describe('NATS projection adapter contract', drivingAdapterIntegrationTests, () 
       });
       await first.runtime.dispose();
       const second = await broker.startConsumer(nats.controlledProjection());
-      expect(await Effect.runPromise(second.adapter.check())).toBe(true);
+      expect(await second.isHealthy()).toBe(true);
       await connection.flush();
       expect(historyReads).toBe(initialReads);
     } finally {

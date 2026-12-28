@@ -1,4 +1,3 @@
-import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   COLOR_UTILITY_VERSION,
@@ -180,7 +179,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     const id = 'missing-requested-utility';
     try {
       await scope.indexWallpaperDocument(id, rankedDocument(id, utilities));
-      await scope.expectCatalogueUnavailable(scope.read.search(selection(color)));
+      await scope.expectCatalogueUnavailable(scope.searchWallpapers(selection(color)));
     } finally {
       await scope.deleteWallpaperDocument(id);
     }
@@ -237,9 +236,8 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       const full = await scope.searchWallpapers(orderedSelection);
       try {
         expect(
-          (await Effect.runPromise(scope.through(proxy).read.search(orderedSelection))).entries
-            .length
-        ).toBe(12);
+          (await scope.through(proxy).searchWallpapers(orderedSelection)).entries
+        ).toHaveLength(12);
         proxy.injectFault(selectedFault);
         const cursor = full.entries[selectedFault.startsWith('cursor') ? 6 : 3]?.cursor;
         if (!cursor) throw new Error('Expected a complete ranking fixture');
@@ -253,7 +251,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
             : selectedFault.startsWith('first-skip-full')
               ? { ...orderedSelection, size: 3 }
               : orderedSelection;
-        await scope.expectCatalogueUnavailable(scope.through(proxy).read.search(requested));
+        await scope.expectCatalogueUnavailable(scope.through(proxy).searchWallpapers(requested));
       } finally {
         proxy.reset();
       }
@@ -269,7 +267,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       const expected = await scope.searchWallpapers(uncolored);
       try {
         proxy.injectFault('non-color-first-reverse-timeout');
-        const actual = await Effect.runPromise(scope.through(proxy).read.search(uncolored));
+        const actual = await scope.through(proxy).searchWallpapers(uncolored);
         expect(actual).toEqual(expected);
       } finally {
         proxy.reset();
@@ -296,12 +294,10 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         const cursor = full.entries.at(-5)?.cursor;
         if (!cursor) throw new Error('Expected a complete non-color fixture');
         const requested = { ...uncolored, size: 6, searchAfter: cursor };
-        expect(
-          (await Effect.runPromise(scope.through(proxy).read.search(requested))).entries
-        ).toHaveLength(4);
+        expect((await scope.through(proxy).searchWallpapers(requested)).entries).toHaveLength(4);
         try {
           proxy.injectFault(`non-color-cursor-${omission}`);
-          await scope.expectCatalogueUnavailable(scope.through(proxy).read.search(requested));
+          await scope.expectCatalogueUnavailable(scope.through(proxy).searchWallpapers(requested));
         } finally {
           proxy.reset();
         }
@@ -319,7 +315,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
         };
         try {
           proxy.injectFault(selectedFault);
-          await scope.expectCatalogueUnavailable(scope.through(proxy).read.search(uncolored));
+          await scope.expectCatalogueUnavailable(scope.through(proxy).searchWallpapers(uncolored));
         } finally {
           proxy.reset();
         }

@@ -192,7 +192,7 @@ describe("boat sandbox", commandTests, () => {
 		expect(f.boat("start").status).toBe(0);
 
 		expect(f.scripts()).toMatch(
-			/^sudo -n sysctl -w vm\.overcommit_memory=1 \|\| true$[^]*^make install$/m,
+			/^sudo -n sysctl -w vm\.overcommit_memory=1 \|\| true$[\s\S]*^make install$/m,
 		);
 	});
 

@@ -118,39 +118,34 @@ describe('Gateway composition with real adapters', () => {
         eventId: 'evt_color_composition_published',
       });
 
+      const expectedPage = {
+        wallpapers: [{ wallpaperId: id, profileId }],
+        pageInfo: { endCursor: expect.any(String) },
+      };
       await expect
         .poll(
-          async () => {
-            const [vibe, repeated] = await Promise.all([
-              stack.app.browseWallpapers({
-                profileId,
-                color: { targets: [{ color: '#ff0000' }] },
-              }),
-              stack.app.browseWallpapers({
-                profileId,
-                color: {
-                  mode: 'proportions',
-                  targets: [
-                    { color: '#ff0000', percent: 100 },
-                    { name: 'red', percent: 100 },
-                  ],
-                },
-              }),
-            ]);
-            return { vibe, repeated };
-          },
+          () =>
+            stack.app.browseWallpapers({
+              profileId,
+              color: { targets: [{ color: '#ff0000' }] },
+              first: 2,
+            }),
           { timeout: 10000, interval: 25 }
         )
-        .toMatchObject({
-          vibe: {
-            wallpapers: [{ wallpaperId: id, profileId }],
-            pageInfo: { endCursor: expect.any(String) },
+        .toMatchObject(expectedPage);
+      expect(
+        await stack.app.browseWallpapers({
+          profileId,
+          color: {
+            mode: 'proportions',
+            targets: [
+              { color: '#ff0000', percent: 100 },
+              { name: 'red', percent: 100 },
+            ],
           },
-          repeated: {
-            wallpapers: [{ wallpaperId: id, profileId }],
-            pageInfo: { endCursor: expect.any(String) },
-          },
-        });
+          first: 2,
+        })
+      ).toMatchObject(expectedPage);
 
       const stored = await stack.readWallpaperSource(id);
       expect(stored).toMatchObject({

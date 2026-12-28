@@ -4,7 +4,7 @@
  * checkout into it, run commands there, forward its ingress, and stop it.
  * Make exposes it as the boat-* targets.
  */
-import { spawn, spawnSync, type SpawnSyncOptions } from "node:child_process";
+import { type SpawnSyncOptions, spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -13,8 +13,16 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout } from "node:timers/promises";
+import {
+	BoatError,
+	capture,
+	check,
+	jsonLines,
+	killTimeoutSeconds,
+	printed,
+	stream,
+} from "./lib/boat-cli.ts";
 import { resolveSecretEnvPath } from "./lib/user-secrets.ts";
 
 // boat is a global mise tool; the project lockfile, which Make enforces, does not list it.
@@ -23,15 +31,28 @@ delete process.env.MISE_LOCKED;
 const name = process.env.BOAT_NAME || "default";
 const machineType = process.env.BOAT_TYPE || "large";
 const hours = Number(process.env.BOAT_HOURS || "2");
+// Recorded as soon as boat accepts the sandbox, because it costs money from then on.
 const stateFile = join(".boat", name);
+// Holds the sandbox's id once its setup finished.
+const readyFile = `${stateFile}.ready`;
 const checkout = "wallpaperdb";
-const liveStates = new Set([
+const startingStates = new Set([
+	"init",
+	"provisioning",
+	"starting",
 	"provisioned",
 	"cloning",
-	"ready",
-	"idle",
-	"running",
 ]);
+const liveStates = new Set([...startingStates, "ready", "idle", "running"]);
+/**
+ * Exit code when the sandbox is gone or can't be reached, so the command did
+ * not run or its result is unknown. Ordinary commands don't return it: it is
+ * outside the ranges of sysexits, shells, signals and ssh.
+ */
+const sandboxFailure = 222;
+const sshTimeoutSeconds = Number(process.env.BOAT_SSH_TIMEOUT || "60");
+// Statuses boat uses for plan, payment and rate limits.
+const limitStatuses = new Set<unknown>([402, 403, 429]);
 // The sandbox takes this worktree's slot, so its ports match the ones forwarded here.
 const localWorktree = existsSync(".worktree")
 	? readFileSync(".worktree", "utf8")
@@ -52,45 +73,8 @@ const bootstrap = [
 	"make run PACKAGE=factory-frontend SCRIPT=test:browser:install",
 ].join("\n");
 
-class BoatError extends Error {}
-
-function capture(
-	command: string,
-	args: string[],
-	options: SpawnSyncOptions = {},
-) {
-	const result = spawnSync(command, args, { encoding: "utf8", ...options });
-	if (result.error) throw new BoatError(`${command}: ${result.error.message}`);
-	return {
-		status: result.status ?? 1,
-		stdout: String(result.stdout ?? ""),
-		stderr: String(result.stderr ?? ""),
-	};
-}
-
-function check(
-	command: string,
-	args: string[],
-	options: SpawnSyncOptions = {},
-) {
-	const result = capture(command, args, options);
-	if (result.status !== 0)
-		throw new BoatError(
-			`${command} ${args[0]} failed (${result.status}): ${result.stderr.trim() || result.stdout.trim()}`,
-		);
-	return result.stdout;
-}
-
-function jsonLines(text: string): Record<string, unknown>[] {
-	return text.split("\n").flatMap((line) => {
-		try {
-			const value = JSON.parse(line);
-			return value && typeof value === "object" ? [value] : [];
-		} catch {
-			return [];
-		}
-	});
-}
+const makeTarget = (target: string) =>
+	`make ${target}${name === "default" ? "" : ` BOAT=${name}`}`;
 
 function recordedId() {
 	return existsSync(stateFile) ? readFileSync(stateFile, "utf8").trim() : "";
@@ -100,7 +84,7 @@ function requireId() {
 	const id = recordedId();
 	if (!id)
 		throw new BoatError(
-			`No sandbox recorded in ${stateFile}. Run make boat-start${name === "default" ? "" : ` BOAT=${name}`} first.`,
+			`No sandbox recorded in ${stateFile}. Run ${makeTarget("boat-start")} first.`,
 		);
 	return id;
 }
@@ -112,20 +96,62 @@ function field(value: unknown, key: string): unknown {
 }
 
 /** Undefined only when boat no longer has the sandbox. */
-function sandboxState(id: string) {
+function sandboxInfo(id: string) {
 	const result = capture("boat", ["info", id, "--json"]);
 	const output = jsonLines(`${result.stdout}\n${result.stderr}`);
 	if (output.some((line) => line.code === "not_found")) return undefined;
-	const state = field(field(output[0], "sandbox"), "state");
+	const sandbox = field(output[0], "sandbox");
+	const state = field(sandbox, "state");
 	if (result.status !== 0 || typeof state !== "string")
 		throw new BoatError(
-			`boat info ${id} failed (${result.status}): ${result.stderr.trim() || result.stdout.trim()}`,
+			`boat info ${id} failed (${result.status}): ${printed(result)}`,
 		);
-	return state;
+	return { state, type: String(field(sandbox, "type")) };
+}
+
+function sandboxState(id: string) {
+	return sandboxInfo(id)?.state;
 }
 
 function isLive(id: string) {
 	return liveStates.has(sandboxState(id) ?? "");
+}
+
+function requireLive(id: string) {
+	const state = sandboxState(id);
+	if (liveStates.has(state ?? "")) return;
+	throw new BoatError(
+		`Sandbox ${id} ${state ? `is ${state}` : "no longer exists"}. Run ${makeTarget("boat-start")} to create a new one.`,
+	);
+}
+
+/** Waits until boat moves the sandbox out of these states. */
+async function leaveStates(id: string, states: Set<string>) {
+	const deadline = Date.now() + 5 * 60_000;
+	let state = sandboxState(id);
+	while (states.has(state ?? "") && Date.now() < deadline) {
+		await setTimeout(1000);
+		state = sandboxState(id);
+	}
+	return state;
+}
+
+/** Keeps a failure to reach the sandbox apart from the exit code of a command that ran there. */
+function reachSandbox(action: () => void) {
+	try {
+		action();
+	} catch (error) {
+		if (!(error instanceof BoatError)) throw error;
+		throw new BoatError(error.message, sandboxFailure);
+	}
+}
+
+function requireReady(id: string) {
+	if (existsSync(readyFile) && readFileSync(readyFile, "utf8").trim() === id)
+		return;
+	throw new BoatError(
+		`${readyFile} does not confirm that the setup of ${id} finished. Run ${makeTarget("boat-start")}; it reuses this sandbox.`,
+	);
 }
 
 function discardSnapshots(id: string) {
@@ -181,27 +207,62 @@ function sandboxName() {
 		.slice(0, 120);
 }
 
-function create() {
-	const output = check("boat", [
-		"new",
-		"--type",
-		machineType,
-		"--ttl",
-		String(Math.round(hours * 3600)),
-		"--no-env",
-		"--name",
-		sandboxName(),
-		"--label",
-		"repo=wallpaperdb",
-		"--json",
-	]);
-	const ready = jsonLines(output).find((event) => event.event === "ready");
-	if (typeof ready?.id !== "string")
-		throw new BoatError(`boat new reported no ready sandbox:\n${output}`);
-	mkdirSync(".boat", { recursive: true });
-	writeFileSync(stateFile, `${ready.id}\n`);
-	return ready.id;
+/** What is left of the account's limits, when one of them made boat refuse. */
+function limitsAfter(lines: Record<string, unknown>[]) {
+	if (!lines.some((line) => limitStatuses.has(line.status))) return "";
+	const [limits] = jsonLines(capture("boat", ["limits", "--json"]).stdout);
+	const left = (period: string) =>
+		field(field(field(limits, "starts"), period), "remaining") ?? "?";
+	return [
+		`\nboat limits: ${limits?.activeSandboxes ?? "?"} of ${limits?.maxActiveSandboxes ?? "?"} sandboxes active;`,
+		`starts left: ${left("minute")} this minute, ${left("hour")} this hour, ${left("day")} today.`,
+		limits?.startBlockedReason ? `Blocked: ${limits.startBlockedReason}.` : "",
+		"Run boat limits --all for the ways past a limit.",
+	]
+		.filter(Boolean)
+		.join(" ");
 }
+
+async function create() {
+	const lines: Record<string, unknown>[] = [];
+	let id: string | undefined;
+	const { status, interrupted } = await stream(
+		[
+			"new",
+			"--type",
+			machineType,
+			"--ttl",
+			String(Math.round(hours * 3600)),
+			"--no-env",
+			"--name",
+			sandboxName(),
+			"--label",
+			"repo=wallpaperdb",
+			"--json",
+		],
+		(line) => {
+			lines.push(line);
+			if (id !== undefined || typeof line.id !== "string") return;
+			id = line.id;
+			mkdirSync(".boat", { recursive: true });
+			writeFileSync(stateFile, `${id}\n`);
+		},
+		(child) => id !== undefined && child.kill(),
+	);
+	const next = id
+		? `${stateFile} records ${id}; ${makeTarget("boat-stop")} stops it.`
+		: "boat reported no sandbox.";
+	if (interrupted !== undefined)
+		throw new BoatError(`Interrupted. ${next}`, interrupted);
+	if (id && status === 0 && lines.some((line) => line.event === "ready"))
+		return id;
+	throw new BoatError(
+		`boat new failed (${status}): ${lines.map((line) => JSON.stringify(line)).join("\n")}\n${next}${limitsAfter(lines)}`,
+	);
+}
+
+// Without a limit, SSH waits for minutes on a sandbox that went away.
+const shortSsh: SpawnSyncOptions = { timeout: sshTimeoutSeconds * 1000 };
 
 function ssh(id: string, script: string, options: SpawnSyncOptions = {}) {
 	return check("boat", ["ssh", id, script], options);
@@ -210,11 +271,11 @@ function ssh(id: string, script: string, options: SpawnSyncOptions = {}) {
 /** Commits local HEAD as the sandbox's baseline, so `git status` there matches local. */
 function syncBaseline(id: string) {
 	const head = check("git", ["rev-parse", "HEAD"]).trim();
-	const remoteHead = capture("boat", [
-		"ssh",
+	const remoteHead = ssh(
 		id,
 		`git -C ${checkout} log -1 --format=%s 2>/dev/null || true`,
-	]).stdout.trim();
+		shortSsh,
+	).trim();
 	if (remoteHead === head) return;
 	const archive = spawnSync("git", ["archive", "HEAD"], {
 		maxBuffer: 1024 * 1024 * 1024,
@@ -271,7 +332,7 @@ function syncSecrets(id: string) {
 			"grep -E '^TURBO_(TOKEN|REMOTE_CACHE_SIGNATURE_KEY)=' secrets.env > turbo.env || true",
 			"grep -q '^TURBO_TOKEN=' turbo.env || : > turbo.env",
 		].join("\n"),
-		{ input: existsSync(secrets) ? readFileSync(secrets) : "" },
+		{ ...shortSsh, input: existsSync(secrets) ? readFileSync(secrets) : "" },
 	);
 }
 
@@ -280,61 +341,108 @@ function sync(id: string) {
 	syncFiles(id);
 }
 
-/** Runs a script in the checkout, relaying its output; args become $1 and up. Resolves to its exit code. */
-function exec(id: string, script: string, ...args: string[]) {
-	return new Promise<number>((resolve, reject) => {
-		const child = spawn(
-			"boat",
-			[
-				"exec",
-				id,
-				"--cwd",
-				checkout,
-				"--timeout",
-				"0",
-				"--json",
-				"--",
-				"bash",
-				"-lc",
-				script,
-				"bash",
-				...args,
-			],
-			{ stdio: ["ignore", "pipe", "inherit"] },
-		);
-		let exitCode: number | undefined;
-		createInterface({ input: child.stdout }).on("line", (line) => {
-			const [frame] = jsonLines(line);
-			if (typeof frame?.data === "string") process.stdout.write(frame.data);
-			if (frame?.type === "exit" && typeof frame.exitCode === "number")
-				exitCode = frame.exitCode;
+/** Ends one command and everything it started; boat kills what ignores SIGTERM. */
+function killCommand(id: string, processId: number) {
+	console.error(`Stopping the command in ${id}.`);
+	try {
+		check("boat", ["exec", id, "--kill", String(processId), "--json"], {
+			timeout: killTimeoutSeconds * 1000,
 		});
-		child.on("error", reject);
-		child.on("close", (status) => resolve(exitCode ?? status ?? 1));
-	});
+	} catch (error) {
+		if (!(error instanceof BoatError)) throw error;
+		console.error(
+			`${error.message}\nProcess ${processId} may still be running in ${id}.`,
+		);
+	}
+}
+
+function lostCommand(id: string, reason: string) {
+	let advice = `The command may still be running in ${id}; boat ps ${id} lists its processes.`;
+	try {
+		requireLive(id);
+	} catch (error) {
+		if (!(error instanceof BoatError)) throw error;
+		advice = error.message;
+	}
+	return new BoatError(
+		["Lost the command before it reported an exit code.", reason, advice]
+			.filter(Boolean)
+			.join("\n"),
+		sandboxFailure,
+	);
+}
+
+/** Runs a script in the checkout, relaying its output; args become $1 and up. Resolves to its exit code. */
+async function exec(id: string, script: string, ...args: string[]) {
+	let processId: number | undefined;
+	let exitCode: number | undefined;
+	let failure = "";
+	const { interrupted } = await stream(
+		[
+			"exec",
+			id,
+			"--cwd",
+			checkout,
+			"--timeout",
+			"0",
+			"--json",
+			"--",
+			"bash",
+			"-lc",
+			script,
+			"bash",
+			...args,
+		],
+		(frame) => {
+			if (typeof frame.data === "string") process.stdout.write(frame.data);
+			if (typeof frame.processId === "number") processId = frame.processId;
+			if (typeof frame.exitCode === "number") exitCode = frame.exitCode;
+			if (frame.error) failure = String(frame.message ?? frame.error);
+		},
+		() => {
+			if (processId === undefined) return false;
+			killCommand(id, processId);
+			return true;
+		},
+	);
+	if (interrupted !== undefined) return interrupted;
+	if (exitCode !== undefined) return exitCode;
+	throw lostCommand(id, failure);
+}
+
+/** The recorded sandbox with a new lifetime, or undefined when it is gone. */
+async function reuse() {
+	const id = recordedId();
+	if (!id) return undefined;
+	await leaveStates(id, startingStates);
+	const info = sandboxInfo(id);
+	if (!info || !liveStates.has(info.state)) return undefined;
+	check("boat", ["extend", id, "--hours", String(hours), "--json"]);
+	console.log(`Reusing ${id} (${info.type}); it now stops in ${hours}h.`);
+	return id;
 }
 
 async function start() {
 	discardExpiredSnapshots();
-	const existing = recordedId();
-	if (existing && isLive(existing)) {
-		check("boat", ["extend", existing, "--hours", String(hours), "--json"]);
-		console.log(`Reusing ${existing}; it now stops in ${hours}h.`);
-		syncSecrets(existing);
-		sync(existing);
-		return exec(existing, bootstrap);
+	let id = await reuse();
+	if (!id) {
+		id = await create();
+		console.log(`Created ${id} (${machineType}); it stops in ${hours}h.`);
 	}
-	const id = create();
-	console.log(`Created ${id}; it stops in ${hours}h.`);
+	rmSync(readyFile, { force: true });
 	syncSecrets(id);
 	sync(id);
-	return exec(id, bootstrap);
+	const status = await exec(id, bootstrap);
+	if (status === 0) writeFileSync(readyFile, `${id}\n`);
+	return status;
 }
 
 async function run(command: string) {
 	if (!command.trim()) throw new BoatError("Nothing to run.");
 	const id = requireId();
-	sync(id);
+	reachSandbox(() => requireLive(id));
+	requireReady(id);
+	reachSandbox(() => sync(id));
 	return exec(
 		id,
 		[
@@ -349,11 +457,11 @@ async function run(command: string) {
 
 function forward() {
 	const id = requireId();
-	const worktree = capture("boat", [
-		"ssh",
+	const worktree = ssh(
 		id,
 		`cat ${checkout}/.worktree 2>/dev/null || true`,
-	]).stdout;
+		shortSsh,
+	);
 	const port = worktreeValue(localWorktree, "INGRESS_PORT", "8000");
 	const remote = worktreeValue(worktree, "INGRESS_PORT", "8000");
 	if (remote !== port) {
@@ -376,19 +484,13 @@ async function stop() {
 	// --force skips saving the disk, which would only be discarded below.
 	const result = capture("boat", ["stop", id, "--force", "--yes", "--json"]);
 	if (result.status !== 0 && isLive(id))
-		throw new BoatError(
-			`boat stop failed: ${result.stderr.trim() || result.stdout.trim()}`,
-		);
-	const deadline = Date.now() + 5 * 60_000;
-	let state = sandboxState(id);
-	while (state === "stopping" && Date.now() < deadline) {
-		await setTimeout(1000);
-		state = sandboxState(id);
-	}
+		throw new BoatError(`boat stop failed: ${printed(result)}`);
+	const state = await leaveStates(id, new Set(["stopping"]));
 	if (state === "stopping" || liveStates.has(state ?? ""))
 		throw new BoatError(`${id} is still ${state}. Run make boat-stop again.`);
 	if (state) discardSnapshots(id);
 	rmSync(stateFile);
+	rmSync(readyFile, { force: true });
 	console.log(
 		state
 			? `Stopped ${id}. Its usage stays on https://boat.dev/dashboard?tab=sandboxes.`
@@ -400,7 +502,11 @@ async function stop() {
 const commands: Record<string, () => number | Promise<number>> = {
 	start,
 	sync: () => {
-		sync(requireId());
+		const id = requireId();
+		reachSandbox(() => {
+			requireLive(id);
+			sync(id);
+		});
 		return 0;
 	},
 	run: () => run(process.env.ARGS ?? process.argv.slice(3).join(" ")),
@@ -420,5 +526,5 @@ try {
 } catch (error) {
 	if (!(error instanceof BoatError)) throw error;
 	console.error(error.message);
-	process.exitCode = 1;
+	process.exitCode = error.exitCode;
 }

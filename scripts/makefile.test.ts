@@ -165,6 +165,15 @@ test("workspace actions support optional package scoping", commandTests, () => {
 	}
 });
 
+type PlannedInputs = { taskId: string; inputs: Record<string, string> };
+
+function expectInputs({ taskId, inputs }: PlannedInputs, expected: string[]) {
+	expect(
+		expected.filter((input) => !Object.hasOwn(inputs, input)),
+		`missing inputs of ${taskId}`,
+	).toEqual([]);
+}
+
 test.each(["asset", "color-extractor", "tags", "user", "wallpaper"])(
 	"%s integration tests depend on the deployed build they exercise",
 	commandTests,
@@ -234,7 +243,7 @@ test(
 	commandTests,
 	() => {
 		const task = plannedTask("lint", "root", "lint");
-		for (const input of [
+		expectInputs(task, [
 			"biome.json",
 			"packages/biome-test-rules/test-correctness.json",
 			"packages/biome-test-rules/src/correctness.ts",
@@ -246,12 +255,7 @@ test(
 			"packages/biome-test-rules/src/ast-helpers.ts",
 			"packages/biome-test-rules/src/no-about-blank-problem-type.ts",
 			"packages/biome-test-rules/src/no-test-set-timeout.ts",
-		]) {
-			expect(
-				Object.hasOwn(task.inputs, input),
-				`${input} must invalidate root lint cache`,
-			).toBeTruthy();
-		}
+		]);
 	},
 );
 
@@ -281,9 +285,8 @@ test.each([
 	commandTests,
 	(workspace, directory) => {
 		const task = plannedTask("lint", workspace, "lint");
-		const inputs = Object.keys(task.inputs);
 		const prefix = directory.startsWith("packages/") ? ".." : "../../packages";
-		for (const expected of [
+		expectInputs(task, [
 			"../../biome.json",
 			`${prefix}/biome-test-rules/test-correctness.json`,
 			`${prefix}/biome-test-rules/src/correctness.ts`,
@@ -296,12 +299,7 @@ test.each([
 			`${prefix}/biome-test-rules/src/no-about-blank-problem-type.ts`,
 			`${prefix}/biome-test-rules/src/no-test-set-timeout.ts`,
 			"biome.json",
-		]) {
-			expect(
-				inputs,
-				`${workspace} (${directory}) lint task must track ${expected}`,
-			).toContain(expected);
-		}
+		]);
 	},
 );
 
@@ -309,20 +307,12 @@ test(
 	"vitest-config lint cache inputs track root Biome configuration and test-sleep rule without a workspace override",
 	commandTests,
 	() => {
-		const inputs = Object.keys(
-			plannedTask("lint", "vitest-config", "lint").inputs,
-		);
-		for (const expected of [
+		expectInputs(plannedTask("lint", "vitest-config", "lint"), [
 			"../../biome.json",
 			"../biome-test-rules/test-correctness.json",
 			"../biome-test-rules/src/ast-helpers.ts",
 			"../biome-test-rules/src/no-test-set-timeout.ts",
-		]) {
-			expect(
-				inputs,
-				`vitest-config lint task must track ${expected}`,
-			).toContain(expected);
-		}
+		]);
 	},
 );
 
@@ -416,10 +406,9 @@ test("filtered workspace lint includes root Biome lint", commandTests, () => {
 	);
 });
 
-function expectNoGitIgnoredInputs(
-	inputs: Record<string, string>,
-	taskName: string,
-) {
+function expectMaintainedInputs(task: PlannedInputs, expected: string[]) {
+	expectInputs(task, expected);
+	const { taskId, inputs } = task;
 	const ignoredInputs = spawnSync("git", ["check-ignore", "--stdin"], {
 		input: Object.keys(inputs).join("\n"),
 		encoding: "utf8",
@@ -431,16 +420,19 @@ function expectNoGitIgnoredInputs(
 	).toBe(1);
 	expect(
 		ignoredInputs.stdout.trim().split("\n").filter(Boolean),
-		`${taskName} inputs must exclude gitignored local, secret, and build files`,
+		`${taskId} inputs must exclude gitignored local, secret, and build files`,
 	).toEqual([]);
 }
 
-function expectPlannedBesideLint(taskId: string) {
+function expectPlannedBesideLint(
+	taskId: string,
+	workspace = "factory-http-contract",
+) {
 	expect(plannedTask("lint", "root", "lint").dependencies).not.toContain(
 		taskId,
 	);
 	for (const target of ["lint", "check"]) {
-		const workspaceTasks = plannedTasks(target, "factory-http-contract");
+		const workspaceTasks = plannedTasks(target, workspace);
 		expect(
 			workspaceTasks.map((task: { taskId: string }) => task.taskId),
 			`make ${target} must plan ${taskId}`,
@@ -474,7 +466,7 @@ test(
 		expectPlannedBesideLint("//#lint:markdown");
 		const markdownTask = plannedTask("lint", "root", "lint:markdown");
 		expect(markdownTask.command).toBe("node scripts/check-markdown-links.ts");
-		for (const input of [
+		expectMaintainedInputs(markdownTask, [
 			"scripts/check-markdown-links.ts",
 			"scripts/package.json",
 			"pnpm-lock.yaml",
@@ -489,13 +481,7 @@ test(
 			".agents/skills/delivery/testing/SKILL.md",
 			".github/ISSUE_TEMPLATE/scaffold-new-service.md",
 			".github/workflows/ci.yml",
-		]) {
-			expect(
-				Object.hasOwn(markdownTask.inputs, input),
-				`${input} must invalidate //#lint:markdown`,
-			).toBeTruthy();
-		}
-		expectNoGitIgnoredInputs(markdownTask.inputs, "//#lint:markdown");
+		]);
 	},
 );
 
@@ -503,7 +489,7 @@ test(
 	"make lint and make check plan dead-code checking beside lint, with Vitest config build, Knip config, lockfile, and source inputs",
 	commandTests,
 	() => {
-		expectPlannedBesideLint("//#lint:dead-code");
+		expectPlannedBesideLint("//#lint:dead-code", "root");
 		const deadCodeTask = plannedTask("lint", "root", "lint:dead-code");
 		expect(deadCodeTask.command).toBe(
 			"knip --no-progress --treat-config-hints-as-errors",
@@ -511,7 +497,7 @@ test(
 		expect(deadCodeTask.dependencies).toContain(
 			"@wallpaperdb/vitest-config#build",
 		);
-		for (const input of [
+		expectMaintainedInputs(deadCodeTask, [
 			"knip.json",
 			"package.json",
 			"pnpm-lock.yaml",
@@ -522,13 +508,22 @@ test(
 			"packages/factory-capabilities/package.json",
 			"packages/factory-frontend/src/main.tsx",
 			"scripts/check-markdown-links.ts",
-		]) {
-			expect(
-				Object.hasOwn(deadCodeTask.inputs, input),
-				`${input} must invalidate //#lint:dead-code`,
-			).toBeTruthy();
-		}
-		expectNoGitIgnoredInputs(deadCodeTask.inputs, "//#lint:dead-code");
+		]);
+	},
+);
+
+test.each(["lint", "check"])(
+	"make %s skips only dead-code checking for a single workspace",
+	commandTests,
+	(target) => {
+		const deadCode = "//#lint:dead-code";
+		expect(output(target)).toContain(deadCode);
+		expect(output(target, "PACKAGE=root")).toContain(deadCode);
+		const scoped = output(target, "PACKAGE=web");
+		expect(scoped).not.toContain(deadCode);
+		expect(scoped).toContain(
+			"//#lint:file-size //#lint:markdown lint:architecture //#architecture:workspaces",
+		);
 	},
 );
 
@@ -803,12 +798,7 @@ test.each([
 			expect.arrayContaining(expectedDependencies),
 		);
 		expect(task.resolvedTaskDefinition.outputs).toStrictEqual(expectedOutputs);
-		for (const input of expectedInputs) {
-			expect(
-				Object.hasOwn(task.inputs, input),
-				`${input} must invalidate @wallpaperdb/${workspace}#test:e2e`,
-			).toBe(true);
-		}
+		expectInputs(task, expectedInputs);
 		for (const excluded of excludedInputs) {
 			expect(
 				Object.hasOwn(task.inputs, excluded),
@@ -1174,6 +1164,7 @@ test(
 			/run build lint check-types .*--concurrency=1/,
 		);
 		const scopedCi = output("ci", "PACKAGE=web");
+		expect(scopedCi).toContain("//#lint:dead-code");
 		expect(scopedCi).not.toMatch(
 			/run (build lint check-types format:check|test:e2e)[^\n]*--filter=/,
 		);

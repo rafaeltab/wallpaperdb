@@ -175,6 +175,45 @@ test.each([
 	},
 );
 
+test.each([
+	["a pool import", "import { Pool } from 'pg';", true],
+	["a renamed pool import", 'import { Pool as Database } from "pg";', true],
+	[
+		"a pool among other imports",
+		"import pg, {\n  type PoolClient,\n  Pool,\n} from 'pg';",
+		true,
+	],
+	["a pool of the module", "new pg.Pool({ connectionString });", true],
+	["a type-only import", "import type { Pool } from 'pg';", false],
+	["an inline type import", "import { Client, type Pool } from 'pg';", false],
+	["a single client", "import { Client } from 'pg';", false],
+	["another library's pool", "import { Pool } from 'undici';", false],
+	[
+		"a suppressed import",
+		"// biome-ignore lint/plugin/no-raw-test-pool: child process\nimport { Pool } from 'pg';\nnew Pool();",
+		false,
+	],
+])(
+	"noRawTestPool on %s: %s is rejected=%s",
+	commandTests,
+	(_, source, rejected) => {
+		const directory = createScopedBiomeFixture({
+			plugins: ["./rules/src/no-raw-test-pool.grit"],
+			linter: { rules: { preset: "none" } },
+		});
+		try {
+			writeFileSync(join(directory, "store.ts"), `${source}\n`);
+			const result = runBiomeLint(directory, ["store.ts"]);
+			expect(result.status, result.output).toBe(rejected ? 1 : 0);
+			expect(result.output.includes("Open the pool with openPool")).toBe(
+				rejected,
+			);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 test(
 	"unit coverage reports executed source alongside unloaded TypeScript rules",
 	commandTests,

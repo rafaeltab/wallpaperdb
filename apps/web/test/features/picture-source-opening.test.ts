@@ -3,17 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PictureSelectionPolicy } from '@/features/picture-editor';
 import { openPicture } from '@/features/picture-editor/adapters/browser';
-import {
-  avif,
-  box,
-  CountedBlob,
-  fixture,
-  multiPicture,
-  nclx,
-  pngChunk,
-  withSegments,
-  xmp,
-} from '../fixtures/picture-containers';
+import { avif, box, CountedBlob, fixture, nclx, pngChunk } from '../fixtures/picture-containers';
 import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
@@ -498,41 +488,58 @@ describe('policy, format, animation, and HDR limits', drivenAdapterUnitTests, ()
     expect(largePng.bytesRead).toBeLessThan(128 * 1024);
   });
 
-  it('jumps over 32 MiB of pixels to a JPEG gain map or AVIF header without reading them', async () => {
-    stubPreviewWorker();
-    const pixels = Buffer.alloc(32 * 1024 * 1024, 1);
-    const jpeg = await fixture('profile-jpeg-colors/profile-sdr.jpg');
-    const photo = Buffer.concat([jpeg.subarray(0, -2), pixels, jpeg.subarray(-2)]);
-    const map = withSegments(jpeg, xmp("xmlns:a='urn:com:apple:photo:2020:aux:hdrgainmap'>"));
-    const mpFile = new CountedBlob([multiPicture(photo, [{ type: 0, bytes: map }])]);
-    expect(await openPicture(mpFile, picturePolicy, limits, new AbortController().signal)).toEqual({
-      ok: false,
-      refusal: expect.stringContaining('do not support this kind of HDR picture yet'),
+  it('invokes onLocalDecode once for local SDR files and never for HDR, refused, or disallowed types', async () => {
+    const { worker } = stubPreviewWorker();
+    const events: string[] = [];
+    const onLocalDecode = vi.fn(() => {
+      events.push('local-decode');
+      expect(worker).not.toHaveBeenCalled();
     });
-    expect(mpFile.bytesRead).toBeLessThanOrEqual(2 * 65536);
+    const png = new Blob([await fixture('../../../web-e2e/fixtures/profile-small.png')], {
+      type: 'image/png',
+    });
+    const openedSdr = await openPicture(
+      png,
+      picturePolicy,
+      limits,
+      new AbortController().signal,
+      onLocalDecode
+    );
+    expect(openedSdr.ok && 'process' in openedSdr.source).toBe(true);
+    expect(onLocalDecode).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['local-decode']);
 
-    const ispe = Buffer.alloc(12);
-    ispe.writeUInt32BE(64, 4);
-    ispe.writeUInt32BE(64, 8);
-    for (const data of [
-      box('mdat', pixels),
-      Buffer.concat([
-        Buffer.from([0, 0, 0, 1]),
-        Buffer.from('mdat'),
-        Buffer.from([0, 0, 0, 0, 2, 0, 0, 16]),
-        pixels,
-      ]),
-      Buffer.concat([Buffer.alloc(4), Buffer.from('mdat'), pixels]),
-    ]) {
-      const avifFile = new CountedBlob([avif([box('ispe', ispe), nclx(16)]), data]);
-      const avifResult = await openPicture(
-        avifFile,
-        allHdrPolicy,
-        limits,
-        new AbortController().signal
-      );
-      expect(avifResult.ok && 'original' in avifResult.source).toBe(true);
-      expect(avifFile.bytesRead).toBeLessThanOrEqual(65536);
+    onLocalDecode.mockClear();
+    const pq = new Blob([await fixture('profile-hdr/pq.avif')], { type: 'image/avif' });
+    const heic = new Blob([await fixture('profile-hdr/still.heic')], { type: 'image/heic' });
+    const svg = new Blob(['<svg/>'], { type: 'image/svg+xml' });
+    for (const file of [pq, heic, svg]) {
+      await openPicture(file, allHdrPolicy, limits, new AbortController().signal, onLocalDecode);
     }
+    expect(onLocalDecode).not.toHaveBeenCalled();
+  });
+
+  it('refuses a policy-admitted gain-map JPEG exceeding temporaryInput.maxPixels', async () => {
+    const { worker } = forbidDecoding();
+    const gainMap = new Blob([await fixture('profile-hdr/android-xmp.jpg')], {
+      type: 'image/jpeg',
+    });
+    const tightPixels = {
+      ...allHdrPolicy,
+      temporaryInput: { ...allHdrPolicy.temporaryInput, maxPixels: 1 },
+    };
+    expect(await openPicture(gainMap, tightPixels, limits, new AbortController().signal)).toEqual({
+      ok: false,
+      refusal: expect.stringContaining('more than 0 million pixels'),
+    });
+    expect(worker).not.toHaveBeenCalled();
+  });
+
+  it('refuses an HDR AVIF missing ispe with the open-failure message', async () => {
+    const noIspe = new Blob([avif([nclx(16)])], { type: 'image/avif' });
+    expect(await openPicture(noIspe, allHdrPolicy, limits, new AbortController().signal)).toEqual({
+      ok: false,
+      refusal: 'Unable to open this picture. Choose it again.',
+    });
   });
 });

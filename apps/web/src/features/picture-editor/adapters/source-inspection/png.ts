@@ -2,6 +2,7 @@ import type { PictureDimensions, PictureSelectionPolicy } from '../../index';
 import {
   checkFormatAllowed,
   checkLocalDimensions,
+  DamagedPicture,
   hdrTransfer,
   invalidLocal,
   type PictureBytes,
@@ -14,6 +15,8 @@ import {
 } from './shared';
 
 const maxProfileBytes = 4 * 1024 * 1024;
+const animatedPngError =
+  'Animated PNG pictures are not supported as an editor source. Choose a GIF to preserve animation.';
 
 /** Inflates an embedded profile up to a limit. A damaged one is ignored, as browsers do. */
 async function inflate(compressed: DataView<ArrayBuffer>): Promise<Blob> {
@@ -65,79 +68,98 @@ async function colorRefusal(
   return hdr ? unsupportedHdr : null;
 }
 
-interface PngState {
+interface PreIdatScan {
   dimensions: PictureDimensions | null;
   mastering: boolean;
-  seenIdat: boolean;
   animated: boolean;
   hasIend: boolean;
+  resumeOffset: number;
+  refusal: SourceInspection | null;
 }
 
-async function inspectPngChunk(
+async function inspectPreIdatChunk(
   bytes: PictureBytes,
-  state: PngState,
+  scan: PreIdatScan,
   offset: number,
   type: string,
   length: number,
   signal: AbortSignal
-): Promise<SourceInspection | null> {
-  if (offset === 8 && type === 'IHDR' && length === 13) {
+): Promise<boolean> {
+  if (offset === 8 && type === 'IHDR' && length === 13 && offset + 12 + length <= bytes.size) {
     const ihdr = await bytes.read(offset + 8, 8);
-    state.dimensions = { width: ihdr.getUint32(0), height: ihdr.getUint32(4) };
+    scan.dimensions = { width: ihdr.getUint32(0), height: ihdr.getUint32(4) };
   }
-  if (!state.seenIdat) {
-    if (type === 'IDAT') state.seenIdat = true;
-    else {
-      const color = await colorRefusal(bytes, type, offset + 8, length, signal);
-      if (color) return color;
-      if (type === 'mDCV' || type === 'cLLI') state.mastering = true;
+  const color = await colorRefusal(bytes, type, offset + 8, length, signal);
+  if (color) {
+    scan.refusal = color;
+    return true;
+  }
+  if (type === 'mDCV' || type === 'cLLI') scan.mastering = true;
+  if (type === 'acTL' && offset + 12 + length <= bytes.size) scan.animated = true;
+  return false;
+}
+
+async function scanPreIdat(bytes: PictureBytes, signal: AbortSignal): Promise<PreIdatScan> {
+  const scan: PreIdatScan = {
+    dimensions: null,
+    mastering: false,
+    animated: false,
+    hasIend: false,
+    resumeOffset: bytes.size,
+    refusal: null,
+  };
+  try {
+    for (let offset = 8; ; ) {
+      const header = await bytes.read(offset, 8);
+      const length = header.getUint32(0);
+      const type = text(header, 4, 4);
+      if (type === 'IDAT' || type === 'IEND') {
+        scan.resumeOffset = offset;
+        break;
+      }
+      if (await inspectPreIdatChunk(bytes, scan, offset, type, length, signal)) return scan;
+      offset += 12 + length;
     }
+  } catch (cause) {
+    if (!(cause instanceof DamagedPicture)) throw cause;
   }
-  if (type === 'acTL') state.animated = true;
-  if (type === 'IEND') state.hasIend = true;
-  return null;
+  return scan;
 }
 
-function finalizePng(
-  state: PngState,
-  declaredType: string,
-  policy: PictureSelectionPolicy
-): SourceInspection {
-  // HDR brightness limits without an HDR transfer contradict each other.
-  if (state.mastering) return unclearHdr;
-  const format = checkFormatAllowed(declaredType, policy.acceptedSourceFormats);
-  if (format) return format;
-  if (state.animated)
-    return invalidLocal(
-      'Animated PNG pictures are not supported as an editor source. Choose a GIF to preserve animation.'
-    );
-  if (!state.hasIend) return invalidLocal('Choose a valid PNG picture.');
-  return checkLocalDimensions(state.dimensions) ?? { kind: 'local' };
+async function scanRemainingPng(
+  bytes: PictureBytes,
+  from: number
+): Promise<{ animated: boolean; hasIend: boolean }> {
+  for (let offset = from; offset + 12 <= bytes.size; ) {
+    const header = await bytes.readExact(offset, 8);
+    const length = header.getUint32(0);
+    const type = text(header, 4, 4);
+    if (offset + 12 + length > bytes.size) break;
+    if (type === 'acTL') return { animated: true, hasIend: false };
+    offset += 12 + length;
+    if (type === 'IEND') return { animated: false, hasIend: true };
+  }
+  return { animated: false, hasIend: false };
 }
 
-/** Inspects PNG chunks in one pass for HDR color chunks, animation, IHDR dimensions, and IEND. */
 export async function inspectPng(
   bytes: PictureBytes,
   declaredType: string,
   policy: PictureSelectionPolicy,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onLocalDecode?: () => void
 ): Promise<SourceInspection> {
-  const state: PngState = {
-    dimensions: null,
-    mastering: false,
-    seenIdat: false,
-    animated: false,
-    hasIend: false,
-  };
-  for (let offset = 8; offset + 12 <= bytes.size; ) {
-    const header = await (state.seenIdat ? bytes.readExact(offset, 8) : bytes.read(offset, 8));
-    const length = header.getUint32(0);
-    const type = text(header, 4, 4);
-    if (offset + 12 + length > bytes.size) break;
-    const refusal = await inspectPngChunk(bytes, state, offset, type, length, signal);
-    if (refusal) return refusal;
-    offset += 12 + length;
-    if (state.hasIend) break;
-  }
-  return finalizePng(state, declaredType, policy);
+  const pre = await scanPreIdat(bytes, signal);
+  if (pre.refusal) return pre.refusal;
+  // HDR brightness limits without an HDR transfer contradict each other.
+  if (pre.mastering) return unclearHdr;
+  const format = checkFormatAllowed(declaredType, policy.acceptedSourceFormats);
+  if (format) return format;
+  onLocalDecode?.();
+  signal.throwIfAborted();
+  if (pre.animated) return invalidLocal(animatedPngError);
+  const tail = await scanRemainingPng(bytes, pre.resumeOffset);
+  if (tail.animated) return invalidLocal(animatedPngError);
+  if (!tail.hasIend) return invalidLocal('Choose a valid PNG picture.');
+  return checkLocalDimensions(pre.dimensions) ?? { kind: 'local' };
 }

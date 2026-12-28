@@ -10,9 +10,18 @@ import '../../src/index.css';
 import { picturePolicy } from '../fixtures/picture-policy';
 import { uiCompositionTests } from '../helpers/tags';
 
+const localDecodeStarted = vi.fn();
 vi.mock(import('../../src/features/picture-editor/adapters/browser'), async (importOriginal) => {
   const original = await importOriginal();
-  return { ...original, openPicture: vi.fn(original.openPicture) };
+  return {
+    ...original,
+    openPicture: vi.fn((file, policy, limits, signal, onLocalDecode) =>
+      original.openPicture(file, policy, limits, signal, () => {
+        localDecodeStarted();
+        onLocalDecode?.();
+      })
+    ),
+  };
 });
 
 const profile: Profile = {
@@ -34,6 +43,7 @@ const fixtures = import.meta.glob<string>(
 let client: QueryClient;
 
 beforeEach(async () => {
+  localDecodeStarted.mockClear();
   vi.mocked(openPicture).mockClear();
   vi.spyOn(pictureStorage, 'policy').mockResolvedValue(picturePolicy);
   vi.spyOn(pictureStorage, 'save').mockRejectedValue(new Error('Nothing should be uploaded.'));
@@ -87,6 +97,7 @@ it.each([
   await drop(`../fixtures/${file}`);
   await expect.poll(alertText).toContain(message);
   await expect.element(page.getByText('Drop an image here', { exact: true })).toBeVisible();
+  expect(localDecodeStarted).not.toHaveBeenCalled();
   expect(await vi.mocked(openPicture).mock.results[0]?.value).toEqual({
     ok: false,
     refusal: expect.stringContaining(message),
@@ -178,6 +189,7 @@ it.each([pq, '../../../web-e2e/fixtures/profile-hlg-turned.avif'])(
     expect(command.region).toEqual({ x: 1 / 6, y: 0, width: 2 / 3, height: 1 });
     const original = await (await fetch(fixtures[file])).arrayBuffer();
     expect(new Uint8Array(await command.picture.arrayBuffer())).toEqual(new Uint8Array(original));
+    expect(localDecodeStarted).not.toHaveBeenCalled();
     const opened = await vi.mocked(openPicture).mock.results[0]?.value;
     expect(opened?.ok).toBe(true);
     if (opened?.ok) {

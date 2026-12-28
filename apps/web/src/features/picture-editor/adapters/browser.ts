@@ -217,14 +217,13 @@ export async function openPicture(
   signal: AbortSignal,
   onLocalDecode?: () => void
 ): Promise<PictureOpenResult<Blob>> {
-  const inspection = await inspectPictureSource(file, policy, signal);
+  const inspection = await inspectPictureSource(file, policy, signal, onLocalDecode);
   if (inspection.kind === 'refused') return { ok: false, refusal: inspection.refusal };
   if (inspection.kind === 'error')
     return inspection.retryable
       ? { ok: false, error: inspection.error, retryable: true }
       : { ok: false, error: inspection.error };
   if (inspection.kind === 'hdr') return openFramedSource(file, signal);
-  onLocalDecode?.();
   signal.throwIfAborted();
   return { ok: true, source: await openLocalSource(file, limits, signal) };
 }

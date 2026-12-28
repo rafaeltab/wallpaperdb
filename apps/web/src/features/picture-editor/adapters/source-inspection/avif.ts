@@ -8,6 +8,7 @@ import {
   heicRefusal,
   type PictureBytes,
   profileTransfer,
+  refused,
   type SourceInspection,
   text,
   unsupportedHdr,
@@ -147,9 +148,12 @@ async function hasGainMap(bytes: PictureBytes, meta: readonly Box[]): Promise<bo
   return false;
 }
 
-async function primaryPixels(bytes: PictureBytes, properties: readonly Box[]): Promise<number> {
+async function primaryPixels(
+  bytes: PictureBytes,
+  properties: readonly Box[]
+): Promise<number | null> {
   const extents = named(properties, 'ispe');
-  if (!extents) throw new DamagedPicture();
+  if (!extents) return null;
   const size = await bytes.read(extents.start + 4, 8);
   return size.getUint32(0) * size.getUint32(4);
 }
@@ -171,6 +175,7 @@ async function inspectHdrAvif(
   const admission = checkHdrAdmission(model, bytes.size, temporaryInput);
   if (admission) return admission;
   const pixels = await primaryPixels(bytes, properties);
+  if (pixels === null) return refused('Unable to open this picture. Choose it again.');
   return checkHdrExtent(pixels, frames, temporaryInput) ?? { kind: 'hdr' };
 }
 

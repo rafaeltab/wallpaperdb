@@ -246,20 +246,23 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
   function reportOpenFailure(
     cause: unknown,
     framed: boolean,
-    pending: PictureSelection<Input, Bytes>
+    localPending: PictureSelection<Input, Bytes> | null,
+    file: Input
   ) {
     const message =
       (cause instanceof Error && cause.message) || 'Unable to open this picture. Choose it again.';
-    if (framed && state.selection !== pending) update({ refusal: message });
-    else update({ selection: pending, error: message });
+    if (framed && !localPending) update({ refusal: message });
+    else update({ selection: localPending ?? selection(file), error: message });
   }
   function beginLocalDecode(
     controller: Operation,
     originatingSession: number,
     framed: boolean,
-    pending: PictureSelection<Input, Bytes>
+    file: Input,
+    getPending: () => PictureSelection<Input, Bytes> | null,
+    setPending: (next: PictureSelection<Input, Bytes>) => void
   ) {
-    if (controller.signal.aborted || !current(originatingSession)) return;
+    if (getPending() || controller.signal.aborted || !current(originatingSession)) return;
     if (framed && dependencies.availability.isBusy()) {
       controller.abort();
       finishOpening(controller);
@@ -269,6 +272,8 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       });
       return;
     }
+    const pending = selection(file);
+    setPending(pending);
     if (framed) {
       if (operation && operation !== controller) operation.abort();
       releaseSelection();
@@ -279,46 +284,60 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
   function settleOpen(
     result: PictureOpenResult<Bytes>,
     framed: boolean,
-    pending: PictureSelection<Input, Bytes>
+    file: Input,
+    localPending: PictureSelection<Input, Bytes> | null
   ) {
-    if (!result.ok) {
-      if ('refusal' in result) {
-        update({ refusal: result.refusal });
-        return;
-      }
-      if (state.selection !== pending) clear();
-      update({ selection: result.retryable ? pending : null, error: result.error, refusal: null });
+    if (!result.ok && 'refusal' in result) {
+      update({ refusal: result.refusal });
       return;
     }
-    if (framed && state.selection !== pending && dependencies.availability.isBusy()) {
-      result.source.dispose();
+    if (framed && !localPending && dependencies.availability.isBusy()) {
+      if (result.ok) result.source.dispose();
       update({
         refusal:
           'Your Profile is busy. Choose the picture again after the current change finishes.',
       });
       return;
     }
-    if (state.selection !== pending) clear();
-    frame(pending, result.source);
+    if (!result.ok) {
+      if (!localPending) clear();
+      update({
+        selection: result.retryable ? (localPending ?? selection(file)) : null,
+        error: result.error,
+        refusal: null,
+      });
+      return;
+    }
+    if (!localPending) clear();
+    frame(localPending ?? selection(file), result.source);
   }
 
   async function openSelected(
     file: Input,
     policy: PicturePolicy,
     originatingSession: number,
-    framed: boolean,
-    pending: PictureSelection<Input, Bytes>
+    framed: boolean
   ) {
     const controller = startOpening(framed);
+    let localPending: PictureSelection<Input, Bytes> | null = null;
     let result: PictureOpenResult<Bytes>;
     try {
       result = await dependencies.openPicture(file, policy, profile.limits, controller.signal, () =>
-        beginLocalDecode(controller, originatingSession, framed, pending)
+        beginLocalDecode(
+          controller,
+          originatingSession,
+          framed,
+          file,
+          () => localPending,
+          (next) => {
+            localPending = next;
+          }
+        )
       );
     } catch (cause) {
       if (controller.signal.aborted || !current(originatingSession)) return;
       finishOpening(controller);
-      reportOpenFailure(cause, framed, pending);
+      reportOpenFailure(cause, framed, localPending, file);
       return;
     }
     if (controller.signal.aborted || !current(originatingSession)) {
@@ -326,7 +345,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
       return;
     }
     finishOpening(controller);
-    settleOpen(result, framed, pending);
+    settleOpen(result, framed, file, localPending);
   }
 
   return {
@@ -447,7 +466,7 @@ export function createPictureEditor<Input extends PictureFile, Bytes>(
         clear();
         return;
       }
-      await openSelected(file, policy, session, Boolean(state.selection?.source), selection(file));
+      await openSelected(file, policy, session, Boolean(state.selection?.source));
     },
   };
 }

@@ -238,6 +238,28 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     ).rejects.toThrow('did not advance');
   });
 
+  it('fails a scoped search when the catalogue accepts a cursor the scope did not issue', async () => {
+    const lenientCatalogue: SearchPhysicalProfiles = async () => foundNothing();
+
+    await expect(
+      searchScopedProfiles(lenientCatalogue, createAliasScope(), {
+        query: 'aurora',
+        after: 'foreign',
+      })
+    ).rejects.toThrow('accepted cursor foreign, which this scope did not issue');
+  });
+
+  it('rejects a cursor that the scope issued for a different query', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const dsl = raw.scoped();
+    await dsl.publishProfile(buildProfile('first', 'first', { displayName: 'Aurora Artist' }));
+    const page = dsl.expectFoundProfiles(await dsl.searchProfiles({ query: 'Aurora' }));
+
+    dsl.expectInvalidCursor(
+      await dsl.searchProfiles({ query: 'Artist', after: page.pageInfo.endCursor ?? undefined })
+    );
+  });
+
   it('round-trips a 60-64 character logical handle through publish, lookup, and search', async () => {
     const raw = await gatewayDsl.catalogue.inProcess();
     const dsl = raw.scoped();

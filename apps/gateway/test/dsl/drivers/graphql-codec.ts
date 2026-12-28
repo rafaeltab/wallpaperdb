@@ -6,7 +6,7 @@ import type {
   SearchWallpapers,
   Wallpaper,
 } from '../../../src/capabilities/catalogue/index.js';
-import type { PublicProfile } from '../protocols/catalogue-protocol.js';
+import type { PublicProfile, WallpaperWithProfile } from '../protocols/catalogue-protocol.js';
 
 const WALLPAPER_IDENTITY_FIELDS = 'wallpaperId profileId uploadedAt updatedAt';
 const CAPABILITY_FIELDS =
@@ -108,6 +108,12 @@ export const ProfileNodeSchema = Schema.Struct({
   ),
 });
 
+const WallpaperWithProfileNodeSchema = Schema.Struct({
+  wallpaperId: Schema.String,
+  profileId: Schema.String,
+  profile: Schema.NullOr(ProfileNodeSchema),
+});
+
 type FromEnum<T extends string> = T extends `${infer Head}_${infer Tail}`
   ? `${Lowercase<Head>}-${Lowercase<Tail>}`
   : Lowercase<T>;
@@ -191,6 +197,16 @@ export const wallpaperDetails = {
     decode: (node: WallpaperSummary) => node,
     maxPageSize: 50,
   } satisfies WallpaperDetail<WallpaperSummary, WallpaperSummary>,
+  withProfile: {
+    fields: `wallpaperId profileId profile { ${PROFILE_FIELDS} }`,
+    node: WallpaperWithProfileNodeSchema,
+    decode: (node): WallpaperWithProfile => ({
+      wallpaperId: node.wallpaperId,
+      profileId: node.profileId,
+      profile: node.profile && decodeProfile(node.profile),
+    }),
+    maxPageSize: 50,
+  } satisfies WallpaperDetail<typeof WallpaperWithProfileNodeSchema.Type, WallpaperWithProfile>,
   single: withCapabilities(LIMIT_FIELDS),
   listed: withCapabilities(''),
 };

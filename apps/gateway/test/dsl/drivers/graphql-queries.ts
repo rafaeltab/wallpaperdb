@@ -11,6 +11,7 @@ import {
   type ProfileByHandleLookup,
   type ProfileSearchResult,
   type PublicProfile,
+  type WallpaperWithProfile,
 } from '../protocols/catalogue-protocol.js';
 import {
   decodeProfile,
@@ -203,6 +204,12 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
 
   browseWallpapers(query?: SearchWallpapers): Promise<CatalogueOutcome<SearchOutcome>> {
     return this.browseWallpapersAs(wallpaperDetails.listed, query);
+  }
+
+  browseWallpapersWithProfiles(
+    query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
+  ): Promise<CatalogueOutcome<WallpaperWithProfile[]>> {
+    return this.browseAllWallpapersAs(wallpaperDetails.withProfile, query);
   }
 
   async getProfile(id: string): Promise<CatalogueOutcome<PublicProfile | null>> {

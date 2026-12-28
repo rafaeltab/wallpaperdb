@@ -35,6 +35,12 @@ export type PublicProfile = Omit<Profile, 'claimGeneration' | 'aliases'>;
 /** A Profile through any driver. Absent claims mean that the driver can't see them. */
 export type ObservedProfile = PublicProfile & Partial<Profile>;
 
+export interface WallpaperWithProfile {
+  readonly wallpaperId: string;
+  readonly profileId: string;
+  readonly profile: ObservedProfile | null;
+}
+
 type HandleResolution = NonNullable<Effect.Success<ReturnType<Catalogue['profileByHandle']>>>;
 
 export type ProfileByHandleLookup<P = ObservedProfile> =
@@ -92,6 +98,41 @@ export abstract class CatalogueServiceQueries {
 
   browseWallpapers(query: SearchWallpapers = {}) {
     return captureCatalogue(this.catalogue.search(query));
+  }
+
+  browseWallpapersWithProfiles(
+    query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
+  ): Promise<CatalogueOutcome<WallpaperWithProfile[]>> {
+    const catalogue = this.catalogue;
+    return captureCatalogue(
+      Effect.gen(function* () {
+        const items: WallpaperWithProfile[] = [];
+        let after: string | undefined;
+        do {
+          const remaining = (query.first ?? Number.POSITIVE_INFINITY) - items.length;
+          if (remaining <= 0) break;
+          const outcome = yield* catalogue.search({
+            ...query,
+            first: Math.min(50, remaining),
+            after,
+          });
+          if (outcome._tag !== 'Found') {
+            throw new Error(`Catalogue searchWallpapers failed: ${outcome._tag}`);
+          }
+          const { wallpapers, pageInfo } = outcome.value;
+          const profiles = yield* catalogue.profiles(wallpapers.map((item) => item.profileId));
+          items.push(
+            ...wallpapers.map((item, index) => ({
+              wallpaperId: item.wallpaperId,
+              profileId: item.profileId,
+              profile: profiles[index] ?? null,
+            }))
+          );
+          after = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
+        } while (after);
+        return items;
+      })
+    );
   }
 
   getProfile(id: string) {

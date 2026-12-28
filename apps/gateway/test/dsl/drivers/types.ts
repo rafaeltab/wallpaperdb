@@ -16,12 +16,16 @@ import type {
   ObservedProfile,
   ProfileByHandleLookup,
   ProfileSearchResult,
+  WallpaperWithProfile,
   WriteResult,
 } from '../protocols/catalogue-protocol.js';
 
 export interface CatalogueQueryDriver {
   getWallpaper(id: string): Promise<CatalogueOutcome<Wallpaper | null>>;
   browseWallpapers(query?: SearchWallpapers): Promise<CatalogueOutcome<SearchOutcome>>;
+  browseWallpapersWithProfiles(
+    query?: Omit<SearchWallpapers, 'after' | 'before' | 'last'>
+  ): Promise<CatalogueOutcome<WallpaperWithProfile[]>>;
   getProfile(id: string): Promise<CatalogueOutcome<ObservedProfile | null>>;
   getProfileByHandle(handle: string): Promise<CatalogueOutcome<ProfileByHandleLookup>>;
   getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<ObservedProfile | null>>>;

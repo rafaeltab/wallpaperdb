@@ -294,10 +294,12 @@ describe('Catalogue capability', capabilityTests, () => {
 
   it('normalizes Handles and forwards single and batch Profile reads', async () => {
     const catalogue = await gatewayDsl.catalogue.inProcess();
-    const artist = buildProfile('p', 'artist', { biographyMarkdown: 'Bio', version: 2 });
+    const artist = buildProfile('p1', 'artist', { biographyMarkdown: 'Bio', version: 2 });
+    const second = buildProfile('p2', 'second', { displayName: 'Second Artist' });
     catalogue.driver.storeProfile(artist);
+    catalogue.driver.storeProfile(second);
 
-    await catalogue.expectProfileVisible('p', artist, { exact: true });
+    await catalogue.expectProfileVisible('p1', artist, { exact: true });
     await catalogue.expectHandleResolvesTo(
       'ARTIST',
       {
@@ -308,10 +310,10 @@ describe('Catalogue capability', capabilityTests, () => {
       },
       { exact: true }
     );
-    expect(catalogue.expectValue(await catalogue.getProfiles(['p', 'missing', 'p']))).toEqual([
+    expect(catalogue.expectValue(await catalogue.getProfiles(['p1', 'missing', 'p2']))).toEqual([
       artist,
       null,
-      artist,
+      second,
     ]);
     expect(catalogue.expectValue(await catalogue.getProfiles([]))).toEqual([]);
   });

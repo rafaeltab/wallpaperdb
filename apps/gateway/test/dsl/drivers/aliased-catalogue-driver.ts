@@ -18,6 +18,7 @@ import {
   type ObservedProfile,
   type ProfileByHandleLookup,
   type ProfileSearchResult,
+  type WallpaperWithProfile,
   type WriteResult,
 } from '../protocols/catalogue-protocol.js';
 import { searchScopedProfiles } from './scoped-profile-search.js';
@@ -64,6 +65,22 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
             },
           }
         : found
+    );
+  }
+
+  async browseWallpapersWithProfiles(
+    query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
+  ): Promise<CatalogueOutcome<WallpaperWithProfile[]>> {
+    return mapOutcome(
+      await this.inner.browseWallpapersWithProfiles(aliasContributor(this.aliases, query)),
+      (items) =>
+        items
+          .filter((item) => this.aliases.ownsWallpaper(item.wallpaperId))
+          .map((item) => ({
+            wallpaperId: this.aliases.unaliasWallpaper(item.wallpaperId),
+            profileId: this.aliases.unaliasProfile(item.profileId),
+            profile: item.profile && unaliasProfile(this.aliases, item.profile),
+          }))
     );
   }
 

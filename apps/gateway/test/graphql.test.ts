@@ -7,6 +7,7 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CatalogueUnavailable, COLOR_FEATURE_NAMES } from '../src/capabilities/catalogue/index.js';
+import type { GraphqlGatewayDsl } from './dsl/adapter-dsls.js';
 import { DEFAULT_TIMESTAMP } from './dsl/domain/catalogue.js';
 import { gatewayDsl } from './dsl/index.js';
 import {
@@ -17,6 +18,7 @@ import {
 import { drivingAdapterUnitTests } from './tags.js';
 
 const { graphql } = gatewayDsl;
+type GatewayRead = (gateway: GraphqlGatewayDsl) => ReturnType<GraphqlGatewayDsl['query']>;
 
 afterEach(graphql.closeAll);
 
@@ -33,9 +35,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     });
 
     for (const name of COLOR_FEATURE_NAMES) {
-      const response = await gateway.searchWallpapers(
-        `sort:{color:{targets:[{name:${name.toUpperCase()}}]}}`
-      );
+      const response = await gateway.browseWallpapers({ color: { targets: [{ name }] } });
       expect(response.status, name).toBe(200);
       expect(response.body, name).toEqual({ data: { searchWallpapers: { edges: [] } } });
       expect(gateway.catalogueDriver.wallpaperSelections.at(-1)?.color?.targetCount, name).toBe(1);
@@ -45,30 +45,29 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
 
   it('translates filters, legacy identity, pagination and color targets into the inbound query', async () => {
     const gateway = await graphql.controlled();
+    const color = {
+      mode: 'proportions' as const,
+      quality: 'strict' as const,
+      targets: [
+        { color: '#FF0000', percent: 20 },
+        { name: 'near_neutral' as const, percent: 0 },
+      ],
+    };
 
-    const response = await gateway.searchWallpapers(
-      'filter:{profileId:"profile_a",userId:"ignored"},sort:{color:{mode:PROPORTIONS,quality:STRICT,targets:[{color:"#FF0000",percent:20},{name:NEAR_NEUTRAL,percent:0}]}},first:2,after:"cursor"',
-      'edges{node{wallpaperId}} pageInfo{hasNextPage hasPreviousPage startCursor endCursor}'
-    );
+    const response = await gateway.browseWallpapers({
+      filter: { profileId: 'profile_a', userId: 'ignored' },
+      color,
+      first: 2,
+      after: 'cursor',
+      fields: 'page',
+    });
 
     expect(response.status).toBe(200);
     const data = gateway.expectNoErrors(response);
     expect(gateway.inbound.calls).toEqual([
       {
         operation: 'search',
-        input: {
-          profileId: 'profile_a',
-          color: {
-            mode: 'proportions',
-            quality: 'strict',
-            targets: [
-              { color: '#FF0000', percent: 20 },
-              { name: 'near_neutral', percent: 0 },
-            ],
-          },
-          first: 2,
-          after: 'cursor',
-        },
+        input: { profileId: 'profile_a', color, first: 2, after: 'cursor' },
       },
     ]);
     expect(data.searchWallpapers).toEqual({
@@ -82,8 +81,8 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     async (options) => {
       const gateway = await graphql.controlled();
 
-      const response = await gateway.searchWallpapers(
-        `sort:{color:{${options}targets:[{color:"#FF0000",name:null},{name:BLUE,color:null,percent:null}]}}`
+      const response = await gateway.query(
+        `{ searchWallpapers(sort:{color:{${options}targets:[{color:"#FF0000",name:null},{name:BLUE,color:null,percent:null}]}}) { edges { node { wallpaperId } } } }`
       );
 
       gateway.expectNoErrors(response);
@@ -103,26 +102,29 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   );
 
   it.each([
-    ['VIBE', 'RELAXED', 'vibe', 'relaxed'],
-    ['VIBE', 'FAVORITE', 'vibe', 'favorite'],
-    ['PROPORTIONS', 'STRICT', 'proportions', 'strict'],
-  ])(
+    ['vibe', 'relaxed'],
+    ['vibe', 'favorite'],
+    ['proportions', 'strict'],
+  ] as const)(
     'translates mode %s and quality %s without changing targets',
-    async (mode, quality, localMode, localQuality) => {
+    async (mode, quality) => {
       const gateway = await graphql.controlled();
-      const percent = mode === 'PROPORTIONS' ? ',percent:100' : '';
 
-      const response = await gateway.searchWallpapers(
-        `sort:{color:{mode:${mode},quality:${quality},targets:[{name:RED${percent}}]}}`
-      );
+      const response = await gateway.browseWallpapers({
+        color: {
+          mode,
+          quality,
+          targets: [{ name: 'red', ...(mode === 'proportions' ? { percent: 100 } : {}) }],
+        },
+      });
 
       gateway.expectNoErrors(response);
       expect(gateway.inbound.calls[0]).toMatchObject({
         input: {
           color: {
-            mode: localMode,
-            quality: localQuality,
-            targets: [{ name: 'red', percent: mode === 'PROPORTIONS' ? 100 : undefined }],
+            mode,
+            quality,
+            targets: [{ name: 'red', percent: mode === 'proportions' ? 100 : undefined }],
           },
         },
       });
@@ -132,9 +134,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it.each(COLOR_FEATURE_NAMES)('translates the named target %s', async (name) => {
     const gateway = await graphql.controlled();
 
-    const response = await gateway.searchWallpapers(
-      `sort:{color:{targets:[{name:${name.toUpperCase()}}]}}`
-    );
+    const response = await gateway.browseWallpapers({ color: { targets: [{ name }] } });
 
     gateway.expectNoErrors(response);
     expect(gateway.inbound.calls[0]).toMatchObject({
@@ -144,22 +144,22 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
 
   it.each([
     [
-      '[{name:RED,percent:0},{name:BLUE,percent:0}]',
+      'zero',
       [
         { name: 'red', percent: 0 },
         { name: 'blue', percent: 0 },
       ],
     ],
     [
-      '[{name:RED,percent:100},{name:BLUE,percent:100}]',
+      'full',
       [
         { name: 'red', percent: 100 },
         { name: 'blue', percent: 100 },
       ],
     ],
-    ['[{name:RED,percent:20}]', [{ name: 'red', percent: 20 }]],
+    ['partial', [{ name: 'red', percent: 20 }]],
     [
-      '[{name:RED,percent:20},{name:RED,percent:20}]',
+      'duplicate',
       [
         { name: 'red', percent: 20 },
         { name: 'red', percent: 20 },
@@ -167,17 +167,17 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     ],
   ] as const)(
     'preserves independent proportions, duplicates and partial compositions: %s',
-    async (targets, localTargets) => {
+    async (_label, targets) => {
       const gateway = await graphql.controlled();
 
-      const response = await gateway.searchWallpapers(
-        `sort:{color:{mode:PROPORTIONS,targets:${targets}}}`
-      );
+      const response = await gateway.browseWallpapers({
+        color: { mode: 'proportions', targets },
+      });
 
       gateway.expectNoErrors(response);
       expect(gateway.inbound.calls).toHaveLength(1);
       expect(gateway.inbound.calls[0]).toMatchObject({
-        input: { color: { mode: 'proportions', targets: localTargets } },
+        input: { color: { mode: 'proportions', targets } },
       });
     }
   );
@@ -185,10 +185,15 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('maps deprecated userId to the local Profile identifier and translates nullable inputs', async () => {
     const gateway = await graphql.controlled();
 
-    const response = await gateway.searchWallpapers(
-      'filter:{userId:"legacy",rendition:null},sort:null,first:null,last:3,before:"before",after:null',
-      'edges{node{userId profileId}}'
-    );
+    const response = await gateway.browseWallpapers({
+      filter: { userId: 'legacy', rendition: null },
+      color: null,
+      first: null,
+      last: 3,
+      before: 'before',
+      after: null,
+      fields: 'legacyUserId',
+    });
 
     expect(response.body.data.searchWallpapers.edges).toEqual([
       { node: { userId: 'profile_a', profileId: 'profile_a' } },
@@ -201,10 +206,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('returns every public wallpaper field and builds the fallback asset URL', async () => {
     const gateway = await graphql.controlled();
 
-    const response = await gateway.getWallpaper(
-      'wlpr_a',
-      'wallpaperId profileId userId uploadedAt updatedAt asset{id url}'
-    );
+    const response = await gateway.getWallpaper('wlpr_a', { fields: 'summary' });
 
     expect(response.body.data.getWallpaper).toEqual({
       wallpaperId: sampleGraphqlWallpaper.wallpaperId,
@@ -232,7 +234,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   ])('resolves asset URLs from parsed request headers %j', async (headers, base) => {
     const gateway = await graphql.controlled();
 
-    const response = await gateway.getWallpaper('wlpr_a', 'asset{url}', headers);
+    const response = await gateway.getWallpaper('wlpr_a', { fields: 'assetUrl', headers });
 
     expect(response.body.data.getWallpaper.asset.url).toBe(`${base}/assets/asset_a`);
   });
@@ -242,8 +244,9 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
       assetPublicBaseUrl: 'https://cdn.example/assets///',
     });
 
-    const response = await gateway.getWallpaper('wlpr_a', 'asset{url}', {
-      origin: 'https://ignored.example',
+    const response = await gateway.getWallpaper('wlpr_a', {
+      fields: 'assetUrl',
+      headers: { origin: 'https://ignored.example' },
     });
 
     expect(response.body.data.getWallpaper.asset.url).toBe(
@@ -254,8 +257,9 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('normalizes a relative public asset path', async () => {
     const gateway = await graphql.controlled({ assetPublicPath: 'images/' });
 
-    const response = await gateway.getWallpaper('wlpr_a', 'asset{url}', {
-      origin: 'https://public.example',
+    const response = await gateway.getWallpaper('wlpr_a', {
+      fields: 'assetUrl',
+      headers: { origin: 'https://public.example' },
     });
 
     expect(response.body.data.getWallpaper.asset.url).toBe(
@@ -291,11 +295,12 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('returns Profiles by ID and Handle, public picture and canonical path', async () => {
     const gateway = await graphql.controlled();
 
-    const response = await gateway.query(
-      '{profile(id:"profile_a"){id handle displayName biographyMarkdown version createdAt updatedAt canonicalPath picture{id}} profileByHandle(handle:"ARTIST"){profile{id} requestedHandle isAlias canonicalHandle}}'
-    );
+    const [byId, byHandle] = await Promise.all([
+      gateway.getProfile('profile_a', { fields: 'full' }),
+      gateway.getProfileByHandle('ARTIST', { fields: 'summary' }),
+    ]);
 
-    expect(response.body.data.profile).toEqual({
+    expect(byId.body.data.profile).toEqual({
       id: 'profile_a',
       handle: 'artist',
       displayName: 'Artist',
@@ -306,7 +311,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
       canonicalPath: '/profiles/@artist',
       picture: { id: 'asset_a' },
     });
-    expect(response.body.data.profileByHandle).toEqual({
+    expect(byHandle.body.data.profileByHandle).toEqual({
       profile: { id: 'profile_a' },
       requestedHandle: 'ARTIST',
       isAlias: false,
@@ -320,13 +325,17 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     const gateway = await graphql.controlled();
     gateway.givenWallpaper(null).givenProfile(null);
 
-    const missing = await gateway.query(
-      '{getWallpaper(wallpaperId:"wlpr_missing"){wallpaperId} profile(id:"missing"){id} profileByHandle(handle:"missing"){profile{id}}}'
-    );
-    expect(missing.body.data).toEqual({ getWallpaper: null, profile: null, profileByHandle: null });
+    const [missingWallpaper, missingProfile, missingHandle] = await Promise.all([
+      gateway.getWallpaper('wlpr_missing'),
+      gateway.getProfile('missing'),
+      gateway.getProfileByHandle('missing'),
+    ]);
+    expect(missingWallpaper.body.data).toEqual({ getWallpaper: null });
+    expect(missingProfile.body.data).toEqual({ profile: null });
+    expect(missingHandle.body.data).toEqual({ profileByHandle: null });
 
     gateway.givenProfile({ ...sampleGraphqlProfile, pictureAssetId: null });
-    const withoutPicture = await gateway.getProfile('profile_a', 'picture{id}');
+    const withoutPicture = await gateway.getProfile('profile_a', { fields: 'pictureId' });
     expect(withoutPicture.body.data.profile.picture).toBeNull();
   });
 
@@ -337,10 +346,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
       aliases: [{ handle: 'former', claimGeneration: 2 }],
     });
 
-    const response = await gateway.getProfileByHandle(
-      'FoRmEr',
-      'requestedHandle isAlias canonicalHandle profile{id version handle canonicalPath picture{id}}'
-    );
+    const response = await gateway.getProfileByHandle('FoRmEr', { fields: 'resolution' });
 
     const data = gateway.expectNoErrors(response);
     expect(data.profileByHandle).toEqual({
@@ -355,17 +361,19 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
         picture: { id: 'asset_a' },
       },
     });
-    const enumeration = await gateway.getProfile('profile_a', 'aliases');
+    const enumeration = await gateway.query('{ profile(id:"profile_a") { aliases } }');
     expect(enumeration.body.errors[0].message).toContain('Cannot query field "aliases"');
   });
 
   it('translates Profile discovery into its capability request and public connection', async () => {
     const gateway = await graphql.controlled();
 
-    const response = await gateway.searchProfiles(
-      'query:" @Aurora ",first:2,after:"cursor"',
-      'edges{node{id version handle displayName canonicalPath picture{id}}} pageInfo{hasNextPage hasPreviousPage startCursor endCursor}'
-    );
+    const response = await gateway.searchProfiles({
+      query: ' @Aurora ',
+      first: 2,
+      after: 'cursor',
+      fields: 'page',
+    });
 
     const data = gateway.expectNoErrors(response);
     expect(gateway.inbound.calls).toEqual([
@@ -391,7 +399,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('normalizes nullable Profile pagination to the capability defaults', async () => {
     const gateway = await graphql.controlled();
 
-    const response = await gateway.searchProfiles('query:"a",first:null,after:null');
+    const response = await gateway.searchProfiles({ query: 'a', first: null, after: null });
 
     gateway.expectNoErrors(response);
     expect(gateway.inbound.calls).toEqual([
@@ -407,7 +415,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     const gateway = await graphql.controlled();
     gateway.givenProfileSearchOutcome(outcome);
 
-    const response = await gateway.searchProfiles('query:"a"');
+    const response = await gateway.searchProfiles({ query: 'a' });
 
     expect(response.body.data).toBeNull();
     gateway.expectErrorCode(response, code);
@@ -417,10 +425,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
   it('scopes nested wallpaper reads to the resolved Profile', async () => {
     const gateway = await graphql.controlled();
 
-    const response = await gateway.getProfile(
-      'profile_a',
-      'wallpapers(first:2,after:"next"){edges{node{wallpaperId}}}'
-    );
+    const response = await gateway.getProfileWallpapers('profile_a', { first: 2, after: 'next' });
 
     gateway.expectNoErrors(response);
     expect(gateway.inbound.calls).toContainEqual({
@@ -445,7 +450,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
       })
       .givenBatchProfiles([sampleGraphqlProfile, null, sampleGraphqlProfile]);
 
-    const response = await gateway.searchWallpapers('', 'edges{node{wallpaperId profile{id}}}');
+    const response = await gateway.browseWallpapers({ fields: 'withProfile' });
 
     const data = gateway.expectNoErrors(response);
     expect(
@@ -474,7 +479,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
       const gateway = await graphql.controlled();
       gateway.givenSearchOutcome(outcome);
 
-      const response = await gateway.searchWallpapers();
+      const response = await gateway.browseWallpapers();
 
       expect(response.status).toBe(200);
       expect(response.body.data).toBeNull();
@@ -484,16 +489,16 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     }
   );
 
-  it.each([
-    'getWallpaper(wallpaperId:"wlpr_a"){wallpaperId}',
-    'profile(id:"profile_a"){id}',
-    'profileByHandle(handle:"artist"){profile{id}}',
-    'searchWallpapers{edges{node{profile{id}}}}',
-  ])('translates read unavailability for %s', async (field) => {
+  it.each<[string, GatewayRead]>([
+    ['getWallpaper', (gateway) => gateway.getWallpaper('wlpr_a')],
+    ['profile', (gateway) => gateway.getProfile('profile_a')],
+    ['profileByHandle', (gateway) => gateway.getProfileByHandle('artist')],
+    ['searchWallpapers profile', (gateway) => gateway.browseWallpapers({ fields: 'withProfile' })],
+  ])('translates read unavailability for %s', async (_name, read) => {
     const gateway = await graphql.controlled();
     gateway.givenAllReadsUnavailable();
 
-    const response = await gateway.query(`{${field}}`);
+    const response = await read(gateway);
 
     expect(response.body.errors[0]).toMatchObject({
       message: 'The catalogue is temporarily unavailable',
@@ -514,19 +519,22 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     expect(JSON.stringify(response)).not.toContain('vendor secret');
   });
 
-  it.each([
-    'getWallpaper(wallpaperId:""){wallpaperId}',
-    'getWallpaper(wallpaperId:"invalid"){wallpaperId}',
-    'profile(id:""){id}',
-    'profileByHandle(handle:""){profile{id}}',
-  ])('rejects invalid external identity before invoking the capability: %s', async (field) => {
-    const gateway = await graphql.controlled();
+  it.each<[string, GatewayRead]>([
+    ['empty wallpaperId', (gateway) => gateway.getWallpaper('')],
+    ['invalid wallpaperId', (gateway) => gateway.getWallpaper('invalid')],
+    ['empty profile id', (gateway) => gateway.getProfile('')],
+    ['empty handle', (gateway) => gateway.getProfileByHandle('')],
+  ])(
+    'rejects invalid external identity before invoking the capability: %s',
+    async (_name, read) => {
+      const gateway = await graphql.controlled();
 
-    const response = await gateway.query(`{${field}}`);
+      const response = await read(gateway);
 
-    gateway.expectErrorCode(response, 'BAD_USER_INPUT');
-    gateway.expectNoInboundCalls();
-  });
+      gateway.expectErrorCode(response, 'BAD_USER_INPUT');
+      gateway.expectNoInboundCalls();
+    }
+  );
 
   it.each(['{getWallpaper{wallpaperId}}', '{unknownField}', '{'])(
     'retains GraphQL syntax/validation errors: %s',
@@ -558,7 +566,9 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     async (color) => {
       const gateway = await graphql.controlled();
 
-      const response = await gateway.searchWallpapers(`sort:{color:${color}}`);
+      const response = await gateway.query(
+        `{ searchWallpapers(sort:{color:${color}}) { edges { node { wallpaperId } } } }`
+      );
 
       expect(response.status).toBe(400);
       expect(response.body.errors.length).toBeGreaterThan(0);
@@ -611,9 +621,8 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     metrics.setGlobalMeterProvider(provider);
     try {
       const gateway = await graphql.controlled();
-      await gateway.query(
-        '{searchWallpapers{edges{node{wallpaperId}}} getWallpaper(wallpaperId:"wlpr_a"){wallpaperId}}'
-      );
+      await gateway.browseWallpapers();
+      await gateway.getWallpaper('wlpr_a');
       await provider.forceFlush();
       const observed = exporter
         .getMetrics()
@@ -646,7 +655,7 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
     });
     try {
       const gateway = await graphql.controlled();
-      const response = await gateway.searchWallpapers();
+      const response = await gateway.browseWallpapers();
       const data = gateway.expectNoErrors(response);
       expect(data.searchWallpapers.edges).toHaveLength(1);
     } finally {
@@ -658,23 +667,23 @@ describe('GraphQL driving adapter contract', drivingAdapterUnitTests, () => {
 describe('GraphQL per-target color preferences', drivingAdapterUnitTests, () => {
   it('translates target overrides while preserving query defaults', async () => {
     const gateway = await graphql.controlled();
+    const color = {
+      quality: 'strict' as const,
+      targets: [
+        { color: '#FF0000', mode: 'vibe' as const, quality: 'relaxed' as const },
+        {
+          name: 'dark' as const,
+          mode: 'proportions' as const,
+          percent: 0,
+          quality: 'favorite' as const,
+        },
+        { name: 'rainbow' as const, mode: 'proportions' as const, percent: 40 },
+      ],
+    };
 
-    const response = await gateway.searchWallpapers(
-      'sort:{color:{quality:STRICT,targets:[{color:"#FF0000",mode:VIBE,quality:RELAXED},{name:DARK,mode:PROPORTIONS,percent:0,quality:FAVORITE},{name:RAINBOW,mode:PROPORTIONS,percent:40}]}}'
-    );
+    const response = await gateway.browseWallpapers({ color });
 
     gateway.expectNoErrors(response);
-    expect(gateway.inbound.calls[0]).toMatchObject({
-      input: {
-        color: {
-          quality: 'strict',
-          targets: [
-            { color: '#FF0000', mode: 'vibe', quality: 'relaxed' },
-            { name: 'dark', mode: 'proportions', percent: 0, quality: 'favorite' },
-            { name: 'rainbow', mode: 'proportions', percent: 40 },
-          ],
-        },
-      },
-    });
+    expect(gateway.inbound.calls[0]).toMatchObject({ input: { color } });
   });
 });

@@ -112,17 +112,16 @@ describe('Gateway filling a new index after a restore', serviceCompositionTests,
           };
         }, waiting)
         .toEqual({ capabilities: true, unhandled: 0 });
-      const response = await gateway.query(`{
-        searchWallpapers(first: 50) { edges { node { wallpaperId } } }
-        ${wallpaperIds.map((id, at) => `w${at}: getWallpaper(wallpaperId: "${id}") { wallpaperId }`).join('\n')}
-      }`);
-      const { searchWallpapers, ...details } = response.body.data;
-      const searched: string[] = searchWallpapers.edges.map(
-        ({ node }: { node: { wallpaperId: string } }) => node.wallpaperId
-      );
+      const [listed, details] = await Promise.all([
+        gateway.browseAllWallpapers(),
+        Promise.all(wallpaperIds.map((id) => gateway.getWallpaper(id))),
+      ]);
       return {
-        searched: searched.sort(),
-        details: wallpaperIds.filter((_, at) => details[`w${at}`] !== null).sort(),
+        searched: listed.map(({ wallpaperId }) => wallpaperId).sort(),
+        details: details
+          .filter((wallpaper): wallpaper is NonNullable<typeof wallpaper> => wallpaper !== null)
+          .map(({ wallpaperId }) => wallpaperId)
+          .sort(),
       };
     } finally {
       await gateway.close();

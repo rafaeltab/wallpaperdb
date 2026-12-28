@@ -6,6 +6,7 @@ import type {
   CatalogueUnavailable,
   Profile,
   ProfileSearchOutcome,
+  RenditionFilter,
   SearchOutcome,
   Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
@@ -14,6 +15,11 @@ import type {
   ProjectionUnavailable,
 } from '../../src/capabilities/projection/index.js';
 import { gatewayConfig, loadConfig } from '../../src/config.js';
+import {
+  type GraphqlColorQueryInput,
+  toGraphqlColorQuery,
+  toGraphqlRenditionFilter,
+} from './drivers/graphql-codec.js';
 import type { createAdmissionLayer } from './protocols/admission-protocol.js';
 import type {
   HttpAvailabilityProtocol,
@@ -26,6 +32,117 @@ import type {
   InProcessProjectionProtocol,
   ProjectionResult,
 } from './protocols/projection-protocol.js';
+
+export type GraphqlWallpaperSelection =
+  | 'id'
+  | 'summary'
+  | 'assetUrl'
+  | 'assetFull'
+  | 'details'
+  | 'profilePicture';
+
+export type GraphqlWallpaperSearchSelection =
+  | 'id'
+  | 'page'
+  | 'legacyUserId'
+  | 'withProfile'
+  | 'withCapabilities'
+  | 'withCapabilitiesAndLimits';
+
+export interface GraphqlWallpaperSearchOptions {
+  readonly filter?: {
+    readonly profileId?: string | null;
+    readonly userId?: string | null;
+    readonly rendition?: RenditionFilter | null;
+  } | null;
+  readonly color?: GraphqlColorQueryInput | null;
+  readonly first?: number | null;
+  readonly after?: string | null;
+  readonly last?: number | null;
+  readonly before?: string | null;
+  readonly fields?: GraphqlWallpaperSearchSelection;
+  readonly headers?: Record<string, string>;
+}
+
+const WALLPAPER_SELECTIONS: Record<GraphqlWallpaperSelection, string> = {
+  id: 'wallpaperId',
+  summary: 'wallpaperId profileId userId uploadedAt updatedAt asset { id url }',
+  assetUrl: 'asset { url }',
+  assetFull: `asset {
+    id url capabilities {
+      kind format motion range gamut
+      depth { kind bits baseBits mapBits }
+      alpha
+      coverage {
+        width height
+        limits { maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits }
+      }
+    }
+  }`,
+  details: `wallpaperId profileId uploadedAt updatedAt
+    profile { id version handle displayName picture { id } canonicalPath }
+    asset {
+      id url capabilities {
+        kind format motion range gamut
+        depth { kind bits baseBits mapBits }
+        alpha
+        coverage { width height limits { maxWidth maxHeight maxPixels fits } }
+      }
+    }`,
+  profilePicture: 'profile { picture { id hdr { format motion gamut } } }',
+};
+
+const WALLPAPER_SEARCH_SELECTIONS: Record<GraphqlWallpaperSearchSelection, string> = {
+  id: 'edges { node { wallpaperId } }',
+  page: 'edges { node { wallpaperId } } pageInfo { hasNextPage hasPreviousPage startCursor endCursor }',
+  legacyUserId: 'edges { node { userId profileId } }',
+  withProfile: 'edges { node { wallpaperId profile { id } } }',
+  withCapabilities: `edges { node {
+    asset {
+      id url capabilities {
+        kind format motion range gamut
+        depth { kind bits baseBits mapBits }
+        alpha
+        coverage { width height }
+      }
+    }
+  } }`,
+  withCapabilitiesAndLimits: `edges { node {
+    asset {
+      id url capabilities {
+        kind format motion range gamut
+        depth { kind bits baseBits mapBits }
+        alpha
+        coverage {
+          width height
+          limits { maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits }
+        }
+      }
+    }
+  } }`,
+};
+
+const PROFILE_SELECTIONS = {
+  id: 'id',
+  full: 'id handle displayName biographyMarkdown version createdAt updatedAt canonicalPath picture { id }',
+  picture: 'picture { id hdr { format motion gamut } }',
+  pictureId: 'picture { id }',
+} as const;
+
+const PROFILE_BY_HANDLE_SELECTIONS = {
+  id: 'profile { id }',
+  resolution:
+    'requestedHandle isAlias canonicalHandle profile { id version handle canonicalPath picture { id } }',
+  summary: 'profile { id } requestedHandle isAlias canonicalHandle',
+  picture: 'profile { picture { id hdr { format motion gamut } } }',
+} as const;
+
+const PROFILE_SEARCH_SELECTIONS = {
+  id: 'edges { node { id } }',
+  page: 'edges { node { id version handle displayName canonicalPath picture { id } } } pageInfo { hasNextPage hasPreviousPage startCursor endCursor }',
+  picture:
+    'edges { node { id version handle displayName canonicalPath picture { id hdr { format motion gamut } } } }',
+} as const;
 
 export class GraphqlGatewayDsl {
   constructor(readonly driver: GraphqlProtocol) {}
@@ -91,29 +208,101 @@ export class GraphqlGatewayDsl {
     return this.query(`{ __type(name:"${typeName}") { enumValues { name } } }`);
   }
 
-  searchWallpapers(
-    args = '',
-    selection = 'edges{node{wallpaperId}}',
-    headers?: Record<string, string>
+  browseWallpapers(options: GraphqlWallpaperSearchOptions = {}) {
+    const selection = WALLPAPER_SEARCH_SELECTIONS[options.fields ?? 'id'];
+    const variables: Record<string, unknown> = {};
+    if (options.filter === null) {
+      variables.filter = null;
+    } else if (options.filter !== undefined) {
+      const filter: Record<string, unknown> = {};
+      if (options.filter.profileId !== undefined) filter.profileId = options.filter.profileId;
+      if (options.filter.userId !== undefined) filter.userId = options.filter.userId;
+      if (options.filter.rendition === null) {
+        filter.rendition = null;
+      } else if (options.filter.rendition !== undefined) {
+        filter.rendition = toGraphqlRenditionFilter(options.filter.rendition);
+      }
+      variables.filter = filter;
+    }
+    if (options.color === null) {
+      variables.sort = null;
+    } else if (options.color !== undefined) {
+      variables.sort = { color: toGraphqlColorQuery(options.color) };
+    }
+    if (options.first !== undefined) variables.first = options.first;
+    if (options.after !== undefined) variables.after = options.after;
+    if (options.last !== undefined) variables.last = options.last;
+    if (options.before !== undefined) variables.before = options.before;
+    return this.query(
+      `query ($filter: WallpaperFilter, $sort: WallpaperSort, $first: Int, $after: String, $last: Int, $before: String) {
+        searchWallpapers(filter: $filter, sort: $sort, first: $first, after: $after, last: $last, before: $before) {
+          ${selection}
+        }
+      }`,
+      { variables, headers: options.headers }
+    );
+  }
+
+  getWallpaper(
+    id: string,
+    options: { fields?: GraphqlWallpaperSelection; headers?: Record<string, string> } = {}
   ) {
-    const clause = args ? `(${args})` : '';
-    return this.query(`{ searchWallpapers${clause} { ${selection} } }`, { headers });
+    const selection = WALLPAPER_SELECTIONS[options.fields ?? 'id'];
+    return this.query(
+      `query ($wallpaperId: ID!) { getWallpaper(wallpaperId: $wallpaperId) { ${selection} } }`,
+      { variables: { wallpaperId: id }, headers: options.headers }
+    );
   }
 
-  getWallpaper(id: string, selection = 'wallpaperId', headers?: Record<string, string>) {
-    return this.query(`{ getWallpaper(wallpaperId:"${id}") { ${selection} } }`, { headers });
+  getProfile(id: string, options: { fields?: keyof typeof PROFILE_SELECTIONS } = {}) {
+    const selection = PROFILE_SELECTIONS[options.fields ?? 'id'];
+    return this.query(`query ($id: ID!) { profile(id: $id) { ${selection} } }`, {
+      variables: { id },
+    });
   }
 
-  getProfile(id: string, selection = 'id') {
-    return this.query(`{ profile(id:"${id}") { ${selection} } }`);
+  getProfileWallpapers(id: string, pagination: { first?: number; after?: string } = {}) {
+    return this.query(
+      `query ($id: ID!, $first: Int, $after: String) {
+        profile(id: $id) {
+          wallpapers(first: $first, after: $after) {
+            edges { node { wallpaperId } }
+          }
+        }
+      }`,
+      { variables: { id, ...pagination } }
+    );
   }
 
-  getProfileByHandle(handle: string, selection = 'profile{id}') {
-    return this.query(`{ profileByHandle(handle:"${handle}") { ${selection} } }`);
+  getProfileByHandle(
+    handle: string,
+    options: { fields?: keyof typeof PROFILE_BY_HANDLE_SELECTIONS } = {}
+  ) {
+    const selection = PROFILE_BY_HANDLE_SELECTIONS[options.fields ?? 'id'];
+    return this.query(
+      `query ($handle: String!) { profileByHandle(handle: $handle) { ${selection} } }`,
+      { variables: { handle } }
+    );
   }
 
-  searchProfiles(args: string, selection = 'edges{node{id}}') {
-    return this.query(`{ searchProfiles(${args}) { ${selection} } }`);
+  searchProfiles(options: {
+    query: string;
+    first?: number | null;
+    after?: string | null;
+    fields?: keyof typeof PROFILE_SEARCH_SELECTIONS;
+  }) {
+    const selection = PROFILE_SEARCH_SELECTIONS[options.fields ?? 'id'];
+    const variables: Record<string, unknown> = { query: options.query };
+    if (options.first !== undefined) variables.first = options.first;
+    if (options.after !== undefined) variables.after = options.after;
+    return this.query(
+      `query ($query: String!, $first: Int, $after: String) {
+        searchProfiles(query: $query, first: $first, after: $after) {
+          ${selection}
+        }
+      }`,
+      { variables }
+    );
   }
 
   expectNoErrors(response: GraphqlResponse) {

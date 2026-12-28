@@ -1,8 +1,10 @@
 import { Schema } from 'effect';
 import type {
   AssetCapability,
+  ColorQuery,
   Profile,
   ProfileSearchOutcome,
+  RenditionFilter,
   SearchOutcome,
   SearchProfiles,
   SearchWallpapers,
@@ -265,34 +267,42 @@ function enumUpper(value: string): string {
   return value.toUpperCase().replaceAll('-', '_');
 }
 
+export function toGraphqlRenditionFilter(rendition: RenditionFilter): Record<string, unknown> {
+  return {
+    ...(rendition.format ? { format: enumUpper(rendition.format) } : {}),
+    ...(rendition.motion ? { motion: enumUpper(rendition.motion) } : {}),
+    ...(rendition.range ? { range: enumUpper(rendition.range) } : {}),
+    ...(rendition.transparency ? { transparency: enumUpper(rendition.transparency) } : {}),
+    ...(rendition.coverage ? { coverage: rendition.coverage } : {}),
+  };
+}
+
+export interface GraphqlColorQueryInput {
+  readonly mode?: ColorQuery['mode'];
+  readonly quality?: ColorQuery['quality'];
+  readonly targets: ReadonlyArray<ColorQuery['targets'][number]>;
+}
+
+export function toGraphqlColorQuery(color: GraphqlColorQueryInput): Record<string, unknown> {
+  return {
+    ...(color.mode ? { mode: enumUpper(color.mode) } : {}),
+    ...(color.quality ? { quality: enumUpper(color.quality) } : {}),
+    targets: color.targets.map((target) => ({
+      ...(target.mode ? { mode: enumUpper(target.mode) } : {}),
+      ...(target.quality ? { quality: enumUpper(target.quality) } : {}),
+      ...(target.color !== undefined ? { color: target.color } : {}),
+      ...(target.name !== undefined ? { name: enumUpper(target.name) } : {}),
+      ...(target.percent !== undefined ? { percent: target.percent } : {}),
+    })),
+  };
+}
+
 function toGraphqlSearchVariables(query: SearchWallpapers): Record<string, unknown> {
   const filter: Record<string, unknown> = {};
   if (query.profileId !== undefined) filter.profileId = query.profileId;
-  if (query.rendition !== undefined) {
-    filter.rendition = {
-      ...(query.rendition.format ? { format: enumUpper(query.rendition.format) } : {}),
-      ...(query.rendition.motion ? { motion: enumUpper(query.rendition.motion) } : {}),
-      ...(query.rendition.range ? { range: enumUpper(query.rendition.range) } : {}),
-      ...(query.rendition.transparency
-        ? { transparency: enumUpper(query.rendition.transparency) }
-        : {}),
-      ...(query.rendition.coverage ? { coverage: query.rendition.coverage } : {}),
-    };
-  }
+  if (query.rendition !== undefined) filter.rendition = toGraphqlRenditionFilter(query.rendition);
   const sort: Record<string, unknown> = {};
-  if (query.color !== undefined) {
-    sort.color = {
-      ...(query.color.mode ? { mode: enumUpper(query.color.mode) } : {}),
-      ...(query.color.quality ? { quality: enumUpper(query.color.quality) } : {}),
-      targets: query.color.targets.map((target) => ({
-        ...(target.mode ? { mode: enumUpper(target.mode) } : {}),
-        ...(target.quality ? { quality: enumUpper(target.quality) } : {}),
-        ...(target.color !== undefined ? { color: target.color } : {}),
-        ...(target.name !== undefined ? { name: enumUpper(target.name) } : {}),
-        ...(target.percent !== undefined ? { percent: target.percent } : {}),
-      })),
-    };
-  }
+  if (query.color !== undefined) sort.color = toGraphqlColorQuery(query.color);
   return {
     ...(Object.keys(filter).length > 0 ? { filter } : {}),
     ...(Object.keys(sort).length > 0 ? { sort } : {}),
@@ -365,6 +375,27 @@ export async function browseWallpapersViaGraphql(
       },
     },
   };
+}
+
+export async function browseAllWallpapersViaGraphql(
+  execute: GraphqlExecutor,
+  query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
+): Promise<CatalogueOutcome<Wallpaper[]>> {
+  const wallpapers: Wallpaper[] = [];
+  const first = query.first ?? 20;
+  let after: string | undefined;
+  while (true) {
+    const outcome = await browseWallpapersViaGraphql(execute, { ...query, first, after });
+    if (outcome._tag === 'Unavailable') return outcome;
+    if (outcome.value._tag !== 'Found') {
+      throw new Error(`GraphQL searchWallpapers failed: ${outcome.value._tag}`);
+    }
+    wallpapers.push(...outcome.value.value.wallpapers);
+    if (!outcome.value.value.pageInfo.hasNextPage) break;
+    after = outcome.value.value.pageInfo.endCursor ?? undefined;
+    if (!after) break;
+  }
+  return { _tag: 'Ok', value: wallpapers };
 }
 
 export async function queryProfileViaGraphql(

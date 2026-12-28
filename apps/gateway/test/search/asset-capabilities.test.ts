@@ -209,23 +209,20 @@ describe('Published Wallpapers and their Assets', drivenAdapterIntegrationTests,
       wallpaperIndex: store.search.index('earlier_wallpapers'),
       assetCapabilitiesIndex: store.search.index('earlier_asset_capabilities'),
     };
-    const { body } = await store.client.indices.getMapping({ index: store.options.wallpaperIndex });
-    const { _source, properties } = body[store.options.wallpaperIndex].mappings;
-    const { asset, deleted, deletedAt, wpVer, colorVer, ...earlier } = properties;
-    await store.client.indices.create({
-      index: options.wallpaperIndex,
-      body: {
-        settings: { 'index.mapping.total_fields.limit': 10100 },
-        mappings: { _source, properties: earlier },
-      },
-    });
+    const removed = await store.createWallpaperIndexWithoutFields(options.wallpaperIndex, [
+      'asset',
+      'deleted',
+      'deletedAt',
+      'wpVer',
+      'colorVer',
+    ]);
     const upgraded = await acquireSearchFixture(options);
     try {
-      const mapping = await store.client.indices.getMapping({ index: options.wallpaperIndex });
-      expect(mapping.body[options.wallpaperIndex].mappings.properties).toMatchObject({
-        asset,
-        deleted,
-        deletedAt,
+      const mapping = await store.getIndexMapping(options.wallpaperIndex);
+      expect(mapping.properties).toMatchObject({
+        asset: removed.asset,
+        deleted: removed.deleted,
+        deletedAt: removed.deletedAt,
         wpVer: { type: 'long' },
         colorVer: { type: 'long' },
       });

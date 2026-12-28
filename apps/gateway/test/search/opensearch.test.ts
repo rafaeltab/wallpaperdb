@@ -5,7 +5,6 @@ import { openSearchLayer } from '../../src/adapters/opensearch/index.js';
 import {
   COLOR_UTILITY_VERSION,
   type ColorDescriptor,
-  colorUtilityFields,
   type SearchSelection,
 } from '../../src/capabilities/catalogue/index.js';
 import { catalogueDomainContract } from '../dsl/contracts/catalogue-domain-contract.js';
@@ -51,30 +50,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     return store.record({ ...measured(id, time), descriptor });
   }
 
-  async function bank(id: string) {
-    const fields: Record<string, number> = {};
-    for (let start = 0; start < colorUtilityFields.length; start += 90) {
-      const selected = colorUtilityFields.slice(start, start + 90);
-      const result = await store.client.search({
-        index: store.options.wallpaperIndex,
-        body: {
-          _source: false,
-          query: { term: { wallpaperId: id } },
-          size: 1,
-          docvalue_fields: [
-            'wallpaperId',
-            'colorReady',
-            ...selected.map((key) => `utilities.${key}`),
-          ],
-        },
-      });
-      const hit = result.body.hits.hits[0];
-      expect(hit.fields.wallpaperId).toEqual([id]);
-      expect(hit.fields.colorReady).toEqual([COLOR_UTILITY_VERSION]);
-      for (const key of selected) fields[key] = Math.fround(hit.fields[`utilities.${key}`][0]);
-    }
-    return fields;
-  }
+  const bank = (id: string) => store.readColorUtilityBank(id);
 
   const search = (selection: Partial<SearchSelection>) =>
     store.searchWallpapers({ size: 10, sortOrder: 'asc', ...selection });
@@ -95,25 +71,19 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     'epoch_millis||strict_date_optional_time',
   ])('accepts ISO-compatible date format %s for projected timestamps', async (format) => {
     const index = store.search.index(`iso-dates-${format.replaceAll('|', '-').toLowerCase()}`);
-    const required = await store.client.indices.getMapping({ index: store.options.wallpaperIndex });
-    const mapping = structuredClone(required.body[store.options.wallpaperIndex].mappings);
-    mapping.properties.uploadedAt.format = format;
-    mapping.properties.updatedAt.format = format;
     try {
-      await store.client.indices.create({
+      await store.createWallpaperIndexWithDateFormat(index, ['uploadedAt', 'updatedAt'], format);
+      await store.indexDocument(
         index,
-        body: { settings: { 'index.mapping.total_fields.limit': 10100 }, mappings: mapping },
-      });
-      await store.client.index({
-        index,
-        id: 'iso-date-probe',
-        body: {
+        'iso-date-probe',
+        {
           wallpaperId: 'iso-date-probe',
           userId: 'owner',
           uploadedAt: DEFAULT_TIMESTAMP,
           updatedAt: DEFAULT_TIMESTAMP,
         },
-      });
+        { refresh: false }
+      );
       const compatible = await acquireSearchFixture({ ...store.options, wallpaperIndex: index });
       try {
         await Effect.runPromise(
@@ -125,8 +95,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
             })
           )
         );
-        const stored = await store.client.get({ index, id: 'iso-date-projection' });
-        expect(stored.body._source).toMatchObject({
+        expect(await store.readSource(index, 'iso-date-projection')).toMatchObject({
           uploadedAt: DEFAULT_TIMESTAMP,
           updatedAt: DEFAULT_TIMESTAMP,
         });
@@ -134,7 +103,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
         await compatible.dispose();
       }
     } finally {
-      await store.client.indices.delete({ index, ignore_unavailable: true });
+      await store.deleteIndex(index);
     }
   });
 
@@ -142,27 +111,20 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     'rejects an existing %s date mapping that cannot parse ISO timestamps',
     async (field) => {
       const index = store.search.index(`epoch-millis-${field.toLowerCase()}`);
-      const required = await store.client.indices.getMapping({
-        index: store.options.wallpaperIndex,
-      });
-      const mapping = structuredClone(required.body[store.options.wallpaperIndex].mappings);
-      mapping.properties[field].format = 'epoch_millis';
       try {
-        await store.client.indices.create({
-          index,
-          body: { settings: { 'index.mapping.total_fields.limit': 10100 }, mappings: mapping },
-        });
+        await store.createWallpaperIndexWithDateFormat(index, [field], 'epoch_millis');
         await expect(
-          store.client.index({
+          store.indexDocument(
             index,
-            id: 'iso-date-probe',
-            body: {
+            'iso-date-probe',
+            {
               wallpaperId: 'iso-date-probe',
               userId: 'owner',
               uploadedAt: DEFAULT_TIMESTAMP,
               updatedAt: DEFAULT_TIMESTAMP,
             },
-          })
+            { refresh: false }
+          )
         ).rejects.toMatchObject({
           meta: { body: { error: { type: 'mapper_parsing_exception' } } },
         });
@@ -182,7 +144,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
           });
         }
       } finally {
-        await store.client.indices.delete({ index, ignore_unavailable: true });
+        await store.deleteIndex(index);
       }
     }
   );
@@ -358,8 +320,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
     expect(stored?.colorHistogram).toBeUndefined();
     expect(stored?.colorReady).toBe(COLOR_UTILITY_VERSION);
 
-    const mapping = await store.client.indices.getMapping({ index: store.options.wallpaperIndex });
-    const utilities = mapping.body[store.options.wallpaperIndex].mappings.properties.utilities;
+    const mapping = await store.getIndexMapping(store.options.wallpaperIndex);
+    const utilities = mapping.properties.utilities;
     expect(Object.keys(utilities.properties)).toHaveLength(10044);
     expect(Object.values(utilities.properties)).toEqual(Array(10044).fill({ type: 'float' }));
   });
@@ -381,26 +343,22 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       '2000-02-29T12:34Z',
       '2026-01-01T00:00:00Z',
     ]) {
-      await store.client.index({
-        index: store.options.wallpaperIndex,
-        id: 'timestamp-representation',
-        body: {
-          wallpaperId: 'timestamp-representation',
-          userId: 'owner',
-          asset: {
+      await store.indexWallpaperDocument('timestamp-representation', {
+        wallpaperId: 'timestamp-representation',
+        userId: 'owner',
+        asset: {
+          assetId: 'asset-timestamp',
+          deliverable: true,
+          revision: '1',
+          snapshot: {
             assetId: 'asset-timestamp',
-            deliverable: true,
             revision: '1',
-            snapshot: {
-              assetId: 'asset-timestamp',
-              revision: '1',
-              terminal: false,
-              ...originalOnlyDelivery,
-            },
+            terminal: false,
+            ...originalOnlyDelivery,
           },
-          uploadedAt,
-          updatedAt: DEFAULT_TIMESTAMP,
         },
+        uploadedAt,
+        updatedAt: DEFAULT_TIMESTAMP,
       });
       expect((await store.readWallpaper('timestamp-representation'))?.uploadedAt).toBe(uploadedAt);
     }
@@ -409,11 +367,8 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   it('translates a rejected storage mutation into a permanent application outcome', async () => {
     const strictIndex = store.search.index('strict-wallpapers');
     const strict = await acquireSearchFixture({ ...store.options, wallpaperIndex: strictIndex });
-    await store.client.indices.delete({ index: strictIndex });
-    await store.client.indices.create({
-      index: strictIndex,
-      body: { mappings: { dynamic: 'strict', properties: {} } },
-    });
+    await store.deleteIndex(strictIndex);
+    await store.createIndex(strictIndex, { mappings: { dynamic: 'strict', properties: {} } });
     try {
       expect(
         await Effect.runPromise(
@@ -434,7 +389,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
   it('retains typed projection and catalogue failures for unavailable storage', async () => {
     const closedIndex = store.search.index('closed-wallpapers');
     const missing = await acquireSearchFixture({ ...store.options, wallpaperIndex: closedIndex });
-    await store.client.indices.close({ index: closedIndex });
+    await store.closeIndex(closedIndex);
     try {
       expect(
         await Effect.runPromise(
@@ -465,7 +420,7 @@ describe('OpenSearch catalogue port contract', drivenAdapterIntegrationTests, ()
       wallpaperIndex: absentWallpapers,
       profileIndex: absentProfiles,
     });
-    await store.client.indices.delete({ index: [absentWallpapers, absentProfiles] });
+    await store.deleteIndex([absentWallpapers, absentProfiles]);
     try {
       expect(
         await Effect.runPromise(Effect.flip(missing.adapter.read.wallpaper('missing')))

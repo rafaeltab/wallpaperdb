@@ -528,10 +528,7 @@ it(
       });
       expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
       expect((await invalid(second)).statusCode).toBe(400);
-      const pending = first.query(
-        '{ searchWallpapers(first: 1) { edges { node { wallpaperId } } } }',
-        { remoteAddress: '192.0.2.10' }
-      );
+      const pending = first.searchWallpapers({ first: 1, remoteAddress: '192.0.2.10' });
       // Start injection before polling the controlled backend.
       const response = pending.then((value) => value);
       await expect.poll(() => entered).toBe(true);

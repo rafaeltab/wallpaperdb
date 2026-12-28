@@ -60,11 +60,18 @@ describe('Catalogue rebuild', serviceCompositionTests, () => {
 
     const rebuilt = await stack.startGateway(stack.versionConfig(1, 'rebuilt'));
     await stack.waitForStreamsDrained();
-    const kept = [{ wallpaperId: 'wlpr_kept' }];
-    expect(await rebuilt.visibleWallpapers()).toEqual(kept);
+    expect((await rebuilt.visibleWallpapers()).map(({ wallpaperId }) => wallpaperId)).toEqual([
+      'wlpr_kept',
+    ]);
     expect(
-      await rebuilt.visibleWallpapers('rendition:{format:PNG,coverage:{minWidth:1600}}')
-    ).toEqual(kept);
-    expect(await rebuilt.visibleWallpapers('rendition:{format:PNG,range:SDR}')).toEqual([]);
+      (
+        await rebuilt.visibleWallpapers({
+          rendition: { format: 'png', coverage: { minWidth: 1600 } },
+        })
+      ).map(({ wallpaperId }) => wallpaperId)
+    ).toEqual(['wlpr_kept']);
+    expect(await rebuilt.visibleWallpapers({ rendition: { format: 'png', range: 'sdr' } })).toEqual(
+      []
+    );
   });
 });

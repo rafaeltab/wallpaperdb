@@ -335,25 +335,20 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
 
   it('adds the filter to an index from before it, and to each Wallpaper once it changes', async () => {
     const id = 'earlier';
-    const { wallpaperIndex } = store.options;
     const earlierIndex = store.search.index('unfiltered_wallpapers');
     await list(id, id, qualifiedDelivery);
 
-    const { body: mapping } = await store.client.indices.getMapping({ index: wallpaperIndex });
-    const { mappings } = mapping[wallpaperIndex];
-    const { outputs } = mappings.properties.asset.properties;
+    const outputs = await store.createWallpaperIndexWithoutAssetOutputs(earlierIndex);
     expect(outputs.type).toBe('nested');
-    delete mappings.properties.asset.properties.outputs;
-    const settings = { 'index.mapping.total_fields.limit': 10100 };
-    await store.client.indices.create({ index: earlierIndex, body: { settings, mappings } });
-    const { body: stored } = await store.client.get({ index: wallpaperIndex, id });
-    const { outputs: _added, ...asset } = stored._source.asset;
-    await store.indexDocument(earlierIndex, id, { ...stored._source, asset });
+    const stored = await store.readWallpaperSource(id);
+    if (!stored) throw new Error('Expected stored wallpaper source');
+    const { outputs: _added, ...asset } = stored.asset as Record<string, unknown>;
+    await store.indexDocument(earlierIndex, id, { ...stored, asset });
 
     const upgraded = await acquireSearchFixture({ ...store.options, wallpaperIndex: earlierIndex });
     try {
-      const { body: added } = await store.client.indices.getMapping({ index: earlierIndex });
-      expect(added[earlierIndex].mappings.properties.asset.properties.outputs).toEqual(outputs);
+      const added = await store.getIndexMapping(earlierIndex);
+      expect(added.properties.asset.properties.outputs).toEqual(outputs);
       const found = async (rendition?: RenditionSelection) =>
         (
           await Effect.runPromise(

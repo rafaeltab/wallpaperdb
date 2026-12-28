@@ -49,10 +49,7 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
       },
     });
 
-    const response = await gateway.getWallpaper(
-      'wlpr_a',
-      'asset{id url capabilities{kind format motion range gamut depth{kind bits baseBits mapBits} alpha coverage{width height limits{maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits}}}}'
-    );
+    const response = await gateway.getWallpaper('wlpr_a', { fields: 'assetFull' });
 
     expect(response.body).toEqual({
       data: {
@@ -130,31 +127,19 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
     const gateway = await gatewayDsl.graphql.controlled();
     gateway.givenWallpaper({ ...sampleGraphqlWallpaper, asset: largestAsset });
 
-    const response = await gateway.getWallpaper(
-      'wlp_a',
-      `wallpaperId profileId uploadedAt updatedAt
-      profile{id version handle displayName picture{id} canonicalPath}
-      asset{id url capabilities{
-        kind format motion range gamut depth{kind bits baseBits mapBits} alpha
-        coverage{width height limits{maxWidth maxHeight maxPixels fits}}
-      }}`
-    );
+    const response = await gateway.getWallpaper('wlp_a', { fields: 'details' });
 
     const data = gateway.expectNoErrors(response);
     expect(data.getWallpaper.asset.capabilities).toHaveLength(86);
   });
 
   // Limits are one level deeper than the default depth of 7 reaches in a list.
-  const limits = `limits {
-    maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits
-  }`;
-
   it.each([
-    { depth: 7, coverage: 'width height', most: 23 },
-    { depth: 10, coverage: `width height ${limits}`, most: 7 },
+    { depth: 7, fields: 'withCapabilities' as const, most: 23 },
+    { depth: 10, fields: 'withCapabilitiesAndLimits' as const, most: 7 },
   ])(
     'lists every capability of at most $most Wallpapers at depth $depth',
-    async ({ depth, coverage, most }) => {
+    async ({ depth, fields, most }) => {
       const gateway = await gatewayDsl.graphql.withRealCatalogue({
         ...httpConfig,
         graphqlMaxDepth: depth,
@@ -169,15 +154,7 @@ describe('Wallpaper Asset GraphQL contract', drivingAdapterUnitTests, () => {
 
       const sizes: number[] = [];
       for (const first of [most, most + 1, 100]) {
-        const response = await gateway.query(
-          `query($first:Int) {searchWallpapers(first:$first) {edges {node {
-            asset {id url capabilities {
-              kind format motion range gamut depth {kind bits baseBits mapBits} alpha
-              coverage {${coverage}}
-            }}
-          }}}}`,
-          { variables: { first } }
-        );
+        const response = await gateway.browseWallpapers({ first, fields });
         sizes.push(response.rawBody.length);
         expect(response.body.errors?.[0].extensions.code).toBe(
           first === most ? undefined : 'COMPLEXITY_LIMIT_EXCEEDED'

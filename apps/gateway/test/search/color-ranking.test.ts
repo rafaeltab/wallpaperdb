@@ -1,4 +1,4 @@
-import { Effect, Schema } from 'effect';
+import { Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   COLOR_UTILITY_VERSION,
@@ -7,19 +7,10 @@ import {
 import { deliverableAssetDocument as assetFor } from '../dsl/domain/assets.js';
 import { rankingCases as references } from '../dsl/domain/color-ranking.js';
 import utilitiesReference from '../dsl/domain/color-reference.js';
-import { startRankingFaultProxy } from '../dsl/protocols/color-ranking-proxy.js';
 import { gatewayDsl } from '../dsl/index.js';
+import { startRankingFaultProxy } from '../dsl/protocols/color-ranking-proxy.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
-const referenceQuery = Schema.decodeUnknownSync(
-  Schema.Struct({
-    bool: Schema.Struct({
-      must: Schema.Array(Schema.Unknown),
-      should: Schema.Array(Schema.Unknown),
-      minimum_should_match: Schema.Int,
-    }),
-  })
-);
 const timestamp = '2026-09-30T00:00:00.000Z';
 const rendition = { format: 'png' as const, coverage: { minWidth: 1920, minHeight: 1080 } };
 const filters = [
@@ -63,10 +54,9 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
       utilities: Record<string, number>,
       extra: Record<string, unknown> = {}
     ) => {
-      await store.client.index({
-        index: store.options.wallpaperIndex,
+      await store.indexWallpaperDocument(
         id,
-        body: {
+        {
           wallpaperId: id,
           userId: 'ranking',
           asset: assetFor(id),
@@ -76,7 +66,8 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
           utilities,
           ...extra,
         },
-      });
+        { refresh: false }
+      );
     };
     for (const entry of utilitiesReference.cases) {
       await index(`fixture-${entry.name}`, entry.utilities);
@@ -94,7 +85,7 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     await index('outside-rendition', highBank, {
       asset: assetFor('outside-rendition', 800, 720),
     });
-    await store.client.indices.refresh({ index: store.options.wallpaperIndex });
+    await store.refreshWallpaperIndex();
   }, gatewayDsl.openSearch.setupTimeout);
 
   afterAll(() => store.disconnect());
@@ -103,19 +94,10 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     'matches every complete frozen %s ordered ranking and score',
     async (quality) => {
       for (const entry of references.filter((reference) => reference.quality === quality)) {
-        const query = referenceQuery(entry.body.query);
-        const reference = await store.client.search({
-          index: store.options.wallpaperIndex,
-          body: { ...entry.body, query: { bool: { ...query.bool, filter: filters } } },
-        });
-        expect(reference.body.timed_out).toBe(false);
-        expect(reference.body._shards.failed).toBe(0);
-        const expected = reference.body.hits.hits.map(
-          (hit: { fields: { wallpaperId: string[] }; _score: number }) => ({
-            id: hit.fields.wallpaperId[0],
-            score: hit._score,
-          })
-        );
+        const reference = await store.executeReferenceColorRanking(entry.body, filters);
+        expect(reference.timedOut).toBe(false);
+        expect(reference.failedShards).toBe(0);
+        const expected = reference.hits;
         const actual = await store.searchWallpapers(selection(entry.ranking));
         expect(
           actual.entries.map((hit) => ({ id: hit.wallpaper.wallpaperId, score: hit.cursor[0] })),

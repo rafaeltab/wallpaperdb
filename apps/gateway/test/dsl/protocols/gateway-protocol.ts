@@ -5,6 +5,16 @@ import { Redacted } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { expect } from 'vitest';
 import { type CatalogueBackfill, createApp } from '../../../src/app.js';
+import type {
+  ColorQuery,
+  Profile,
+  ProfileSearchOutcome,
+  RenditionFilter,
+  SearchOutcome,
+  SearchProfiles,
+  SearchWallpapers,
+  Wallpaper,
+} from '../../../src/capabilities/catalogue/index.js';
 import type { Config } from '../../../src/config.js';
 import { createGatewayTester } from '../../setup.js';
 import {
@@ -18,15 +28,39 @@ import {
   buildCloudEvent,
   buildProfilePublished,
 } from '../domain/events.js';
+import {
+  browseAllWallpapersViaGraphql,
+  browseWallpapersViaGraphql,
+  type GraphqlExecutor,
+  queryProfileByHandleViaGraphql,
+  queryProfileViaGraphql,
+  queryWallpaperViaGraphql,
+  searchProfilesViaGraphql,
+} from '../drivers/graphql-codec.js';
+import type { CatalogueOutcome, ProfileByHandleLookup } from './catalogue-protocol.js';
 
 export const defaultGatewayBackfillToken = 'gateway-backfill-token-of-more-than-32-characters';
 export const defaultGatewayOperatorToken = 'gateway-operator-token-of-more-than-32-characters';
 
+type WallpaperSearchPage = Extract<SearchOutcome, { _tag: 'Found' }>['value'];
+type ProfileSearchPage = Extract<ProfileSearchOutcome, { _tag: 'Found' }>['value'];
+
+function unwrapCatalogueOutcome<A>(outcome: CatalogueOutcome<A>, operation: string): A {
+  if (outcome._tag === 'Unavailable') {
+    throw new Error(`Gateway ${operation} unavailable: ${String(outcome.cause)}`);
+  }
+  return outcome.value;
+}
+
 export class GatewayInstanceDsl {
+  private readonly executeGraphql: GraphqlExecutor;
+
   constructor(
     readonly app: FastifyInstance,
     private readonly operatorToken = defaultGatewayOperatorToken
-  ) {}
+  ) {
+    this.executeGraphql = (query, variables) => this.query(query, variables);
+  }
 
   async query(document: string, variables?: Record<string, unknown>) {
     const response = await this.app.inject({
@@ -61,22 +95,86 @@ export class GatewayInstanceDsl {
     });
   }
 
-  async hasProfile(id: string): Promise<boolean> {
-    const response = await this.query(`{ profile(id: "${id}") { id } }`);
-    return response.body.data.profile !== null;
-  }
-
-  async profileByHandle(handle: string, fields = 'profile { id }') {
-    const response = await this.query(`{ profileByHandle(handle: "${handle}") { ${fields} } }`);
-    return response.body;
-  }
-
-  async visibleWallpapers(filter = '', fields = 'wallpaperId') {
-    const filterClause = filter ? `filter:{${filter}},` : '';
-    const response = await this.query(
-      `{searchWallpapers(${filterClause}first:10){edges{node{${fields}}}}}`
+  async getWallpaper(id: string): Promise<Wallpaper | null> {
+    return unwrapCatalogueOutcome(
+      await queryWallpaperViaGraphql(this.executeGraphql, id),
+      'getWallpaper'
     );
-    return response.body.data.searchWallpapers.edges.map((edge: { node: object }) => edge.node);
+  }
+
+  async browseWallpapers(query: SearchWallpapers = {}): Promise<WallpaperSearchPage> {
+    const outcome = unwrapCatalogueOutcome(
+      await browseWallpapersViaGraphql(this.executeGraphql, query),
+      'browseWallpapers'
+    );
+    if (outcome._tag !== 'Found') {
+      throw new Error(`Gateway browseWallpapers returned ${outcome._tag}`);
+    }
+    return outcome.value;
+  }
+
+  async browseAllWallpapers(
+    query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
+  ): Promise<Wallpaper[]> {
+    return unwrapCatalogueOutcome(
+      await browseAllWallpapersViaGraphql(this.executeGraphql, query),
+      'browseAllWallpapers'
+    );
+  }
+
+  async rankWallpapersByColor(options: {
+    profileId?: string;
+    rendition?: RenditionFilter;
+    color: ColorQuery;
+    first?: number;
+  }): Promise<Wallpaper[]> {
+    if (options.first !== undefined) {
+      return (await this.browseWallpapers(options)).wallpapers;
+    }
+    return this.browseAllWallpapers(options);
+  }
+
+  async getProfile(id: string): Promise<Profile | null> {
+    return unwrapCatalogueOutcome(
+      await queryProfileViaGraphql(this.executeGraphql, id),
+      'getProfile'
+    );
+  }
+
+  async getProfileByHandle(handle: string): Promise<ProfileByHandleLookup> {
+    return unwrapCatalogueOutcome(
+      await queryProfileByHandleViaGraphql(this.executeGraphql, handle),
+      'getProfileByHandle'
+    );
+  }
+
+  async searchProfiles(query: SearchProfiles): Promise<ProfileSearchPage> {
+    const outcome = unwrapCatalogueOutcome(
+      await searchProfilesViaGraphql(this.executeGraphql, query),
+      'searchProfiles'
+    );
+    if (outcome._tag !== 'Found') {
+      throw new Error(`Gateway searchProfiles returned ${outcome._tag}`);
+    }
+    return outcome.value;
+  }
+
+  async getProfilePicture(
+    id: string
+  ): Promise<{ id: string; hdr: Profile['pictureHdr'] | null } | null> {
+    const profile = await this.getProfile(id);
+    if (!profile?.pictureAssetId) return null;
+    return { id: profile.pictureAssetId, hdr: profile.pictureHdr ?? null };
+  }
+
+  async hasProfile(id: string): Promise<boolean> {
+    return (await this.getProfile(id)) !== null;
+  }
+
+  async visibleWallpapers(
+    filter: { profileId?: string; rendition?: RenditionFilter } = {}
+  ): Promise<Wallpaper[]> {
+    return this.browseAllWallpapers(filter);
   }
 
   close() {
@@ -372,7 +470,98 @@ export class GatewayStackProtocol {
       .toBe(0);
   }
 
+  private async withSearchClient<A>(fn: (client: Client) => Promise<A>): Promise<A> {
+    const client = this.searchClient();
+    try {
+      return await fn(client);
+    } finally {
+      await client.close();
+    }
+  }
+
   searchClient() {
     return new Client({ node: this.tester.search.options.url });
+  }
+
+  countAssetColorRecords(
+    assetIds: readonly string[],
+    index = this.tester.search.options.assetColorsIndex
+  ): Promise<number> {
+    return this.withSearchClient(async (client) => {
+      await client.indices.refresh({ index });
+      const { body } = await client.count({
+        index,
+        body: { query: { terms: { assetId: [...assetIds] } } },
+      });
+      return body.count;
+    });
+  }
+
+  findColoredAssetIds(
+    assetIds: readonly string[],
+    index = this.tester.search.options.assetColorsIndex
+  ): Promise<string[]> {
+    return this.withSearchClient(async (client) => {
+      await client.indices.refresh({ index });
+      const { body } = await client.search({
+        index,
+        body: { query: { terms: { assetId: [...assetIds] } } },
+      });
+      return body.hits.hits.flatMap((hit: { _source?: { assetId?: string } }) =>
+        hit._source?.assetId ? [hit._source.assetId] : []
+      );
+    });
+  }
+
+  readWallpaperSource(
+    id: string,
+    index = this.tester.search.options.wallpaperIndex
+  ): Promise<Record<string, unknown> | undefined> {
+    return this.withSearchClient(async (client) => {
+      const { body } = await client.mget({ index, body: { ids: [id] } });
+      return (body.docs[0] as { _source?: Record<string, unknown> } | undefined)?._source;
+    });
+  }
+
+  indexDocument(index: string, id: string, body: Record<string, unknown>): Promise<void> {
+    return this.withSearchClient(async (client) => {
+      await client.index({ index, id, body, refresh: true });
+    });
+  }
+
+  documentExists(index: string, id: string): Promise<boolean> {
+    return this.withSearchClient(async (client) => {
+      const { body } = await client.exists({ index, id });
+      return Boolean(body);
+    });
+  }
+
+  getIndexMapping(index: string | readonly string[]) {
+    return this.withSearchClient(async (client) => {
+      const target = typeof index === 'string' ? index : index.join(',');
+      const { body } = await client.indices.getMapping({ index: target });
+      return body as Record<string, { mappings: Record<string, unknown> }>;
+    });
+  }
+
+  getIndexSettings(index: string) {
+    return this.withSearchClient(async (client) => {
+      const { body } = await client.indices.getSettings({ index });
+      return body as Record<string, { settings: Record<string, unknown> }>;
+    });
+  }
+
+  indexExists(index: string): Promise<boolean> {
+    return this.withSearchClient(async (client) => {
+      const { body } = await client.indices.exists({ index });
+      return Boolean(body);
+    });
+  }
+
+  createAndCloseIndex(index: string): Promise<void> {
+    return this.withSearchClient(async (client) => {
+      await client.indices.create({ index });
+      await client.indices.close({ index });
+    });
   }
 }

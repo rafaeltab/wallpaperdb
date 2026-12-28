@@ -114,20 +114,8 @@ describe.each(orders)(
         stack.versionConfig(projectionVersion, `three_owners_${projectionVersion}`, owners),
         owners ? {} : { backfills: [] }
       );
-      async function pages(arguments_: string, fields: string) {
-        const nodes: Array<{ wallpaperId: string; updatedAt?: string }> = [];
-        let after = '';
-        do {
-          const response =
-            await gateway.query(`{ searchWallpapers(${arguments_}, first: 50${after}) {
-            edges { node { ${fields} } } pageInfo { hasNextPage endCursor }
-          } }`);
-          const { edges, pageInfo } = response.body.data.searchWallpapers;
-          nodes.push(...edges.map(({ node }: { node: (typeof nodes)[number] }) => node));
-          after = pageInfo.hasNextPage ? `, after: "${pageInfo.endCursor}"` : '';
-        } while (after);
-        return nodes.sort((left, right) => (left.wallpaperId < right.wallpaperId ? -1 : 1));
-      }
+      const byId = <T extends { wallpaperId: string }>(items: readonly T[]) =>
+        [...items].sort((left, right) => (left.wallpaperId < right.wallpaperId ? -1 : 1));
       const operate = async (method: 'GET' | 'POST', path = '') =>
         (await gateway.operateBackfills(method, path)).json();
       return {
@@ -141,11 +129,26 @@ describe.each(orders)(
         },
         /** Everything a visitor can see, with the Wallpapers that have colors apart. */
         catalogue: async () => ({
-          listed: await pages(
-            `filter: { profileId: "${contributor}" }`,
-            'wallpaperId profileId uploadedAt updatedAt asset { id capabilities { kind format } }'
+          listed: byId(
+            (await gateway.browseAllWallpapers({ profileId: contributor })).map((wallpaper) => ({
+              wallpaperId: wallpaper.wallpaperId,
+              profileId: wallpaper.profileId,
+              uploadedAt: wallpaper.uploadedAt,
+              updatedAt: wallpaper.updatedAt,
+              asset: {
+                id: wallpaper.asset.id,
+                capabilities: wallpaper.asset.capabilities.map(({ kind, format }) => ({
+                  kind,
+                  format,
+                })),
+              },
+            }))
           ),
-          colored: await pages('sort: { color: { targets: [{ name: RED }] } }', 'wallpaperId'),
+          colored: byId(
+            (await gateway.browseAllWallpapers({ color: { targets: [{ name: 'red' }] } })).map(
+              ({ wallpaperId }) => ({ wallpaperId })
+            )
+          ),
         }),
       };
     }

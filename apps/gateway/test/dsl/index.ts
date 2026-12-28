@@ -119,6 +119,7 @@ import {
   acquireScopedOpenSearch,
   applied,
   apply,
+  flushOpenSearchIndex,
   LiveOpenSearchProtocol,
   searchSetupTimeout,
   unavailable,
@@ -309,6 +310,7 @@ export const gatewayDsl = {
   openSearch: {
     live: () => new LiveOpenSearchProtocol(),
     scoped: acquireScopedOpenSearch,
+    flushIndex: flushOpenSearchIndex,
     setupTimeout: searchSetupTimeout,
     wallpaperMapping,
     withControlledEndpoint: withSearchEndpoint,

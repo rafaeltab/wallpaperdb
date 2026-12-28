@@ -55,23 +55,14 @@ describe('Gateway composition with real adapters', () => {
       });
 
       await expect
-        .poll(
-          async () =>
-            (
-              await stack.app.query(
-                '{ getWallpaper(wallpaperId: "wlpr_gateway_integration") { wallpaperId profileId asset { id } } }'
-              )
-            ).body,
-          { timeout: 10000, interval: 25 }
-        )
-        .toEqual({
-          data: {
-            getWallpaper: {
-              wallpaperId: 'wlpr_gateway_integration',
-              profileId: 'user_gateway_integration',
-              asset: { id: 'asset_gateway_integration' },
-            },
-          },
+        .poll(() => stack.app.getWallpaper('wlpr_gateway_integration'), {
+          timeout: 10000,
+          interval: 25,
+        })
+        .toMatchObject({
+          wallpaperId: 'wlpr_gateway_integration',
+          profileId: 'user_gateway_integration',
+          asset: { id: 'asset_gateway_integration' },
         });
 
       const jsm = await (await stack.nats.getConnection()).jetstreamManager();
@@ -130,39 +121,43 @@ describe('Gateway composition with real adapters', () => {
       await expect
         .poll(
           async () => {
-            const { body } = await stack.app.query(`{
-              vibe: searchWallpapers(filter:{profileId:"${profileId}"},sort:{color:{targets:[{color:"#ff0000"}]}}) { edges {node{wallpaperId profileId}} pageInfo{endCursor} }
-              repeated: searchWallpapers(filter:{profileId:"${profileId}"},sort:{color:{mode:PROPORTIONS,targets:[{color:"#ff0000",percent:100},{name:RED,percent:100}]}}) { edges {node{wallpaperId profileId}} pageInfo{endCursor} }
-            }`);
-            if (body.errors) throw new Error(JSON.stringify(body.errors));
-            return body;
+            const [vibe, repeated] = await Promise.all([
+              stack.app.browseWallpapers({
+                profileId,
+                color: { targets: [{ color: '#ff0000' }] },
+              }),
+              stack.app.browseWallpapers({
+                profileId,
+                color: {
+                  mode: 'proportions',
+                  targets: [
+                    { color: '#ff0000', percent: 100 },
+                    { name: 'red', percent: 100 },
+                  ],
+                },
+              }),
+            ]);
+            return { vibe, repeated };
           },
           { timeout: 10000, interval: 25 }
         )
         .toMatchObject({
-          data: {
-            vibe: {
-              edges: [{ node: { wallpaperId: id, profileId } }],
-              pageInfo: { endCursor: expect.any(String) },
-            },
-            repeated: {
-              edges: [{ node: { wallpaperId: id, profileId } }],
-              pageInfo: { endCursor: expect.any(String) },
-            },
+          vibe: {
+            wallpapers: [{ wallpaperId: id, profileId }],
+            pageInfo: { endCursor: expect.any(String) },
+          },
+          repeated: {
+            wallpapers: [{ wallpaperId: id, profileId }],
+            pageInfo: { endCursor: expect.any(String) },
           },
         });
 
-      const client = stack.searchClient();
-      try {
-        const result = await client.get({ index: stack.search.options.wallpaperIndex, id });
-        expect(result.body._source).toMatchObject({
-          colorReady: 'linked-3-linear-10-v1',
-          colorSnapshot: { descriptor: measured.descriptor, provenance },
-        });
-        expect(result.body._source.utilities).toBeUndefined();
-      } finally {
-        await client.close();
-      }
+      const stored = await stack.readWallpaperSource(id);
+      expect(stored).toMatchObject({
+        colorReady: 'linked-3-linear-10-v1',
+        colorSnapshot: { descriptor: measured.descriptor, provenance },
+      });
+      expect(stored?.utilities).toBeUndefined();
     }
   );
 
@@ -187,30 +182,14 @@ describe('Gateway composition with real adapters', () => {
         eventId: 'evt_color-extractor_asset_colors',
       });
 
-      const client = stack.searchClient();
-      try {
-        await expect
-          .poll(
-            async () => {
-              const { body } = await client.mget({
-                index: stack.search.options.wallpaperIndex,
-                body: { ids: [id] },
-              });
-              return body.docs[0];
-            },
-            { timeout: 10000, interval: 25 }
-          )
-          .toMatchObject({
-            _source: {
-              colorSnapshot: {
-                descriptor: measured.descriptor,
-                original: { owner: 'asset', assetId: 'asset_colors', sourceId: 'source_first' },
-              },
-            },
-          });
-      } finally {
-        await client.close();
-      }
+      await expect
+        .poll(() => stack.readWallpaperSource(id), { timeout: 10000, interval: 25 })
+        .toMatchObject({
+          colorSnapshot: {
+            descriptor: measured.descriptor,
+            original: { owner: 'asset', assetId: 'asset_colors', sourceId: 'source_first' },
+          },
+        });
     }
   );
 
@@ -254,36 +233,29 @@ describe('Gateway composition with real adapters', () => {
 
       await expect
         .poll(
-          async () =>
-            (
-              await stack.app.query(`{
-                profileByHandle(handle:"FORMER-INTEGRATION-ARTIST") {
-                  requestedHandle isAlias canonicalHandle
-                  profile {id version biographyMarkdown picture{id}}
-                }
-                searchProfiles(query:"integration-artist") {
-                  edges {node {id handle}}
-                }
-              }`)
-            ).body,
+          async () => {
+            const [profileByHandle, searchProfiles] = await Promise.all([
+              stack.app.getProfileByHandle('FORMER-INTEGRATION-ARTIST'),
+              stack.app.searchProfiles({ query: 'integration-artist' }),
+            ]);
+            return { profileByHandle, searchProfiles };
+          },
           { timeout: 10000, interval: 25 }
         )
-        .toEqual({
-          data: {
-            profileByHandle: {
-              requestedHandle: 'FORMER-INTEGRATION-ARTIST',
-              isAlias: true,
-              canonicalHandle: 'integration-artist',
-              profile: {
-                id: event.profile.id,
-                version: 2,
-                biographyMarkdown: event.profile.biographyMarkdown,
-                picture: { id: 'asset_integration' },
-              },
+        .toMatchObject({
+          profileByHandle: {
+            requestedHandle: 'FORMER-INTEGRATION-ARTIST',
+            isAlias: true,
+            canonicalHandle: 'integration-artist',
+            profile: {
+              id: event.profile.id,
+              version: 2,
+              biographyMarkdown: event.profile.biographyMarkdown,
+              pictureAssetId: 'asset_integration',
             },
-            searchProfiles: {
-              edges: [{ node: { id: event.profile.id, handle: 'integration-artist' } }],
-            },
+          },
+          searchProfiles: {
+            profiles: [{ id: event.profile.id, handle: 'integration-artist' }],
           },
         });
     }
@@ -300,41 +272,34 @@ describe('Gateway composition with real adapters', () => {
       expect(await Effect.runPromise(search.check())).toBe(true);
       expect(await Effect.runPromise(repeated.check())).toBe(true);
 
-      const client = stack.searchClient();
-      try {
-        const mappings = await client.indices.getMapping({
-          index: `${wallpaperIndex},${profileIndex}`,
-        });
-        expect(mappings.body).toMatchObject({
-          [wallpaperIndex]: {
-            mappings: {
-              properties: {
-                wallpaperId: { type: 'keyword' },
-                asset: { properties: { assetId: { type: 'keyword' } } },
-                utilities: { dynamic: 'strict' },
-                colorReady: { type: 'keyword' },
-              },
+      const mappings = await stack.getIndexMapping([wallpaperIndex, profileIndex]);
+      expect(mappings).toMatchObject({
+        [wallpaperIndex]: {
+          mappings: {
+            properties: {
+              wallpaperId: { type: 'keyword' },
+              asset: { properties: { assetId: { type: 'keyword' } } },
+              utilities: { dynamic: 'strict' },
+              colorReady: { type: 'keyword' },
             },
           },
-          [profileIndex]: {
-            mappings: {
-              properties: {
-                id: { type: 'keyword' },
-                handle: { type: 'keyword' },
-                version: { type: 'long' },
-              },
+        },
+        [profileIndex]: {
+          mappings: {
+            properties: {
+              id: { type: 'keyword' },
+              handle: { type: 'keyword' },
+              version: { type: 'long' },
             },
           },
-        });
-        const settings = await client.indices.getSettings({ index: wallpaperIndex });
-        expect(settings.body).toMatchObject({
-          [wallpaperIndex]: {
-            settings: { index: { mapping: { total_fields: { limit: '10100' } } } },
-          },
-        });
-      } finally {
-        await client.close();
-      }
+        },
+      });
+      const settings = await stack.getIndexSettings(wallpaperIndex);
+      expect(settings).toMatchObject({
+        [wallpaperIndex]: {
+          settings: { index: { mapping: { total_fields: { limit: '10100' } } } },
+        },
+      });
     }
   );
 
@@ -369,12 +334,7 @@ describe('Gateway composition with real adapters', () => {
         )
       ).rejects.toMatchObject({ _tag: 'NatsProjectionStartupError' });
 
-      const client = stack.searchClient();
-      try {
-        expect((await client.indices.exists({ index: wallpaperIndex })).body).toBe(true);
-      } finally {
-        await client.close();
-      }
+      expect(await stack.indexExists(wallpaperIndex)).toBe(true);
       // The already-running gateway remains independently owned and healthy.
       expect((await stack.app.health()).statusCode).toBe(200);
     }
@@ -394,7 +354,6 @@ describe('Gateway composition with real adapters', () => {
       adapters.push(firstResource, secondResource);
       const first = firstResource.adapter;
       const second = secondResource.adapter;
-      const client = stack.searchClient();
       try {
         for (const [search, name] of [
           [first, 'first'],
@@ -449,17 +408,12 @@ describe('Gateway composition with real adapters', () => {
         expect(await Effect.runPromise(second.read.profileByHandle('first'))).toBeNull();
 
         const closedIndex = firstFixture.index('closed');
-        await client.indices.create({ index: closedIndex });
-        await client.indices.close({ index: closedIndex });
+        await stack.createAndCloseIndex(closedIndex);
         await firstFixture.destroy();
 
-        expect(
-          (await client.indices.exists({ index: firstFixture.options.wallpaperIndex })).body
-        ).toBe(false);
-        expect(
-          (await client.indices.exists({ index: firstFixture.options.profileIndex })).body
-        ).toBe(false);
-        expect((await client.indices.exists({ index: closedIndex })).body).toBe(false);
+        expect(await stack.indexExists(firstFixture.options.wallpaperIndex)).toBe(false);
+        expect(await stack.indexExists(firstFixture.options.profileIndex)).toBe(false);
+        expect(await stack.indexExists(closedIndex)).toBe(false);
         expect(await Effect.runPromise(second.read.wallpaper('shared-wallpaper'))).toMatchObject({
           profileId: 'second',
         });
@@ -467,7 +421,6 @@ describe('Gateway composition with real adapters', () => {
           displayName: 'second',
         });
       } finally {
-        await client.close();
         await Promise.all([firstFixture.destroy(), secondFixture.destroy()]);
       }
     }

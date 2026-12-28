@@ -8,9 +8,11 @@ import {
   openSearchLayer,
 } from '../../../src/adapters/opensearch/index.js';
 import { BackfillStore } from '../../../src/capabilities/backfill/index.js';
-import type {
-  ProfileSearchSelection,
-  SearchSelection,
+import {
+  COLOR_UTILITY_VERSION,
+  colorUtilityFields,
+  type ProfileSearchSelection,
+  type SearchSelection,
 } from '../../../src/capabilities/catalogue/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import {
@@ -37,6 +39,22 @@ export {
   withSearchServer,
   writeJsonResponse,
 };
+
+export interface OpenSearchIndexMapping {
+  readonly _meta?: Record<string, unknown>;
+  readonly _source?: Record<string, unknown>;
+  // biome-ignore lint/suspicious/noExplicitAny: OpenSearch mapping property trees are deeply nested and dynamic
+  readonly properties: Record<string, any>;
+}
+
+export async function flushOpenSearchIndex(url: string, index: string): Promise<void> {
+  const client = new Client({ node: url });
+  try {
+    await client.indices.flush({ index, force: true });
+  } finally {
+    await client.close();
+  }
+}
 
 export function acquireScopedOpenSearch() {
   return Effect.gen(function* () {
@@ -67,6 +85,11 @@ export function acquireScopedOpenSearch() {
       client,
       colorRecords: () => count(indices.options.assetColorsIndex),
       assetRecords: () => count(indices.options.assetCapabilitiesIndex),
+      readProfileSource: (id: string) =>
+        Effect.promise(async () => {
+          const { body } = await client.get({ index: indices.options.profileIndex, id });
+          return body._source as Record<string, unknown>;
+        }),
     };
   });
 }
@@ -173,6 +196,10 @@ export class LiveOpenSearchProtocol {
     return this.client.indices.refresh({ index });
   }
 
+  refreshWallpaperIndex() {
+    return this.refreshIndex(this.options.wallpaperIndex);
+  }
+
   async countColorRecords(assetId: string): Promise<number> {
     await this.refreshIndex(this.options.assetColorsIndex);
     const { body } = await this.client.count({
@@ -182,12 +209,238 @@ export class LiveOpenSearchProtocol {
     return body.count;
   }
 
+  async findAssetColorRecord(
+    assetId: string
+  ): Promise<{ id: string; source: Record<string, unknown> } | undefined> {
+    await this.refreshIndex(this.options.assetColorsIndex);
+    const { body } = await this.client.search({
+      index: this.options.assetColorsIndex,
+      body: { query: { term: { assetId } } },
+    });
+    const [hit] = body.hits.hits as Array<{ _id: string; _source?: Record<string, unknown> }>;
+    if (!hit) return undefined;
+    return { id: hit._id, source: hit._source ?? {} };
+  }
+
+  async removeAssetColorRevision(assetId: string): Promise<number> {
+    await this.refreshIndex(this.options.assetColorsIndex);
+    const { body } = await this.client.updateByQuery({
+      index: this.options.assetColorsIndex,
+      body: {
+        query: { term: { assetId } },
+        script: { source: 'ctx._source.measured.remove("revision")' },
+      },
+      refresh: true,
+    });
+    return Number(body.updated ?? 0);
+  }
+
+  async hasIndexedFieldsOnDeletedWallpaper(wallpaperId: string): Promise<boolean> {
+    const { body } = await this.client.search({
+      index: this.options.wallpaperIndex,
+      body: {
+        query: {
+          bool: {
+            filter: [{ term: { wallpaperId } }],
+            should: [
+              { exists: { field: 'userId' } },
+              { exists: { field: 'colorReady' } },
+              { exists: { field: `utilities.${colorUtilityFields[0]}` } },
+              { exists: { field: 'asset.assetId' } },
+              { exists: { field: 'asset.deliverable' } },
+            ],
+            minimum_should_match: 1,
+          },
+        },
+      },
+    });
+    return body.hits.hits.length > 0;
+  }
+
+  async readColorUtilityBank(wallpaperId: string): Promise<Record<string, number>> {
+    const fields: Record<string, number> = {};
+    for (let start = 0; start < colorUtilityFields.length; start += 90) {
+      const selected = colorUtilityFields.slice(start, start + 90);
+      const { body } = await this.client.search({
+        index: this.options.wallpaperIndex,
+        body: {
+          _source: false,
+          query: { term: { wallpaperId } },
+          size: 1,
+          docvalue_fields: [
+            'wallpaperId',
+            'colorReady',
+            ...selected.map((key) => `utilities.${key}`),
+          ],
+        },
+      });
+      const hit = body.hits.hits[0];
+      if (
+        !hit ||
+        hit.fields.wallpaperId?.[0] !== wallpaperId ||
+        hit.fields.colorReady?.[0] !== COLOR_UTILITY_VERSION
+      ) {
+        throw new Error(`Expected complete color utility bank for ${wallpaperId}`);
+      }
+      for (const key of selected) fields[key] = Math.fround(hit.fields[`utilities.${key}`][0]);
+    }
+    return fields;
+  }
+
+  async executeReferenceColorRanking(
+    referenceBody: Record<string, unknown>,
+    filters: readonly Record<string, unknown>[]
+  ): Promise<{
+    timedOut: boolean;
+    failedShards: number;
+    hits: Array<{ id: string; score: number }>;
+  }> {
+    const query = referenceBody.query as {
+      bool: { must: unknown[]; should: unknown[]; minimum_should_match: number };
+    };
+    const { body } = await this.client.search({
+      index: this.options.wallpaperIndex,
+      body: {
+        ...referenceBody,
+        query: { bool: { ...query.bool, filter: [...filters] } },
+      },
+    });
+    return {
+      timedOut: Boolean(body.timed_out),
+      failedShards: Number(body._shards.failed),
+      hits: body.hits.hits.map((hit: { fields: { wallpaperId: string[] }; _score: number }) => ({
+        id: hit.fields.wallpaperId[0],
+        score: hit._score,
+      })),
+    };
+  }
+
+  async getIndexMapping(index: string): Promise<OpenSearchIndexMapping> {
+    const { body } = await this.client.indices.getMapping({ index });
+    return body[index].mappings as OpenSearchIndexMapping;
+  }
+
+  createIndex(index: string, body?: Record<string, unknown>) {
+    return this.client.indices.create(body ? { index, body } : { index });
+  }
+
+  deleteIndex(index: string | readonly string[]) {
+    const target = typeof index === 'string' ? index : [...index];
+    return this.client.indices.delete({ index: target, ignore_unavailable: true });
+  }
+
+  closeIndex(index: string) {
+    return this.client.indices.close({ index });
+  }
+
+  async createWallpaperIndexWithoutFields(
+    targetIndex: string,
+    omittedFields: readonly string[]
+  ): Promise<Record<string, unknown>> {
+    const current = await this.getIndexMapping(this.options.wallpaperIndex);
+    const cloned = structuredClone(current);
+    const removed: Record<string, unknown> = {};
+    for (const field of omittedFields) {
+      removed[field] = cloned.properties[field];
+      delete cloned.properties[field];
+    }
+    await this.createIndex(targetIndex, {
+      settings: { 'index.mapping.total_fields.limit': 10100 },
+      mappings: {
+        ...(cloned._source ? { _source: cloned._source } : {}),
+        properties: cloned.properties,
+      },
+    });
+    return removed;
+  }
+
+  async createWallpaperIndexWithoutAssetOutputs(
+    targetIndex: string
+  ): Promise<Record<string, unknown>> {
+    const current = await this.getIndexMapping(this.options.wallpaperIndex);
+    const cloned = structuredClone(current);
+    const outputs = cloned.properties.asset.properties.outputs as Record<string, unknown>;
+    delete cloned.properties.asset.properties.outputs;
+    await this.createIndex(targetIndex, {
+      settings: { 'index.mapping.total_fields.limit': 10100 },
+      mappings: cloned,
+    });
+    return outputs;
+  }
+
+  async createWallpaperIndexWithDateFormat(
+    targetIndex: string,
+    fields: readonly ('uploadedAt' | 'updatedAt')[],
+    format: string
+  ): Promise<void> {
+    const current = await this.getIndexMapping(this.options.wallpaperIndex);
+    const cloned = structuredClone(current);
+    for (const field of fields) {
+      cloned.properties[field].format = format;
+    }
+    await this.createIndex(targetIndex, {
+      settings: { 'index.mapping.total_fields.limit': 10100 },
+      mappings: cloned,
+    });
+  }
+
+  async recreateIndexWithoutMeta(
+    index: string,
+    settings: Record<string, unknown> = { 'index.mapping.total_fields.limit': 10100 }
+  ): Promise<void> {
+    const { _meta, ...mappings } = await this.getIndexMapping(index);
+    await this.deleteIndex(index);
+    await this.createIndex(index, { settings, mappings });
+  }
+
+  createLegacyProfileIndex(index: string, variant: 'without-aliases' | 'without-lifetimes') {
+    return this.createIndex(index, {
+      mappings: {
+        properties: {
+          id: { type: 'keyword' },
+          displayName: { type: 'text' },
+          handle: { type: 'keyword' },
+          claimGeneration: { type: 'long' },
+          biographyMarkdown: { type: 'text', index: false },
+          pictureAssetId: { type: 'keyword' },
+          version: { type: 'long' },
+          createdAt: { type: 'date' },
+          updatedAt: { type: 'date' },
+          ...(variant === 'without-lifetimes'
+            ? {
+                aliases: {
+                  type: 'nested',
+                  properties: {
+                    handle: { type: 'keyword' },
+                    claimGeneration: { type: 'long' },
+                  },
+                },
+              }
+            : {}),
+        },
+      },
+    });
+  }
+
   deleteDocument(index: string, id: string) {
     return this.client.delete({ index, id, refresh: true });
   }
 
-  indexDocument(index: string, id: string, body: Record<string, unknown>) {
-    return this.client.index({ index, id, body, refresh: true });
+  indexDocument(
+    index: string,
+    id: string,
+    body: Record<string, unknown>,
+    options: { refresh?: boolean } = {}
+  ) {
+    return this.client.index({ index, id, body, refresh: options.refresh ?? true });
+  }
+
+  indexWallpaperDocument(
+    id: string,
+    body: Record<string, unknown>,
+    options: { refresh?: boolean } = {}
+  ) {
+    return this.indexDocument(this.options.wallpaperIndex, id, body, options);
   }
 
   openBackfillStore(options: OpenSearchGatewayOptions) {

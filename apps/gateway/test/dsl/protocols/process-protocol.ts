@@ -145,6 +145,23 @@ export async function startGatewayExecutable(options: {
         )
         .toBe(200);
     },
+    async browseWallpaperIds(): Promise<string[]> {
+      const response = await fetch(`http://127.0.0.1:${options.port}/graphql`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: '{ searchWallpapers { edges { node { wallpaperId } } } }',
+        }),
+      });
+      const payload = (await response.json()) as {
+        data?: { searchWallpapers: { edges: Array<{ node: { wallpaperId: string } }> } };
+        errors?: unknown[];
+      };
+      if (!response.ok || payload.errors || !payload.data) {
+        throw new Error(`GraphQL searchWallpapers failed: ${JSON.stringify(payload)}`);
+      }
+      return payload.data.searchWallpapers.edges.map(({ node }) => node.wallpaperId);
+    },
     async stopWithSigint() {
       child.kill('SIGINT');
       await expect.poll(() => child.exitCode, { timeout: 10000, interval: 25 }).toBe(0);

@@ -121,6 +121,9 @@ export function catalogueDomainContract(
       const firstPage = dsl.expectFoundProfiles(
         await dsl.searchProfiles({ query: token, first: 1 })
       );
+      expect(firstPage.profiles.map((item) => item.id)).toEqual(['B-profile']);
+      expect(firstPage.pageInfo.hasNextPage).toBe(true);
+
       const secondPage = dsl.expectFoundProfiles(
         await dsl.searchProfiles({
           query: token,
@@ -128,10 +131,8 @@ export function catalogueDomainContract(
           after: firstPage.pageInfo.endCursor ?? '',
         })
       );
-      expect([
-        ...firstPage.profiles.map((item) => item.id),
-        ...secondPage.profiles.map((item) => item.id),
-      ]).toEqual(['B-profile', 'a-profile']);
+      expect(secondPage.profiles.map((item) => item.id)).toEqual(['a-profile']);
+      expect(secondPage.pageInfo.hasNextPage).toBe(false);
     });
   });
 

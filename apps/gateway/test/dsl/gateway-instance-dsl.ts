@@ -9,18 +9,8 @@ import type {
   SearchWallpapers,
   Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
-import {
-  browseAllWallpapersViaGraphql,
-  browseAllWallpaperSummariesViaGraphql,
-  browseWallpaperSummariesViaGraphql,
-  type GraphqlExecutor,
-  queryProfileByHandleViaGraphql,
-  queryProfileViaGraphql,
-  queryWallpaperSummaryViaGraphql,
-  searchProfilesViaGraphql,
-  type WallpaperSummary,
-  type WallpaperSummaryPage,
-} from './drivers/graphql-codec.js';
+import { type WallpaperSummary, wallpaperDetails } from './drivers/graphql-codec.js';
+import { GraphqlCatalogueQueries, type WallpaperPage } from './drivers/graphql-queries.js';
 import type { CatalogueOutcome, ProfileByHandleLookup } from './protocols/catalogue-protocol.js';
 
 export const defaultGatewayOperatorToken = 'gateway-operator-token-of-more-than-32-characters';
@@ -52,15 +42,24 @@ function unwrapCatalogueOutcome<A>(outcome: CatalogueOutcome<A>, operation: stri
   return outcome.value;
 }
 
+function unwrapFound<A>(
+  outcome: CatalogueOutcome<{ _tag: 'Found'; value: A } | { _tag: string }>,
+  operation: string
+): A {
+  const found = unwrapCatalogueOutcome(outcome, operation);
+  if (!('value' in found)) throw new Error(`Gateway ${operation} returned ${found._tag}`);
+  return found.value;
+}
+
 export class GatewayInstanceDsl {
-  private readonly executeGraphql: GraphqlExecutor;
+  private readonly catalogue = new GraphqlCatalogueQueries((query, variables) =>
+    this.query(query, variables)
+  );
 
   constructor(
     readonly app: FastifyInstance,
     private readonly operatorToken = defaultGatewayOperatorToken
-  ) {
-    this.executeGraphql = (query, variables) => this.query(query, variables);
-  }
+  ) {}
 
   async query(document: string, variables?: Record<string, unknown>) {
     const response = await this.app.inject({
@@ -128,14 +127,14 @@ export class GatewayInstanceDsl {
 
   async getWallpaper(id: string): Promise<WallpaperSummary | null> {
     return unwrapCatalogueOutcome(
-      await queryWallpaperSummaryViaGraphql(this.executeGraphql, id),
+      await this.catalogue.getWallpaperAs(wallpaperDetails.summary, id),
       'getWallpaper'
     );
   }
 
-  async browseWallpapers(query: SearchWallpapers = {}): Promise<WallpaperSummaryPage> {
-    return unwrapCatalogueOutcome(
-      await browseWallpaperSummariesViaGraphql(this.executeGraphql, query),
+  async browseWallpapers(query: SearchWallpapers = {}): Promise<WallpaperPage<WallpaperSummary>> {
+    return unwrapFound(
+      await this.catalogue.browseWallpapersAs(wallpaperDetails.summary, query),
       'browseWallpapers'
     );
   }
@@ -144,7 +143,7 @@ export class GatewayInstanceDsl {
     query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
   ): Promise<WallpaperSummary[]> {
     return unwrapCatalogueOutcome(
-      await browseAllWallpaperSummariesViaGraphql(this.executeGraphql, query),
+      await this.catalogue.browseAllWallpapersAs(wallpaperDetails.summary, query),
       'browseAllWallpapers'
     );
   }
@@ -153,43 +152,24 @@ export class GatewayInstanceDsl {
     query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
   ): Promise<Wallpaper[]> {
     return unwrapCatalogueOutcome(
-      await browseAllWallpapersViaGraphql(this.executeGraphql, query),
+      await this.catalogue.browseAllWallpapersAs(wallpaperDetails.listed, query),
       'browseAllDetailedWallpapers'
     );
   }
 
-  async rankWallpapersByColor(options: {
-    profileId?: string;
-    rendition?: RenditionFilter;
-    color: ColorQuery;
-    first?: number;
-  }): Promise<WallpaperSummary[]> {
-    return this.browseAllWallpapers(options);
-  }
-
   async getProfile(id: string): Promise<Profile | null> {
-    return unwrapCatalogueOutcome(
-      await queryProfileViaGraphql(this.executeGraphql, id),
-      'getProfile'
-    );
+    return unwrapCatalogueOutcome(await this.catalogue.getProfile(id), 'getProfile');
   }
 
   async getProfileByHandle(handle: string): Promise<ProfileByHandleLookup> {
     return unwrapCatalogueOutcome(
-      await queryProfileByHandleViaGraphql(this.executeGraphql, handle),
+      await this.catalogue.getProfileByHandle(handle),
       'getProfileByHandle'
     );
   }
 
   async searchProfiles(query: SearchProfiles): Promise<ProfileSearchPage> {
-    const outcome = unwrapCatalogueOutcome(
-      await searchProfilesViaGraphql(this.executeGraphql, query),
-      'searchProfiles'
-    );
-    if (outcome._tag !== 'Found') {
-      throw new Error(`Gateway searchProfiles returned ${outcome._tag}`);
-    }
-    return outcome.value;
+    return unwrapFound(await this.catalogue.searchProfiles(query), 'searchProfiles');
   }
 
   async getProfilePicture(
@@ -200,21 +180,11 @@ export class GatewayInstanceDsl {
     return { id: profile.pictureAssetId, hdr: profile.pictureHdr ?? null };
   }
 
-  async hasProfile(id: string): Promise<boolean> {
-    return (await this.getProfile(id)) !== null;
-  }
-
-  async visibleWallpapers(
-    filter: { profileId?: string; rendition?: RenditionFilter } = {}
-  ): Promise<WallpaperSummary[]> {
-    return this.browseAllWallpapers(filter);
-  }
-
   async expectVisibleWallpapers(
     expectedIds: readonly string[],
     filter: { profileId?: string; rendition?: RenditionFilter } = {}
   ) {
-    expect((await this.visibleWallpapers(filter)).map(({ wallpaperId }) => wallpaperId)).toEqual(
+    expect((await this.browseAllWallpapers(filter)).map(({ wallpaperId }) => wallpaperId)).toEqual(
       expectedIds
     );
   }
@@ -228,9 +198,9 @@ export class GatewayInstanceDsl {
       first?: number;
     }
   ) {
-    expect(
-      (await this.rankWallpapersByColor(options)).map(({ wallpaperId }) => wallpaperId)
-    ).toEqual(expectedIds);
+    expect((await this.browseAllWallpapers(options)).map(({ wallpaperId }) => wallpaperId)).toEqual(
+      expectedIds
+    );
   }
 
   async expectProfileVisible(id: string, expected?: Record<string, unknown>, message?: string) {
@@ -277,7 +247,7 @@ export class GatewayInstanceDsl {
   ) {
     await expect
       .poll(
-        async () => (await this.visibleWallpapers(filter)).map(({ wallpaperId }) => wallpaperId),
+        async () => (await this.browseAllWallpapers(filter)).map(({ wallpaperId }) => wallpaperId),
         resolvePollOptions(pollOptions)
       )
       .toEqual(expectedIds);
@@ -295,8 +265,7 @@ export class GatewayInstanceDsl {
   ) {
     await expect
       .poll(
-        async () =>
-          (await this.rankWallpapersByColor(options)).map(({ wallpaperId }) => wallpaperId),
+        async () => (await this.browseAllWallpapers(options)).map(({ wallpaperId }) => wallpaperId),
         resolvePollOptions(pollOptions)
       )
       .toEqual(expectedIds);

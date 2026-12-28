@@ -3,15 +3,12 @@ import {
   Catalogue,
   CatalogueCursors,
   CatalogueRead,
-  type CatalogueUnavailable,
   type CursorValue,
   type Profile,
   type ProfileSearchBatch,
   type ProfileSearchSelection,
   type SearchBatch,
-  type SearchProfiles,
   type SearchSelection,
-  type SearchWallpapers,
   type Wallpaper,
   catalogueLayer,
 } from '../../../src/capabilities/catalogue/index.js';
@@ -19,7 +16,6 @@ import {
   ProjectCatalogue,
   type ProjectionChange,
   ProjectionStore,
-  type ProjectionUnavailable,
   projectionLayer,
 } from '../../../src/capabilities/projection/index.js';
 import {
@@ -27,57 +23,15 @@ import {
   TombstoneStore,
   tombstoneRetentionLayer,
 } from '../../../src/capabilities/tombstones/index.js';
-import type { AssetDeliveryCapabilities } from '../domain/assets.js';
-import {
-  buildAssetCapabilitiesAnnounced,
-  buildAssetColorsMeasured,
-  buildProfileDeleted,
-  buildProfilePublished,
-  buildWallpaperDeleted,
-  buildWallpaperPublished,
-} from '../domain/events.js';
-import { type CatalogueOutcome, ControlledCursors } from '../protocols/catalogue-protocol.js';
-import type { ProjectionResult } from '../protocols/projection-protocol.js';
+import { CatalogueServiceQueries, ControlledCursors } from '../protocols/catalogue-protocol.js';
+import { captureProjection, type ProjectionResult } from '../protocols/projection-protocol.js';
 import { ControlledCatalogueStore } from './in-process-store.js';
-import type {
-  CatalogueDomainDriver,
-  DeleteWallpaperOptions,
-  EventOccurrenceOptions,
-  MeasureColorsOptions,
-  PublishWallpaperOptions,
-  ScopedCatalogueDriver,
-} from './types.js';
+import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './types.js';
 
-function captureCatalogue<A>(
-  effect: Effect.Effect<A, CatalogueUnavailable>
-): Promise<CatalogueOutcome<A>> {
-  return Effect.runPromise(
-    effect.pipe(
-      Effect.map((value): CatalogueOutcome<A> => ({ _tag: 'Ok', value })),
-      Effect.catchTag('CatalogueUnavailable', (error) =>
-        Effect.succeed<CatalogueOutcome<A>>({ _tag: 'Unavailable', cause: error.cause })
-      )
-    )
-  );
-}
-
-function captureProjection(
-  effect: Effect.Effect<
-    import('../../../src/capabilities/projection/index.js').ProjectionOutcome,
-    ProjectionUnavailable
-  >
-): Promise<ProjectionResult> {
-  return Effect.runPromise(
-    effect.pipe(
-      Effect.map((outcome): ProjectionResult => ({ _tag: 'Ok', outcome })),
-      Effect.catchTag('ProjectionUnavailable', (error) =>
-        Effect.succeed<ProjectionResult>({ _tag: 'Unavailable', error })
-      )
-    )
-  );
-}
-
-export class InProcessCatalogueDriver implements CatalogueDomainDriver {
+export class InProcessCatalogueDriver
+  extends CatalogueServiceQueries
+  implements CatalogueDomainDriver
+{
   readonly kind = 'in-process' as const;
 
   constructor(
@@ -86,7 +40,9 @@ export class InProcessCatalogueDriver implements CatalogueDomainDriver {
     readonly retention: TombstoneRetention,
     readonly store: ControlledCatalogueStore,
     readonly cursors: ControlledCursors
-  ) {}
+  ) {
+    super();
+  }
 
   get wallpaperSelections(): readonly SearchSelection[] {
     return this.store.selections;
@@ -128,76 +84,8 @@ export class InProcessCatalogueDriver implements CatalogueDomainDriver {
     return captureProjection(this.projection.record(change));
   }
 
-  publishWallpaper(
-    wallpaperId: string,
-    options?: PublishWallpaperOptions
-  ): Promise<ProjectionResult> {
-    return this.record(buildWallpaperPublished(wallpaperId, options));
-  }
-
-  deleteWallpaper(
-    wallpaperId: string,
-    options?: DeleteWallpaperOptions
-  ): Promise<ProjectionResult> {
-    return this.record(buildWallpaperDeleted(wallpaperId, options));
-  }
-
-  announceCapabilities(
-    assetId: string,
-    revision = '1',
-    delivery?: AssetDeliveryCapabilities | 'terminal',
-    options?: EventOccurrenceOptions
-  ): Promise<ProjectionResult> {
-    return this.record(buildAssetCapabilitiesAnnounced(assetId, revision, delivery, options));
-  }
-
-  measureColors(
-    assetId: string,
-    sourceId: string,
-    options?: MeasureColorsOptions
-  ): Promise<ProjectionResult> {
-    const base = buildAssetColorsMeasured(assetId, sourceId, options);
-    return this.record(options?.descriptor ? { ...base, descriptor: options.descriptor } : base);
-  }
-
-  publishProfile(profile: Profile, options?: EventOccurrenceOptions): Promise<ProjectionResult> {
-    return this.record(buildProfilePublished(profile, options));
-  }
-
-  eraseProfile(
-    profileId: string,
-    version: number,
-    options?: EventOccurrenceOptions
-  ): Promise<ProjectionResult> {
-    return this.record(buildProfileDeleted(profileId, version, options));
-  }
-
   sweepTombstones(): Promise<number> {
     return Effect.runPromise(this.retention.sweep());
-  }
-
-  getWallpaper(id: string) {
-    return captureCatalogue(this.catalogue.wallpaper(id));
-  }
-
-  browseWallpapers(query: SearchWallpapers = {}) {
-    return captureCatalogue(this.catalogue.search(query));
-  }
-
-  getProfile(id: string) {
-    return captureCatalogue(this.catalogue.profile(id));
-  }
-
-  getProfileByHandle(handle: string) {
-    return captureCatalogue(this.catalogue.profileByHandle(handle));
-  }
-
-  getProfiles(ids: string[]) {
-    return captureCatalogue(this.catalogue.profiles(ids));
-  }
-
-  searchProfiles(query: SearchProfiles) {
-    return captureCatalogue(this.catalogue.searchProfiles(query));
   }
 }
 

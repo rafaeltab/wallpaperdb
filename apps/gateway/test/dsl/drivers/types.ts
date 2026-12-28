@@ -1,6 +1,5 @@
 import type { Effect } from 'effect';
 import type {
-  ColorDescriptor,
   Profile,
   ProfileSearchOutcome,
   SearchOutcome,
@@ -12,61 +11,9 @@ import type {
   ProjectionChange,
   ProjectionOutcome,
 } from '../../../src/capabilities/projection/index.js';
-import type { AssetDeliveryCapabilities } from '../domain/assets.js';
 import type { CatalogueReadinessState } from '../protocols/availability-protocol.js';
 import type { CatalogueOutcome, ProfileByHandleLookup } from '../protocols/catalogue-protocol.js';
 import type { ProjectionResult } from '../protocols/projection-protocol.js';
-
-export interface EventOccurrenceOptions {
-  readonly occurredAt?: string;
-  readonly eventId?: string;
-  readonly source?: string;
-}
-
-export interface PublishWallpaperOptions extends EventOccurrenceOptions {
-  readonly profileId?: string;
-  readonly assetId?: string;
-  readonly sourceId?: string;
-  readonly version?: number;
-}
-
-export interface DeleteWallpaperOptions extends EventOccurrenceOptions {
-  readonly assetId?: string;
-  readonly version?: number;
-}
-
-export interface MeasureColorsOptions extends EventOccurrenceOptions {
-  readonly name?: string;
-  readonly revision?: number;
-  readonly descriptor?: ColorDescriptor;
-}
-
-export interface CatalogueProjectionDriver {
-  record(change: ProjectionChange): Promise<ProjectionResult>;
-  publishWallpaper(
-    wallpaperId: string,
-    options?: PublishWallpaperOptions
-  ): Promise<ProjectionResult>;
-  deleteWallpaper(wallpaperId: string, options?: DeleteWallpaperOptions): Promise<ProjectionResult>;
-  announceCapabilities(
-    assetId: string,
-    revision?: string,
-    delivery?: AssetDeliveryCapabilities | 'terminal',
-    options?: EventOccurrenceOptions
-  ): Promise<ProjectionResult>;
-  measureColors(
-    assetId: string,
-    sourceId: string,
-    options?: MeasureColorsOptions
-  ): Promise<ProjectionResult>;
-  publishProfile(profile: Profile, options?: EventOccurrenceOptions): Promise<ProjectionResult>;
-  eraseProfile(
-    profileId: string,
-    version: number,
-    options?: EventOccurrenceOptions
-  ): Promise<ProjectionResult>;
-  sweepTombstones(): Promise<number>;
-}
 
 export interface CatalogueQueryDriver {
   getWallpaper(id: string): Promise<CatalogueOutcome<Wallpaper | null>>;
@@ -79,8 +26,10 @@ export interface CatalogueQueryDriver {
 
 export type CatalogueDriverKind = 'in-process' | 'graphql' | 'opensearch' | 'real-stack';
 
-export interface CatalogueDomainDriver extends CatalogueProjectionDriver, CatalogueQueryDriver {
+export interface CatalogueDomainDriver extends CatalogueQueryDriver {
   readonly kind: CatalogueDriverKind;
+  record(change: ProjectionChange): Promise<ProjectionResult>;
+  sweepTombstones(): Promise<number>;
   close?(): Promise<void>;
 }
 

@@ -21,18 +21,68 @@ import {
   buildProfilePublished,
   buildWallpaperDeleted,
   buildWallpaperPublished,
+  type DeleteWallpaperOptions,
+  type EventOccurrenceOptions,
+  type MeasureColorsOptions,
+  type PublishWallpaperOptions,
 } from './domain/events.js';
 import { AliasedCatalogueDriver } from './drivers/aliased-catalogue-driver.js';
-import type {
-  CatalogueDomainDriver,
-  DeleteWallpaperOptions,
-  EventOccurrenceOptions,
-  MeasureColorsOptions,
-  PublishWallpaperOptions,
-  ScopedCatalogueDriver,
-} from './drivers/types.js';
+import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './drivers/types.js';
+import { expectMatch, type MatchOptions } from './expectations.js';
 import type { CatalogueOutcome, ProfileByHandleLookup } from './protocols/catalogue-protocol.js';
 import type { ProjectionResult } from './protocols/projection-protocol.js';
+
+/** Phrases catalogue writes as what happened; a subclass decides how each fact is recorded. */
+abstract class CatalogueFacts<Recorded> {
+  constructor(readonly aliases?: AliasScope) {}
+
+  abstract record(change: ProjectionChange): Recorded;
+
+  /** Inside an alias scope a wallpaper, its asset, and its source share one logical name. */
+  protected relatedName(wallpaperId: string, given: string | undefined): string | undefined {
+    return given ?? (this.aliases ? wallpaperId : undefined);
+  }
+
+  publishWallpaper(wallpaperId: string, options: PublishWallpaperOptions = {}) {
+    return this.record(
+      buildWallpaperPublished(wallpaperId, {
+        ...options,
+        assetId: this.relatedName(wallpaperId, options.assetId),
+        sourceId: this.relatedName(wallpaperId, options.sourceId),
+      })
+    );
+  }
+
+  deleteWallpaper(wallpaperId: string, options: DeleteWallpaperOptions = {}) {
+    return this.record(
+      buildWallpaperDeleted(wallpaperId, {
+        ...options,
+        assetId: this.relatedName(wallpaperId, options.assetId),
+      })
+    );
+  }
+
+  announceCapabilities(
+    assetId: string,
+    revision = '1',
+    delivery?: AssetDeliveryCapabilities | 'terminal',
+    options?: EventOccurrenceOptions
+  ) {
+    return this.record(buildAssetCapabilitiesAnnounced(assetId, revision, delivery, options));
+  }
+
+  measureColors(assetId: string, sourceId: string, options?: MeasureColorsOptions) {
+    return this.record(buildAssetColorsMeasured(assetId, sourceId, options));
+  }
+
+  publishProfile(profile: Profile, options?: EventOccurrenceOptions) {
+    return this.record(buildProfilePublished(profile, options));
+  }
+
+  eraseProfile(profileId: string, version: number, options?: EventOccurrenceOptions) {
+    return this.record(buildProfileDeleted(profileId, version, options));
+  }
+}
 
 export interface ExpectedHandleResolution {
   readonly profileId?: string;
@@ -47,11 +97,15 @@ export type AliasedCatalogueDomainDsl<D extends CatalogueDomainDriver = Catalogu
     readonly aliases: AliasScope;
   };
 
-export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomainDriver> {
+export class CatalogueDomainDsl<
+  D extends CatalogueDomainDriver = CatalogueDomainDriver,
+> extends CatalogueFacts<Promise<ProjectionResult>> {
   constructor(
     readonly driver: D,
-    readonly aliases?: AliasScope
-  ) {}
+    aliases?: AliasScope
+  ) {
+    super(aliases);
+  }
 
   scoped(aliases = createAliasScope()): AliasedCatalogueDomainDsl<D> {
     return new CatalogueDomainDsl(
@@ -64,10 +118,6 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
     return this.driver.record(change);
   }
 
-  publishWallpaper(wallpaperId: string, options?: PublishWallpaperOptions) {
-    return this.driver.publishWallpaper(wallpaperId, options);
-  }
-
   async publishDeliverableWallpaper(
     wallpaperId: string,
     options: PublishWallpaperOptions & {
@@ -75,39 +125,14 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
       readonly delivery?: AssetDeliveryCapabilities;
     } = {}
   ): Promise<ProjectionResult> {
-    const assetId = options.assetId ?? (this.aliases ? wallpaperId : `asset-${wallpaperId}`);
-    await this.driver.announceCapabilities(
+    const assetId = this.relatedName(wallpaperId, options.assetId) ?? `asset-${wallpaperId}`;
+    await this.announceCapabilities(
       assetId,
-      options.revision ?? '1',
+      options.revision,
       options.delivery,
       options.occurredAt ? { occurredAt: options.occurredAt } : undefined
     );
-    return this.driver.publishWallpaper(wallpaperId, { ...options, assetId });
-  }
-
-  deleteWallpaper(wallpaperId: string, options?: DeleteWallpaperOptions) {
-    return this.driver.deleteWallpaper(wallpaperId, options);
-  }
-
-  announceCapabilities(
-    assetId: string,
-    revision = '1',
-    delivery?: AssetDeliveryCapabilities | 'terminal',
-    options?: EventOccurrenceOptions
-  ) {
-    return this.driver.announceCapabilities(assetId, revision, delivery, options);
-  }
-
-  measureColors(assetId: string, sourceId: string, options?: MeasureColorsOptions) {
-    return this.driver.measureColors(assetId, sourceId, options);
-  }
-
-  publishProfile(profile: Profile, options?: EventOccurrenceOptions) {
-    return this.driver.publishProfile(profile, options);
-  }
-
-  eraseProfile(profileId: string, version: number, options?: EventOccurrenceOptions) {
-    return this.driver.eraseProfile(profileId, version, options);
+    return this.publishWallpaper(wallpaperId, { ...options, assetId });
   }
 
   sweepTombstones() {
@@ -196,18 +221,12 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
   async expectWallpaperVisible(
     id: string,
     expected?: Record<string, unknown> | Wallpaper,
-    options?: { readonly exact?: boolean }
+    options?: MatchOptions
   ): Promise<Wallpaper> {
     const wallpaper = this.expectValue(await this.getWallpaper(id));
     expect(wallpaper).not.toBeNull();
     if (wallpaper === null) throw new Error(`Expected wallpaper ${id} to be visible`);
-    if (expected !== undefined) {
-      if (options?.exact) {
-        expect(wallpaper).toEqual(expected);
-      } else {
-        expect(wallpaper).toMatchObject(expected);
-      }
-    }
+    if (expected !== undefined) expectMatch(wallpaper, expected, options);
     return wallpaper;
   }
 
@@ -224,18 +243,12 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
   async expectProfileVisible(
     id: string,
     expected?: Record<string, unknown> | Profile,
-    options?: { readonly exact?: boolean }
+    options?: MatchOptions
   ): Promise<Profile> {
     const profile = this.expectValue(await this.getProfile(id));
     expect(profile).not.toBeNull();
     if (profile === null) throw new Error(`Expected profile ${id} to be visible`);
-    if (expected !== undefined) {
-      if (options?.exact) {
-        expect(profile).toEqual(expected);
-      } else {
-        expect(profile).toMatchObject(expected);
-      }
-    }
+    if (expected !== undefined) expectMatch(profile, expected, options);
     return profile;
   }
 
@@ -246,7 +259,7 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
   async expectHandleResolvesTo(
     handle: string,
     expected: ExpectedHandleResolution,
-    options?: { readonly exact?: boolean }
+    options?: MatchOptions
   ): Promise<NonNullable<ProfileByHandleLookup>> {
     const found = this.expectValue(await this.getProfileByHandle(handle));
     expect(found).not.toBeNull();
@@ -268,11 +281,7 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
           }
         : {}),
     };
-    if (options?.exact) {
-      expect(found).toEqual(expectedObject);
-    } else {
-      expect(found).toMatchObject(expectedObject);
-    }
+    expectMatch(found, expectedObject, options);
     return found;
   }
 
@@ -293,45 +302,13 @@ export class CatalogueDomainDsl<D extends CatalogueDomainDriver = CatalogueDomai
   }
 }
 
-export class ScopedCatalogueDsl {
-  constructor(readonly driver: ScopedCatalogueDriver) {}
+export class ScopedCatalogueDsl extends CatalogueFacts<Effect.Effect<ProjectionOutcome, unknown>> {
+  constructor(readonly driver: ScopedCatalogueDriver) {
+    super();
+  }
 
   record(change: ProjectionChange) {
     return this.driver.record(change);
-  }
-
-  publishWallpaper(wallpaperId: string, options?: PublishWallpaperOptions) {
-    return this.driver.record(buildWallpaperPublished(wallpaperId, options));
-  }
-
-  deleteWallpaper(wallpaperId: string, options?: DeleteWallpaperOptions) {
-    return this.driver.record(buildWallpaperDeleted(wallpaperId, options));
-  }
-
-  announceCapabilities(
-    assetId: string,
-    revision = '1',
-    delivery?: AssetDeliveryCapabilities | 'terminal',
-    options?: EventOccurrenceOptions
-  ) {
-    return this.driver.record(
-      buildAssetCapabilitiesAnnounced(assetId, revision, delivery, options)
-    );
-  }
-
-  measureColors(assetId: string, sourceId: string, options?: MeasureColorsOptions) {
-    const base = buildAssetColorsMeasured(assetId, sourceId, options);
-    return this.driver.record(
-      options?.descriptor ? { ...base, descriptor: options.descriptor } : base
-    );
-  }
-
-  publishProfile(profile: Profile, options?: EventOccurrenceOptions) {
-    return this.driver.record(buildProfilePublished(profile, options));
-  }
-
-  eraseProfile(profileId: string, version: number, options?: EventOccurrenceOptions) {
-    return this.driver.record(buildProfileDeleted(profileId, version, options));
   }
 
   getWallpaper(id: string) {

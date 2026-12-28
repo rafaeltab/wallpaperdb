@@ -208,8 +208,8 @@ verify-start: ## Build and start a disposable verification stack on this worktre
 verify-doctor: ## Check that the verification stack is ours, current, and ready
 	@node scripts/verify.ts doctor
 
-verify-drive: ## Drive a browser journey against the verification stack (requires ARGS='journey.ts [--anonymous]')
-	$(if $(strip $(ARGS)),,$(error verify-drive requires ARGS='journey.ts [--anonymous]'))
+verify-drive: ## Drive a browser journey against the verification stack (requires ARGS='journey.ts [--anonymous] [--trace]')
+	$(if $(strip $(ARGS)),,$(error verify-drive requires ARGS='journey.ts [--anonymous] [--trace]'))
 	@node scripts/verify.ts drive $(ARGS)
 
 verify-stop: ## Remove the verification stack; keep its evidence

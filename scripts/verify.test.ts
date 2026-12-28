@@ -1,6 +1,8 @@
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -22,7 +24,10 @@ async function startedStack(t: TestContext) {
 		mkdirSync(dirname(join(f.checkout, path)), { recursive: true });
 		writeFileSync(join(f.checkout, path), text);
 	};
-	write(".gitignore", ".env\n.authority.json\n.generated.conf\n.worktree\n");
+	write(
+		".gitignore",
+		".env\n.authority.json\n.generated.conf\n.hdr-toolchain\n.worktree\n",
+	);
 	write("apps/web/.env", "KEY=start");
 	write("infra/nats/.generated.conf", "start");
 	write("apps/web/index.html", "committed");
@@ -83,6 +88,8 @@ describe("verification stack ownership", commandTests, () => {
 		await recordStack(f);
 		mkdirSync(f.evidence, { recursive: true });
 		writeFileSync(join(f.evidence, "journey.webm"), "video");
+		const oldSession = join(f.evidence, "../auth.json");
+		writeFileSync(oldSession, "left by an older version");
 
 		const result = await f.verify("stop");
 
@@ -95,6 +102,7 @@ describe("verification stack ownership", commandTests, () => {
 			].join("\n"),
 		);
 		expect(existsSync(f.stateFile)).toBe(false);
+		expect(existsSync(oldSession)).toBe(false);
 		expect(readFileSync(join(f.evidence, "journey.webm"), "utf8")).toBe(
 			"video",
 		);
@@ -259,6 +267,8 @@ describe("verification stack ownership", commandTests, () => {
 		for (const path of [
 			".agents/skills/drive.ts",
 			"notes.txt",
+			"apps/.DS_Store",
+			"apps/web/test/fixtures/page.json",
 			"docs/guide.md",
 			"apps/web/README.md",
 			"apps/web/test/page.ts",
@@ -273,6 +283,36 @@ describe("verification stack ownership", commandTests, () => {
 
 		expect(await doctor()).toBe("");
 		commit();
+		expect(await doctor()).toBe("");
+	});
+
+	test("checking a stack leaves files outside the apps and the Git database alone", async (t) => {
+		const { f, doctor, write } = await startedStack(t);
+		const objects = () =>
+			readdirSync(join(f.checkout, ".git/objects"), { recursive: true }).sort();
+		const before = objects();
+		write("private/unreadable", "not ours");
+		chmodSync(join(f.checkout, "private/unreadable"), 0);
+		write("apps/web/new.ts", "untracked");
+
+		expect(await doctor()).toContain("Code of the running apps changed");
+		rmSync(join(f.checkout, "apps/web/new.ts"));
+
+		expect(await doctor()).toBe("");
+		expect(objects()).toEqual(before);
+	});
+
+	test.for([
+		"apps/asset/.hdr-toolchain/bin/encoder",
+		"apps/color-extractor/test/fixtures/prototype/picture.json",
+		"apps/user/test/fixtures/person.json",
+	])("a running stack goes stale when %s changes", async (path, t) => {
+		const { f, doctor, write } = await startedStack(t);
+		const stale = "Code of the running apps changed since start";
+
+		write(path, "built again");
+		expect(await doctor()).toContain(stale);
+		rmSync(join(f.checkout, path));
 		expect(await doctor()).toBe("");
 	});
 

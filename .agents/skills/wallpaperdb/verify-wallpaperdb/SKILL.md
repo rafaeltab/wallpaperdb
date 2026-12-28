@@ -46,12 +46,12 @@ Use the recipes in [the feature map](features/README.md). Prefer ARIA roles with
 
 Each drive writes a folder under `$TMPDIR/wallpaperdb-verify/<project>/evidence/`, and prints its path:
 
-- `journey.webm`: the recording of the journey's `page`. Other tabs aren't recorded.
+- `journey.webm`: the recording of the journey's `page`. Recordings of other tabs are deleted.
 - `<name>.png` and `<name>.aria.yml` for each `capture`, plus `final` or `failure`.
 - `steps.log`: each step, console errors, page errors, failed requests, and responses with status 400 or higher.
 - `result.json`: the status, the journey, and the commit the stack was built from.
 
-To debug a journey, add `--trace` and open the printed file with `pnpm --filter @wallpaperdb/web-e2e exec playwright show-trace <path>`. Never attach or share a trace. It records sessions and responses, and in a run that signs in also the password.
+To debug a journey, add `--trace` and open the printed file with `pnpm --filter @wallpaperdb/web-e2e exec playwright show-trace <path>`. Never attach or share a trace. It records session cookies, responses, and everything the journey types, such as a password.
 
 A proof meets these standards:
 

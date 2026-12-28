@@ -1,19 +1,12 @@
 import { createHash } from "node:crypto";
-import {
-	existsSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { join, relative } from "node:path";
 
 // What the verification stack builds its images from or mounts. Unknown files
 // in these directories count, so a new app or package can't go unnoticed.
 const included = [
-	"apps",
-	"packages",
+	":(glob)apps/*/**",
+	":(glob)packages/*/**",
 	"infra",
 	"patches",
 	"scripts/entrypoint.sh",
@@ -42,6 +35,13 @@ const excluded = [
 	"**/*.spec.*",
 	"**/vitest*.config.*",
 ].map((pattern) => `:(exclude,glob)${pattern}`);
+// The images get these from the apps' build:test scripts.
+const copiedFixtures = [
+	"apps/color-extractor/test/fixtures",
+	"apps/user/test/fixtures",
+];
+// Git ignores this build context and these generated files.
+const toolchain = "apps/asset/.hdr-toolchain";
 const appConfig = [".env", ".authority.json", ".workflow.json"];
 const sharedConfig = [
 	".worktree",
@@ -52,37 +52,52 @@ const sharedConfig = [
 
 export type StackInputs = { code: string; config: string };
 
-const digest = (text: string) =>
-	createHash("sha256").update(text).digest("hex");
+function digest(root: string, paths: string[]) {
+	const hash = createHash("sha256");
+	for (const path of [...new Set(paths)].sort()) {
+		const file = join(root, path);
+		const stat = lstatSync(file, { throwIfNoEntry: false });
+		if (!stat || stat.isDirectory()) continue;
+		const content = stat.isSymbolicLink()
+			? readlinkSync(file)
+			: readFileSync(file);
+		const executable = (stat.mode & 0o100) !== 0;
+		hash.update(JSON.stringify([path, executable, content.length]));
+		hash.update(content);
+	}
+	return hash.digest("hex");
+}
+
+function filesIn(root: string, directory: string) {
+	if (!lstatSync(join(root, directory), { throwIfNoEntry: false })) return [];
+	return readdirSync(join(root, directory), {
+		recursive: true,
+		withFileTypes: true,
+	}).map((entry) => relative(root, join(entry.parentPath, entry.name)));
+}
 
 /** Identifies the code and configuration that the running apps depend on. */
 export async function stackInputs(
 	root: string,
-	git: (args: string[], env: NodeJS.ProcessEnv) => Promise<string>,
+	git: (args: string[]) => Promise<string>,
 ): Promise<StackInputs> {
-	const apps = readdirSync(join(root, "apps")).filter(
-		(app) => !otherApps.includes(app),
-	);
-	// Git ignores these files, because most hold secrets.
-	const config = [
-		...sharedConfig,
-		...apps.flatMap((app) => appConfig.map((file) => `apps/${app}/${file}`)),
-	].map((path) => {
-		const file = join(root, path);
-		return [path, existsSync(file) ? digest(readFileSync(file, "utf8")) : null];
-	});
-	// A separate index sees uncommitted files without touching the user's.
-	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-verify-index-"));
-	const env = { GIT_INDEX_FILE: join(directory, "index") };
-	try {
-		await git(["read-tree", "HEAD"], env);
-		await git(["add", "--all"], env);
-		const files = await git(
-			["ls-files", "--stage", "--", ...included, ...excluded],
-			env,
-		);
-		return { code: digest(files), config: digest(JSON.stringify(config)) };
-	} finally {
-		rmSync(directory, { recursive: true });
-	}
+	const list = async (paths: string[]) => {
+		const kinds = ["--cached", "--others", "--exclude-standard"];
+		const files = await git(["ls-files", "-z", ...kinds, "--", ...paths]);
+		return files.split("\0").filter(Boolean);
+	};
+	const apps = readdirSync(join(root, "apps"), { withFileTypes: true })
+		.filter((entry) => entry.isDirectory() && !otherApps.includes(entry.name))
+		.map((entry) => entry.name);
+	return {
+		code: digest(root, [
+			...(await list([...included, ...excluded])),
+			...(await list(copiedFixtures)),
+			...filesIn(root, toolchain),
+		]),
+		config: digest(root, [
+			...sharedConfig,
+			...apps.flatMap((app) => appConfig.map((file) => `apps/${app}/${file}`)),
+		]),
+	};
 }

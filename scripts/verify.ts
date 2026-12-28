@@ -108,6 +108,7 @@ function run(
 		});
 		let stdout = "";
 		let stderr = "";
+		child.stdout?.setEncoding("utf8");
 		child.stdout?.on("data", (chunk) => {
 			stdout += chunk;
 		});
@@ -156,8 +157,7 @@ function readState(): State | undefined {
 }
 
 async function checkout() {
-	const git = (args: string[], env?: NodeJS.ProcessEnv) =>
-		run("git", args, { capture: true, env });
+	const git = (args: string[]) => run("git", args, { capture: true });
 	return {
 		head: (await git(["rev-parse", "HEAD"])).trim(),
 		dirty: (await git(["status", "--porcelain"])).trim() !== "",
@@ -422,6 +422,7 @@ function storedCredentials() {
 }
 
 async function drive(args: string[]) {
+	rmSync(oldSession, { force: true });
 	const anonymous = args.includes("--anonymous");
 	const trace = args.includes("--trace");
 	const file = args.find((arg) => !arg.startsWith("--"));
@@ -434,25 +435,64 @@ async function drive(args: string[]) {
 		throw new Error("No verification stack recorded. Run make verify-start.");
 	const stale = staleness(state, (await checkout()).inputs);
 	if (stale) throw new Error(stale);
-	rmSync(oldSession, { force: true });
 	await readiness();
-	const name = basename(file, extname(file));
+	const privateValues = storedCredentials();
+	const { chromium, expect } = createRequire(
+		join(root, "apps/web-e2e/package.json"),
+	)("@playwright/test");
+	const browser = await chromium.launch();
+	try {
+		const storageState = anonymous ? undefined : await signIn(browser);
+		await record({
+			browser,
+			expect,
+			storageState,
+			file,
+			trace,
+			state,
+			privateValues,
+		});
+	} catch (caught) {
+		// A failed sign-in names the account, or repeats what it typed.
+		throw new Error(evidenceText(errorMessage(caught), privateValues));
+	} finally {
+		await browser.close();
+	}
+}
+
+async function record({
+	browser,
+	expect,
+	storageState,
+	file,
+	trace,
+	state,
+	privateValues,
+}: {
+	// Playwright's own types aren't visible here.
+	// biome-ignore lint/suspicious/noExplicitAny: see above.
+	browser: any;
+	expect: unknown;
+	storageState?: object;
+	file: string;
+	trace: boolean;
+	state: State;
+	privateValues: string[];
+}) {
+	const clean = (text: string) => evidenceText(text, privateValues);
+	const title = basename(file, extname(file));
+	// The name goes into paths, which are printed as they are.
+	const name = clean(title) === title ? title : "journey";
 	const drive = `${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`;
 	const evidence = join(evidenceRoot, drive);
-	mkdirSync(evidence, { recursive: true });
-	const writeLine = (line: string) => {
+	const log = (text: string) => {
+		const line = clean(text);
 		appendFileSync(
 			join(evidence, "steps.log"),
 			`${new Date().toISOString()} ${line}\n`,
 		);
 		console.log(line);
 	};
-	const privateValues = storedCredentials();
-	const log = (text: string) => writeLine(evidenceText(text, privateValues));
-	const require = createRequire(join(root, "apps/web-e2e/package.json"));
-	const { chromium, expect } = require("@playwright/test");
-	const browser = await chromium.launch();
-	const storageState = anonymous ? undefined : await signIn(browser);
 	// The mask misses a page opened with window.open, so its video stays out of
 	// the evidence.
 	const videos = mkdtempSync(join(tmpdir(), "wallpaperdb-verify-videos-"));
@@ -486,6 +526,7 @@ async function drive(args: string[]) {
 			);
 	});
 	const page = await context.newPage();
+	mkdirSync(evidence, { recursive: true });
 	page.on("console", (message: { type: () => string; text: () => string }) => {
 		if (message.type() === "error") log(`console.error ${message.text()}`);
 	});
@@ -516,26 +557,36 @@ async function drive(args: string[]) {
 		await journey({ page, context, expect, ingress, step, capture });
 	} catch (caught) {
 		failure = caught;
-		const message = evidenceText(errorMessage(caught), privateValues);
-		writeLine(`FAIL ${message.split("\n")[0]}`);
+		log(`FAIL ${clean(errorMessage(caught)).split("\n")[0]}`);
 	}
-	await capture(failure ? "failure" : "final").catch((caught) =>
-		log(`capture failed ${errorMessage(caught)}`),
-	);
-	if (trace) {
-		const path = join(traces, `${drive}.zip`);
-		await context.tracing.stop({ path });
-		console.log(
-			`Never attach or share this trace; it holds sessions and typed text: ${path}`,
-		);
-	}
-	await context.close();
-	await browser.close();
-	copyFileSync(await page.video().path(), join(evidence, "journey.webm"));
+	// A journey can close its page, and the browser can crash. The result comes
+	// first, and one failed file doesn't stop the others.
 	const { inputs: _, ...stack } = state;
+	const result = {
+		journey: clean(basename(file)),
+		anonymous: !storageState,
+		status: failure ? "failed" : "passed",
+		error: failure ? clean(errorMessage(failure)) : undefined,
+		state: stack,
+	};
 	writeFileSync(
 		join(evidence, "result.json"),
-		`${JSON.stringify({ journey: evidenceText(basename(file), privateValues), anonymous, status: failure ? "failed" : "passed", error: failure ? evidenceText(errorMessage(failure), privateValues) : undefined, state: stack }, null, 2)}\n`,
+		`${JSON.stringify(result, null, 2)}\n`,
+	);
+	const save = (label: string, action: () => Promise<unknown>) =>
+		action().catch((caught) => log(`${label} failed ${errorMessage(caught)}`));
+	await save("capture", () => capture(failure ? "failure" : "final"));
+	if (trace)
+		await save("trace", async () => {
+			const path = join(traces, `${drive}.zip`);
+			await context.tracing.stop({ path });
+			console.log(
+				`Never attach or share this trace; it holds sessions and typed text: ${path}`,
+			);
+		});
+	await save("close", () => context.close());
+	await save("video", async () =>
+		copyFileSync(await page.video().path(), join(evidence, "journey.webm")),
 	);
 	console.log(`${failure ? "FAILED" : "PASSED"} evidence: ${evidence}`);
 	if (failure) process.exitCode = 1;

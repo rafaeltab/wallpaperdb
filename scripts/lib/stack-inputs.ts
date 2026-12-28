@@ -27,9 +27,11 @@ const included = [
 	"pnpm-workspace.yaml",
 	"turbo.json",
 ];
-const otherApps = ["factory", "web-e2e"];
+// The stack doesn't start these.
+const otherApps = ["factory", "tags", "web-e2e"];
 const excluded = [
 	...otherApps.map((app) => `apps/${app}/**`),
+	"infra/turbo-cache/**",
 	"packages/factory-*/**",
 	"packages/github-*/**",
 	"packages/test*/**",

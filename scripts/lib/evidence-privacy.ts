@@ -48,9 +48,11 @@ export function evidenceUrl(address: string) {
 const quotes = String.raw`(?:[\\"'\]]|%(?:25)*2[27])*`;
 const separator = String.raw`${quotes}\s*(?:[:=]|%(?:25)*3[ad])\s*`;
 const secretKey = String.raw`(?:(?:password|passwd|pwd|secret|token|api[-_]?key|credentials?|signature|session|jwt)|(?<![a-z])(?:pass|otp)(?![a-z]))[\w-]*`;
-// A quoted value ends at a quote with as many backslashes as the first. Without
-// quotes, a value can hold spaces, so it ends with the line or parameter.
-const secretValue = String.raw`(?:(\\+)(["'])[\s\S]*?(?<!\\)\2\3|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S.*?(?=&[\w-]+=|\n|$))`;
+// A quoted value ends at a quote with as many backslashes as the first. If more
+// text follows, that quote can be part of the value, so the rest of the line
+// goes too. Without quotes, a value can hold spaces.
+const quotedValue = String.raw`(?:(\\+)(["'])[\s\S]*?(?<!\\)\2\3|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')(?:(?=[ \t]*(?:[,;})\]&\n]|$))|.*)`;
+const secretValue = String.raw`(?:${quotedValue}|\S.*?(?=&[\w-]+=|\n|$))`;
 
 // Each keeps the part that says what was left out.
 const secrets: [RegExp, string][] = [
@@ -64,7 +66,13 @@ const secrets: [RegExp, string][] = [
 	[/\b(bearer(?:[ \t]|%20)+)(?!tokens?\b)[^\s"',;]+/gi, "$1"],
 	[/\b([Bb][Aa][Ss][Ii][Cc](?:[ \t]|%20)+)(?=\S*[\dA-Z=])[\w+/=]{8,}/g, "$1"],
 	[new RegExp(`(${secretKey}${separator})${secretValue}`, "gi"), "$1"],
-	[new RegExp(String.raw`(code${separator}["'\\]*)\d{4,8}\b`, "gi"), "$1"],
+	[
+		new RegExp(
+			String.raw`((?<!(?:status|exit|error|closed?)[-_ ,]{0,2})code${separator}["'\\]*)\d{4,8}\b`,
+			"gi",
+		),
+		"$1",
+	],
 	[/\beyJ[\w-]+(?:\.[\w-]+)+/g, ""],
 	// Playwright's call log repeats what a journey typed.
 	[
@@ -96,16 +104,31 @@ function isLabel(address: string, before = "") {
 	return /\w/.test(before) && /^(?:\/[\w.%-]{1,5})+$/.test(address);
 }
 
+// Playwright cuts long page text short and ends it with "…".
+function shapesOf(value: string) {
+	const cut = Array.from(
+		{ length: Math.min(value.length, 64) - 3 },
+		(_, at) => `${value.slice(0, at + 4)}…`,
+	);
+	return [value, JSON.stringify(value).slice(1, -1), ...cut];
+}
+
 function withoutValues(text: string, values: Iterable<string>) {
+	const hidden = new Uint8Array(text.length);
 	const shapes = [...values]
 		.filter((value) => value.length > 3)
-		.sort((a, b) => b.length - a.length)
-		.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)])
-		.map((value) => value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
-	return text.replace(
-		new RegExp([redacted, ...shapes].join("|"), "g"),
-		redacted,
-	);
+		.flatMap(shapesOf);
+	for (const shape of [redacted, ...shapes])
+		for (
+			let at = text.indexOf(shape);
+			at >= 0;
+			at = text.indexOf(shape, at + 1)
+		)
+			hidden.fill(1, at, at + shape.length);
+	return text.replace(/[\s\S]/g, (character, at: number) => {
+		if (!hidden[at]) return character;
+		return hidden[at - 1] ? "" : redacted;
+	});
 }
 
 export function evidenceText(
@@ -120,7 +143,7 @@ export function evidenceText(
 					isLabel(address, whole[offset - 1]) ? address : evidenceUrl(address),
 			)
 			.replace(
-				/[^\s"'`<>()/:=,;&@][^\s"`<>()/:=,;&@]{0,63}(?:@|%(?:25)*40)[\p{L}\p{N}.-]{1,255}\.\p{L}{2,}/giu,
+				/[^\s"'`<>()/:=,;&@][^\s"`<>()/:=,;&@]{0,63}(?:@|%(?:25)*40)(?:[\p{L}\p{N}.-]{1,255}\.\p{L}{2,}|[\p{L}\p{N}.-]{0,255}…)/giu,
 				"<email>",
 			),
 	);

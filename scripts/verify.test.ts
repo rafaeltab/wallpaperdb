@@ -7,13 +7,45 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, type TestContext } from "vitest";
 import {
 	fixture,
 	recordStack,
 	startReadyServer,
 } from "./test-fixtures/verify-stack.ts";
 import { commandTests } from "./test-tags.ts";
+
+// Started with an uncommitted edit, which its images contain.
+async function startedStack(t: TestContext) {
+	const f = await fixture(t);
+	const write = (path: string, text: string) => {
+		mkdirSync(dirname(join(f.checkout, path)), { recursive: true });
+		writeFileSync(join(f.checkout, path), text);
+	};
+	write(".gitignore", ".env\n.authority.json\n.generated.conf\n.worktree\n");
+	write("apps/web/.env", "KEY=start");
+	write("infra/nats/.generated.conf", "start");
+	write("apps/web/index.html", "committed");
+	const { commit } = f.useRealGit();
+	commit();
+	write("apps/web/index.html", "edited before start");
+	const pidFile = join(f.root, "ready.pid");
+	t.onTestFinished(() => {
+		process.kill(Number(readFileSync(pidFile, "utf8")));
+	});
+	const started = await f.verify("start", {
+		FAKE_DOCKER_START_READY_PORT: String(f.ports[0]),
+		FAKE_DOCKER_READY_PID_FILE: pidFile,
+	});
+	expect(started.status, started.stderr).toBe(0);
+	const doctor = async () =>
+		(
+			await f.verify("doctor", {
+				FAKE_DOCKER_INGRESS_OWNER: "wallpaperdb-test-verify-caddy-1\n",
+			})
+		).stderr;
+	return { f, doctor, write, commit };
+}
 
 describe("verification stack ownership", commandTests, () => {
 	test("unknown command prints usage and exits 2", async (t) => {
@@ -221,33 +253,8 @@ describe("verification stack ownership", commandTests, () => {
 		expect(missingStack.stderr).toContain("No verification stack recorded");
 	});
 
-	test("drive and doctor refuse a stack whose apps changed, and nothing else", async (t) => {
-		const f = await fixture(t);
-		const write = (path: string, text: string) => {
-			mkdirSync(dirname(join(f.checkout, path)), { recursive: true });
-			writeFileSync(join(f.checkout, path), text);
-		};
-		write("apps/web/index.html", "committed");
-		write(".gitignore", ".env\n.authority.json\n.worktree\n");
-		write("apps/web/.env", "KEY=start");
-		const git = f.useRealGit();
-		git.commit();
-		write("apps/web/index.html", "edited before start");
-		const pidFile = join(f.root, "ready.pid");
-		t.onTestFinished(() => {
-			process.kill(Number(readFileSync(pidFile, "utf8")));
-		});
-		const started = await f.verify("start", {
-			FAKE_DOCKER_START_READY_PORT: String(f.ports[0]),
-			FAKE_DOCKER_READY_PID_FILE: pidFile,
-		});
-		expect(started.status, started.stderr).toBe(0);
-		const doctor = async () =>
-			(
-				await f.verify("doctor", {
-					FAKE_DOCKER_INGRESS_OWNER: "wallpaperdb-test-verify-caddy-1\n",
-				})
-			).stderr;
+	test("a running stack accepts changes that its apps don't use", async (t) => {
+		const { doctor, write, commit } = await startedStack(t);
 
 		for (const path of [
 			".agents/skills/drive.ts",
@@ -258,32 +265,45 @@ describe("verification stack ownership", commandTests, () => {
 			"apps/web/src/page.test.tsx",
 			"apps/web-e2e/.env",
 			"apps/factory/src/index.ts",
+			"apps/tags/src/index.ts",
 			"packages/factory-http/src/index.ts",
 			"scripts/verify.ts",
 		])
 			write(path, "changed");
+
 		expect(await doctor()).toBe("");
-		git.commit();
+		commit();
 		expect(await doctor()).toBe("");
+	});
+
+	test("a running stack goes stale when its apps' code changes", async (t) => {
+		const { f, doctor, write, commit } = await startedStack(t);
+		const stale = "Code of the running apps changed since start";
 
 		write("apps/web/new.ts", "untracked");
-		expect(await doctor()).toContain("Code of the running apps changed");
-		git.commit();
-		expect(await doctor()).toContain("Code of the running apps changed");
+		expect(await doctor()).toContain(stale);
+		commit();
+		expect(await doctor()).toContain(stale);
 		rmSync(join(f.checkout, "apps/web/new.ts"));
 		expect(await doctor()).toBe("");
+		write("apps/web/index.html", "edited after start");
+		expect(await doctor()).toContain(stale);
+	});
 
-		const authority = readFileSync(
-			join(f.checkout, "apps/asset/.authority.json"),
-			"utf8",
-		);
-		f.authorize(["http://localhost:1"]);
-		expect(await doctor()).toContain("Configuration of the running apps");
-		write("apps/asset/.authority.json", authority);
-		write("apps/web/.env", "KEY=changed");
+	test.for([
+		"apps/web/.env",
+		"apps/asset/.authority.json",
+		"infra/nats/.generated.conf",
+	])("a running stack goes stale when %s changes", async (path, t) => {
+		const { f, doctor, write } = await startedStack(t);
+
+		write(path, "changed");
+
+		const stale = "Configuration of the running apps changed since start";
+		expect(await doctor()).toContain(stale);
 		const drive = await f.verify(["drive", "journey.ts"]);
 		expect(drive.status).toBe(1);
-		expect(drive.stderr).toContain("Configuration of the running apps");
+		expect(drive.stderr).toContain(stale);
 		expect(existsSync(f.evidence)).toBe(false);
 	});
 

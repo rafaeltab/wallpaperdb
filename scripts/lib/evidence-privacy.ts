@@ -41,15 +41,18 @@ export function evidenceUrl(address: string) {
 // Each keeps the part that says what was left out.
 const secrets: [RegExp, string][] = [
 	[/\b((?:set-)?cookie|authorization)(["']?[ \t]*[:=][ \t]*)\S.*/gi, "$1$2"],
-	[/\b(bearer[ \t]+)[^\s"',;]+/gi, "$1"],
+	[/\b(bearer[ \t]+)(?!tokens?\b)[^\s"',;]+/gi, "$1"],
 	[/\b(Basic[ \t]+)(?=\S*[\dA-Z=])[\w+/=]{8,}/g, "$1"],
 	[
-		/((?:password|passwd|secret|token|api[-_]?key|credentials?|signature|session|jwt)[\w-]*[\\"'\]]*[ \t]*[:=][ \t]*)(?:\\*"[^"]*"|\\*'[^']*'|[^\s,;&"']+)/gi,
+		/((?:password|passwd|secret|token|api[-_]?key|credentials?|signature|session|jwt)[\w-]*[\\"'\]]*[ \t]*[:=][ \t]*)(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\\*'[^']*'|[^\s,;&"']+)/gi,
 		"$1",
 	],
 	[/\beyJ[\w-]+(?:\.[\w-]+)+/g, ""],
 	// Playwright's call log repeats what a journey typed.
-	[/\b(fill|type|pressSequentially)\(.*\)/g, "$1("],
+	[
+		/\b(fill|type|pressSequentially)\((?:"[\s\S]*?"\)(?=[ \t]*(?:\n|$))|.*\))/g,
+		"$1(",
+	],
 	[/([\\/](?:home|users)[\\/]+)[^\\/\s"'<>]+/gi, "$1"],
 ];
 
@@ -68,6 +71,11 @@ function withoutSecrets(text: string) {
 				? redacted
 				: word,
 		);
+}
+
+// Such as the rest of "1/1200" or "PNG/JPEG".
+function isLabel(address: string, before = "") {
+	return /\w/.test(before) && /^(?:\/[\w.%-]{1,5})+$/.test(address);
 }
 
 function withoutValues(text: string, values: Iterable<string>) {
@@ -91,7 +99,8 @@ export function evidenceText(
 		withoutValues(stripVTControlCharacters(text), privateValues)
 			.replace(
 				/(?:(?:\b[a-z][a-z\d+.-]{0,20}:)?\/|\b(?:data|blob):)[^\s"]*[^\s"'`<>.,:;!?()[\]{}]/gi,
-				evidenceUrl,
+				(address, offset: number, whole: string) =>
+					isLabel(address, whole[offset - 1]) ? address : evidenceUrl(address),
 			)
 			.replace(
 				/[^\s"'`<>()/:=,;&@][^\s"`<>()/:=,;&@]{0,63}(?:@|%(?:25)*40)[\p{L}\p{N}.-]{1,255}\.\p{L}{2,}/giu,

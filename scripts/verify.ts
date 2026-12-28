@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
 	appendFileSync,
 	existsSync,
-	lstatSync,
 	mkdirSync,
+	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	renameSync,
@@ -57,7 +56,7 @@ type State = {
 	head: string;
 	dirty: boolean;
 	// Missing when an older version of this script started the stack.
-	changes?: string;
+	tree?: string;
 	startedAt: string;
 };
 
@@ -71,10 +70,11 @@ const worktree = readEnvFile(join(root, ".worktree"));
 if (!worktree.COMPOSE_PROJECT_NAME || !worktree.INGRESS_PORT)
 	throw new Error("Incomplete .worktree. Run make install first.");
 const project = `${worktree.COMPOSE_PROJECT_NAME.slice(0, 55)}-verify`;
-const home = join(
-	process.env.VERIFY_HOME || join(tmpdir(), "wallpaperdb-verify"),
-	project,
-);
+const verifyHome =
+	process.env.VERIFY_HOME || join(tmpdir(), "wallpaperdb-verify");
+const home = join(verifyHome, project);
+// Outside the tree that people copy evidence from.
+const traces = join(`${verifyHome}-traces`, project);
 const stateFile = join(home, "state.json");
 const evidenceRoot = join(home, "evidence");
 const ingress = `http://localhost:${worktree.INGRESS_PORT}`;
@@ -90,12 +90,16 @@ delete environment.PLAYWRIGHT_BASE_URL;
 function run(
 	command: string,
 	args: readonly string[],
-	{ capture = false, timeout = 1_200_000 } = {},
+	{
+		capture = false,
+		timeout = 1_200_000,
+		env = {},
+	}: { capture?: boolean; timeout?: number; env?: NodeJS.ProcessEnv } = {},
 ): Promise<string> {
 	return new Promise((done, fail) => {
 		const child = spawn(command, args, {
 			cwd: root,
-			env: environment,
+			env: { ...environment, ...env },
 			stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
 			timeout,
 		});
@@ -148,26 +152,24 @@ function readState(): State | undefined {
 	return value;
 }
 
-// Identifies the uncommitted code. Agent instructions and Markdown don't reach
-// the running apps, so editing a recipe between drives is fine.
-async function uncommittedChanges() {
-	const paths = ["--", ".", ":(exclude).agents", ":(exclude)*.md"];
-	const hash = createHash("sha256").update(
-		await run("git", ["diff", "HEAD", "--binary", "--no-ext-diff", ...paths], {
+// Hashes the code as if it were committed, without touching the user's index.
+// Agent instructions and Markdown don't reach the running apps, so editing a
+// recipe between drives is fine.
+async function codeTree() {
+	const directory = mkdtempSync(join(tmpdir(), "wallpaperdb-verify-index-"));
+	const git = (...args: string[]) =>
+		run("git", args, {
 			capture: true,
-		}),
-	);
-	const untracked = await run(
-		"git",
-		["ls-files", "--others", "--exclude-standard", "-z", ...paths],
-		{ capture: true },
-	);
-	for (const path of untracked.split("\0").filter(Boolean)) {
-		hash.update(`\0${path}\0`);
-		const file = join(root, path);
-		if (lstatSync(file).isFile()) hash.update(readFileSync(file));
+			env: { GIT_INDEX_FILE: join(directory, "index") },
+		});
+	try {
+		await git("read-tree", "HEAD");
+		const excluded = [":(exclude).agents", ":(exclude)*.md"];
+		await git("add", "--all", "--", ".", ...excluded);
+		return (await git("write-tree")).trim();
+	} finally {
+		rmSync(directory, { recursive: true });
 	}
-	return hash.digest("hex");
 }
 
 async function checkout() {
@@ -178,7 +180,7 @@ async function checkout() {
 	return {
 		head,
 		dirty: status.trim() !== "",
-		changes: await uncommittedChanges(),
+		tree: await codeTree(),
 	};
 }
 
@@ -189,7 +191,7 @@ function staleness(
 	const moved =
 		current.head !== state.head
 			? "HEAD moved"
-			: current.changes !== state.changes && "Code changed";
+			: current.tree !== state.tree && "Code changed";
 	return moved
 		? `${moved} since start; images run older code. Restart with make verify-stop verify-start.`
 		: undefined;
@@ -526,13 +528,14 @@ async function drive(args: string[]) {
 		await journey({ page, context, expect, ingress, step, capture });
 	} catch (caught) {
 		failure = caught;
-		log(`FAIL ${errorMessage(caught).split("\n")[0]}`);
+		const message = evidenceText(errorMessage(caught), privateValues);
+		writeLine(`FAIL ${message.split("\n")[0]}`);
 	}
 	await capture(failure ? "failure" : "final").catch((caught) =>
 		log(`capture failed ${errorMessage(caught)}`),
 	);
 	if (trace) {
-		const path = join(home, "traces", `${drive}.zip`);
+		const path = join(traces, `${drive}.zip`);
 		await context.tracing.stop({ path });
 		console.log(
 			`Never attach or share this trace; it holds sessions and typed text: ${path}`,

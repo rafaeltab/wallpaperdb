@@ -136,7 +136,7 @@ describe("private data in a real browser", {
 	...commandTests,
 	timeout: 60_000,
 }, () => {
-	test("recorded frames look the same whatever private value the page shows", async (t) => {
+	test("screenshots look the same whatever private value the page shows", async (t) => {
 		const f = await fixture(t);
 		recordStack(f.stateFile);
 		f.installRealPlaywright();
@@ -168,6 +168,30 @@ describe("private data in a real browser", {
 
 		expect(result.error).toBeUndefined();
 		expect(result.status).toBe("passed");
+	});
+
+	test("a page with long unbroken text stays usable", async (t) => {
+		const f = await fixture(t);
+		recordStack(f.stateFile);
+		f.installRealPlaywright();
+		const long = `${"a".repeat(200_000)}@`;
+		await startReadyServer(
+			t,
+			f.ports[0],
+			`<p id="count"></p><p hidden>${long}</p><script>"${long}"</script>`,
+		);
+
+		const { result } = await runJourney(
+			f,
+			`export default async ({ page, expect }) => {
+				await page.goto("/web/");
+				for (const count of ["1", "2", "3"])
+					await page.locator("#count").evaluate((node, text) => { node.textContent = text; }, count);
+				await expect(page.locator("#count")).toHaveText("3");
+			};`,
+		);
+
+		expect(result.status, result.error).toBe("passed");
 	});
 
 	test("text evidence of a failed sign-in holds none of the typed values", async (t) => {

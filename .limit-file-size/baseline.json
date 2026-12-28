@@ -1,7 +1,7 @@
 {
   "version": "0.0.1",
   "metrics": ["characters"],
-  "count": 104,
+  "count": 103,
   "baseline": {
     "apps/asset/src/adapters/image/encoding.ts": [25156],
     "apps/asset/src/adapters/sources/postgres.ts": [23971],
@@ -34,7 +34,6 @@
     "apps/factory/test/v2-commands-composition.test.ts": [72420],
     "apps/factory/test/v2-live.test.ts": [270163],
     "apps/factory/test/v2-refresh-composition.test.ts": [27691],
-    "apps/gateway/test/nats.test.ts": [33487],
     "apps/user/src/adapters/pictures/picture-encoder.mts": [28041],
     "apps/user/test/events.test.ts": [36699],
     "apps/user/test/picture-attachment-roundtrip.test.ts": [25818],

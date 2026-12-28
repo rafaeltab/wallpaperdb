@@ -27,6 +27,7 @@ export interface PublishWallpaperOptions extends EventOccurrenceOptions {
 
 export interface DeleteWallpaperOptions extends EventOccurrenceOptions {
   readonly assetId?: string;
+  readonly version?: number;
 }
 
 export interface MeasureColorsOptions extends EventOccurrenceOptions {
@@ -59,7 +60,7 @@ export function buildWallpaperPublished(
     sourceId: options.sourceId ?? `source-${wallpaperId}`,
     occurrence: occurrenceOf(
       'https://wallpaperdb/wallpaper',
-      `published-${wallpaperId}-${version}`,
+      `wallpaper-published-${wallpaperId}-${version}`,
       options
     ),
   };
@@ -69,11 +70,16 @@ export function buildWallpaperDeleted(
   wallpaperId: string,
   options: DeleteWallpaperOptions = {}
 ): Extract<ProjectionChange, { _tag: 'WallpaperDeleted' }> {
+  const version = options.version ?? 2;
   return {
     _tag: 'WallpaperDeleted',
     wallpaperId,
     assetId: options.assetId ?? `asset-${wallpaperId}`,
-    occurrence: occurrenceOf('https://wallpaperdb/wallpaper', `deleted-${wallpaperId}`, options),
+    occurrence: occurrenceOf(
+      'https://wallpaperdb/wallpaper',
+      `wallpaper-deleted-${wallpaperId}-${version}`,
+      options
+    ),
   };
 }
 
@@ -89,7 +95,7 @@ export function buildAssetCapabilitiesAnnounced(
     snapshot: { assetId, revision, terminal, ...(terminal ? emptyDelivery : delivery) },
     occurrence: occurrenceOf(
       'https://wallpaperdb/asset',
-      `${terminal ? 'ended' : 'announced'}-${assetId}-${revision}`,
+      `asset-capabilities-${terminal ? 'ended' : 'announced'}-${assetId}-${revision}`,
       options
     ),
   };
@@ -111,7 +117,7 @@ export function buildAssetColorsMeasured(
     revision,
     occurrence: occurrenceOf(
       'https://wallpaperdb/color-extractor',
-      `measured-${assetId}-${sourceId}-${colorName}-${revision}`,
+      `asset-colors-measured-${assetId}-${sourceId}-${colorName}-${revision}`,
       options
     ),
     descriptor: options.descriptor ?? fixture.descriptor,
@@ -132,7 +138,7 @@ export function buildProfilePublished(
     profile,
     occurrence: occurrenceOf(
       'wallpaperdb/profile',
-      `published-${profile.id}-${profile.version}`,
+      `profile-published-${profile.id}-${profile.version}`,
       options
     ),
   };
@@ -147,7 +153,11 @@ export function buildProfileDeleted(
     _tag: 'ProfileDeleted',
     profileId,
     version,
-    occurrence: occurrenceOf('wallpaperdb/profile', `deleted-${profileId}-${version}`, options),
+    occurrence: occurrenceOf(
+      'wallpaperdb/profile',
+      `profile-deleted-${profileId}-${version}`,
+      options
+    ),
   };
 }
 

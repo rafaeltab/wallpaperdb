@@ -1,3 +1,4 @@
+import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../src/capabilities/projection/index.js';
 import { originalOnlyDelivery } from './dsl/domain/assets.js';
@@ -5,15 +6,17 @@ import { buildProfile } from './dsl/domain/catalogue.js';
 import {
   buildAssetCapabilitiesAnnounced,
   buildAssetColorsMeasured,
+  buildCloudEvent,
   buildProfileDeleted,
   buildProfilePublished,
   buildWallpaperDeleted,
   buildWallpaperPublished,
 } from './dsl/domain/events.js';
+import { GatewayStackProtocol } from './dsl/protocols/gateway-protocol.js';
 import { functionalDetailTests } from './tags.js';
 
 const later = '2026-01-02T00:00:00.000Z';
-const identity = ({ occurrence }: ProjectionChange) => `${occurrence.source} ${occurrence.id}`;
+const eventIdOf = ({ occurrence }: ProjectionChange) => occurrence.id;
 
 describe('Event builders', functionalDetailTests, () => {
   it('give every fact about one entity its own default event ID', () => {
@@ -22,6 +25,7 @@ describe('Event builders', functionalDetailTests, () => {
       buildWallpaperPublished('kept', { version: 2 }),
       buildWallpaperPublished('kept', { version: 2, occurredAt: later }),
       buildWallpaperDeleted('kept'),
+      buildWallpaperDeleted('kept', { version: 3 }),
       buildWallpaperDeleted('kept', { occurredAt: later }),
       buildAssetCapabilitiesAnnounced('kept', '1'),
       buildAssetCapabilitiesAnnounced('kept', '2'),
@@ -34,11 +38,11 @@ describe('Event builders', functionalDetailTests, () => {
       buildProfileDeleted('kept', 2),
     ];
 
-    expect(new Set(facts.map(identity)).size).toBe(facts.length);
+    expect(new Set(facts.map(eventIdOf)).size).toBe(facts.length);
   });
 
   it('repeat the event ID when the same fact is delivered again', () => {
-    const publish = () => identity(buildWallpaperPublished('kept', { version: 2 }));
+    const publish = () => eventIdOf(buildWallpaperPublished('kept', { version: 2 }));
 
     expect(publish()).toBe(publish());
   });
@@ -56,5 +60,33 @@ describe('Event builders', functionalDetailTests, () => {
     ]) {
       expect(occurrence.id).toBe(eventId);
     }
+  });
+
+  it('match the default CloudEvent timestamp inside default stack event IDs', async () => {
+    const decodeEnvelope = Schema.decodeUnknownSync(
+      Schema.Struct({ id: Schema.String, time: Schema.String })
+    );
+    const stack = new GatewayStackProtocol();
+    const published: Array<{ readonly id: string; readonly time: string }> = [];
+    stack.publish = async (_subject, event) => {
+      published.push(decodeEnvelope(event));
+    };
+
+    await stack.publishWallpaper({ wallpaperId: 'kept', profileId: 'owner' });
+    await stack.deleteWallpaper({ wallpaperId: 'kept' });
+    await stack.publishCapabilities({ assetId: 'asset-kept' });
+    await stack.publishAssetColors({ assetId: 'asset-kept', sourceId: 'source-kept' });
+
+    const defaultEvent = buildCloudEvent({
+      source: 'test',
+      id: 'id',
+      type: 'test',
+      data: {},
+    });
+    for (const event of published) {
+      expect(event.time).toBe(defaultEvent.time);
+      expect(event.id).toContain(event.time);
+    }
+    expect(new Set(published.map((event) => event.id)).size).toBe(published.length);
   });
 });

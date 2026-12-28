@@ -20,6 +20,7 @@ import {
   buildAssetColorsMeasured,
   buildCloudEvent,
   buildProfilePublished,
+  buildWallpaperDeleted,
   buildWallpaperPublished,
 } from '../domain/events.js';
 import { RealStackCatalogueDriver } from '../drivers/real-stack-catalogue-driver.js';
@@ -213,7 +214,7 @@ export class GatewayStackProtocol {
     type: string,
     id: string,
     data: object,
-    { time = '2026-09-15T12:00:00.000Z', awaitProjection }: OccurrenceOptions = {}
+    { time = DEFAULT_TIMESTAMP, awaitProjection }: OccurrenceOptions = {}
   ) {
     await this.publish(
       type,
@@ -318,14 +319,19 @@ export class GatewayStackProtocol {
     }
   ) {
     const version = options.version ?? 2;
+    const assetId = options.assetId ?? `asset_${options.wallpaperId}`;
     await this.publishCloudEvent(
       'wallpaper',
       'wallpaper.deleted',
-      options.eventId ??
-        `deleted-${options.wallpaperId}-${version}-${options.time ?? DEFAULT_TIMESTAMP}`,
+      buildWallpaperDeleted(options.wallpaperId, {
+        assetId,
+        version,
+        eventId: options.eventId,
+        occurredAt: options.time,
+      }).occurrence.id,
       {
         wallpaperId: options.wallpaperId,
-        assetId: options.assetId ?? `asset_${options.wallpaperId}`,
+        assetId,
         version,
       },
       options

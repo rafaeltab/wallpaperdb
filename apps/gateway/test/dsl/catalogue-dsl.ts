@@ -194,10 +194,20 @@ export class CatalogueDomainDsl<
   }
 
   expectCompleted(result: WriteResult) {
+    if (result._tag === 'Acknowledged') {
+      throw new Error(
+        'Cannot assert Completed on an Acknowledged write: the real stack only observes broker acknowledgement, not whether Gateway applied or ignored the event'
+      );
+    }
     expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Completed' } });
   }
 
   expectIgnored(result: WriteResult) {
+    if (result._tag === 'Acknowledged') {
+      throw new Error(
+        'Cannot assert Ignored on an Acknowledged write: the real stack only observes broker acknowledgement, not whether Gateway applied or ignored the event'
+      );
+    }
     expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Ignored' } });
   }
 

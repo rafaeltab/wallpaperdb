@@ -145,8 +145,6 @@ describe('Gateway composition with real adapters', () => {
       const outdated = await scope.publishWallpaper('kept', { profileId: 'former', version: 1 });
 
       await scope.expectWallpaperVisible('kept', { profileId: 'owner' });
-      expect(() => scope.expectCompleted(outdated)).toThrow();
-      expect(() => scope.expectIgnored(outdated)).toThrow();
       scope.expectAcknowledged(outdated);
     }
   );

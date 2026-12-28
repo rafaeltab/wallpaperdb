@@ -107,6 +107,8 @@ export abstract class CatalogueServiceQueries {
     return captureCatalogue(
       Effect.gen(function* () {
         const items: WallpaperWithProfile[] = [];
+        const seenCursors = new Set<string>();
+        const seenWallpapers = new Set<string>();
         let after: string | undefined;
         do {
           const remaining = (query.first ?? Number.POSITIVE_INFINITY) - items.length;
@@ -120,6 +122,8 @@ export abstract class CatalogueServiceQueries {
             throw new Error(`Catalogue searchWallpapers failed: ${outcome._tag}`);
           }
           const { wallpapers, pageInfo } = outcome.value;
+          const seenBefore = seenWallpapers.size;
+          for (const wallpaper of wallpapers) seenWallpapers.add(wallpaper.wallpaperId);
           const profiles = yield* catalogue.profiles(wallpapers.map((item) => item.profileId));
           items.push(
             ...wallpapers.map((item, index) => ({
@@ -128,7 +132,16 @@ export abstract class CatalogueServiceQueries {
               profile: profiles[index] ?? null,
             }))
           );
-          after = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
+          const next = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
+          if (next !== undefined) {
+            if (seenCursors.has(next) || seenWallpapers.size === seenBefore) {
+              throw new Error(
+                `Wallpaper search did not advance: it repeated the page before cursor ${next}`
+              );
+            }
+            seenCursors.add(next);
+          }
+          after = next;
         } while (after);
         return items;
       })

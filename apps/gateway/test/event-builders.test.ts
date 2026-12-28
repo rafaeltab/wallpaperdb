@@ -1,3 +1,4 @@
+import { WallpaperColorsExtractedEventSchema } from '@wallpaperdb/events';
 import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../src/capabilities/projection/index.js';
@@ -62,6 +63,47 @@ describe('Event builders', functionalDetailTests, () => {
     }
   });
 
+  it('disambiguates component boundaries and keeps default event IDs within schema limits', () => {
+    expect(buildAssetColorsMeasured('a', 'b-c').occurrence.id).not.toBe(
+      buildAssetColorsMeasured('a-b', 'c').occurrence.id
+    );
+    expect(buildAssetCapabilitiesAnnounced('a', 'b-c').occurrence.id).not.toBe(
+      buildAssetCapabilitiesAnnounced('a-b', 'c').occurrence.id
+    );
+
+    const longAsset = `asset_${'a'.repeat(40)}`;
+    const longSource = `source_${'s'.repeat(40)}`;
+    const measured = buildAssetColorsMeasured(longAsset, longSource);
+    const maxAsset = 'x'.repeat(256);
+    const maxSource = 'y'.repeat(256);
+
+    for (const fact of [
+      measured,
+      buildAssetColorsMeasured(maxAsset, maxSource),
+      buildWallpaperPublished(maxAsset),
+      buildWallpaperDeleted(maxAsset),
+      buildAssetCapabilitiesAnnounced(maxAsset, '1'.repeat(64)),
+      buildProfilePublished(buildProfile(maxAsset, 'artist')),
+      buildProfileDeleted(maxAsset, 2),
+    ]) {
+      expect(fact.occurrence.id.length).toBeLessThanOrEqual(128);
+    }
+
+    expect(
+      WallpaperColorsExtractedEventSchema.safeParse({
+        eventId: measured.occurrence.id,
+        eventType: 'wallpaper.colors.extracted',
+        timestamp: measured.occurrence.occurredAt,
+        schemaVersion: 2,
+        assetId: measured.assetId,
+        sourceId: measured.sourceId,
+        revision: measured.revision,
+        provenance: measured.provenance,
+        measurements: measured.descriptor,
+      }).success
+    ).toBe(true);
+  });
+
   it('match the default CloudEvent timestamp inside default stack event IDs', async () => {
     const decodeEnvelope = Schema.decodeUnknownSync(
       Schema.Struct({ id: Schema.String, time: Schema.String })
@@ -84,10 +126,24 @@ describe('Event builders', functionalDetailTests, () => {
       data: {},
     });
     expect(published).toHaveLength(4);
-    for (const event of published) {
-      expect(event.time).toBe(defaultEvent.time);
-      expect(event.id).toContain(event.time);
-    }
+    expect(published.map((event) => event.time)).toEqual(Array(4).fill(defaultEvent.time));
+    expect(published.map((event) => event.id)).toEqual([
+      buildWallpaperPublished('kept', { profileId: 'owner', occurredAt: defaultEvent.time })
+        .occurrence.id,
+      buildWallpaperDeleted('kept', { occurredAt: defaultEvent.time }).occurrence.id,
+      buildAssetCapabilitiesAnnounced('asset-kept', '1', originalOnlyDelivery, {
+        occurredAt: defaultEvent.time,
+      }).occurrence.id,
+      buildAssetColorsMeasured('asset-kept', 'source-kept', { occurredAt: defaultEvent.time })
+        .occurrence.id,
+    ]);
     expect(new Set(published.map((event) => event.id)).size).toBe(published.length);
+
+    await stack.publishWallpaper({ wallpaperId: 'kept', profileId: 'owner', time: later });
+    expect(published[4]).toEqual({
+      time: later,
+      id: buildWallpaperPublished('kept', { profileId: 'owner', occurredAt: later }).occurrence.id,
+    });
+    expect(published[4]?.id).not.toBe(published[0]?.id);
   });
 });

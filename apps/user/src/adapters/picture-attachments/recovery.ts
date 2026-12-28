@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { Erasures } from '../../capabilities/erasure/index.js';
+import { ErasureResults } from '../../capabilities/erasure/index.js';
 import {
   AttachmentDelivery,
   PictureAttachments,
@@ -15,7 +15,7 @@ export const recoverConfirmation = (id: string) =>
     const decoded = decodeConfirmation(new TextEncoder().encode(payload));
     if (decoded.kind === 'invalid') return false;
     const attachments = yield* PictureAttachments;
-    const erasures = yield* Erasures;
+    const erasures = yield* ErasureResults;
     const result = yield* observeWorkflow(
       'user.workflow.recover-confirmation',
       decoded.context,

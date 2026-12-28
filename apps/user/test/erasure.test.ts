@@ -163,12 +163,40 @@ describe('User erasure', drivenAdapterIntegrationTests, () => {
       expect(targets(second)).toEqual(['assets', 'wallpapers']);
       expect(second.map(({ id }) => id)).not.toEqual(expect.arrayContaining([first[0]?.id]));
       expect(await test.receipt(token)).toMatchObject({ identityDeleted: true, completedAt: null });
-      await Promise.all(second.map((command) => test.confirm(command)));
+      for (const command of second) await test.confirm(command);
       expect(await test.receipt(token)).toMatchObject({ completedAt: null });
       await test.recordDue();
       expect(await test.receipt(token)).toMatchObject({ deletedWallpapers: 3, completedAt: start });
       later(DAY);
       expect(await test.dispatch()).toEqual({ completed: 0, failed: 0 });
+    });
+
+    it('waits for the first commands too when the identity was gone before they were confirmed', async () => {
+      const test = await erasures();
+      const token = await test.request();
+      await test.dispatch();
+      const early = test.sent.splice(0);
+      await test.deleteIdentities();
+      await test.dispatch();
+      const laterCommands = test.sent.splice(0);
+      for (const command of laterCommands) await test.confirm(command);
+      expect(await test.recordDue()).toEqual({ completed: 0, failed: 0 });
+      expect(await test.receipt(token)).toMatchObject({ completedAt: null });
+      for (const command of early) await test.confirm(command);
+      expect(await test.recordDue()).toEqual({ completed: 1, failed: 0 });
+      expect(await test.receipt(token)).toMatchObject({ completedAt: start });
+    });
+
+    it('completes when the last confirmations arrive together', async () => {
+      const test = await erasures();
+      for (let round = 0; round < 10; round++) {
+        const token = await test.request(`erased-${round}`);
+        await test.deleteIdentities();
+        await test.dispatch();
+        await Promise.all(test.sent.splice(0).map((command) => test.confirm(command)));
+        await test.recordDue();
+        expect(await test.receipt(token)).toMatchObject({ completedAt: start });
+      }
     });
 
     it('sends a command again until it is confirmed, ever less often but at least every 6 hours', async () => {
@@ -225,8 +253,8 @@ describe('User erasure', drivenAdapterIntegrationTests, () => {
       await test.dispatch();
       const [refused] = test.sent.splice(0).filter(({ target }) => target === 'assets');
       if (!refused) throw new Error('fixture command missing');
-      expect(await test.run((e) => e.refused(refused.id))).toBe('applied');
-      expect(await test.run((e) => e.refused(refused.id))).toBe('ignored');
+      expect(await test.refused(refused.id)).toBe('applied');
+      expect(await test.refused(refused.id)).toBe('ignored');
       expect(await test.confirm(refused)).toBe('ignored');
       later(3_599_999);
       await test.dispatch();
@@ -238,24 +266,31 @@ describe('User erasure', drivenAdapterIntegrationTests, () => {
       expect(next?.correlationId).toBe(refused.correlationId);
     });
 
-    it('correlates all commands of one erasure without naming the User', async () => {
+    it('correlates all commands of one erasure and gives re-erasures unrelated identities', async () => {
       const test = await erasures();
-      await test.request('user_private');
-      await test.request('other');
-      await test.dispatch();
-      await test.deleteIdentities();
-      await test.dispatch();
-      const ids = (user: string) =>
-        new Set(
-          test.sent
-            .filter(({ profileId }) => profileId === user)
-            .map(({ correlationId }) => correlationId)
-        );
-      expect(ids('user_private').size).toBe(1);
-      expect(ids('other').size).toBe(1);
-      expect(ids('user_private')).not.toEqual(ids('other'));
-      for (const command of test.sent)
-        expect(`${command.id}:${command.correlationId}`).not.toContain('private');
+      const ids: string[] = [];
+      for (let round = 0; round < 2; round++) {
+        await test.request('user_private');
+        await test.dispatch();
+        const [refused, other] = test.sent.splice(0);
+        if (!refused || !other) throw new Error('fixture commands missing');
+        await test.refused(refused.id);
+        await test.confirm(other);
+        await test.deleteIdentities();
+        later(3_600_000);
+        await test.dispatch();
+        const rest = test.sent.splice(0);
+        for (const command of rest) await test.confirm(command);
+        await test.recordDue();
+        const correlations = new Set([refused, other, ...rest].map((c) => c.correlationId));
+        expect(correlations.size).toBe(1);
+        ids.push(refused.id, refused.correlationId, other.id, ...rest.map(({ id }) => id));
+        later(14 * DAY);
+        await test.run((e) => e.removeExpired());
+      }
+      expect(ids).toHaveLength(12);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.filter((id) => id.includes('private'))).toEqual([]);
     });
 
     it('runs an erasure that started at the identity provider, and lets the User open its receipt', async () => {
@@ -305,9 +340,9 @@ describe('User erasure', drivenAdapterIntegrationTests, () => {
       later(1);
       expect(await test.receipt(token)).toBeNull();
       await test.run((e) => e.removeExpired());
-      expect(await database.sql()`select count(*)::int as n from erasure_receipts`).toEqual([
-        { n: 0 },
-      ]);
+      // Stepping back inside the visibility window proves the row itself was deleted.
+      later(-1);
+      expect(await test.receipt(token)).toBeNull();
     });
 
     it.each([

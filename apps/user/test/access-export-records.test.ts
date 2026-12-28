@@ -5,12 +5,12 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { profileRecordStoreLayer } from '../src/adapters/access-export/index.js';
 import { databaseLayer } from '../src/adapters/database/index.js';
-import { erasuresLayer } from '../src/adapters/erasure/index.js';
 import { profileStoreLayer } from '../src/adapters/profiles/index.js';
 import { ProfileRecordStore } from '../src/capabilities/access-export/index.js';
 import { Erasures } from '../src/capabilities/erasure/index.js';
 import { type ProfileMutation, ProfileStore } from '../src/capabilities/profile/index.js';
 import { profileRecordStoreContract } from './contracts/access-export-records.js';
+import { erasureOnlyLayer } from './helpers/erasures.js';
 import { profilePolicy } from './helpers/profiles.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
@@ -32,9 +32,11 @@ describe('PostgreSQL access export records', drivenAdapterIntegrationTests, () =
       .sort())
       await sql.unsafe(readFileSync(new URL(name, migrations), 'utf8'));
     runtime = ManagedRuntime.make(
-      Layer.mergeAll(profileStoreLayer(profilePolicy), profileRecordStoreLayer, erasuresLayer).pipe(
-        Layer.provide(databaseLayer({ databaseUrl }))
-      )
+      Layer.mergeAll(
+        profileStoreLayer(profilePolicy),
+        profileRecordStoreLayer,
+        erasureOnlyLayer
+      ).pipe(Layer.provide(databaseLayer({ databaseUrl })))
     );
   });
   beforeEach(async () => {

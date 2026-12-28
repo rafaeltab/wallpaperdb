@@ -3,7 +3,7 @@ import { CONTRIBUTOR_ERASED_SUBJECT } from '@wallpaperdb/events/schemas';
 import { Cause, Data, Effect, Fiber, Layer, Ref } from 'effect';
 import { connect, type NatsConnection } from 'nats';
 import type { AttachmentConfig } from '../../attachment-config.js';
-import { type ErasureFailure, Erasures } from '../../capabilities/erasure/index.js';
+import { type ErasureFailure, ErasureResults } from '../../capabilities/erasure/index.js';
 import {
   AttachmentDelivery,
   AttachmentFailure,
@@ -29,7 +29,7 @@ interface Options extends Omit<AttachmentConfig, 'contributorErasure' | 'erasure
 }
 function commandResultOperation(
   attachments: PictureAttachments,
-  erasures: Erasures,
+  erasures: ErasureResults,
   delivery: AttachmentDelivery,
   { result }: Extract<Confirmation, { kind: 'result' }>,
   identity: string,
@@ -66,7 +66,7 @@ function commandResultOperation(
 
 function confirmationOperation(
   attachments: PictureAttachments,
-  erasures: Erasures,
+  erasures: ErasureResults,
   delivery: AttachmentDelivery,
   decoded: Confirmation,
   identity: string,
@@ -115,7 +115,7 @@ export function attachmentBrokerLayer(options: Options, connectToBroker = connec
     Effect.gen(function* () {
       const attachments = yield* PictureAttachments;
       const delivery = yield* AttachmentDelivery;
-      const erasures = yield* Erasures;
+      const erasures = yield* ErasureResults;
       const attempt = <A>(operation: string, run: () => Promise<A>) =>
         Effect.tryPromise({
           try: run,

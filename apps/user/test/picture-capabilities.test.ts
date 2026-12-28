@@ -7,7 +7,6 @@ import { connect, headers, type NatsConnection } from 'nats';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Database, databaseLayer } from '../src/adapters/database/index.js';
-import { erasuresLayer } from '../src/adapters/erasure/index.js';
 import {
   brokerLayer,
   ConsumerHealth,
@@ -27,6 +26,7 @@ import {
   ProfileStore,
   profilesLayer,
 } from '../src/capabilities/profile/index.js';
+import { erasureOnlyLayer } from './helpers/erasures.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const limits: AssetCapabilities['limits'] = [
@@ -162,7 +162,7 @@ describe('User Asset capabilities projection', drivenAdapterIntegrationTests, ()
       Layer.provide(Layer.merge(maintenance, broker))
     );
     runtime = ManagedRuntime.make(
-      Layer.mergeAll(db, erasuresLayer.pipe(Layer.provide(db)), profiles, store, consumer)
+      Layer.mergeAll(db, erasureOnlyLayer.pipe(Layer.provide(db)), profiles, store, consumer)
     );
     expect(
       await runtime.runPromise(Effect.flatMap(ConsumerHealth, (health) => health.check()))

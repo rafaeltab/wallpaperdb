@@ -2,13 +2,18 @@ import { Effect, Fiber, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
 import { Database } from '../src/adapters/database/index.js';
-import { erasuresLayer } from '../src/adapters/erasure/index.js';
+import {
+  erasureResultsLayer,
+  erasuresLayer,
+  replayErasures,
+} from '../src/adapters/erasure/index.js';
 import {
   type ErasureCommand,
   ErasureCommands,
   type ErasureFailure,
   ErasureLedger,
   ErasureLedgerHistory,
+  ErasureResults,
   Erasures,
   IdentityDeletion,
   type LedgerEntry,
@@ -23,40 +28,36 @@ const daysBefore = (days: number) => new Date(start.getTime() - days * DAY);
 const entry = (profileId: string): LedgerEntry => ({ profileId, startedAt: daysBefore(3) });
 const tick = Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
 
+type ReplayEnv = Database | Erasures | ErasureResults | ErasureLedgerHistory;
+
 describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => {
   const database = erasureDatabase();
 
   async function replays(entries: readonly LedgerEntry[], { createdAt = daysBefore(100) } = {}) {
     const db = await database.runtime().runPromise(Database);
     const sent: ErasureCommand[] = [];
-    const layer = erasuresLayer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(Database, db),
-          Layer.succeed(IdentityDeletion, { delete: () => Effect.void }),
-          Layer.succeed(ErasureLedger, { record: () => Effect.void }),
-          Layer.succeed(ErasureCommands, {
-            send: (command) =>
-              Effect.sync(() => {
-                sent.push(command);
-              }),
+    const deps = Layer.mergeAll(
+      Layer.succeed(Database, db),
+      Layer.succeed(IdentityDeletion, { delete: () => Effect.void }),
+      Layer.succeed(ErasureLedger, { record: () => Effect.void }),
+      Layer.succeed(ErasureCommands, {
+        send: (command) =>
+          Effect.sync(() => {
+            sent.push(command);
           }),
-          Layer.succeed(ErasureLedgerHistory, {
-            read: () => Effect.succeed({ createdAt, entries }),
-          })
-        )
-      )
+      }),
+      Layer.succeed(ErasureLedgerHistory, {
+        read: () => Effect.succeed({ createdAt, entries }),
+      })
     );
-    const openCommandCount = Effect.promise(async () => {
-      const [row] = await database.sql()`select count(*)::int as n from erasure_commands`;
-      return row?.n ?? 0;
-    });
+    const layer = Layer.merge(erasuresLayer, erasureResultsLayer).pipe(Layer.provideMerge(deps));
     const confirmAll = Effect.gen(function* () {
       const erasures = yield* Erasures;
+      const results = yield* ErasureResults;
       yield* erasures.sendDue();
       for (const command of sent.splice(0)) {
         const { id: commandId, target } = command;
-        yield* erasures.confirmed(
+        yield* results.confirmed(
           target === 'wallpapers'
             ? { commandId, target, deletedWallpapers: 2 }
             : { commandId, target }
@@ -64,14 +65,13 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
       }
     });
     /** Runs the replay, stepping while waiting until the fiber finishes. */
-    const run = (restoredTo: Date, step: Effect.Effect<unknown, ErasureFailure, Erasures>) =>
+    const run = (restoredTo: Date, step: Effect.Effect<unknown, ErasureFailure, ReplayEnv>) =>
       Effect.runPromise(
         Effect.gen(function* () {
           yield* TestClock.setTime(start.getTime());
-          const erasures = yield* Erasures;
           let done = false;
           const running = yield* Effect.forkChild(
-            erasures.replay(restoredTo).pipe(
+            replayErasures(restoredTo).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
                   done = true;
@@ -86,7 +86,7 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
           return yield* Fiber.join(running);
         }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())))
       );
-    const runWithClock = <A>(at: Date, effect: Effect.Effect<A, ErasureFailure, Erasures>) =>
+    const runWithClock = <A>(at: Date, effect: Effect.Effect<A, ErasureFailure, ReplayEnv>) =>
       Effect.runPromise(
         Effect.gen(function* () {
           yield* TestClock.setTime(at.getTime());
@@ -95,7 +95,6 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
       );
     return {
       sent,
-      openCommandCount,
       confirmAll,
       run,
       runWithClock,
@@ -106,19 +105,25 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
 
   it('erases every User in the ledger once and waits until both services confirmed', async () => {
     const test = await replays([entry('first'), entry('second'), entry('first')]);
-    let observedFour = false;
+    const dispatched: ErasureCommand[] = [];
     const outcome = await test.run(
       daysBefore(1),
       Effect.gen(function* () {
-        if (!observedFour) {
-          if ((yield* test.openCommandCount) < 4) return;
-          observedFour = true;
-          yield* test.confirmAll;
-        }
+        const erasures = yield* Erasures;
+        const results = yield* ErasureResults;
+        yield* erasures.sendDue();
+        const batch = test.sent.splice(0);
+        dispatched.push(...batch);
+        for (const { id: commandId, target } of batch)
+          yield* results.confirmed(
+            target === 'wallpapers'
+              ? { commandId, target, deletedWallpapers: 0 }
+              : { commandId, target }
+          );
         yield* TestClock.adjust(1_000);
       })
     );
-    expect(observedFour).toBe(true);
+    expect(dispatched).toHaveLength(4);
     expect(outcome).toEqual({ _tag: 'Replayed', erasures: 2 });
     expect(await test.isErased('first')).toBe(true);
     expect(await test.isErased('second')).toBe(true);
@@ -213,23 +218,24 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
     );
     const postponedIds = test.sent.splice(0).map(({ id }) => id);
     expect(postponedIds).toHaveLength(2);
-    let dispatchedAtStart: string[] = [];
+    const dispatchedAtStart: string[] = [];
     await test.run(
       daysBefore(1),
       Effect.gen(function* () {
-        if ((yield* test.openCommandCount) < 4) return;
         const erasures = yield* Erasures;
-        if (dispatchedAtStart.length === 0) {
-          yield* erasures.sendDue();
-          dispatchedAtStart = test.sent.map(({ id }) => id);
-          for (const { id: commandId, target } of test.sent.splice(0))
-            yield* erasures.confirmed(
+        const results = yield* ErasureResults;
+        yield* erasures.sendDue();
+        const batch = test.sent.splice(0);
+        if (batch.length) {
+          dispatchedAtStart.push(...batch.map(({ id }) => id));
+          for (const { id: commandId, target } of batch)
+            yield* results.confirmed(
               target === 'wallpapers'
                 ? { commandId, target, deletedWallpapers: 0 }
                 : { commandId, target }
             );
         }
-        yield* TestClock.adjust(1_000);
+        if (dispatchedAtStart.length >= 4) yield* TestClock.adjust(1_000);
       })
     );
     expect(dispatchedAtStart).toHaveLength(4);
@@ -242,7 +248,8 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
       await test.run(
         daysBefore(1),
         Effect.gen(function* () {
-          if ((yield* test.openCommandCount) >= 2) yield* TestClock.adjust(10_000);
+          yield* Erasures.use((e) => e.sendDue());
+          if (test.sent.length >= 2) yield* TestClock.adjust(10_000);
         })
       )
     ).toEqual({
@@ -250,6 +257,7 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
       erasures: 1,
       openCommands: 2,
     });
+    test.sent.splice(0);
     expect(
       await test.run(daysBefore(1), test.confirmAll.pipe(Effect.andThen(TestClock.adjust(1_000))))
     ).toEqual({ _tag: 'Replayed', erasures: 1 });

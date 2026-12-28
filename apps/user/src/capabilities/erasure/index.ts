@@ -1,3 +1,13 @@
+export {
+  ErasureCommands,
+  ErasureFailure,
+  ErasureLedger,
+  ErasureLedgerHistory,
+  ErasureResults,
+  Erasures,
+  IdentityDeletion,
+  receiptTokenLimit,
+} from './contract.js';
 export type {
   ErasureCommand,
   ErasureConfirmation,
@@ -7,12 +17,20 @@ export type {
   ReplayOutcome,
 } from './contract.js';
 export {
-  ErasureCommands,
-  ErasureFailure,
-  ErasureLedger,
-  ErasureLedgerHistory,
-  Erasures,
-  IdentityDeletion,
-  receiptTokenLimit,
-} from './contract.js';
-export { authenticationRequired } from './messages.js';
+  authorizeErasureRequest,
+  BATCH,
+  commandRetryDelay,
+  deduplicateLedgerEntries,
+  fenceExpiry,
+  identityRetryDelay,
+  LEASE_MS,
+  LEDGER_RENEWAL_MS,
+  POLL_MS,
+  receiptCutoff,
+  REFUSED_RETRY_MS,
+  RETRY_MS,
+  validateLedgerCoverage,
+  validateReplayWindow,
+  visibleReceipt,
+  WAIT_MS,
+} from './policy.js';

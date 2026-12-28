@@ -1,13 +1,18 @@
 import { Effect, Fiber, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Database } from '../src/adapters/database/index.js';
-import { erasuresLayer } from '../src/adapters/erasure/index.js';
+import {
+  erasureResultsLayer,
+  erasuresLayer,
+  replayErasures,
+} from '../src/adapters/erasure/index.js';
 import {
   type ErasureCommand,
   ErasureCommands,
   ErasureLedger,
   ErasureLedgerHistory,
+  ErasureResults,
   Erasures,
   IdentityDeletion,
 } from '../src/capabilities/erasure/index.js';
@@ -18,12 +23,14 @@ import { erasureDatabase } from './helpers/erasure-database.js';
 import { drivenAdapterIntegrationTests } from './helpers/tags.js';
 
 const DAY = 86_400_000;
+const start = new Date('2040-01-01T00:00:00.000Z');
 
 describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   const { now, run, create, erase, attachments, rowsMentioning, ...database } = erasureDatabase();
-  const runtimes: Array<ManagedRuntime.ManagedRuntime<Erasures, unknown>> = [];
+  const runtimes: Array<ManagedRuntime.ManagedRuntime<Erasures | ErasureResults, unknown>> = [];
 
   afterEach(async () => {
+    vi.useRealTimers();
     while (runtimes.length) await runtimes.pop()?.dispose();
   });
 
@@ -32,24 +39,21 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   ) {
     const db = await database.runtime().runPromise(Database);
     const sent: ErasureCommand[] = [];
-    const layer = erasuresLayer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(Database, db),
-          Layer.succeed(IdentityDeletion, { delete: () => Effect.void }),
-          Layer.succeed(ErasureLedger, { record: () => Effect.void }),
-          Layer.succeed(ErasureCommands, {
-            send: (command) =>
-              Effect.sync(() => {
-                sent.push(command);
-              }),
+    const deps = Layer.mergeAll(
+      Layer.succeed(Database, db),
+      Layer.succeed(IdentityDeletion, { delete: () => Effect.void }),
+      Layer.succeed(ErasureLedger, { record: () => Effect.void }),
+      Layer.succeed(ErasureCommands, {
+        send: (command) =>
+          Effect.sync(() => {
+            sent.push(command);
           }),
-          Layer.succeed(ErasureLedgerHistory, {
-            read: () => Effect.succeed({ createdAt: new Date(0), entries }),
-          })
-        )
-      )
+      }),
+      Layer.succeed(ErasureLedgerHistory, {
+        read: () => Effect.succeed({ createdAt: new Date(0), entries }),
+      })
     );
+    const layer = Layer.merge(erasuresLayer, erasureResultsLayer).pipe(Layer.provideMerge(deps));
     const runtime = ManagedRuntime.make(layer);
     runtimes.push(runtime);
     const exec = <A, E>(use: (e: Erasures) => Effect.Effect<A, E>) =>
@@ -57,11 +61,13 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     const confirmDue = async (deletedWallpapers = 1) => {
       await exec((e) => e.sendDue());
       for (const { id: commandId, target } of sent.splice(0))
-        await exec((e) =>
-          e.confirmed(
-            target === 'wallpapers'
-              ? { commandId, target, deletedWallpapers }
-              : { commandId, target }
+        await runtime.runPromise(
+          ErasureResults.use((r) =>
+            r.confirmed(
+              target === 'wallpapers'
+                ? { commandId, target, deletedWallpapers }
+                : { commandId, target }
+            )
           )
         );
     };
@@ -113,6 +119,7 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   });
 
   it('forgets the Profile ID once the erasure is confirmed and its fence has expired', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
     await create('owner', 'ada');
     const wired = await wiredErasures();
     const outcome = await wired.exec((e) => e.request({ profileId: 'owner' }));
@@ -125,9 +132,12 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     await wired.confirmDue(1);
     await wired.exec((e) => e.deleteIdentities());
     await wired.confirmDue(1);
+    // Completing 1ms after identity deletion means the 14d receipt outlives the 14d fence by 1ms.
+    const completedAt = new Date(start.getTime() + 1);
+    vi.setSystemTime(completedAt);
     await wired.exec((e) => e.recordDue());
     // Removing the expired fence must not strand an unpublished profile.deleted announcement.
-    await database.sql()`update profile_erasures set expires_at = ${new Date(Date.now() - 1).toISOString()}`;
+    vi.setSystemTime(start.getTime() + 14 * DAY);
     await wired.exec((e) => e.removeExpired());
     expect(await rowsMentioning('owner')).toEqual({ outbox_events: 1 });
     expect(await run(MaintenanceStore.use((store) => store.pendingEvents()))).toEqual([
@@ -137,11 +147,11 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
       MaintenanceStore.use((store) => store.markPublished(announcement?.id ?? '', new Date()))
     );
     expect(await rowsMentioning('owner')).toEqual({});
-    expect(await wired.exec((e) => e.receipt(outcome.receiptToken))).toMatchObject({
+    expect(await wired.exec((e) => e.receipt(outcome.receiptToken))).toEqual({
       deletedWallpapers: 2,
       assetsWithdrawn: true,
       identityDeleted: true,
-      completedAt: expect.any(Date),
+      completedAt,
     });
   });
 
@@ -165,10 +175,11 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
   });
 
   it('goes on with the saga after a replica from before it confirmed the identity deletion', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
     const wired = await wiredErasures();
     const outcome = await wired.exec((e) => e.request({ profileId: 'owner' }));
     if (outcome._tag !== 'Accepted') throw new Error(outcome.reason);
-    const expiresAt = new Date(Date.now() - 1);
+    const expiresAt = new Date(start.getTime() - 1);
     await database.sql()`update profile_erasures set expires_at = ${expiresAt.toISOString()}`;
     const completedAt = async () =>
       (await wired.exec((e) => e.receipt(outcome.receiptToken)))?.completedAt;
@@ -179,7 +190,7 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
     expect(await wired.exec((e) => e.deleteIdentities())).toEqual({ completed: 1, failed: 0 });
     await wired.confirmDue(0);
     await wired.exec((e) => e.recordDue());
-    expect(await completedAt()).toEqual(expect.any(Date));
+    expect(await completedAt()).toEqual(start);
   });
 
   it('announces a repeated erasure once and forgets the announcement after publication', async () => {
@@ -206,9 +217,10 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
         Effect.gen(function* () {
           yield* TestClock.setTime(now.getTime() + DAY);
           const erasures = yield* Erasures;
+          const results = yield* ErasureResults;
           let done = false;
           const running = yield* Effect.forkChild(
-            erasures.replay(now).pipe(
+            replayErasures(now).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
                   done = true;
@@ -219,7 +231,7 @@ describe('PostgreSQL erasure', drivenAdapterIntegrationTests, () => {
           while (!done) {
             yield* erasures.sendDue();
             for (const { id: commandId, target } of wired.sent.splice(0))
-              yield* erasures.confirmed(
+              yield* results.confirmed(
                 target === 'wallpapers'
                   ? { commandId, target, deletedWallpapers: 0 }
                   : { commandId, target }

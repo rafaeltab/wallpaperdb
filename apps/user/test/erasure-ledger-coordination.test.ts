@@ -61,6 +61,37 @@ describe('User erasure ledger coordination', drivenAdapterIntegrationTests, () =
     expect(test.ledger).toHaveLength(5);
   });
 
+  it('keeps a fence while commands are open or the closing ledger entry is missing, and an unfinished receipt for good', async () => {
+    const test = await erasures();
+    const token = await test.request();
+    await test.deleteIdentities();
+    // Past the 14d fence expiry while commands are still open.
+    later(50 * DAY);
+    await test.run((e) => e.removeExpired());
+    expect(await test.isErased('owner')).toBe(true);
+    expect(await test.receipt(token)).toMatchObject({ identityDeleted: true, completedAt: null });
+
+    // Confirm every open command, but do not store the closing ledger entry yet.
+    await test.dispatch();
+    for (const command of test.sent.splice(0)) await test.confirm(command);
+    later(DAY);
+    await test.run((e) => e.removeExpired());
+    expect(await test.isErased('owner')).toBe(true);
+    expect(await test.receipt(token)).toMatchObject({ completedAt: null });
+
+    // Store the closing ledger entry; the expired fence now drops while the completed receipt stays 14d.
+    const completedAt = new Date(Date.now());
+    expect(await test.recordDue()).toEqual({ completed: 1, failed: 0 });
+    await test.run((e) => e.removeExpired());
+    expect(await test.isErased('owner')).toBe(false);
+    expect(await test.receipt(token)).toMatchObject({ completedAt });
+
+    later(14 * DAY);
+    await test.run((e) => e.removeExpired());
+    later(-1);
+    expect(await test.receipt(token)).toBeNull();
+  });
+
   it('asks for a closing entry when the last confirmation arrives while an earlier one is stored', async () => {
     let confirmMidWrite = false;
     const test = await erasures(undefined, undefined, () =>
@@ -74,6 +105,7 @@ describe('User erasure ledger coordination', drivenAdapterIntegrationTests, () =
     await test.deleteIdentities();
     await test.dispatch();
     later(DAY);
+    const expectedCompletedAt = new Date(start.getTime() + DAY);
     confirmMidWrite = true;
     const before = test.ledger.length;
     expect(await test.recordDue(() => test.ledger.length > before)).toEqual({
@@ -82,7 +114,7 @@ describe('User erasure ledger coordination', drivenAdapterIntegrationTests, () =
     });
     expect(await test.receipt(token)).toMatchObject({ completedAt: null });
     expect(await test.recordDue()).toEqual({ completed: 1, failed: 0 });
-    expect(await test.receipt(token)).toMatchObject({ completedAt: expect.any(Date) });
+    expect(await test.receipt(token)).toMatchObject({ completedAt: expectedCompletedAt });
   });
 
   it('stops at the first failure and tries the other entries first after that', async () => {

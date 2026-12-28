@@ -35,10 +35,7 @@ const services = Layer.mergeAll(
     recordDue: unavailable,
     deleteIdentities: unavailable,
     sendDue: unavailable,
-    confirmed: unavailable,
-    refused: unavailable,
     removeExpired: unavailable,
-    replay: unavailable,
   }),
   Layer.succeed(AccessExports, { export: unavailable })
 );

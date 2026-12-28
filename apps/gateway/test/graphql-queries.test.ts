@@ -125,7 +125,10 @@ describe('GraphQL catalogue queries', functionalDetailTests, () => {
 
   it.each([
     { label: 'SINGLE missing bits', depth: { kind: 'SINGLE', bits: null } },
-    { label: 'GAIN_MAP missing baseBits', depth: { kind: 'GAIN_MAP', baseBits: null, mapBits: 10 } },
+    {
+      label: 'GAIN_MAP missing baseBits',
+      depth: { kind: 'GAIN_MAP', baseBits: null, mapBits: 10 },
+    },
     { label: 'GAIN_MAP missing mapBits', depth: { kind: 'GAIN_MAP', baseBits: 8, mapBits: null } },
   ])('fails decoding when Asset depth is $label', async ({ depth }) => {
     const queries = new GraphqlCatalogueQueries(async () => ({

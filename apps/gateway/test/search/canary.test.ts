@@ -7,7 +7,11 @@ describe('Gateway versions side by side', serviceCompositionTests, () => {
   const stack = gatewayDsl.withRealStack({ app: false });
   beforeAll(() => stack.setup(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => stack.destroy());
-  afterEach(() => stack.closeManagedApps());
+  afterEach(async () => {
+    await stack.closeManagedApps();
+    // Durable consumers outlive their Gateway, so later projectionVersion 1 cases would replay prior events.
+    await stack.nats.purgeAllStreams();
+  });
 
   it('opens a new version once it is complete and rolls back without restoring erased Profiles', async () => {
     const ids = stack.aliases();

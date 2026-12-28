@@ -20,7 +20,8 @@ import type {
   PublishWallpaperOptions,
 } from './types.js';
 
-const HAS_ALPHANUMERIC = /[a-zA-Z0-9]/;
+const PROFILE_SEARCH_QUERY_PARTS = /^(\s*@?\s*)(.*?)(\s*)$/;
+const MAX_PROFILE_SEARCH_QUERY_LENGTH = 100;
 
 export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueDomainDriver>
   implements CatalogueDomainDriver
@@ -154,9 +155,7 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
     return this.inner.publishWallpaper(this.aliases.wallpaper(wallpaperId), {
       ...this.aliasEventOptions(options),
       ...(options?.version !== undefined ? { version: options.version } : {}),
-      ...(options?.profileId !== undefined
-        ? { profileId: this.aliases.profile(options.profileId) }
-        : {}),
+      profileId: this.aliases.profile(options?.profileId ?? `owner-${wallpaperId}`),
       assetId: this.aliases.asset(options?.assetId ?? wallpaperId),
       sourceId: this.aliases.source(options?.sourceId ?? wallpaperId),
     });
@@ -252,9 +251,10 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
   }
 
   async getProfileByHandle(handle: string): Promise<CatalogueOutcome<ProfileByHandleLookup>> {
-    const physicalHandle = HAS_ALPHANUMERIC.test(handle)
-      ? this.aliases.handleQuery(handle)
-      : handle;
+    const physicalHandle =
+      handle.length === 0 || handle.toLowerCase().startsWith(`${this.aliases.prefix}-`)
+        ? handle
+        : this.aliases.handleQuery(handle);
     const outcome = await this.inner.getProfileByHandle(physicalHandle);
     if (outcome._tag !== 'Ok' || outcome.value === null) return outcome;
     return {
@@ -279,12 +279,23 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
     };
   }
 
+  private aliasProfileSearchQuery(rawQuery: string): string {
+    const match = PROFILE_SEARCH_QUERY_PARTS.exec(rawQuery);
+    const leading = match?.[1] ?? '';
+    const core = match?.[2] ?? rawQuery;
+    const trailing = match?.[3] ?? '';
+    if (
+      core.length === 0 ||
+      core.length > MAX_PROFILE_SEARCH_QUERY_LENGTH ||
+      core.toLowerCase().startsWith(this.aliases.prefix)
+    ) {
+      return rawQuery;
+    }
+    return `${leading}${this.aliases.prefix}-${core}${trailing}`;
+  }
+
   async searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
-    const physicalQuery =
-      !HAS_ALPHANUMERIC.test(query.query) ||
-      query.query.toLowerCase().startsWith(this.aliases.prefix)
-        ? query.query
-        : this.aliases.handle(query.query);
+    const physicalQuery = this.aliasProfileSearchQuery(query.query);
     const outcome = await this.inner.searchProfiles({ ...query, query: physicalQuery });
     if (outcome._tag !== 'Ok' || outcome.value._tag !== 'Found') return outcome;
     return {

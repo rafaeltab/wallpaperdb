@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { AliasScope, createAliasScope, MAX_HANDLE_LENGTH } from './dsl/domain/aliases.js';
+import { buildProfile } from './dsl/domain/catalogue.js';
 import { buildWallpaperPublished } from './dsl/domain/events.js';
-import { capabilityTests } from './tags.js';
+import { gatewayDsl } from './dsl/index.js';
+import { functionalDetailTests } from './tags.js';
 
 const VALID_HANDLE_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const VALID_INDEX_PATTERN = /^[a-z][a-z0-9_-]*$/;
 
-describe('AliasScope', capabilityTests, () => {
+describe('AliasScope', functionalDetailTests, () => {
   it('maps logical names deterministically within a scope and disjointly across scopes', () => {
     const first = createAliasScope();
     const second = createAliasScope();
 
     expect(first.prefix).not.toBe(second.prefix);
+    expect(first.id('kept')).toBe(first.id('kept'));
     expect(first.wallpaper('kept')).toBe(first.wallpaper('kept'));
     expect(first.profile('owner')).toBe(first.profile('owner'));
     expect(first.handle('artist')).toBe(first.handle('artist'));
@@ -20,6 +23,7 @@ describe('AliasScope', capabilityTests, () => {
     expect(first.event('published')).toBe(first.event('published'));
     expect(first.index('wallpapers')).toBe(first.index('wallpapers'));
 
+    expect(first.id('kept')).not.toBe(second.id('kept'));
     expect(first.wallpaper('kept')).not.toBe(second.wallpaper('kept'));
     expect(first.profile('owner')).not.toBe(second.profile('owner'));
     expect(first.handle('artist')).not.toBe(second.handle('artist'));
@@ -33,6 +37,9 @@ describe('AliasScope', capabilityTests, () => {
     const ids = createAliasScope();
     const ordered = ['01', '02', '10', 'B-upper', 'a', 'a-2', 'b', 'tie-a', 'tie-z'];
 
+    expect(ordered.map((name) => ids.id(name))).toEqual(
+      [...ordered.map((name) => ids.id(name))].sort()
+    );
     expect(ordered.map((name) => ids.wallpaper(name))).toEqual(
       [...ordered.map((name) => ids.wallpaper(name))].sort()
     );
@@ -44,6 +51,9 @@ describe('AliasScope', capabilityTests, () => {
     );
     expect(ordered.map((name) => ids.source(name))).toEqual(
       [...ordered.map((name) => ids.source(name))].sort()
+    );
+    expect(ordered.map((name) => ids.event(name))).toEqual(
+      [...ordered.map((name) => ids.event(name))].sort()
     );
     expect(ids.profile('B-profile') < ids.profile('a-profile')).toBe(true);
   });
@@ -101,7 +111,7 @@ describe('AliasScope', capabilityTests, () => {
     expect(ids.handle(longA)).toBe(handleA);
   });
 
-  it('preserves uppercase and mixed-case lookup intent in handleQuery while matching canonical handles', () => {
+  it('preserves uppercase and mixed-case lookup intent in handleQuery without slugifying invalid syntax', () => {
     const ids = createAliasScope();
 
     expect(ids.handleQuery('artist')).toBe(ids.handle('artist'));
@@ -109,6 +119,11 @@ describe('AliasScope', capabilityTests, () => {
     expect(ids.handleQuery('Former-Artist')).toBe(`${ids.prefix}-Former-Artist`);
     expect(ids.handleQuery('Former-Artist').toLowerCase()).toBe(ids.handle('former-artist'));
     expect(ids.unalias(ids.handleQuery('ARTIST'))).toBe('ARTIST');
+
+    const canonical = ids.handle('artist-1');
+    for (const malformed of ['artist_1', ' artist-1 ', '@artist-1', 'artist--1']) {
+      expect(ids.handleQuery(malformed).toLowerCase()).not.toBe(canonical);
+    }
   });
 
   it('emits valid lowercase OpenSearch index names and single-word search tokens', () => {
@@ -140,5 +155,53 @@ describe('AliasScope', capabilityTests, () => {
     expect(first.unalias(foreign)).toBe(foreign);
     expect(first.unaliasAsset(second.asset('kept'))).toBe(second.asset('kept'));
     expect(first.unaliasSource(second.source('kept'))).toBe(second.source('kept'));
+  });
+});
+
+describe('AliasedCatalogueDriver', functionalDetailTests, () => {
+  it('round-trips omitted profileId on publishDeliverableWallpaper through browseWallpapers', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const dsl = raw.scoped();
+
+    await dsl.publishDeliverableWallpaper('kept');
+    const wallpaper = await dsl.expectWallpaperVisible('kept');
+
+    await dsl.expectVisibleWallpapers(['kept'], { profileId: wallpaper.profileId, first: 10 });
+  });
+
+  it('does not resolve invalid handle syntax into a canonical handle on getProfileByHandle', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const dsl = raw.scoped();
+
+    await dsl.publishProfile(buildProfile('artist', 'artist-1'));
+
+    await dsl.expectHandleResolvesTo('ARTIST-1', {
+      canonicalHandle: 'artist-1',
+      profileId: 'artist',
+    });
+    for (const malformed of ['artist_1', ' artist-1 ', '@artist-1', 'artist--1']) {
+      await dsl.expectHandleUnknown(malformed);
+    }
+  });
+
+  it('preserves @/whitespace normalization, trailing hyphens, and over-length validation on searchProfiles', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const dsl = raw.scoped();
+
+    await dsl.publishProfile(buildProfile('alpha', 'hdr-alpha'));
+    await dsl.publishProfile(buildProfile('other', 'hdrother'));
+
+    await dsl.expectProfileSearchContains(
+      { query: ` @${dsl.aliases.handle('hdr-alpha').toUpperCase()} `, first: 10 },
+      'alpha'
+    );
+    await dsl.expectProfileSearchContains({ query: ' @HDR-ALPHA ', first: 10 }, 'alpha');
+
+    const hyphenScoped = dsl.expectFoundProfiles(
+      await dsl.searchProfiles({ query: 'hdr-', first: 10 })
+    );
+    expect(hyphenScoped.profiles.map((profile) => profile.id)).toEqual(['alpha']);
+
+    dsl.expectInvalidSearch(await dsl.searchProfiles({ query: 'a'.repeat(101), first: 10 }));
   });
 });

@@ -20,6 +20,7 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { gatewayDsl } from '../dsl/index.js';
+import type { AliasedOpenSearchDsl } from '../dsl/opensearch-dsl.js';
 import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
 
@@ -65,35 +66,36 @@ const unknown = (facts: Partial<Output>): AssetDeliveryCapabilities => ({
 
 describe('Rendition filter', drivenAdapterIntegrationTests, () => {
   const store = gatewayDsl.openSearch.live();
-  let catalogue: Catalogue;
 
-  beforeAll(async () => {
-    await store.connect();
-    catalogue = await Effect.runPromise(
-      Effect.service(Catalogue).pipe(
-        Effect.provide(
-          catalogueLayer().pipe(
-            Layer.provide([
-              Layer.succeed(CatalogueRead, store.fixture.adapter.read),
-              signedCursorsLayer({ secret: 'rendition-filter', expirationMs: 60_000 }),
-            ])
-          )
-        )
-      )
-    );
-  }, gatewayDsl.openSearch.setupTimeout);
-
+  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
   afterAll(() => store.disconnect());
 
-  async function list(id: string, profileId: string, delivery: AssetDeliveryCapabilities) {
-    await store.recordAll([
+  async function list(
+    scope: AliasedOpenSearchDsl,
+    id: string,
+    profileId: string,
+    delivery: AssetDeliveryCapabilities
+  ) {
+    await scope.recordAll([
       buildWallpaperPublished(id, { profileId }),
       buildAssetCapabilitiesAnnounced(`asset-${id}`, '1', delivery),
     ]);
   }
 
-  async function page(query: SearchWallpapers) {
-    const outcome = await Effect.runPromise(catalogue.search(query));
+  const catalogueOver = (scope: AliasedOpenSearchDsl) =>
+    catalogueLayer().pipe(
+      Layer.provide([
+        Layer.succeed(CatalogueRead, scope.read),
+        signedCursorsLayer({ secret: 'rendition-filter', expirationMs: 60_000 }),
+      ])
+    );
+
+  async function page(scope: AliasedOpenSearchDsl, query: SearchWallpapers) {
+    const outcome = await Effect.runPromise(
+      Catalogue.use((catalogue) => catalogue.search(query)).pipe(
+        Effect.provide(catalogueOver(scope))
+      )
+    );
     if (outcome._tag !== 'Found') throw new Error(`Search was ${outcome._tag}`);
     return {
       ids: outcome.value.wallpapers.map(({ wallpaperId }) => wallpaperId),
@@ -101,37 +103,43 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     };
   }
 
-  const matching = async (profileId: string, rendition?: RenditionFilter) =>
-    (await page({ profileId, rendition, first: 100 })).ids;
+  const matching = async (
+    scope: AliasedOpenSearchDsl,
+    profileId: string,
+    rendition?: RenditionFilter
+  ) => (await page(scope, { profileId, rendition, first: 100 })).ids;
 
   it('requires every selected characteristic of one output', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const spread = ids.wallpaper('spread');
-    const together = ids.wallpaper('together');
+    const scope = store.scoped();
+    const owner = 'owner';
+    const spread = 'spread';
+    const together = 'together';
     await list(
+      scope,
       spread,
       owner,
       delivering({ format: 'avif', motion: 'static' }, { format: 'webp', motion: 'animated' })
     );
-    await list(together, owner, delivering({ format: 'avif', motion: 'animated' }));
-    expect(await matching(owner, { format: 'avif' })).toEqual([spread, together]);
-    expect(await matching(owner, { motion: 'animated' })).toEqual([spread, together]);
-    expect(await matching(owner, { format: 'avif', motion: 'animated' })).toEqual([together]);
-    expect(await matching(owner, { format: 'webp', motion: 'static' })).toEqual([]);
+    await list(scope, together, owner, delivering({ format: 'avif', motion: 'animated' }));
+    expect(await matching(scope, owner, { format: 'avif' })).toEqual([spread, together]);
+    expect(await matching(scope, owner, { motion: 'animated' })).toEqual([spread, together]);
+    expect(await matching(scope, owner, { format: 'avif', motion: 'animated' })).toEqual([
+      together,
+    ]);
+    expect(await matching(scope, owner, { format: 'webp', motion: 'static' })).toEqual([]);
   });
 
   it('matches a conversion that Asset can make and not one it cannot', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const convertible = ids.wallpaper('convertible');
-    const unchanged = ids.wallpaper('unchanged');
+    const scope = store.scoped();
+    const owner = 'owner';
+    const convertible = 'convertible';
+    const unchanged = 'unchanged';
     // Both have a PNG original. Only one can also become a WebP.
-    await list(convertible, owner, qualifiedDelivery);
-    await list(unchanged, owner, originalOnlyDelivery);
-    expect(await matching(owner, { format: 'webp' })).toEqual([convertible]);
-    expect(await matching(owner, { format: 'png' })).toEqual([convertible, unchanged]);
-    expect(await matching(owner, { format: 'avif' })).toEqual([]);
+    await list(scope, convertible, owner, qualifiedDelivery);
+    await list(scope, unchanged, owner, originalOnlyDelivery);
+    expect(await matching(scope, owner, { format: 'webp' })).toEqual([convertible]);
+    expect(await matching(scope, owner, { format: 'png' })).toEqual([convertible, unchanged]);
+    expect(await matching(scope, owner, { format: 'avif' })).toEqual([]);
   });
 
   it.each<[string, Partial<Output>, RenditionFilter]>([
@@ -140,60 +148,55 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
     ['alpha', { alpha: null }, { transparency: 'opaque' }],
     ['alpha', { alpha: null }, { transparency: 'transparent' }],
   ])('excludes an unknown %s only from filters that need it', async (_fact, facts, needing) => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const id = ids.wallpaper('unknown');
-    await list(id, owner, unknown(facts));
-    expect(await matching(owner, needing)).toEqual([]);
-    expect(await matching(owner, { format: 'webp', ...needing })).toEqual([]);
-    expect(await matching(owner, { format: 'webp' })).toEqual([id]);
-    expect(await matching(owner)).toEqual([id]);
-    expect(await matching(owner, {})).toEqual([id]);
-    expect(await matching(owner, { coverage: {} })).toEqual([id]);
+    const scope = store.scoped();
+    const owner = 'owner';
+    const id = 'unknown';
+    await list(scope, id, owner, unknown(facts));
+    expect(await matching(scope, owner, needing)).toEqual([]);
+    expect(await matching(scope, owner, { format: 'webp', ...needing })).toEqual([]);
+    expect(await matching(scope, owner, { format: 'webp' })).toEqual([id]);
+    expect(await matching(scope, owner)).toEqual([id]);
+    expect(await matching(scope, owner, {})).toEqual([id]);
+    expect(await matching(scope, owner, { coverage: {} })).toEqual([id]);
   });
 
   it('finds binary and fractional alpha as transparent', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
+    const scope = store.scoped();
+    const owner = 'owner';
     for (const alpha of ['binary', 'fractional', 'opaque'] as const) {
-      await list(ids.wallpaper(`alpha-${alpha}`), owner, delivering({ alpha }));
+      await list(scope, `alpha-${alpha}`, owner, delivering({ alpha }));
     }
-    expect(await matching(owner, { transparency: 'transparent' })).toEqual([
-      ids.wallpaper('alpha-binary'),
-      ids.wallpaper('alpha-fractional'),
+    expect(await matching(scope, owner, { transparency: 'transparent' })).toEqual([
+      'alpha-binary',
+      'alpha-fractional',
     ]);
-    expect(await matching(owner, { transparency: 'opaque' })).toEqual([
-      ids.wallpaper('alpha-opaque'),
-    ]);
+    expect(await matching(scope, owner, { transparency: 'opaque' })).toEqual(['alpha-opaque']);
   });
 
   it('separates HDR from SDR outputs', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const sdrOnly = ids.wallpaper('sdr-only');
-    const bothRanges = ids.wallpaper('both-ranges');
-    await list(sdrOnly, owner, delivering({ range: 'sdr' }));
+    const scope = store.scoped();
+    const owner = 'owner';
+    const sdrOnly = 'sdr-only';
+    const bothRanges = 'both-ranges';
+    await list(scope, sdrOnly, owner, delivering({ range: 'sdr' }));
     await list(
+      scope,
       bothRanges,
       owner,
       delivering({ range: 'sdr' }, { format: 'avif', range: 'hdr', gamut: 'rec2020' })
     );
-    expect(await matching(owner, { range: 'hdr' })).toEqual([bothRanges]);
-    expect(await matching(owner, { range: 'sdr' })).toEqual([bothRanges, sdrOnly]);
-    expect(await matching(owner, { range: 'hdr', format: 'webp' })).toEqual([]);
+    expect(await matching(scope, owner, { range: 'hdr' })).toEqual([bothRanges]);
+    expect(await matching(scope, owner, { range: 'sdr' })).toEqual([bothRanges, sdrOnly]);
+    expect(await matching(scope, owner, { range: 'hdr', format: 'webp' })).toEqual([]);
   });
 
   async function matchingSizes(filter: RenditionFilter, sizes: Size[]) {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
+    const scope = store.scoped();
+    const owner = 'owner';
     for (const [width, height] of sizes) {
-      await list(
-        ids.wallpaper(`${width}x${height}`),
-        owner,
-        madeFrom({ sizes: [[width, height]] })
-      );
+      await list(scope, `${width}x${height}`, owner, madeFrom({ sizes: [[width, height]] }));
     }
-    return (await matching(owner, filter)).map((id) => ids.unaliasWallpaper(id)).sort();
+    return (await matching(scope, owner, filter)).sort();
   }
 
   it.each<[string, Size, Size[], Size[]]>([
@@ -265,66 +268,69 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
   });
 
   it('finds a small original by its shape alone', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const id = ids.wallpaper('small-phone');
-    await list(id, owner, madeFrom({ sizes: [[540, 960]] }));
-    expect(await matching(owner, shape(9, 16))).toEqual([id]);
-    expect(await matching(owner, preset(1080, 1920))).toEqual([]);
+    const scope = store.scoped();
+    const owner = 'owner';
+    const id = 'small-phone';
+    await list(scope, id, owner, madeFrom({ sizes: [[540, 960]] }));
+    expect(await matching(scope, owner, shape(9, 16))).toEqual([id]);
+    expect(await matching(scope, owner, preset(1080, 1920))).toEqual([]);
   });
 
   it('never takes the native size of one output for another', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const id = ids.wallpaper('lent-size');
+    const scope = store.scoped();
+    const owner = 'owner';
+    const id = 'lent-size';
     const large = preset(1920, 1080);
     await list(
+      scope,
       id,
       owner,
       madeFrom({ format: 'jpg', sizes: [[3840, 2160]] }, { format: 'avif', sizes: [[960, 540]] })
     );
-    expect(await matching(owner, large)).toEqual([id]);
-    expect(await matching(owner, { format: 'jpg', ...large })).toEqual([id]);
-    expect(await matching(owner, { format: 'avif', ...large })).toEqual([]);
-    expect(await matching(owner, { format: 'avif', ...shape(16, 9) })).toEqual([id]);
+    expect(await matching(scope, owner, large)).toEqual([id]);
+    expect(await matching(scope, owner, { format: 'jpg', ...large })).toEqual([id]);
+    expect(await matching(scope, owner, { format: 'avif', ...large })).toEqual([]);
+    expect(await matching(scope, owner, { format: 'avif', ...shape(16, 9) })).toEqual([id]);
   });
 
   it('never combines the native sizes of one output', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const id = ids.wallpaper('combined-size');
+    const scope = store.scoped();
+    const owner = 'owner';
+    const id = 'combined-size';
     const sizes: Size[] = [
       [2000, 500],
       [1000, 2000],
     ];
-    await list(id, owner, madeFrom({ sizes }));
-    expect(await matching(owner, { coverage: { minWidth: 1920 } })).toEqual([id]);
-    expect(await matching(owner, { coverage: { minHeight: 1080 } })).toEqual([id]);
-    expect(await matching(owner, { coverage: { minWidth: 1920, minHeight: 1080 } })).toEqual([]);
+    await list(scope, id, owner, madeFrom({ sizes }));
+    expect(await matching(scope, owner, { coverage: { minWidth: 1920 } })).toEqual([id]);
+    expect(await matching(scope, owner, { coverage: { minHeight: 1080 } })).toEqual([id]);
+    expect(await matching(scope, owner, { coverage: { minWidth: 1920, minHeight: 1080 } })).toEqual(
+      []
+    );
     expect(
-      await matching(owner, {
+      await matching(scope, owner, {
         coverage: { minHeight: 1080, aspectRatio: { width: 4, height: 1 } },
       })
     ).toEqual([]);
   });
 
   it('follows the newest snapshot', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const id = ids.wallpaper('changing');
-    await list(id, owner, delivering({ format: 'avif' }));
-    await store.recordAll([
+    const scope = store.scoped();
+    const owner = 'owner';
+    const id = 'changing';
+    await list(scope, id, owner, delivering({ format: 'avif' }));
+    await scope.recordAll([
       buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', delivering({ format: 'gif' })),
       buildAssetCapabilitiesAnnounced(`asset-${id}`, '1', delivering({ format: 'avif' })),
     ]);
-    expect(await matching(owner, { format: 'gif' })).toEqual([id]);
-    expect(await matching(owner, { format: 'avif' })).toEqual([]);
+    expect(await matching(scope, owner, { format: 'gif' })).toEqual([id]);
+    expect(await matching(scope, owner, { format: 'avif' })).toEqual([]);
   });
 
   it('pages through the matches in color order, within one contributor', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const other = ids.profile('other');
+    const scope = store.scoped();
+    const owner = 'owner';
+    const other = 'other';
     const rendition: RenditionFilter = { format: 'avif', transparency: 'transparent' };
     const match = delivering({ format: 'avif', alpha: 'fractional' });
     const colored: Array<[string, string, AssetDeliveryCapabilities, string]> = [
@@ -336,66 +342,56 @@ describe('Rendition filter', drivenAdapterIntegrationTests, () => {
       ['red-opaque', 'red', delivering({ format: 'avif', alpha: 'opaque' }), owner],
       ['red-elsewhere', 'red', match, other],
     ];
-    for (const [name, color, delivery, profileId] of colored) {
-      const id = ids.wallpaper(name);
-      await list(id, profileId, delivery);
-      await store.record(buildAssetColorsMeasured(`asset-${id}`, `source-${id}`, { name: color }));
+    for (const [id, color, delivery, profileId] of colored) {
+      await list(scope, id, profileId, delivery);
+      await scope.record(buildAssetColorsMeasured(`asset-${id}`, `source-${id}`, { name: color }));
     }
     const query = {
       profileId: owner,
       rendition,
       color: { targets: [{ color: '#FF0000' }] },
     } satisfies SearchWallpapers;
-    const all = await page({ ...query, first: 10 });
-    expect(all.ids.map((id) => ids.unaliasWallpaper(id))).toEqual([
-      'red-1',
-      'red-2',
-      'dark-1',
-      'dark-2',
-      'gray-1',
-    ]);
+    const all = await page(scope, { ...query, first: 10 });
+    expect(all.ids).toEqual(['red-1', 'red-2', 'dark-1', 'dark-2', 'gray-1']);
 
     const pages: string[][] = [];
-    let current = await page({ ...query, first: 2 });
-    pages.push(current.ids.map((id) => ids.unaliasWallpaper(id)));
+    let current = await page(scope, { ...query, first: 2 });
+    pages.push(current.ids);
     while (current.hasNextPage) {
-      current = await page({ ...query, first: 2, after: current.endCursor ?? undefined });
-      pages.push(current.ids.map((id) => ids.unaliasWallpaper(id)));
+      current = await page(scope, { ...query, first: 2, after: current.endCursor ?? undefined });
+      pages.push(current.ids);
     }
     expect(pages).toEqual([['red-1', 'red-2'], ['dark-1', 'dark-2'], ['gray-1']]);
-    const back = await page({ ...query, last: 2, before: current.startCursor ?? undefined });
-    expect(back.ids.map((id) => ids.unaliasWallpaper(id))).toEqual(['dark-1', 'dark-2']);
+    const back = await page(scope, { ...query, last: 2, before: current.startCursor ?? undefined });
+    expect(back.ids).toEqual(['dark-1', 'dark-2']);
   });
 
   it('adds the filter to an index from before it, and to each Wallpaper once it changes', async () => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('earlier');
-    const earlierIndex = store.search.index(ids.index('unfiltered-wallpapers'));
-    await list(id, ids.profile('owner'), qualifiedDelivery);
+    const scope = store.scoped();
+    const id = 'earlier';
+    const earlierIndex = scope.index('unfiltered-wallpapers');
+    await list(scope, id, 'owner', qualifiedDelivery);
 
     const outputs = await store.createWallpaperIndexWithoutAssetOutputs(earlierIndex);
     expect(outputs.type).toBe('nested');
-    const stored = await store.readWallpaperSource(id);
+    const stored = await scope.readWallpaperSource(id);
     if (!stored) throw new Error('Expected stored wallpaper source');
     const { outputs: _added, ...asset } = stored.asset as Record<string, unknown>;
-    await store.indexDocument(earlierIndex, id, { ...stored, asset });
+    await scope.indexWallpaperDocument(id, { ...stored, asset }, { index: earlierIndex });
 
     const upgraded = await acquireSearchFixture({ ...store.options, wallpaperIndex: earlierIndex });
     try {
       const added = await store.getIndexMapping(earlierIndex);
       expect(added.properties.asset.properties.outputs).toEqual(outputs);
+      const { read, project } = scope.through(upgraded);
       const found = async (rendition?: RenditionSelection) =>
         (
-          await Effect.runPromise(
-            upgraded.adapter.read.search({ size: 10, sortOrder: 'asc', rendition })
-          )
+          await Effect.runPromise(read.search({ size: 10, sortOrder: 'asc', rendition }))
         ).entries.map(({ wallpaper }) => wallpaper.wallpaperId);
       expect(await found()).toEqual([id]);
       expect(await found({ format: 'webp' })).toEqual([]);
       await Effect.runPromise(
-        upgraded.project.record(
-          buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', qualifiedDelivery)
-        )
+        project.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '2', qualifiedDelivery))
       );
       expect(await found({ format: 'webp' })).toEqual([id]);
     } finally {

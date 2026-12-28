@@ -11,33 +11,23 @@ describe('Wallpaper deletion with real adapters', () => {
     'removes a deleted wallpaper from GraphQL and keeps it out when its publication is redelivered',
     serviceCompositionTests,
     async () => {
-      const ids = gateway.aliases();
-      const contributor = ids.profile('owner');
-      const deleted = ids.wallpaper('deleted');
-      const kept = ids.wallpaper('kept');
+      const scope = gateway.scoped();
 
-      await gateway.publishDeliverableWallpaper({
-        wallpaperId: deleted,
-        profileId: contributor,
-      });
-      await gateway.app.expectWallpaperVisible(deleted);
-      await gateway.app.expectVisibleWallpapers([deleted], { profileId: contributor });
+      await scope.publishDeliverableWallpaper('deleted', { profileId: 'owner' });
+      await scope.expectWallpaperVisible('deleted', { wallpaperId: 'deleted' });
+      await scope.expectVisibleWallpapers(['deleted'], { profileId: 'owner' });
 
-      await gateway.deleteWallpaper({ wallpaperId: deleted, version: 2 });
-      await gateway.app.expectWallpaperAbsent(deleted);
-      await gateway.app.expectVisibleWallpapers([], { profileId: contributor });
+      await scope.deleteWallpaper('deleted');
+      await scope.expectWallpaperAbsent('deleted');
+      await scope.expectVisibleWallpapers([], { profileId: 'owner' });
 
-      await gateway.publishDeliverableWallpaper({
-        wallpaperId: deleted,
-        profileId: contributor,
-        eventId: ids.event('redelivered'),
+      await scope.publishDeliverableWallpaper('deleted', {
+        profileId: 'owner',
+        eventId: 'redelivered',
       });
-      await gateway.app.expectWallpaperAbsent(deleted);
-      await gateway.publishDeliverableWallpaper({
-        wallpaperId: kept,
-        profileId: contributor,
-      });
-      await gateway.app.expectVisibleWallpapers([kept], { profileId: contributor });
+      await scope.expectWallpaperAbsent('deleted');
+      await scope.publishDeliverableWallpaper('kept', { profileId: 'owner' });
+      await scope.expectVisibleWallpapers(['kept'], { profileId: 'owner' });
     }
   );
 });

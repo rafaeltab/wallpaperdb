@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import { acquireSearchFixture } from '../../search-fixture.js';
+import type { GatewayInstanceDsl } from '../gateway-instance-dsl.js';
 import type { ProjectionResult } from '../protocols/catalogue-protocol.js';
 import type { GatewayStackProtocol } from '../protocols/gateway-protocol.js';
 import { GraphqlCatalogueQueries } from './graphql-queries.js';
@@ -12,8 +13,11 @@ export class RealStackCatalogueDriver
 {
   readonly kind = 'real-stack' as const;
 
-  constructor(readonly stack: GatewayStackProtocol) {
-    super((query, variables) => stack.app.query(query, variables));
+  constructor(
+    readonly stack: GatewayStackProtocol,
+    gateway?: GatewayInstanceDsl
+  ) {
+    super((query, variables) => (gateway ?? stack.app).query(query, variables));
   }
 
   private publish(change: ProjectionChange): Promise<void> {

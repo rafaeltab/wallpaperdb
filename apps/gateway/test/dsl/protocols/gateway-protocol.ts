@@ -7,7 +7,8 @@ import { expect } from 'vitest';
 import { type CatalogueBackfill, createApp } from '../../../src/app.js';
 import type { Config } from '../../../src/config.js';
 import { createGatewayTester } from '../../setup.js';
-import { type AliasScope, createAliasScope } from '../domain/aliases.js';
+import { type AliasedCatalogueDomainDsl, CatalogueDomainDsl } from '../catalogue-dsl.js';
+import type { AliasScope } from '../domain/aliases.js';
 import {
   type AssetDeliveryCapabilities,
   emptyDelivery,
@@ -19,6 +20,7 @@ import {
   buildCloudEvent,
   buildProfilePublished,
 } from '../domain/events.js';
+import { RealStackCatalogueDriver } from '../drivers/real-stack-catalogue-driver.js';
 import { defaultGatewayOperatorToken, GatewayInstanceDsl } from '../gateway-instance-dsl.js';
 import { defaultBackfillSourceToken } from './backfill-protocol.js';
 import { Tally } from './change-signal.js';
@@ -74,8 +76,18 @@ export class GatewayStackProtocol {
     return this.tester.getEnvironment();
   }
 
-  aliases(prefix?: string): AliasScope {
-    return createAliasScope(prefix);
+  /**
+   * One test's view of the catalogue, in logical names. It publishes to every running Gateway and
+   * reads through one of them.
+   */
+  scoped({
+    gateway,
+    aliases,
+  }: {
+    readonly gateway?: GatewayInstanceDsl;
+    readonly aliases?: AliasScope;
+  } = {}): AliasedCatalogueDomainDsl {
+    return new CatalogueDomainDsl(new RealStackCatalogueDriver(this, gateway)).scoped(aliases);
   }
 
   async setup() {

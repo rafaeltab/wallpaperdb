@@ -18,8 +18,9 @@ export function expectVisible<A>(
   expected?: object,
   options?: MatchOptions
 ): A {
-  expect(found).not.toBeNull();
-  if (found === null) throw new Error(`Expected ${description} to be visible`);
+  const message = `Expected ${description} to be visible`;
+  expect(found, message).not.toBeNull();
+  if (found === null) throw new Error(message);
   if (expected !== undefined) expectMatch(found, expected, options);
   return found;
 }

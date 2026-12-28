@@ -8,6 +8,7 @@ import {
   buildWallpaperPublished,
 } from '../dsl/domain/events.js';
 import { gatewayDsl } from '../dsl/index.js';
+import type { AliasedOpenSearchDsl } from '../dsl/opensearch-dsl.js';
 import { holdFirstWrite } from '../dsl/protocols/search-fault-proxies.js';
 import { acquireSearchFixture } from '../search-fixture.js';
 import { drivenAdapterIntegrationTests } from '../tags.js';
@@ -25,12 +26,16 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
   const colors = (id: string, name = 'red', occurredAt = time, sourceId = `source-${id}`) =>
     buildAssetColorsMeasured(`asset-${id}`, sourceId, { occurredAt, name });
   const terminal = (id: string) => buildAssetCapabilitiesAnnounced(`asset-${id}`, '9', 'terminal');
-  const snapshot = (id: string, name = 'red') => ({
+  const snapshot = ({ aliases }: AliasedOpenSearchDsl, id: string, name = 'red') => ({
     colorReady: 'linked-3-linear-10-v1',
     colorSnapshot: {
       descriptor: colors(id, name).descriptor,
       provenance: colors(id, name).provenance,
-      original: { owner: 'asset', assetId: `asset-${id}`, sourceId: `source-${id}` },
+      original: {
+        owner: 'asset',
+        assetId: aliases.asset(`asset-${id}`),
+        sourceId: aliases.source(`source-${id}`),
+      },
     },
   });
 
@@ -38,68 +43,68 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     ['colors-first', (id: string) => [colors(id), reference(id)] as const],
     ['reference-first', (id: string) => [reference(id), colors(id)] as const],
   ])('joins one Wallpaper with its colors when they arrive %s', async (_order, build) => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('joined');
+    const scope = store.scoped();
+    const id = 'joined';
     const [first, second] = build(id);
-    await store.expectRecordedCompleted(first);
-    expect((await store.readWallpaperSource(id))?.colorReady).toBeUndefined();
-    await store.expectRecordedCompleted(second);
-    expect(await store.readWallpaperSource(id)).toMatchObject(snapshot(id));
-    await store.expectRecordedIgnored(first);
-    await store.expectRecordedIgnored(second);
+    await scope.expectRecordedCompleted(first);
+    expect((await scope.readWallpaperSource(id))?.colorReady).toBeUndefined();
+    await scope.expectRecordedCompleted(second);
+    expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
+    await scope.expectRecordedIgnored(first);
+    await scope.expectRecordedIgnored(second);
   });
 
   it('joins once when both halves arrive together', async () => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('together');
+    const scope = store.scoped();
+    const id = 'together';
     await Promise.all([
-      store.record(reference(id)),
-      store.record(colors(id)),
-      store.record(colors(id)),
+      scope.record(reference(id)),
+      scope.record(colors(id)),
+      scope.record(colors(id)),
     ]);
-    expect(await store.readWallpaperSource(id)).toMatchObject(snapshot(id));
+    expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
   });
 
   it('never joins colors of another Source of the same Asset', async () => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('kept');
-    const replacement = ids.source('replacement');
-    await store.recordAll([reference(id), colors(id, 'dark-red', time, replacement)]);
-    expect((await store.readWallpaperSource(id))?.colorReady).toBeUndefined();
-    await store.recordAll([colors(id), colors(id, 'dark-red', later, replacement)]);
-    expect(await store.readWallpaperSource(id)).toMatchObject(snapshot(id));
+    const scope = store.scoped();
+    const id = 'kept';
+    const replacement = 'replacement';
+    await scope.recordAll([reference(id), colors(id, 'dark-red', time, replacement)]);
+    expect((await scope.readWallpaperSource(id))?.colorReady).toBeUndefined();
+    await scope.recordAll([colors(id), colors(id, 'dark-red', later, replacement)]);
+    expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
   });
 
   it('keeps colors through a later measurement without a higher revision', async () => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('final');
-    await store.recordAll([reference(id), colors(id)]);
-    await store.expectRecordedIgnored(colors(id, 'dark-red', later));
-    expect(await store.readWallpaperSource(id)).toMatchObject(snapshot(id));
+    const scope = store.scoped();
+    const id = 'final';
+    await scope.recordAll([reference(id), colors(id)]);
+    await scope.expectRecordedIgnored(colors(id, 'dark-red', later));
+    expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
   });
 
   it('completes a join that stopped before the Wallpaper was written', async () => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('interrupted');
-    await store.recordAll([reference(id), colors(id)]);
-    await store.deleteDocument(store.options.wallpaperIndex, id);
-    await store.expectRecordedCompleted(colors(id));
-    expect(await store.readWallpaperSource(id)).toMatchObject(snapshot(id));
+    const scope = store.scoped();
+    const id = 'interrupted';
+    await scope.recordAll([reference(id), colors(id)]);
+    await scope.deleteWallpaperDocument(id);
+    await scope.expectRecordedCompleted(colors(id));
+    expect(await scope.readWallpaperSource(id)).toMatchObject(snapshot(scope, id));
   });
 
   it('keeps a Wallpaper hidden until it is otherwise eligible, then ranks it by its colors', async () => {
-    const ids = store.aliases();
-    const owner = ids.profile('owner');
-    const id = ids.wallpaper('hidden');
+    const scope = store.scoped();
+    const owner = 'owner';
+    const id = 'hidden';
     const byOneOwner = (wallpaper: string) => ({ ...reference(wallpaper), profileId: owner });
-    await store.recordAll([byOneOwner(id), colors(id)]);
-    await store.expectWallpaperAbsent(id);
+    await scope.recordAll([byOneOwner(id), colors(id)]);
+    await scope.expectWallpaperAbsent(id);
 
-    await store.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '1'));
-    await store.expectWallpaperVisible(id, { wallpaperId: id, profileId: owner });
+    await scope.record(buildAssetCapabilitiesAnnounced(`asset-${id}`, '1'));
+    await scope.expectWallpaperVisible(id, { wallpaperId: id, profileId: owner });
 
-    const darker = ids.wallpaper('darker');
-    await store.recordAll([
+    const darker = 'darker';
+    await scope.recordAll([
       byOneOwner(darker),
       colors(darker, 'dark-red'),
       buildAssetCapabilitiesAnnounced(`asset-${darker}`, '1'),
@@ -111,7 +116,7 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     const key = Object.keys(red).find((name) => red[name] > darkRed[name] && darkRed[name] > 0);
     if (!key) throw new Error('Expected a utility that ranks red first');
 
-    await store.expectRankedWallpapers([id, darker], {
+    await scope.expectRankedWallpapers([id, darker], {
       profileId: owner,
       color: { targetCount: 1, utilities: [{ key, multiplicity: 1 }] },
     });
@@ -121,66 +126,64 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     ['its Wallpaper is deleted', deleted],
     ['the Asset ends', terminal],
   ])('removes every color record of an Asset when %s, and keeps them out', async (_name, end) => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('removed');
-    const neighbor = ids.wallpaper('neighbor');
+    const scope = store.scoped();
+    const id = 'removed';
+    const neighbor = 'neighbor';
     const events = [
       reference(id),
       colors(id),
-      colors(id, 'dark-red', later, ids.source('replacement')),
+      colors(id, 'dark-red', later, 'replacement'),
       buildAssetCapabilitiesAnnounced(`asset-${id}`, '1'),
     ];
-    await store.recordAll([...events, colors(neighbor)]);
-    await store.expectColorRecordCount(`asset-${id}`, 2);
+    await scope.recordAll([...events, colors(neighbor)]);
+    await scope.expectColorRecordCount(`asset-${id}`, 2);
 
-    await store.expectRecordedCompleted(end(id));
-    await store.expectColorRecordCount(`asset-${id}`, 0);
+    await scope.expectRecordedCompleted(end(id));
+    await scope.expectColorRecordCount(`asset-${id}`, 0);
     for (const event of [...events, end(id)]) {
-      await store.expectRecordedIgnored(event);
+      await scope.expectRecordedIgnored(event);
     }
-    await store.expectColorRecordCount(`asset-${id}`, 0);
-    await store.expectColorRecordCount(`asset-${neighbor}`, 1);
+    await scope.expectColorRecordCount(`asset-${id}`, 0);
+    await scope.expectColorRecordCount(`asset-${neighbor}`, 1);
   });
 
   it('removes color records that no search could find yet when their Wallpaper is deleted', async () => {
-    const ids = store.aliases();
-    const wallpapers = Array.from({ length: 10 }, (_, index) =>
-      ids.wallpaper(`unsearchable-${index}`)
-    );
+    const scope = store.scoped();
+    const wallpapers = Array.from({ length: 10 }, (_, index) => `unsearchable-${index}`);
     for (const id of wallpapers) {
-      await store.record(reference(id));
-      await store.record(colors(id));
-      await store.expectRecordedCompleted(deleted(id));
+      await scope.record(reference(id));
+      await scope.record(colors(id));
+      await scope.expectRecordedCompleted(deleted(id));
     }
-    for (const id of wallpapers) await store.expectColorRecordCount(`asset-${id}`, 0);
+    for (const id of wallpapers) await scope.expectColorRecordCount(`asset-${id}`, 0);
   });
 
   it.each([
     ['colors, then the publication', (id: string) => [colors(id), reference(id)]],
     ['the publication, then colors', (id: string) => [reference(id), colors(id)]],
   ])('stores no colors when a deletion is followed by %s', async (_order, late) => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('deleted');
-    await store.expectRecordedCompleted(deleted(id));
-    for (const event of late(id)) await store.expectRecordedIgnored(event);
-    await store.expectColorRecordCount(`asset-${id}`, 0);
-    await store.expectTombstonedWallpaper(id);
+    const scope = store.scoped();
+    const id = 'deleted';
+    await scope.expectRecordedCompleted(deleted(id));
+    for (const event of late(id)) await scope.expectRecordedIgnored(event);
+    await scope.expectColorRecordCount(`asset-${id}`, 0);
+    await scope.expectTombstonedWallpaper(id);
   });
 
   it('stays deleted when the Asset ends after its Wallpaper, and after the tombstone is gone', async () => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('both-ends');
-    await store.recordAll([reference(id), colors(id), deleted(id), terminal(id)]);
-    await store.deleteDocument(store.options.wallpaperIndex, id);
+    const scope = store.scoped();
+    const id = 'both-ends';
+    await scope.recordAll([reference(id), colors(id), deleted(id), terminal(id)]);
+    await scope.deleteWallpaperDocument(id);
     for (const event of [
       reference(id),
       buildAssetCapabilitiesAnnounced(`asset-${id}`, '10'),
       colors(id),
     ]) {
-      await store.expectRecordedIgnored(event);
+      await scope.expectRecordedIgnored(event);
     }
-    await store.expectColorRecordCount(`asset-${id}`, 0);
-    await store.expectWallpaperSourceAbsent(id);
+    await scope.expectColorRecordCount(`asset-${id}`, 0);
+    await scope.expectWallpaperSourceAbsent(id);
   });
 
   it.each([
@@ -189,17 +192,17 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     ['a publication', 'its Wallpaper is deleted', reference, deleted],
     ['a publication', 'the Asset ends', reference, terminal],
   ])('leaves no record of %s being written when %s', async (_kind, _name, change, end) => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('overtaken');
+    const scope = store.scoped();
+    const id = 'overtaken';
     const proxy = await holdFirstWrite(store.options.url, store.options.assetColorsIndex);
     const slow = await acquireSearchFixture({ ...store.options, url: proxy.url });
     try {
-      const writing = Effect.runPromise(slow.project.record(change(id)));
+      const writing = Effect.runPromise(scope.through(slow).project.record(change(id)));
       await proxy.held;
-      await store.record(end(id));
+      await scope.record(end(id));
       proxy.release();
       await writing;
-      await store.expectColorRecordCount(`asset-${id}`, 0);
+      await scope.expectColorRecordCount(`asset-${id}`, 0);
     } finally {
       await slow.dispose();
       await proxy.close();
@@ -210,29 +213,30 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     ['its color event', colors],
     ['its publication', reference],
   ])('removes what a failed attempt left behind once %s is redelivered', async (_label, change) => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('left-behind');
-    await store.record(change(id));
-    const left = await store.findAssetColorRecord(`asset-${id}`);
+    const scope = store.scoped();
+    const id = 'left-behind';
+    await scope.record(change(id));
+    const left = await store.findAssetColorRecord(scope.aliases.asset(`asset-${id}`));
     if (!left) throw new Error('Expected stored asset color record');
-    await store.record(deleted(id));
+    await scope.record(deleted(id));
     await store.indexDocument(store.options.assetColorsIndex, left.id, left.source);
-    await store.record(change(id));
-    await store.expectColorRecordCount(`asset-${id}`, 0);
+    await scope.record(change(id));
+    await scope.expectColorRecordCount(`asset-${id}`, 0);
   });
 
   it('deletes a Wallpaper whose Asset record this version cannot read', async () => {
-    const ids = store.aliases();
-    const id = ids.wallpaper('unreadable');
-    await store.recordAll([reference(id), colors(id)]);
-    await store.indexDocument(store.options.assetCapabilitiesIndex, `asset-${id}`, {
-      assetId: `asset-${id}`,
-      wallpaperId: id,
+    const scope = store.scoped();
+    const id = 'unreadable';
+    const assetId = scope.aliases.asset(`asset-${id}`);
+    await scope.recordAll([reference(id), colors(id)]);
+    await store.indexDocument(store.options.assetCapabilitiesIndex, assetId, {
+      assetId,
+      wallpaperId: scope.aliases.wallpaper(id),
       terminal: false,
       snapshot: { other: 1 },
     });
-    await store.expectRecordedCompleted(deleted(id));
-    await store.expectColorRecordCount(`asset-${id}`, 0);
-    await store.expectRecordedIgnored(colors(id));
+    await scope.expectRecordedCompleted(deleted(id));
+    await scope.expectColorRecordCount(`asset-${id}`, 0);
+    await scope.expectRecordedIgnored(colors(id));
   });
 });

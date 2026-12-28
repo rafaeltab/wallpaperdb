@@ -9,29 +9,20 @@ describe('Profile erasure through Gateway', serviceCompositionTests, () => {
   afterAll(() => gateway.destroy());
 
   it('stops serving a Profile after its deletion is published', async () => {
-    const ids = gateway.aliases();
-    const erased = buildProfile(ids.profile('erased'), ids.handle('erased'), {
-      displayName: 'Erased',
+    const scope = gateway.scoped();
+    await scope.publishProfile(buildProfile('erased', 'erased', { displayName: 'Erased' }), {
+      eventId: 'created',
     });
-    await gateway.publishLegacyProfileEvent('profile.created', erased, {
-      eventId: ids.event('created'),
-    });
-    await gateway.app.expectHandleResolvesTo(erased.handle, {
-      profile: { id: erased.id },
-    });
+    await scope.expectHandleResolvesTo('erased', { profileId: 'erased' });
 
-    await gateway.publishLegacyProfileEvent(
-      'profile.deleted',
-      { id: erased.id, version: 2 },
-      { eventId: ids.event('deleted') }
-    );
-    await gateway.app.expectHandleUnknown(erased.handle);
+    await scope.eraseProfile('erased', 2, { eventId: 'deleted' });
+    await scope.expectHandleUnknown('erased');
   });
 
   it('sweeps expired tombstones when it starts', async () => {
-    const ids = gateway.aliases();
+    const { aliases } = gateway.scoped();
     const index = gateway.search.options.profileIndex;
-    const id = ids.profile('long-erased');
+    const id = aliases.profile('long-erased');
     await gateway.indexDocument(index, id, { id, version: 2, deletedAt: DEFAULT_TIMESTAMP });
     const restarted = await gateway.startGateway();
     try {

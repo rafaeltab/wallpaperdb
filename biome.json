@@ -119,6 +119,7 @@
       "!!**/coverage",
       "!!**/.next",
       "!!**/.output",
+      "!!**/drizzle/meta",
       "!!packages/coverage-tools/test/fixtures/crap"
     ]
   },

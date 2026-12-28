@@ -574,8 +574,12 @@ const exempt: Record<Rule, Scope> = {
 	],
 };
 
-// Vendored source that the workspace biome.json removes from linting.
-const excluded = ["packages/istanbul-lib-coverage/src/example.ts"];
+// Vendored source and generated Drizzle metadata that Biome never checks.
+const excluded = [
+	"packages/istanbul-lib-coverage/src/example.ts",
+	"apps/asset/drizzle/meta/0000_snapshot.json",
+	"packages/factory-platform/drizzle/meta/_journal.json",
+];
 
 const cases = (Object.keys(rules) as Rule[]).flatMap((rule) => [
 	...enforced[rule].map(
@@ -604,7 +608,7 @@ function repositoryLint() {
 }
 
 test(
-	"lints every included fixture once and skips workspace-excluded vendored source",
+	"lints every included fixture once and skips excluded files",
 	commandTests,
 	() => {
 		const result = repositoryLint();

@@ -26,7 +26,7 @@
     "test:integration": "vitest run --tags-filter=boundary/integration --coverage.reportsDirectory=coverage/integration",
     "test:attachment-fixture": "node dist/compiled/test/fixtures/attachment-server.js",
     "test:watch": "turbo watch test --filter=@wallpaperdb/asset",
-    "db:generate": "drizzle-kit generate",
+    "db:generate": "NODE_OPTIONS='--import tsx' drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",

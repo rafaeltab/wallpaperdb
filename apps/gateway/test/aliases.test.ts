@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AliasScope, createAliasScope, MAX_HANDLE_LENGTH } from './dsl/domain/aliases.js';
 import { buildProfile } from './dsl/domain/catalogue.js';
 import { buildWallpaperPublished } from './dsl/domain/events.js';
+import { searchScopedProfiles } from './dsl/drivers/scoped-profile-search.js';
 import { gatewayDsl } from './dsl/index.js';
 import { functionalDetailTests } from './tags.js';
 
@@ -341,6 +342,33 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     const page = dsl.expectFoundProfiles(await dsl.searchProfiles({ query: token }));
 
     expect(page.profiles.map((profile) => profile.id)).toEqual(['ours']);
+  });
+
+  it('fails a scoped search when the catalogue cursor stops advancing', async () => {
+    let searches = 0;
+    const stalledCatalogue: Parameters<typeof searchScopedProfiles>[0] = async () => {
+      searches += 1;
+      if (searches > 6) throw new Error('the scan kept asking for the same page');
+      return {
+        _tag: 'Ok',
+        value: {
+          _tag: 'Found',
+          value: {
+            profiles: [],
+            pageInfo: {
+              hasNextPage: true,
+              hasPreviousPage: false,
+              startCursor: null,
+              endCursor: 'stalled',
+            },
+          },
+        },
+      };
+    };
+
+    await expect(
+      searchScopedProfiles(stalledCatalogue, createAliasScope(), { query: 'aurora' })
+    ).rejects.toThrow('did not advance');
   });
 
   it('round-trips a 60-64 character logical handle through publish, lookup, and search', async () => {

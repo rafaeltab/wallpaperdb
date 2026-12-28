@@ -18,6 +18,11 @@ describe("evidence URLs", functionalDetailTests, () => {
 			"http://localhost:8000/web/assets/index-Bx81_kQz.js",
 		],
 		[
+			"source file names",
+			"http://localhost:8000/web/src/components/user-menu.tsx?t=1",
+			"http://localhost:8000/web/src/components/user-menu.tsx",
+		],
+		[
 			"API versions and trailing slashes",
 			"https://clerk.example/v1/client/",
 			"https://clerk.example/v1/client/",

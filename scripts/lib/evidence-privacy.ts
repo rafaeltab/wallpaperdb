@@ -6,7 +6,7 @@ const publicSegments = [
 	/^@?[a-z]{1,20}(?:[-_.][a-z]{1,20})*$/, // A route word or a plain handle.
 	/^v\d+$/,
 	/^(?:wlp|asset|source|candidate)_[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/,
-	/^[\w-]{1,80}\.(?:js|css)$/,
+	/^[\w-]{1,80}\.(?:jsx?|tsx?|css)$/,
 ];
 
 function evidencePath(pathname: string) {

@@ -1,4 +1,4 @@
-import { describe } from 'vitest';
+import { afterAll, beforeAll, describe } from 'vitest';
 import {
   catalogueBackfillOrdersContract,
   storedBackfillOrdersContract,
@@ -15,6 +15,10 @@ describe(
   'The three backfills of a Wallpaper (OpenSearch adapter, controlled server)',
   drivenAdapterIntegrationTests,
   () => {
-    storedBackfillOrdersContract(gatewayDsl.openSearch.controlled(), everyBackfillOrder);
+    const store = gatewayDsl.openSearch.controlled();
+    beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
+    afterAll(() => store.disconnect());
+
+    storedBackfillOrdersContract(store, everyBackfillOrder);
   }
 );

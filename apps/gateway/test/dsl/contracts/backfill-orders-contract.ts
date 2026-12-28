@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import type { CatalogueDomainDsl } from '../catalogue-dsl.js';
 import {
   type BackfillOrders,
@@ -8,20 +8,24 @@ import {
   pagesReadAt,
 } from '../domain/arrival-orders.js';
 import { qualifiedDelivery } from '../domain/assets.js';
-import { gatewayDsl } from '../index.js';
 import type { LiveOpenSearchDsl } from '../opensearch-dsl.js';
 
-/** Which facts the production adapter stores, whatever the order they arrive in. */
 export function storedBackfillOrdersContract(store: LiveOpenSearchDsl, orders: BackfillOrders) {
-  beforeAll(() => store.connect(), gatewayDsl.openSearch.setupTimeout);
-  afterAll(() => store.disconnect());
-
   it.each(orders.completing)(
     'complete one Wallpaper with its newest facts in the order %s',
     async (_name, order) => {
       const scope = store.scoped();
       const id = 'kept';
       for (const [, change] of order) await scope.record(change(id));
+      await scope.expectWallpaperVisible(id, {
+        profileId: `owner-${id}`,
+        uploadedAt: pagesReadAt,
+        updatedAt: newerEventAt,
+        asset: {
+          id: `asset-${id}`,
+          capabilities: [{ kind: 'qualified' }, { kind: 'original-only' }],
+        },
+      });
       expect(await scope.readWallpaperSource(id)).toMatchObject({
         userId: scope.aliases.profile(`owner-${id}`),
         uploadedAt: pagesReadAt,
@@ -55,14 +59,16 @@ export function storedBackfillOrdersContract(store: LiveOpenSearchDsl, orders: B
   );
 }
 
-/** What visitors find in the Catalogue, whatever the order the facts arrive in. */
-export function catalogueBackfillOrdersContract(acquire: () => Promise<CatalogueDomainDsl>) {
+export function catalogueBackfillOrdersContract(
+  acquire: () => Promise<CatalogueDomainDsl>,
+  orders: BackfillOrders = everyBackfillOrder
+) {
   const byColor = (id: string) => ({
     profileId: `owner-${id}`,
     color: { targets: [{ color: '#ff0000' }] },
   });
 
-  it.each(everyBackfillOrder.completing)(
+  it.each(orders.completing)(
     'complete one Wallpaper with its newest facts in the order %s',
     async (_name, order) => {
       const catalogue = await acquire();
@@ -78,7 +84,7 @@ export function catalogueBackfillOrdersContract(acquire: () => Promise<Catalogue
     }
   );
 
-  it.each(everyBackfillOrder.ending)(
+  it.each(orders.ending)(
     'never complete a deleted Wallpaper in the order %s',
     async (_name, order) => {
       const catalogue = await acquire();

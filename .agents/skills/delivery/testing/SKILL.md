@@ -41,7 +41,7 @@ The [testing glossary](../../../../TESTING_GLOSSARY.md) defines the scopes, boun
 ## Flaky tests
 
 - Fix a test that your change made flaky in that same change.
-- Before you change anything, reproduce the tracked failure with `make test-repeat`. For a quarantined test, add `--tags-filter=status/quarantined` to `ARGS`. If it never fails, even with `BURNERS`, check whether another change already fixed it.
+- Before you change anything, reproduce the tracked failure. `make test-repeat` does this for Vitest tests; repeat a browser journey with `make test-e2e`. For a quarantined Vitest test, add `--tags-filter=status/quarantined` to `ARGS`. If it never fails, even with `BURNERS`, check whether another change already fixed it.
 - Don't hide flakiness with retries. Raise a timeout only as a last resort, and only when the user agrees after seeing how long the step takes in your measurements.
 - Prove the fix of a Vitest test with `make test-repeat`. Set `BASE` to a commit that has the flakiness but not the fix, such as `HEAD` while the fix is uncommitted. Only the verdict `PROVEN` counts, not a few green runs.
 - If you rewrite a test, temporarily put back the defect it was written to catch, and check that the test fails.

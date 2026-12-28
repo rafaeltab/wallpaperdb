@@ -12,13 +12,13 @@ The web app is the surface people touch. Every service sits behind the Caddy ing
 1. Run `make verify-start`. It refuses to start if a port is taken, which usually means this worktree's development stack is running. Stop that stack only if you started it.
 2. Wait for `READY http://localhost:<port>/web/`. The first build takes several minutes, so run it in the background. Ready means the web app answers and every service's `/ready` probe passes.
 
-The stack builds images from the current checkout, including uncommitted edits. Restart it after changing code: `make verify-stop verify-start`.
+The stack builds images from the current checkout, including uncommitted edits. Restart it after changing the code or configuration of an app: `make verify-stop verify-start`.
 
 A new stack has no wallpapers. Each recipe in the feature map says how to arrange the ones it needs.
 
 ## Doctor
 
-Run `make verify-doctor` first whenever something looks off. It is read-only. It prints `HEALTHY` only when the stack was started by this skill, its ingress port belongs to the verification project, every service is ready, and neither `HEAD` nor uncommitted code has changed since the build. Otherwise it lists each problem.
+Run `make verify-doctor` first whenever something looks off. It is read-only. It prints `HEALTHY` only when the stack was started by this skill, its ingress port belongs to the verification project, every service is ready, and the apps' code and configuration haven't changed since the build. Otherwise it lists each problem.
 
 ## Drive
 
@@ -46,7 +46,7 @@ Use the recipes in [the feature map](features/README.md). Prefer ARIA roles with
 
 Each drive writes a folder under `$TMPDIR/wallpaperdb-verify/<project>/evidence/`, and prints its path:
 
-- `journey.webm`: the recording of the whole journey.
+- `journey.webm`: the recording of the journey's `page`. Other tabs aren't recorded.
 - `<name>.png` and `<name>.aria.yml` for each `capture`, plus `final` or `failure`.
 - `steps.log`: each step, console errors, page errors, failed requests, and responses with status 400 or higher.
 - `result.json`: the status, the journey, and the commit the stack was built from.

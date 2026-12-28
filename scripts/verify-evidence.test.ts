@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
@@ -26,6 +26,8 @@ describe("verification evidence", commandTests, () => {
 			export default async ({ context }) => {
 				context.emit("requestfailed", request("PUT", "https://ada:pw@storage.example/upload?signature=abc#part", "net::ERR_FAILED"));
 				context.emit("response", response(400, "http://localhost/user/erasure-status/receipt?page=1"));
+				context.emit("requestfailed", request("GET", "http://localhost/web/a", "blocked for ada@example.com, Bearer opaque"));
+				context.emit("requestfailed", request("GET", "data:text/plain,two words", "net::ERR_FAILED"));
 				context.emit("response", response(399, "http://localhost/redirected"));
 			};`,
 		);
@@ -36,7 +38,33 @@ describe("verification evidence", commandTests, () => {
 		expect(log).toContain(
 			" response 400 GET http://localhost/user/erasure-status/<redacted>\n",
 		);
+		expect(log).toContain(
+			" request failed GET http://localhost/web/a blocked for <email>, Bearer <redacted>\n",
+		);
+		expect(log).toContain(
+			" request failed GET data:<redacted> net::ERR_FAILED\n",
+		);
 		expect(log).not.toContain("redirected");
+	});
+
+	test("drive leaves no session on disk when the browser fails after sign-in", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installFakePlaywright();
+		const env = f.installFakeSignIn();
+		await startReadyServer(t, f.ports[0]);
+		const oldSession = join(f.stateFile, "../auth.json");
+		writeFileSync(oldSession, "left by an older version");
+
+		const run = await f.verify(["drive", "journey.mjs"], env);
+
+		expect(run.status).toBe(1);
+		expect(run.stderr).toContain("Refused signed-in-session");
+		expect(existsSync(oldSession)).toBe(false);
+		const files = readdirSync(f.home, { recursive: true, withFileTypes: true })
+			.filter((entry) => entry.isFile())
+			.map((entry) => entry.name);
+		expect(files).toEqual(["state.json"]);
 	});
 
 	test("drive keeps email addresses and secret URL parts out of its text evidence", async (t) => {
@@ -94,6 +122,7 @@ describe("verification evidence", commandTests, () => {
 			f,
 			"export default async () => {};",
 			["--trace"],
+			{ VERIFY_HOME: `${f.home}/` },
 		);
 
 		expect(readdirSync(f.traces)).toHaveLength(1);
@@ -123,7 +152,7 @@ describe("verification evidence", commandTests, () => {
 
 // Monospace text and equal lengths, so only readable text can change the picture.
 const privatePage = `<!doctype html><style>* { font: 16px monospace }</style>
-<input id="public" aria-label="Title">
+<input id="public" size="90" aria-label="Title">
 <input id="email" type="email" aria-label="Email">
 <input id="password" type="password" aria-label="Password">
 <input id="shown-password" type="text" autocomplete="new-password" aria-label="Shown password">
@@ -138,7 +167,7 @@ describe("private data in a real browser", {
 }, () => {
 	test("screenshots look the same whatever private value the page shows", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile);
+		await recordStack(f);
 		f.installRealPlaywright();
 		await startReadyServer(t, f.ports[0], privatePage);
 
@@ -170,9 +199,91 @@ describe("private data in a real browser", {
 		expect(result.status).toBe("passed");
 	});
 
+	test("private values set by a script after load stay hidden", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0], privatePage);
+
+		const { result, log } = await runJourney(
+			f,
+			`export default async ({ page, expect, step }) => {
+				const show = async (letter) => {
+					await page.evaluate((letter) => {
+						document.querySelector("#public").value = "http://localhost/web/Erasure-Status/" + letter.repeat(9);
+						document.querySelector("#shown-password").value = letter.repeat(9);
+						document.querySelector("#sent").textContent = "/web/Erasure-Status/" + letter.repeat(9);
+					}, letter);
+					return page.screenshot();
+				};
+				await page.goto("/web/");
+				const first = await show("a");
+				expect((await show("b")).equals(first)).toBe(true);
+				await page.evaluate(() => { document.querySelector("#public").value = "Title"; });
+				await expect(page.locator("#public")).not.toHaveAttribute("data-private");
+				await step("saw bbbbbbbbb", async () => {});
+			};`,
+		);
+
+		expect(result.status, result.error).toBe("passed");
+		expect(log).toContain(" step saw <redacted>\n");
+	});
+
+	test("only the video of the journey's own page is evidence", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0], privatePage);
+		const videos = join(f.root, "videos");
+		mkdirSync(videos);
+
+		const { result, directory } = await runJourney(
+			f,
+			`export default async ({ page, context }) => {
+				await page.goto("/web/");
+				const opened = context.waitForEvent("page");
+				await page.evaluate(() => { open("/web/"); });
+				await (await opened).locator("#email").fill("ada@example.com");
+			};`,
+			[],
+			{ TMPDIR: videos },
+		);
+
+		expect(result.status, result.error).toBe("passed");
+		expect(
+			readdirSync(directory).filter((name) => name.endsWith(".webm")),
+		).toEqual(["journey.webm"]);
+		expect(readdirSync(videos)).toEqual([]);
+	});
+
+	test("typing one key at a time hides the typed value, not each start of it", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0], privatePage);
+
+		const { result, log } = await runJourney(
+			f,
+			`export default async ({ page, step }) => {
+				await page.goto("/web/");
+				await page.locator("#shown-password").pressSequentially("username");
+				await step("user typed username", async () => {});
+				await page.locator("#code").pressSequentially("test");
+				await page.locator("#public").focus();
+				await page.locator("#code").press("End");
+				await page.locator("#code").pressSequentially("ing");
+				await step("a test of testing the testi", async () => {});
+			};`,
+		);
+
+		expect(result.status, result.error).toBe("passed");
+		expect(log).toContain(" step user typed <redacted>\n");
+		expect(log).toContain(" step a <redacted> of <redacted> the <redacted>i\n");
+	});
+
 	test("a page with long unbroken text stays usable", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile);
+		await recordStack(f);
 		f.installRealPlaywright();
 		const long = `${"a".repeat(200_000)}@`;
 		await startReadyServer(
@@ -196,7 +307,7 @@ describe("private data in a real browser", {
 
 	test("text evidence of a failed sign-in holds none of the typed values", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile);
+		await recordStack(f);
 		f.installRealPlaywright();
 		await startReadyServer(t, f.ports[0], privatePage);
 

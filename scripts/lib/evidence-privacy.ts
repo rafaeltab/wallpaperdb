@@ -4,18 +4,25 @@ import { stripVTControlCharacters } from "node:util";
 // keeps only the parts that look public. A secret can have any other shape.
 
 const redacted = "<redacted>";
-const publicId =
-	/^(?:wlp|asset|source|candidate)_[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+const uuid = "[\\da-f]{8}(?:-[\\da-f]{4}){3}-[\\da-f]{12}";
+const driveTime = "\\d{4}-\\d\\d-\\d\\dT\\d\\d-\\d\\d-\\d\\d-\\d{3}Z";
+const name = `(?:${uuid}|[A-Z]?[a-z]{1,14}|\\d{1,4})`;
+const names = `${name}(?:[-_]${name})*`;
+// A commit, UUID, drive name or test ID.
+const publicWord = new RegExp(`^(?:[\\da-f]{40}|(?:${driveTime}-)?${names})$`);
 const publicSegments = [
-	publicId,
+	new RegExp(`^(?:wlp|asset|source|candidate)_${uuid}$`),
+	new RegExp(`^${driveTime}-${names}$`),
 	/^@?[A-Z]?[a-z]{1,14}(?:[-_.][A-Z]?[a-z]{1,14})*$/, // A route word or a plain handle.
 	/^v?\d{1,3}$/,
 	/^[\w-]{1,80}\.(?:jsx?|tsx?|css)(?::\d+){0,2}$/,
+	/^<redacted>$/, // Cleaned before.
 ];
 
 function evidencePath(pathname: string) {
 	let secret = false;
 	return pathname
+		.replaceAll(encodeURI(redacted), redacted)
 		.split("/")
 		.map((segment) => {
 			const shown =
@@ -38,19 +45,30 @@ export function evidenceUrl(address: string) {
 		: `${url.protocol}${redacted}`;
 }
 
+const quotes = String.raw`(?:[\\"'\]]|%(?:25)*2[27])*`;
+const separator = String.raw`${quotes}\s*(?:[:=]|%(?:25)*3[ad])\s*`;
+const secretKey = String.raw`(?:(?:password|passwd|pwd|secret|token|api[-_]?key|credentials?|signature|session|jwt)|(?<![a-z])(?:pass|otp)(?![a-z]))[\w-]*`;
+// A quoted value ends at a quote with as many backslashes as the first. Without
+// quotes, a value can hold spaces, so it ends with the line or parameter.
+const secretValue = String.raw`(?:(\\+)(["'])[\s\S]*?(?<!\\)\2\3|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S.*?(?=&[\w-]+=|\n|$))`;
+
 // Each keeps the part that says what was left out.
 const secrets: [RegExp, string][] = [
-	[/\b((?:set-)?cookie|authorization)(["']?[ \t]*[:=][ \t]*)\S.*/gi, "$1$2"],
-	[/\b(bearer[ \t]+)(?!tokens?\b)[^\s"',;]+/gi, "$1"],
-	[/\b(Basic[ \t]+)(?=\S*[\dA-Z=])[\w+/=]{8,}/g, "$1"],
 	[
-		/((?:password|passwd|secret|token|api[-_]?key|credentials?|signature|session|jwt)[\w-]*[\\"'\]]*[ \t]*[:=][ \t]*)(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\\*'[^']*'|[^\s,;&"']+)/gi,
-		"$1",
+		new RegExp(
+			String.raw`\b((?:set-)?cookie|authorization)(${separator})\S.*`,
+			"gi",
+		),
+		"$1$2",
 	],
+	[/\b(bearer(?:[ \t]|%20)+)(?!tokens?\b)[^\s"',;]+/gi, "$1"],
+	[/\b([Bb][Aa][Ss][Ii][Cc](?:[ \t]|%20)+)(?=\S*[\dA-Z=])[\w+/=]{8,}/g, "$1"],
+	[new RegExp(`(${secretKey}${separator})${secretValue}`, "gi"), "$1"],
+	[new RegExp(String.raw`(code${separator}["'\\]*)\d{4,8}\b`, "gi"), "$1"],
 	[/\beyJ[\w-]+(?:\.[\w-]+)+/g, ""],
 	// Playwright's call log repeats what a journey typed.
 	[
-		/\b(fill|type|pressSequentially)\((?:"[\s\S]*?"\)(?=[ \t]*(?:\n|$))|.*\))/g,
+		/\b(fill|type|pressSequentially|insertText)\((?:(["'`])[\s\S]*?\2\)(?=[ \t]*(?:\n|$))|(["'`]).*\3.*\)|[^"'`\n].*\)|["'`][\s\S]*)/g,
 		"$1(",
 	],
 	[/([\\/](?:home|users)[\\/]+)[^\\/\s"'<>]+/gi, "$1"],
@@ -67,7 +85,7 @@ function withoutSecrets(text: string) {
 			text,
 		)
 		.replace(/(?<![\w-])[\w-]{24,}(?![\w-]|\.(?:jsx?|tsx?|css)\b)/g, (word) =>
-			/\d/.test(word) && /[a-z]/i.test(word) && !publicId.test(word)
+			/\d/.test(word) && /[a-z]/i.test(word) && !publicWord.test(word)
 				? redacted
 				: word,
 		);
@@ -79,16 +97,15 @@ function isLabel(address: string, before = "") {
 }
 
 function withoutValues(text: string, values: Iterable<string>) {
-	return [...values]
+	const shapes = [...values]
 		.filter((value) => value.length > 3)
 		.sort((a, b) => b.length - a.length)
-		.reduce(
-			(cleaned, value) =>
-				cleaned
-					.replaceAll(value, redacted)
-					.replaceAll(JSON.stringify(value).slice(1, -1), redacted),
-			text,
-		);
+		.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)])
+		.map((value) => value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
+	return text.replace(
+		new RegExp([redacted, ...shapes].join("|"), "g"),
+		redacted,
+	);
 }
 
 export function evidenceText(
@@ -98,7 +115,7 @@ export function evidenceText(
 	return withoutSecrets(
 		withoutValues(stripVTControlCharacters(text), privateValues)
 			.replace(
-				/(?:(?:\b[a-z][a-z\d+.-]{0,20}:)?\/|\b(?:data|blob):)[^\s"]*[^\s"'`<>.,:;!?()[\]{}]/gi,
+				/(?:(?:\b[a-z][a-z\d+.-]{0,20}:)?\/|\b(?:data|blob):)[^\s"]*(?:(?<=<redacted)>|[^\s"'`<>.,:;!?()[\]{}])/gi,
 				(address, offset: number, whole: string) =>
 					isLabel(address, whole[offset - 1]) ? address : evidenceUrl(address),
 			)

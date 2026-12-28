@@ -2,7 +2,7 @@ import { Effect } from 'effect';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import { acquireSearchFixture } from '../../search-fixture.js';
 import type { GatewayInstanceDsl } from '../gateway-instance-dsl.js';
-import type { ProjectionResult } from '../protocols/catalogue-protocol.js';
+import type { AcknowledgedWrite } from '../protocols/catalogue-protocol.js';
 import type { GatewayStackProtocol } from '../protocols/gateway-protocol.js';
 import { GraphqlCatalogueQueries } from './graphql-queries.js';
 import type { CatalogueDomainDriver } from './types.js';
@@ -75,9 +75,9 @@ export class RealStackCatalogueDriver
     }
   }
 
-  async record(change: ProjectionChange): Promise<ProjectionResult> {
+  async record(change: ProjectionChange): Promise<AcknowledgedWrite> {
     await this.publish(change);
-    return { _tag: 'Ok', outcome: { _tag: 'Completed' } };
+    return { _tag: 'Acknowledged' };
   }
 
   async sweepTombstones(): Promise<number> {

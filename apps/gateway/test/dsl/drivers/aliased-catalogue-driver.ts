@@ -18,7 +18,7 @@ import {
   type ObservedProfile,
   type ProfileByHandleLookup,
   type ProfileSearchResult,
-  type ProjectionResult,
+  type WriteResult,
 } from '../protocols/catalogue-protocol.js';
 import { searchScopedProfiles } from './scoped-profile-search.js';
 import type { CatalogueDomainDriver, CatalogueDriverKind } from './types.js';
@@ -35,7 +35,7 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
     this.kind = inner.kind;
   }
 
-  record(change: ProjectionChange): Promise<ProjectionResult> {
+  record(change: ProjectionChange): Promise<WriteResult> {
     return this.inner.record(aliasChange(this.aliases, change));
   }
 

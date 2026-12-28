@@ -343,6 +343,18 @@
 			"inputs": ["$TURBO_DEFAULT$", "!.claude/**", "!.husky/_/**"],
 			"outputs": []
 		},
+		"//#lint:complexity": {
+			"dependsOn": ["@wallpaperdb/coverage-tools#build:tools"],
+			"inputs": [
+				"pnpm-workspace.yaml",
+				"{apps,packages,experiments}/*/package.json",
+				"{apps,packages,experiments}/*/src/**",
+				"{infra,infra/turbo-cache,scripts}/package.json",
+				"{infra,infra/turbo-cache,scripts}/src/**"
+			],
+			"env": ["CRAP_THRESHOLD"],
+			"outputs": []
+		},
 		"//#lint:dead-code": {
 			"dependsOn": ["@wallpaperdb/vitest-config#build"],
 			"inputs": ["$TURBO_DEFAULT$", "!.claude/**", "!.husky/_/**"],

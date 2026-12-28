@@ -82,6 +82,19 @@ describe('UserMenu', componentTests, () => {
     expect(screen.getByText('John Doe')).toBeInTheDocument();
   });
 
+  it('never shows the email address of a user without a name', () => {
+    (useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true });
+    (useUser as Mock).mockReturnValue({
+      isLoaded: true,
+      user: { fullName: null, primaryEmailAddress: { emailAddress: 'john@example.com' } },
+    });
+
+    const { container } = render(<UserMenu />);
+
+    expect(screen.getByTestId('user-menu-user-name')).toHaveTextContent('Your Profile');
+    expect(container.innerHTML).not.toContain('john@example.com');
+  });
+
   it('uses WallpaperDB owner pictures and generated avatars without returning to the Clerk image', async () => {
     (useAuth as Mock).mockReturnValue({ isSignedIn: true, isLoaded: true, userId: 'user_123' });
     (useUser as Mock).mockReturnValue({

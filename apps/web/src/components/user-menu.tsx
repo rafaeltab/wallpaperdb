@@ -81,7 +81,5 @@ function menuDisplayName(
   ownerDisplayName: string | undefined,
   user: NonNullable<ReturnType<typeof useUser>['user']>
 ) {
-  return (
-    ownerDisplayName || user.fullName || user.primaryEmailAddress?.emailAddress || 'Your Profile'
-  );
+  return ownerDisplayName || user.fullName || 'Your Profile';
 }

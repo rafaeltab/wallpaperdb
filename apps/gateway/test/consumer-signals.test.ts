@@ -66,7 +66,7 @@ describe('Waiting for a published event', drivingAdapterIntegrationTests, () => 
     await expect(
       broker.signals.publishProjected('wallpaper.published', published, [consumer], 50)
     ).rejects.toThrow(
-      /^Timed out after 50 ms waiting for gateway-wallpaper-published-v1 to acknowledge wallpaper\.published \(WALLPAPER sequence \d+\)$/
+      /^Timed out waiting for gateway-wallpaper-published-v1 to acknowledge wallpaper\.published \(WALLPAPER sequence \d+\)$/
     );
   });
 });

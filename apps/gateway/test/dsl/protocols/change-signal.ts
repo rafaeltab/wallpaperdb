@@ -1,9 +1,5 @@
 const defaultTimeoutMs = 10_000;
 
-/**
- * Wakes waiting tests whenever a test double changes, so that they never poll it. The telemetry
- * privacy subprocess loads this module, so it must not import Vitest.
- */
 export class ChangeSignal {
   private readonly checks = new Set<() => void>();
 
@@ -11,7 +7,6 @@ export class ChangeSignal {
     for (const check of [...this.checks]) check();
   }
 
-  /** Checks the condition now and at every change. An error that it throws ends the wait. */
   waitUntil(
     holds: () => boolean,
     describe: () => string,
@@ -35,7 +30,7 @@ export class ChangeSignal {
       };
       const expire = () =>
         finish(() => {
-          timedOut.message = `Timed out after ${timeoutMs} ms waiting for ${describe()}`;
+          timedOut.message = `Timed out waiting for ${describe()}`;
           reject(timedOut);
         });
       deadline.addEventListener('abort', expire);
@@ -45,7 +40,6 @@ export class ChangeSignal {
   }
 }
 
-/** Counts what a test double sees and lets a test wait for an exact count. */
 export class Tally {
   private count = 0;
   private readonly changed = new ChangeSignal();

@@ -5,6 +5,7 @@ import { context, metrics, propagation, trace } from '@opentelemetry/api';
 import { logs } from '@opentelemetry/api-logs';
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+import { ChangeSignal, Tally } from './change-signal.js';
 
 export interface ExportedOtlpSpan {
   readonly traceId: string;
@@ -37,7 +38,9 @@ export class OtlpCollectorProtocol {
   readonly requests: string[] = [];
   readonly payloads: Buffer[] = [];
   readonly exportedSpans: ExportedOtlpSpan[] = [];
-  readonly sockets = new Set<Socket>();
+  readonly openSockets = new Tally('open sockets');
+  private readonly sockets = new Set<Socket>();
+  private readonly exported = new ChangeSignal();
 
   constructor(
     private readonly server: Server,
@@ -50,6 +53,35 @@ export class OtlpCollectorProtocol {
 
   get latin1PayloadText(): string {
     return this.payloads.map((chunk) => chunk.toString('latin1')).join('\n');
+  }
+
+  trackSocket(socket: Socket): void {
+    this.sockets.add(socket);
+    this.openSockets.add();
+    socket.once('close', () => {
+      this.sockets.delete(socket);
+      this.openSockets.add(-1);
+    });
+  }
+
+  receiveSpans({ resourceSpans }: TraceExportBody): void {
+    for (const resource of resourceSpans) {
+      for (const scope of resource.scopeSpans) this.exportedSpans.push(...scope.spans);
+    }
+    this.exported.notify();
+  }
+
+  async waitForSpan(
+    matches: (span: ExportedOtlpSpan) => boolean,
+    name: string
+  ): Promise<ExportedOtlpSpan> {
+    await this.exported.waitUntil(
+      () => this.exportedSpans.some(matches),
+      () => `${name} to reach the collector`
+    );
+    const span = this.exportedSpans.find(matches);
+    if (!span) throw new Error(`Expected ${name}`);
+    return span;
   }
 
   async close(): Promise<void> {
@@ -69,13 +101,9 @@ export async function startOtlpCollector(
   } = {}
 ): Promise<OtlpCollectorProtocol> {
   const mode = options.mode ?? 'ok';
-  const requests: string[] = [];
-  const payloads: Buffer[] = [];
-  const exportedSpans: ExportedOtlpSpan[] = [];
-  const sockets = new Set<Socket>();
 
   const server = createServer((request, response) => {
-    requests.push(request.url ?? '');
+    collector.requests.push(request.url ?? '');
     if (options.handler) {
       options.handler(request, response);
       return;
@@ -93,24 +121,18 @@ export async function startOtlpCollector(
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => {
       chunks.push(chunk);
-      payloads.push(chunk);
+      collector.payloads.push(chunk);
     });
     request.on('end', () => {
       if (options.parseTraces && request.url === '/v1/traces') {
-        const body = JSON.parse(Buffer.concat(chunks).toString()) as TraceExportBody;
-        for (const resource of body.resourceSpans) {
-          for (const scope of resource.scopeSpans) exportedSpans.push(...scope.spans);
-        }
+        collector.receiveSpans(JSON.parse(Buffer.concat(chunks).toString()));
       }
       response.writeHead(mode === 'unavailable' ? 503 : 200);
       response.end();
     });
   });
 
-  server.on('connection', (socket) => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-  });
+  server.on('connection', (socket) => collector.trackSocket(socket));
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -120,10 +142,6 @@ export async function startOtlpCollector(
   if (!address || typeof address === 'string') throw new Error('Expected TCP collector address');
 
   const collector = new OtlpCollectorProtocol(server, `http://127.0.0.1:${address.port}`);
-  Object.defineProperty(collector, 'requests', { value: requests });
-  Object.defineProperty(collector, 'payloads', { value: payloads });
-  Object.defineProperty(collector, 'exportedSpans', { value: exportedSpans });
-  Object.defineProperty(collector, 'sockets', { value: sockets });
   return collector;
 }
 

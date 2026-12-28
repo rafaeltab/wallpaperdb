@@ -84,7 +84,7 @@ describe('Gateway telemetry bootstrap', serviceCompositionTests, () => {
           new Set(['/v1/traces', '/v1/metrics', '/v1/logs'])
         );
         // Allow the peer's close notification to arrive after local socket teardown.
-        await vi.waitFor(() => expect(collector.sockets.size).toBe(0), { timeout: 500 });
+        await collector.openSockets.waitFor(0, 500);
       } finally {
         gatewayDsl.otel.resetGlobals();
         await collector.close();

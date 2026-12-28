@@ -106,13 +106,10 @@ async function requestTrace(query: string): Promise<ExportedOtlpSpan[]> {
     return visitor.spanContext().traceId;
   });
   // The server span ends last, so everything below it was exported before it.
-  const server = await vi.waitFor(() => {
-    const span = collector.exportedSpans.find(
-      (candidate) => candidate.traceId === traceId && candidate.kind === serverKind
-    );
-    if (!span) throw new Error('The HTTP server span never reached the collector');
-    return span;
-  });
+  const server = await collector.waitForSpan(
+    (span) => span.traceId === traceId && span.kind === serverKind,
+    'the HTTP server span'
+  );
   const below = (parent: ExportedOtlpSpan): ExportedOtlpSpan[] =>
     collector.exportedSpans
       .filter((span) => span.traceId === traceId && span.parentSpanId === parent.spanId)

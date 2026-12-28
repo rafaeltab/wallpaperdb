@@ -25,7 +25,7 @@ import { Tally } from './change-signal.js';
 import { ConsumerSignals } from './consumer-signals.js';
 
 export interface PublishOptions {
-  /** Whether to wait until every running Gateway handled the event. This is the default. */
+  /** True by default. */
   readonly awaitProjection?: boolean;
 }
 
@@ -184,7 +184,6 @@ export class GatewayStackProtocol {
     return names;
   }
 
-  /** Publishes an event. What it changes can be read as soon as this resolves. */
   async publish(subject: string, event: object, { awaitProjection = true }: PublishOptions = {}) {
     const payload = JSON.stringify(event);
     if (awaitProjection) {

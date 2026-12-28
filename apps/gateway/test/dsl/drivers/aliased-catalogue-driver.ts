@@ -1,6 +1,4 @@
 import type {
-  Profile,
-  ProfileSearchOutcome,
   SearchOutcome,
   SearchProfiles,
   SearchWallpapers,
@@ -17,7 +15,9 @@ import type { AliasScope } from '../domain/aliases.js';
 import {
   type CatalogueOutcome,
   mapOutcome,
+  type ObservedProfile,
   type ProfileByHandleLookup,
+  type ProfileSearchResult,
   type ProjectionResult,
 } from '../protocols/catalogue-protocol.js';
 import { searchScopedProfiles } from './scoped-profile-search.js';
@@ -67,7 +67,7 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
     );
   }
 
-  async getProfile(id: string): Promise<CatalogueOutcome<Profile | null>> {
+  async getProfile(id: string): Promise<CatalogueOutcome<ObservedProfile | null>> {
     return mapOutcome(
       await this.inner.getProfile(this.aliases.profile(id)),
       (profile) => profile && unaliasProfile(this.aliases, profile)
@@ -88,14 +88,14 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
     );
   }
 
-  async getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<Profile | null>>> {
+  async getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<ObservedProfile | null>>> {
     return mapOutcome(
       await this.inner.getProfiles(ids.map((id) => this.aliases.profile(id))),
       (profiles) => profiles.map((profile) => profile && unaliasProfile(this.aliases, profile))
     );
   }
 
-  async searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
+  async searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchResult>> {
     const outcome = await searchScopedProfiles(
       (physical) => this.inner.searchProfiles(physical),
       this.aliases,

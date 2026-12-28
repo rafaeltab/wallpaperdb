@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { buildProfile } from './dsl/domain/catalogue.js';
+import { GraphqlCatalogueQueries } from './dsl/drivers/graphql-queries.js';
+import { gatewayDsl } from './dsl/index.js';
+import { functionalDetailTests } from './tags.js';
+
+describe('GraphQL catalogue queries', functionalDetailTests, () => {
+  async function recordRequests() {
+    const { driver } = await gatewayDsl.catalogue.overGraphql();
+    const requests: string[] = [];
+    const queries = new GraphqlCatalogueQueries(async (query, variables) => {
+      requests.push(query);
+      const response = await driver.app.inject({
+        method: 'POST',
+        url: '/graphql',
+        payload: { query, variables },
+      });
+      return { status: response.statusCode, body: response.json() };
+    });
+    return { backing: driver.backing, queries, requests };
+  }
+
+  it('reads a batch of Profiles in one request, in the order of their IDs', async () => {
+    const { backing, queries, requests } = await recordRequests();
+    backing.storeProfile(buildProfile('first'));
+    backing.storeProfile(buildProfile('second'));
+
+    expect(await queries.getProfiles(['second', 'missing', 'first', 'second'])).toMatchObject({
+      _tag: 'Ok',
+      value: [{ id: 'second' }, null, { id: 'first' }, { id: 'second' }],
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('answers an empty batch without a request', async () => {
+    const { queries, requests } = await recordRequests();
+
+    expect(await queries.getProfiles([])).toEqual({ _tag: 'Ok', value: [] });
+    expect(requests).toEqual([]);
+  });
+
+  it('reports an outage while it reads a batch', async () => {
+    const { backing, queries } = await recordRequests();
+    backing.simulateOutage();
+
+    expect(await queries.getProfiles(['first', 'second'])).toMatchObject({ _tag: 'Unavailable' });
+  });
+
+  it('leaves out the claims that GraphQL does not expose', async () => {
+    const { backing, queries } = await recordRequests();
+    const { claimGeneration, aliases, ...exposed } = buildProfile('artist', 'artist', {
+      claimGeneration: 7,
+      aliases: [{ handle: 'former', claimGeneration: 6 }],
+    });
+    backing.storeProfile({ ...exposed, claimGeneration, aliases });
+
+    expect(await queries.getProfile('artist')).toStrictEqual({ _tag: 'Ok', value: exposed });
+  });
+});

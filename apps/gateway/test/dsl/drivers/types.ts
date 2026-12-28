@@ -1,7 +1,6 @@
 import type { Effect } from 'effect';
 import type {
   Profile,
-  ProfileSearchOutcome,
   SearchOutcome,
   SearchProfiles,
   SearchWallpapers,
@@ -14,17 +13,19 @@ import type {
 import type { CatalogueReadinessState } from '../protocols/availability-protocol.js';
 import type {
   CatalogueOutcome,
+  ObservedProfile,
   ProfileByHandleLookup,
+  ProfileSearchResult,
   ProjectionResult,
 } from '../protocols/catalogue-protocol.js';
 
 export interface CatalogueQueryDriver {
   getWallpaper(id: string): Promise<CatalogueOutcome<Wallpaper | null>>;
   browseWallpapers(query?: SearchWallpapers): Promise<CatalogueOutcome<SearchOutcome>>;
-  getProfile(id: string): Promise<CatalogueOutcome<Profile | null>>;
+  getProfile(id: string): Promise<CatalogueOutcome<ObservedProfile | null>>;
   getProfileByHandle(handle: string): Promise<CatalogueOutcome<ProfileByHandleLookup>>;
-  getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<Profile | null>>>;
-  searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchOutcome>>;
+  getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<ObservedProfile | null>>>;
+  searchProfiles(query: SearchProfiles): Promise<CatalogueOutcome<ProfileSearchResult>>;
 }
 
 export type CatalogueDriverKind = 'in-process' | 'graphql' | 'opensearch' | 'real-stack';

@@ -48,20 +48,20 @@ function matchesColorSearchAfter(
 }
 
 function profileSearchRank(profile: Profile, query: string, nowMs: number): number | undefined {
-  const normalized = query.toLowerCase();
-  const handle = profile.handle.toLowerCase();
+  const handle = profile.handle;
   const displayName = profile.displayName.toLowerCase();
-  const aliases = activeAliases(profile, nowMs).map((alias) => alias.handle.toLowerCase());
+  const displayQuery = query.toLowerCase();
+  const aliases = activeAliases(profile, nowMs).map((alias) => alias.handle);
 
-  if (handle === normalized) return 6;
-  if (handle.startsWith(normalized)) return 5;
-  if (aliases.includes(normalized)) return 4;
-  if (aliases.some((alias) => alias.startsWith(normalized))) return 3;
-  if (displayName.startsWith(normalized)) return 2;
+  if (handle === query) return 6;
+  if (handle.startsWith(query)) return 5;
+  if (aliases.includes(query)) return 4;
+  if (aliases.some((alias) => alias.startsWith(query))) return 3;
+  if (displayName.startsWith(displayQuery)) return 2;
   if (
-    handle.includes(normalized) ||
-    displayName.includes(normalized) ||
-    aliases.some((alias) => alias.includes(normalized))
+    handle.includes(query) ||
+    displayName.includes(displayQuery) ||
+    aliases.some((alias) => alias.includes(query))
   ) {
     return 1;
   }

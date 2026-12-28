@@ -198,6 +198,11 @@ describe("evidence text", functionalDetailTests, () => {
 			String.raw`{"password":"hunter\"two","id":1} or {\"token\":\"one two\"}`,
 			`{"password":<redacted>,"id":1} or {\\"token\\":<redacted>}`,
 		],
+		[
+			"a secret that holds its own quotes",
+			`password: 'it's me now'\nand password: "two\nlines" now`,
+			"password: <redacted>\nand password: <redacted>",
+		],
 		["a camel-case token", "refreshToken: 'abc'", "refreshToken: <redacted>"],
 		[
 			"a JSON Web Token",
@@ -260,6 +265,8 @@ describe("evidence text", functionalDetailTests, () => {
 		["ada%2540example.com left", "<email> left"],
 		["ada@\u001b[7mexample\u001b[27m.com left", "<email> left"],
 		["ada.love+test@mail.example.co.uk signed in", "<email> signed in"],
+		["code to ada@example.c…</div>", "code to <email></div>"],
+		["code to ada@…</div>", "code to <email></div>"],
 		["value=ada%40example.com&next", "value=<email>&next"],
 	])("replaces the email address in %s", (text, logged) => {
 		expect(evidenceText(text)).toBe(logged);
@@ -272,6 +279,20 @@ describe("evidence text", functionalDetailTests, () => {
 		expect(
 			evidenceText("at http://a.example/hunter/next and /hunter", ["hunter"]),
 		).toBe("at http://a.example/<redacted>/next and /<redacted>");
+	});
+
+	it("replaces a private value that Playwright cut short", () => {
+		expect(
+			evidenceText("<div>code to jane.do…</div> for jane", [
+				"jane.doe@example.com",
+			]),
+		).toBe("<div>code to <redacted></div> for jane");
+	});
+
+	it("replaces all of two private values that overlap", () => {
+		expect(evidenceText("my hunter two", ["hunter two", "my hunter"])).toBe(
+			"<redacted>",
+		);
 	});
 
 	it("doesn't change text that is clean already", () => {
@@ -289,7 +310,8 @@ describe("evidence text", functionalDetailTests, () => {
 		"/evidence/2026-12-28T06-01-22-585Z-profile",
 		'getByTestId("upload-form-step-2-primary-input")',
 		`getByTestId("candidate-card-${wallpaper}")`,
-		"status code: 404, code: ENOENT",
+		"status code: 404, statusCode: 1234, code: ENOENT",
+		"connection closed, code: 1006",
 		"pass open upload, 3 passed: yes",
 		"basic settings",
 		"The bearer token is missing",

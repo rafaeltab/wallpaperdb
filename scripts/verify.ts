@@ -456,6 +456,7 @@ async function drive(args: string[]) {
 	// The mask misses a page opened with window.open, so its video stays out of
 	// the evidence.
 	const videos = mkdtempSync(join(tmpdir(), "wallpaperdb-verify-videos-"));
+	process.once("exit", () => rmSync(videos, { recursive: true, force: true }));
 	const context = await browser.newContext({
 		baseURL: `${ingress}/web`,
 		viewport: { width: 1280, height: 720 },
@@ -531,7 +532,6 @@ async function drive(args: string[]) {
 	await context.close();
 	await browser.close();
 	copyFileSync(await page.video().path(), join(evidence, "journey.webm"));
-	rmSync(videos, { recursive: true });
 	const { inputs: _, ...stack } = state;
 	writeFileSync(
 		join(evidence, "result.json"),

@@ -131,6 +131,25 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     });
   });
 
+  it('refuses an SDR replacement when the Profile becomes busy before local decoding starts', async () => {
+    const context = setup();
+    const first = await selectReady(context);
+    const selecting = context.editor.select(file('next.png'), policy);
+    await expect.poll(() => context.opens.length).toBe(2);
+    context.setBusy(true);
+    context.opens[1].onLocalDecode?.();
+    expect(context.opens[1].signal.aborted).toBe(true);
+    expect(first.isDisposed()).toBe(false);
+    const obsolete = source();
+    context.opens[1].result.resolve({ ok: true, source: obsolete.picture });
+    await selecting;
+    expect(obsolete.isDisposed()).toBe(true);
+    expect(context.editor.getSnapshot()).toMatchObject({
+      selection: { source: first.picture },
+      refusal: expect.stringContaining('Your Profile is busy'),
+    });
+  });
+
   it('routes unsupported file types to error and clears any open edit', async () => {
     const context = setup();
     const first = await selectReady(context);

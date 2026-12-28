@@ -99,7 +99,55 @@ describe("evidence text", functionalDetailTests, () => {
 	});
 
 	it.each([
+		[
+			"a relative path",
+			`Received: "/web/erasure-status/${receipt}"`,
+			`Received: "/web/erasure-status/<redacted>"`,
+		],
+		[
+			"a relative query and fragment",
+			"at /web/upload?token=abc#def then stop",
+			"at /web/upload then stop",
+		],
+		[
+			"a query after an apostrophe",
+			"fetch 'https://s.example/o'brien.png?signature=abc' blocked",
+			"fetch 'https://s.example/<redacted>' blocked",
+		],
+		[
+			"a query after an angle bracket",
+			"https://s.example/a?b=<x>&token=abc",
+			"https://s.example/a",
+		],
+		[
+			"an address after a colour code",
+			"\u001b[7mhttp://a.example/x?token=abc\u001b[27m",
+			"http://a.example/x",
+		],
+		[
+			"inline data",
+			"load data:text/plain,secret now",
+			"load data:<redacted> now",
+		],
+	])("cleans %s", (_, text, logged) => {
+		expect(evidenceText(text)).toBe(logged);
+	});
+
+	it("keeps the position in a source file", () => {
+		expect(evidenceText("at (http://a.example/src/client.ts?t=1:21:5)")).toBe(
+			"at (http://a.example/src/client.ts)",
+		);
+		expect(evidenceText("at http://a.example/src/client.ts:21:5")).toBe(
+			"at http://a.example/src/client.ts:21:5",
+		);
+	});
+
+	it.each([
 		["No user found for ada@example.com.", "No user found for <email>."],
+		["o'brien@example.com left", "<email> left"],
+		["ada@münchen.de left", "<email> left"],
+		["ada%2540example.com left", "<email> left"],
+		["ada@\u001b[7mexample\u001b[27m.com left", "<email> left"],
 		["ada.love+test@mail.example.co.uk signed in", "<email> signed in"],
 		["value=ada%40example.com&next", "value=<email>&next"],
 	])("replaces the email address in %s", (text, logged) => {
@@ -107,7 +155,7 @@ describe("evidence text", functionalDetailTests, () => {
 	});
 
 	it("keeps Profile handles and package versions", () => {
-		const text = "open @ada.lovelace with vitest@5.0.2";
+		const text = "open @ada.lovelace or '@ada.lovelace' with vitest@5.0.2";
 
 		expect(evidenceText(text)).toBe(text);
 	});

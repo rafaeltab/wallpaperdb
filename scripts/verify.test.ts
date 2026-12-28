@@ -74,6 +74,7 @@ module.exports = {
 					const videoDir = options && options.recordVideo && options.recordVideo.dir;
 					const contextHandlers = {};
 					return {
+						async addInitScript() {},
 						on(event, fn) { contextHandlers[event] = fn; },
 						emit(event, payload) { contextHandlers[event](payload); },
 						tracing: {
@@ -87,7 +88,7 @@ module.exports = {
 								emit(event, payload) { if (handlers[event]) handlers[event](payload); },
 								url() { return "http://localhost/web/upload"; },
 								async screenshot({ path }) { writeFileSync(path, "png"); },
-								locator() { return { async ariaSnapshot() { return "- document: ok\\n"; } }; },
+								locator() { return { async ariaSnapshot() { return "- textbox \\"Email\\": ada@example.com\\n"; } }; },
 							};
 						},
 						async close() {
@@ -245,6 +246,32 @@ function recordStack(stateFile: string, head = "abc1234567890") {
 			startedAt: "2026-01-01T00:00:00.000Z",
 		}),
 	);
+}
+
+async function driveJourney(
+	t: TestContext,
+	f: Awaited<ReturnType<typeof fixture>>,
+	journey: string,
+) {
+	recordStack(f.stateFile);
+	f.installFakePlaywright();
+	await startReadyServer(t, f.ports[0]);
+	const file = join(f.root, "journey.mjs");
+	writeFileSync(file, journey);
+	const run = await f.verify(["drive", file, "--anonymous"]);
+	const runs = readdirSync(f.evidence);
+	expect(runs).toHaveLength(1);
+	const directory = join(f.evidence, runs[0]);
+	const read = (name: string) => readFileSync(join(directory, name), "utf8");
+	const result = JSON.parse(read("result.json"));
+	const last = result.status === "passed" ? "final" : "failure";
+	return {
+		run,
+		directory,
+		log: read("steps.log"),
+		result,
+		snapshot: read(`${last}.aria.yml`),
+	};
 }
 
 describe("verification stack ownership", commandTests, () => {
@@ -468,111 +495,95 @@ describe("verification stack ownership", commandTests, () => {
 		expect(existsSync(f.evidence)).toBe(false);
 	});
 
-	test("drive logs failed requests without the private parts of any text or URL", async (t) => {
+	test("drive logs failed requests and responses from status 400", async (t) => {
 		const f = await fixture(t);
-		recordStack(f.stateFile);
-		f.installFakePlaywright();
-		await startReadyServer(t, f.ports[0]);
-		const journeyFile = join(f.root, "requests.mjs");
-		writeFileSync(
-			journeyFile,
+
+		const { log } = await driveJourney(
+			t,
+			f,
 			`const request = (method, url, errorText) => ({
 				method: () => method, url: () => url, failure: () => ({ errorText }),
 			});
-			const response = (status, method, url) => ({
-				status: () => status, url: () => url, request: () => request(method, url),
+			const response = (status, url) => ({
+				status: () => status, url: () => url, request: () => request("GET", url),
 			});
-			export default async ({ page, context, step }) => {
-				context.emit("requestfailed", request("PUT", "https://ada:pw@storage.example/upload?signature=private-query#private-fragment", "net::ERR_FAILED"));
-				context.emit("response", response(404, "GET", "http://localhost/user/erasure-status/private-receipt?page=1"));
-				context.emit("response", response(399, "GET", "http://localhost/redirected"));
-				page.emit("console", { type: () => "error", text: () => "Rejected ada@example.com at https://api.example/me?token=private-query" });
-				page.emit("pageerror", new Error("No ada@example.com"));
-				await step("fail", async () => { throw new Error("Expected ada@example.com\\nat https://api.example/me?token=private-query"); });
-			};\n`,
+			export default async ({ context }) => {
+				context.emit("requestfailed", request("PUT", "https://ada:pw@storage.example/upload?signature=abc#part", "net::ERR_FAILED"));
+				context.emit("response", response(400, "http://localhost/user/erasure-status/receipt?page=1"));
+				context.emit("response", response(399, "http://localhost/redirected"));
+			};`,
 		);
 
-		const result = await f.verify(["drive", journeyFile, "--anonymous"]);
-
-		expect(result.status).toBe(1);
-		const dir = join(f.evidence, readdirSync(f.evidence)[0]);
-		const log = readFileSync(join(dir, "steps.log"), "utf8");
 		expect(log).toContain(
-			"request failed PUT https://storage.example/upload net::ERR_FAILED\n",
+			" request failed PUT https://storage.example/upload net::ERR_FAILED\n",
 		);
 		expect(log).toContain(
-			"response 404 GET http://localhost/user/erasure-status/<redacted>\n",
+			" response 400 GET http://localhost/user/erasure-status/<redacted>\n",
 		);
 		expect(log).not.toContain("redirected");
-		expect(log).toContain(
-			"console.error Rejected <email> at https://api.example/me\n",
+	});
+
+	test("drive keeps email addresses and secret URL parts out of its text evidence", async (t) => {
+		const f = await fixture(t);
+
+		const { log, result, snapshot } = await driveJourney(
+			t,
+			f,
+			`const text = "Rejected ada@example.com at https://api.example/me?token=abc";
+			export default async ({ page, step }) => {
+				page.emit("console", { type: () => "error", text: () => text });
+				page.emit("pageerror", new Error(text));
+				await step("fail", async () => { throw new Error(text); });
+			};`,
 		);
-		const evidence =
-			log + result.stdout + readFileSync(join(dir, "result.json"), "utf8");
-		expect(evidence).toContain("Expected <email>");
-		expect(evidence).not.toMatch(/ada|private-/);
+
+		const cleaned = "Rejected <email> at https://api.example/me";
+		expect(log).toContain(` console.error ${cleaned}\n`);
+		expect(log).toContain(` pageerror ${cleaned}\n`);
+		expect(log).toContain(` FAIL ${cleaned}\n`);
+		expect(result.error).toBe(cleaned);
+		expect(snapshot).toBe('- textbox "Email": <email>\n');
 	});
 
 	test("drive --anonymous runs a passing journey and records evidence", async (t) => {
-		const f = await fixture(t);
-		recordStack(f.stateFile);
-		f.installFakePlaywright();
-		await startReadyServer(t, f.ports[0]);
-		const journeyFile = join(f.root, "pass.mjs");
-		writeFileSync(
-			journeyFile,
+		const { run, directory, log, result } = await driveJourney(
+			t,
+			await fixture(t),
 			`export default async ({ page, step, capture }) => {
 				page.emit("console", { type: () => "error", text: () => "boom" });
 				page.emit("pageerror", new Error("page boom"));
 				await step("open page", async () => {});
 				await capture("opened");
-			};\n`,
+			};`,
 		);
 
-		const result = await f.verify(["drive", journeyFile, "--anonymous"]);
-
-		expect(result.status, result.stderr).toBe(0);
-		expect(result.stdout).toContain("PASSED evidence:");
-		const runs = readdirSync(f.evidence);
-		expect(runs).toHaveLength(1);
-		const dir = join(f.evidence, runs[0]);
-		expect(existsSync(join(dir, "journey.webm"))).toBe(true);
-		expect(existsSync(join(dir, "opened.png"))).toBe(true);
-		expect(existsSync(join(dir, "opened.aria.yml"))).toBe(true);
-		expect(existsSync(join(dir, "final.png"))).toBe(true);
-		expect(existsSync(join(dir, "trace.zip"))).toBe(true);
-		const log = readFileSync(join(dir, "steps.log"), "utf8");
+		expect(run.status, run.stderr).toBe(0);
+		expect(run.stdout).toContain("PASSED evidence:");
+		expect(existsSync(join(directory, "journey.webm"))).toBe(true);
+		expect(existsSync(join(directory, "opened.png"))).toBe(true);
+		expect(existsSync(join(directory, "opened.aria.yml"))).toBe(true);
+		expect(existsSync(join(directory, "final.png"))).toBe(true);
+		expect(existsSync(join(directory, "trace.zip"))).toBe(true);
 		expect(log).toContain("console.error boom");
 		expect(log).toContain("pageerror page boom");
-		const summary = JSON.parse(readFileSync(join(dir, "result.json"), "utf8"));
-		expect(summary.status).toBe("passed");
-		expect(summary.anonymous).toBe(true);
+		expect(result.status).toBe("passed");
+		expect(result.anonymous).toBe(true);
 	});
 
 	test("drive --anonymous captures failure evidence and exits 1 when a journey throws", async (t) => {
-		const f = await fixture(t);
-		recordStack(f.stateFile);
-		f.installFakePlaywright();
-		await startReadyServer(t, f.ports[0]);
-		const journeyFile = join(f.root, "fail.mjs");
-		writeFileSync(
-			journeyFile,
+		const { run, directory, result } = await driveJourney(
+			t,
+			await fixture(t),
 			`export default async ({ step }) => {
 				await step("explode", async () => { throw new Error("assertion failed"); });
-			};\n`,
+			};`,
 		);
 
-		const result = await f.verify(["drive", journeyFile, "--anonymous"]);
-
-		expect(result.status).toBe(1);
-		expect(result.stdout).toContain("FAILED evidence:");
-		const runs = readdirSync(f.evidence);
-		expect(runs).toHaveLength(1);
-		const dir = join(f.evidence, runs[0]);
-		expect(existsSync(join(dir, "failure.png"))).toBe(true);
-		expect(existsSync(join(dir, "journey.webm"))).toBe(true);
-		const summary = JSON.parse(readFileSync(join(dir, "result.json"), "utf8"));
-		expect(summary.status).toBe("failed");
-		expect(summary.error).toContain("assertion failed");
+		expect(run.status).toBe(1);
+		expect(run.stdout).toContain("FAILED evidence:");
+		expect(existsSync(join(directory, "failure.png"))).toBe(true);
+		expect(existsSync(join(directory, "journey.webm"))).toBe(true);
+		expect(result.status).toBe("failed");
+		expect(result.error).toContain("assertion failed");
 	});
 });

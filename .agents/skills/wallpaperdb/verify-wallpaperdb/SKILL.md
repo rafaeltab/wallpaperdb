@@ -48,7 +48,7 @@ Each drive writes a folder under `$TMPDIR/wallpaperdb-verify/<project>/evidence/
 
 - `journey.webm`: the recording of the whole journey.
 - `<name>.png` and `<name>.aria.yml` for each `capture`, plus `final` or `failure`.
-- `steps.log`: each step, console errors, page errors, failed requests, and responses with status 400 or higher. URLs leave out their query and any part that could be secret.
+- `steps.log`: each step, console errors, page errors, failed requests, and responses with status 400 or higher.
 - `trace.zip`: open it with `pnpm --filter @wallpaperdb/web-e2e exec playwright show-trace <path>`.
 - `result.json`: the status, the journey, and the commit the stack was built from.
 

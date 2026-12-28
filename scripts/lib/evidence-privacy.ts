@@ -57,7 +57,7 @@ export function evidenceUrl(address: string) {
 const quotes = String.raw`(?:[\\"'\]]|%(?:25)*2[27])*`;
 const separator = String.raw`${quotes}\s*(?:[:=]|%(?:25)*3[ad])\s*`;
 // "Invalid credentials: user not found" is a message, not a secret.
-const message = String.raw`(?<=\b(?:invalid|incorrect|wrong|bad|missing) )credentials?: [a-z' ]+[.!]?(?:\n|$)`;
+const message = String.raw`(?<=\b(?:invalid|incorrect|wrong|bad|missing) )credentials?: (?:user|account|email|password) (?:is )?(?:not found|incorrect|invalid|required|missing)\b`;
 const secretKey = String.raw`(?!${message})(?:(?:password|passwd|pwd|secret|token|api[-_]?key|credentials?|signature|session|jwt)|(?<![a-z])(?:pass|otp)(?![a-z]))[\w-]*`;
 // A quoted value ends at a quote with as many backslashes as the first. If more
 // text follows, that quote can be part of the value, so the rest of the line
@@ -78,8 +78,8 @@ const secrets: [RegExp, string][] = [
 	[new RegExp(`(${secretKey}${separator})${secretValue}`, "gi"), "$1"],
 	[
 		new RegExp(
-			// Five digits are a PostgreSQL error code.
-			String.raw`((?<!(?:status|exit|error|closed?)[-_ ,]{0,2})code${separator}["'\\]*)(?:\d{4}|\d{6,8})\b`,
+			// A quoted code of five digits is a PostgreSQL error.
+			String.raw`((?<!(?:status|exit|error|closed?)[-_ ,]{0,2})code${separator}["'\\]*)(?:\d{4}|\d{6,8}|(?<!["'])\d{5})\b`,
 			"gi",
 		),
 		"$1",
@@ -87,12 +87,12 @@ const secrets: [RegExp, string][] = [
 	[/\beyJ[\w-]+(?:\.[\w-]+)+/g, ""],
 	// Playwright's call log repeats what a journey typed.
 	[
-		/\b(fill|type|pressSequentially|insertText)\((?:(["'`])[\s\S]*?\2\)(?=[ \t]*(?:\n|$))|(["'`]).*\3.*\)|[^"'`\n)]+["'`].*\)|["'`][\s\S]*)/g,
+		/\b(fill|type|pressSequentially|insertText)\((?:(["'`])[\s\S]*?\2\)(?=[ \t]*(?:\n|$))|(["'`]).*\3.*\)|(?:[^"'`\n()]|\(\))+["'`].*\)|["'`][\s\S]*)/g,
 		"$1(",
 	],
 	// A user name in a local path. The path of a web address can start with /home.
 	[
-		/((?:(?<!:\/\/[^\s"/]+)\/(?:home|Users)|\\(?:home|[Uu]sers)|\b[A-Za-z]:\/+users)[\\/]+)[^\\/\s"'<>]+/g,
+		/((?:(?<!\b(?:http|ws)s?:\/\/[^\s"/]+)\/(?:home|Users)|\\(?:home|[Uu]sers)|\b[A-Za-z]:\/+users)[\\/]+)[^\\/\s"'<>]+/g,
 		"$1",
 	],
 ];

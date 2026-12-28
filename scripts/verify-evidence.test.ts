@@ -141,6 +141,23 @@ describe("verification evidence", commandTests, () => {
 		},
 	);
 
+	test("a missing browser prints no local user name", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0]);
+
+		const run = await f.verify(["drive", "journey.mjs", "--anonymous"], {
+			PLAYWRIGHT_BROWSERS_PATH: "/home/ada/browsers",
+		});
+
+		expect(run.status).toBe(1);
+		expect(run.stderr).toContain(
+			"Executable doesn't exist at /home/<redacted>/",
+		);
+		expect(run.stderr).not.toContain("ada");
+	});
+
 	test("a journey file named after a private value doesn't name the evidence", async (t) => {
 		const f = await fixture(t);
 		await recordStack(f);
@@ -267,6 +284,27 @@ describe("private data in a real browser", {
 		expect(result.anonymous).toBe(false);
 		expect(log).toContain(" step account <redacted> with <redacted>\n");
 		expect(run.stdout + run.stderr).not.toMatch(/hunter2|ada@/);
+	});
+
+	test("a promise that the journey doesn't await fails the drive without private values", async (t) => {
+		const f = await fixture(t);
+		await recordStack(f);
+		f.installRealPlaywright();
+		await startReadyServer(t, f.ports[0], privatePage);
+
+		const { run, result, files } = await runJourney(
+			f,
+			`export default async ({ page }) => {
+				await page.goto("/web/");
+				page.waitForResponse("**/never?email=ada@example.com");
+			};`,
+		);
+
+		expect(run.status).toBe(1);
+		expect(run.stdout).toContain("FAILED evidence:");
+		expect(run.stdout + run.stderr).not.toMatch(/ada@|node_modules/);
+		expect(result.status).toBe("failed");
+		expect(files).toContain("journey.webm");
 	});
 
 	test("a journey that can't be loaded still has a result", async (t) => {

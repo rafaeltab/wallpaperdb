@@ -23,6 +23,7 @@ import {
 	evidenceText,
 	evidenceUrl,
 } from "./lib/evidence-privacy.ts";
+import { signIn } from "./lib/evidence-sign-in.ts";
 import { type StackInputs, stackInputs } from "./lib/stack-inputs.ts";
 
 // Starts, checks, drives, and removes a disposable stack owned by verification
@@ -357,7 +358,7 @@ type Journey = (tools: {
 }) => Promise<void>;
 
 // Playwright resolves from apps/web-e2e at run time, so its types are not
-// visible here. These describe only what sign-in and the log use.
+// visible here. These describe only what the log uses.
 type BrowserRequest = {
 	method: () => string;
 	url: () => string;
@@ -368,48 +369,6 @@ type BrowserResponse = {
 	url: () => string;
 	request: () => BrowserRequest;
 };
-type SignInPage = {
-	goto: (url: string) => Promise<unknown>;
-	getByTestId: (id: string) => {
-		fill: (value: string) => Promise<void>;
-		click: () => Promise<void>;
-	};
-	waitForURL: (
-		match: (url: URL) => boolean,
-		options: { timeout: number },
-	) => Promise<void>;
-};
-type SignInBrowser = {
-	newContext: (options: object) => Promise<{
-		newPage: () => Promise<SignInPage>;
-		storageState: () => Promise<object>;
-		close: () => Promise<void>;
-	}>;
-};
-
-// Returns the session instead of saving it, so no failure can leave it on disk.
-async function signIn(browser: SignInBrowser) {
-	const env = {
-		...readEnvFile(join(root, "apps/web-e2e/.env")),
-		...process.env,
-	};
-	const auth = await import("../apps/web-e2e/src/auth-state.ts");
-	const { email, password } = auth.resolveAuthCredentials(env);
-	await auth.ensureAuthPersonaBypassesClientTrust(env);
-	const context = await browser.newContext({ baseURL: `${ingress}/web` });
-	const page = await context.newPage();
-	await page.goto(`${ingress}/web/sign-in`);
-	await page.getByTestId("sign-in-email-input").fill(email);
-	await page.getByTestId("sign-in-password-input").fill(password);
-	await page.getByTestId("sign-in-submit-button").click();
-	await page.waitForURL((url: URL) => !url.pathname.endsWith("/sign-in"), {
-		timeout: 20_000,
-	});
-	const session = await context.storageState();
-	await context.close();
-	return session;
-}
-
 function storedCredentials() {
 	const path = join(root, "apps/web-e2e/.env");
 	const env = {
@@ -437,26 +396,33 @@ async function drive(args: string[]) {
 	if (stale) throw new Error(stale);
 	await readiness();
 	const privateValues = storedCredentials();
-	const { chromium, expect } = createRequire(
-		join(root, "apps/web-e2e/package.json"),
-	)("@playwright/test");
-	const browser = await chromium.launch();
 	try {
-		const storageState = anonymous ? undefined : await signIn(browser);
-		await record({
-			browser,
-			expect,
-			storageState,
-			file,
-			trace,
-			state,
-			privateValues,
-		});
+		const { chromium, expect } = createRequire(
+			join(root, "apps/web-e2e/package.json"),
+		)("@playwright/test");
+		const browser = await chromium.launch();
+		try {
+			const storageState = anonymous
+				? undefined
+				: await signIn(browser, ingress, {
+						...readEnvFile(join(root, "apps/web-e2e/.env")),
+						...process.env,
+					});
+			await record({
+				browser,
+				expect,
+				storageState,
+				file,
+				trace,
+				state,
+				privateValues,
+			});
+		} finally {
+			await browser.close();
+		}
 	} catch (caught) {
 		// A failed sign-in names the account, or repeats what it typed.
 		throw new Error(evidenceText(errorMessage(caught), privateValues));
-	} finally {
-		await browser.close();
 	}
 }
 
@@ -550,32 +516,27 @@ async function record({
 		await action();
 		log(`pass ${label}`);
 	};
-	let failure: unknown;
+	let failure: string | undefined;
+	const fail = (caught: unknown) => {
+		failure ??= errorMessage(caught);
+		log(`FAIL ${clean(errorMessage(caught)).split("\n")[0]}`);
+	};
+	// Such as a promise that the journey doesn't await.
+	process.on("uncaughtException", fail);
 	try {
 		const journey: Journey = (await import(pathToFileURL(resolve(file)).href))
 			.default;
 		await journey({ page, context, expect, ingress, step, capture });
 	} catch (caught) {
-		failure = caught;
-		log(`FAIL ${clean(errorMessage(caught)).split("\n")[0]}`);
+		fail(caught);
 	}
-	// A journey can close its page, and the browser can crash. The result comes
-	// first, and one failed file doesn't stop the others.
-	const { inputs: _, ...stack } = state;
-	const result = {
-		journey: clean(basename(file)),
-		anonymous: !storageState,
-		status: failure ? "failed" : "passed",
-		error: failure ? clean(errorMessage(failure)) : undefined,
-		state: stack,
-	};
-	writeFileSync(
-		join(evidence, "result.json"),
-		`${JSON.stringify(result, null, 2)}\n`,
-	);
+	// A journey can close its page, and the browser can crash. One missing file
+	// doesn't stop the others or the result.
 	const save = (label: string, action: () => Promise<unknown>) =>
 		action().catch((caught) => log(`${label} failed ${errorMessage(caught)}`));
-	await save("capture", () => capture(failure ? "failure" : "final"));
+	await save("capture", () =>
+		capture(failure === undefined ? "final" : "failure"),
+	);
 	if (trace)
 		await save("trace", async () => {
 			const path = join(traces, `${drive}.zip`);
@@ -588,8 +549,22 @@ async function record({
 	await save("video", async () =>
 		copyFileSync(await page.video().path(), join(evidence, "journey.webm")),
 	);
-	console.log(`${failure ? "FAILED" : "PASSED"} evidence: ${evidence}`);
-	if (failure) process.exitCode = 1;
+	// Closing the browser rejects what the journey still waits for.
+	const { inputs: _, ...stack } = state;
+	const failed = failure !== undefined;
+	const result = {
+		journey: clean(basename(file)),
+		anonymous: !storageState,
+		status: failed ? "failed" : "passed",
+		error: failed ? clean(failure ?? "") : undefined,
+		state: stack,
+	};
+	writeFileSync(
+		join(evidence, "result.json"),
+		`${JSON.stringify(result, null, 2)}\n`,
+	);
+	console.log(`${failed ? "FAILED" : "PASSED"} evidence: ${evidence}`);
+	if (failed) process.exitCode = 1;
 }
 
 async function stop() {

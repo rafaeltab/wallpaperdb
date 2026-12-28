@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	statSync,
+} from "node:fs";
 import { join, relative } from "node:path";
 
 // What the verification stack builds its images from or mounts. Unknown files
@@ -56,9 +63,10 @@ function digest(root: string, paths: string[]) {
 	const hash = createHash("sha256");
 	for (const path of [...new Set(paths)].sort()) {
 		const file = join(root, path);
-		const stat = lstatSync(file, { throwIfNoEntry: false });
-		if (!stat || stat.isDirectory()) continue;
-		const content = stat.isSymbolicLink()
+		if (!existsSync(file)) continue;
+		const stat = statSync(file);
+		if (stat.isDirectory() && !lstatSync(file).isSymbolicLink()) continue;
+		const content = stat.isDirectory()
 			? readlinkSync(file)
 			: readFileSync(file);
 		const executable = (stat.mode & 0o100) !== 0;
@@ -69,7 +77,7 @@ function digest(root: string, paths: string[]) {
 }
 
 function filesIn(root: string, directory: string) {
-	if (!lstatSync(join(root, directory), { throwIfNoEntry: false })) return [];
+	if (!existsSync(join(root, directory))) return [];
 	return readdirSync(join(root, directory), {
 		recursive: true,
 		withFileTypes: true,

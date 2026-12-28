@@ -5,6 +5,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -328,6 +329,9 @@ describe("verification stack ownership", commandTests, () => {
 		expect(await doctor()).toBe("");
 		write("apps/web/index.html", "edited after start");
 		expect(await doctor()).toContain(stale);
+		rmSync(join(f.checkout, "apps/web"), { recursive: true });
+		writeFileSync(join(f.checkout, "apps/web"), "a file now");
+		expect(await doctor()).toContain(stale);
 	});
 
 	test.for([
@@ -345,6 +349,21 @@ describe("verification stack ownership", commandTests, () => {
 		expect(drive.status).toBe(1);
 		expect(drive.stderr).toContain(stale);
 		expect(existsSync(f.evidence)).toBe(false);
+	});
+
+	test("a running stack goes stale when a linked configuration file changes", async (t) => {
+		const f = await fixture(t);
+		writeFileSync(join(f.root, "shared.env"), "KEY=start");
+		symlinkSync(
+			join(f.root, "shared.env"),
+			join(f.checkout, "apps/asset/.env"),
+		);
+		await recordStack(f);
+		writeFileSync(join(f.root, "shared.env"), "KEY=changed");
+
+		const result = await f.verify("doctor");
+
+		expect(result.stderr).toContain("Configuration of the running apps");
 	});
 
 	test("a stack that an older version started must be restarted", async (t) => {

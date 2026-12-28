@@ -158,7 +158,7 @@ describe("evidence text", functionalDetailTests, () => {
 		],
 		[
 			"a value after a message about credentials",
-			"Invalid credentials: ada hunter2",
+			"Invalid credentials: correct horse",
 			"Invalid credentials: <redacted>",
 		],
 		[
@@ -166,8 +166,18 @@ describe("evidence text", functionalDetailTests, () => {
 			"at file:///home/ada/a.mjs:1:2 and http://a.example/@fs/home/ada/a.ts",
 			"at file:///home/<redacted>/a.mjs:1:2 and http://a.example/@fs/home/<redacted>/a.ts",
 		],
+		[
+			"a user name in an editor link",
+			"vscode://file/home/ada/a.ts",
+			"vscode://file/home/<redacted>/a.ts",
+		],
+		[
+			"a one-time code of five digits",
+			"Verification code: 49381",
+			"Verification code: <redacted>",
+		],
 		["a user name that reads like a route", "/home/feed", "/home/<redacted>"],
-		["text typed into a selector", `fill(selector, "abc")`, "fill(<redacted>)"],
+		["text typed into a selector", `fill(input(), "abc")`, "fill(<redacted>)"],
 		["lowercase basic credentials", "basic YWRhOnB3", "basic <redacted>"],
 		[
 			"a cookie in escaped JSON",
@@ -351,7 +361,7 @@ describe("evidence text", functionalDetailTests, () => {
 		"at run (/app/apps/web-e2e/a.mjs:1:2), /app/b.cts:3:4 and /app/c.cjs",
 		"GET /v1/users/me and http://a.example/v1/users/me",
 		"GET http://a.example/home/feed",
-		`{"code":"23505"}`,
+		`{"code":"23505"} or code: '23505'`,
 		"icon@2x.png",
 		"invalid type(string) expected number",
 		"Array.fill(0)",

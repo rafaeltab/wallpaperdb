@@ -12,6 +12,7 @@ import {
 } from './dsl/domain/events.js';
 import { functionalDetailTests } from './tags.js';
 
+const later = '2026-01-02T00:00:00.000Z';
 const identity = ({ occurrence }: ProjectionChange) => `${occurrence.source} ${occurrence.id}`;
 
 describe('Event builders', functionalDetailTests, () => {
@@ -19,7 +20,9 @@ describe('Event builders', functionalDetailTests, () => {
     const facts = [
       buildWallpaperPublished('kept', { version: 1 }),
       buildWallpaperPublished('kept', { version: 2 }),
+      buildWallpaperPublished('kept', { version: 2, occurredAt: later }),
       buildWallpaperDeleted('kept'),
+      buildWallpaperDeleted('kept', { occurredAt: later }),
       buildAssetCapabilitiesAnnounced('kept', '1'),
       buildAssetCapabilitiesAnnounced('kept', '2'),
       buildAssetCapabilitiesAnnounced('kept', '2', 'terminal'),

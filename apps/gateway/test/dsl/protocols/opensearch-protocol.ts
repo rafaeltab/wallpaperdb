@@ -337,7 +337,6 @@ export class LiveOpenSearchProtocol {
     return this.client.indices.close({ index });
   }
 
-  /** Creates an index from the current wallpaper mapping after `change` has altered a copy. */
   private async cloneWallpaperIndex<A>(
     targetIndex: string,
     change: (mapping: OpenSearchIndexMapping) => A

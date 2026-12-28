@@ -17,7 +17,6 @@ import {
 import { searchScopedProfiles } from './scoped-profile-search.js';
 import type { CatalogueDomainDriver, CatalogueDriverKind } from './types.js';
 
-/** Gives each test its own logical names on a catalogue it shares with other tests. */
 export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueDomainDriver>
   implements CatalogueDomainDriver
 {

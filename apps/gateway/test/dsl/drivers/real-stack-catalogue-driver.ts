@@ -6,7 +6,6 @@ import type { GatewayStackProtocol } from '../protocols/gateway-protocol.js';
 import { GraphqlCatalogueQueries } from './graphql-queries.js';
 import type { CatalogueDomainDriver } from './types.js';
 
-/** Writes travel as owner events through NATS; reads cross the running Gateway's GraphQL. */
 export class RealStackCatalogueDriver
   extends GraphqlCatalogueQueries
   implements CatalogueDomainDriver

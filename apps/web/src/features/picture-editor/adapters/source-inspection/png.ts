@@ -105,7 +105,7 @@ function finalizePng(
 ): SourceInspection {
   // HDR brightness limits without an HDR transfer contradict each other.
   if (state.mastering) return unclearHdr;
-  const format = checkFormatAllowed(declaredType, 'image/png', policy.acceptedSourceFormats);
+  const format = checkFormatAllowed(declaredType, policy.acceptedSourceFormats);
   if (format) return format;
   if (state.animated)
     return invalidLocal(
@@ -130,7 +130,7 @@ export async function inspectPng(
     hasIend: false,
   };
   for (let offset = 8; offset + 12 <= bytes.size; ) {
-    const header = await bytes.read(offset, 8);
+    const header = await (state.seenIdat ? bytes.readExact(offset, 8) : bytes.read(offset, 8));
     const length = header.getUint32(0);
     const type = text(header, 4, 4);
     if (offset + 12 + length > bytes.size) break;

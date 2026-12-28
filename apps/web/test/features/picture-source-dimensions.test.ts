@@ -26,8 +26,8 @@ function stubWorker(width = 64, height = 64) {
   );
 }
 
-const open = (bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>) =>
-  openPicture(new Blob([bytes]), picturePolicy, limits, new AbortController().signal);
+const open = (bytes: Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>, type: string) =>
+  openPicture(new Blob([bytes], { type }), picturePolicy, limits, new AbortController().signal);
 
 function pngHeader(width: number, height: number) {
   const bytes = Buffer.alloc(45);
@@ -121,35 +121,52 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTests, () => {
   const formats = [
-    { name: 'PNG', build: pngHeader },
-    { name: 'JPEG', build: jpegHeader },
-    { name: 'progressive JPEG', build: (w: number, h: number) => jpegHeader(w, h, true) },
-    { name: 'lossy WebP', build: (w: number, h: number) => webpHeader(w, h, 'VP8 ') },
-    { name: 'lossless WebP', build: (w: number, h: number) => webpHeader(w, h, 'VP8L') },
-    { name: 'extended WebP', build: (w: number, h: number) => webpHeader(w, h, 'VP8X') },
+    { name: 'PNG', type: 'image/png', build: pngHeader },
+    { name: 'JPEG', type: 'image/jpeg', build: jpegHeader },
+    {
+      name: 'progressive JPEG',
+      type: 'image/jpeg',
+      build: (w: number, h: number) => jpegHeader(w, h, true),
+    },
+    {
+      name: 'lossy WebP',
+      type: 'image/webp',
+      build: (w: number, h: number) => webpHeader(w, h, 'VP8 '),
+    },
+    {
+      name: 'lossless WebP',
+      type: 'image/webp',
+      build: (w: number, h: number) => webpHeader(w, h, 'VP8L'),
+    },
+    {
+      name: 'extended WebP',
+      type: 'image/webp',
+      build: (w: number, h: number) => webpHeader(w, h, 'VP8X'),
+    },
   ];
 
-  it.each(formats)('refuses $name over 100 MP before decoding', async ({ build }) => {
+  it.each(formats)('refuses $name over 100 MP before decoding', async ({ type, build }) => {
     const decode = vi.fn(() => {
       throw new Error('Source reached the decoder.');
     });
     vi.stubGlobal('createImageBitmap', decode);
     vi.stubGlobal('Worker', undefined);
-    expect(await open(build(10001, 10000))).toMatchObject({
+    expect(await open(build(10001, 10000), type)).toMatchObject({
       ok: false,
-      refusal: expect.stringContaining('100 million pixels'),
+      error: expect.stringContaining('100 million pixels'),
+      retryable: true,
     });
     expect(decode).not.toHaveBeenCalled();
   });
 
   it.each([
-    { name: 'PNG width', bytes: pngHeader(20001, 1) },
-    { name: 'PNG height', bytes: pngHeader(1, 20001) },
-    { name: 'JPEG width', bytes: jpegHeader(20001, 1) },
-    { name: 'JPEG height', bytes: jpegHeader(1, 20001) },
-    { name: 'WebP canvas width', bytes: webpHeader(20001, 1, 'VP8X') },
-    { name: 'WebP canvas height', bytes: webpHeader(1, 20001, 'VP8X') },
-  ])('refuses $name over 20,000 px per side before starting a worker', async ({ bytes }) => {
+    { name: 'PNG width', type: 'image/png', bytes: pngHeader(20001, 1) },
+    { name: 'PNG height', type: 'image/png', bytes: pngHeader(1, 20001) },
+    { name: 'JPEG width', type: 'image/jpeg', bytes: jpegHeader(20001, 1) },
+    { name: 'JPEG height', type: 'image/jpeg', bytes: jpegHeader(1, 20001) },
+    { name: 'WebP canvas width', type: 'image/webp', bytes: webpHeader(20001, 1, 'VP8X') },
+    { name: 'WebP canvas height', type: 'image/webp', bytes: webpHeader(1, 20001, 'VP8X') },
+  ])('refuses $name over 20,000 px per side before starting a worker', async ({ type, bytes }) => {
     const worker = vi.fn(
       class {
         constructor() {
@@ -158,16 +175,17 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
       }
     );
     vi.stubGlobal('Worker', worker);
-    expect(await open(bytes)).toMatchObject({
+    expect(await open(bytes, type)).toMatchObject({
       ok: false,
-      refusal: expect.stringContaining('20,000 pixels per side'),
+      error: expect.stringContaining('20,000 pixels per side'),
+      retryable: true,
     });
     expect(worker).not.toHaveBeenCalled();
   });
 
-  it.each(formats)('accepts $name at the 100 MP boundary', async ({ build }) => {
+  it.each(formats)('accepts $name at the 100 MP boundary', async ({ type, build }) => {
     stubWorker(10000, 10000);
-    const result = await open(build(10000, 10000));
+    const result = await open(build(10000, 10000), type);
     expect(result).toEqual({
       ok: true,
       source: expect.objectContaining({ width: 10000, height: 10000 }),
@@ -175,33 +193,35 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     if (result.ok) result.source.dispose();
   });
 
-  it.each([pngHeader, jpegHeader])(
-    'accepts the exact 20,000-pixel axis boundary',
-    async (build) => {
-      stubWorker(20000, 1);
-      const result = await open(build(20000, 1));
-      expect(result).toEqual({
-        ok: true,
-        source: expect.objectContaining({ width: 20000, height: 1 }),
-      });
-      if (result.ok) result.source.dispose();
-    }
-  );
+  it.each([
+    { type: 'image/png', build: pngHeader },
+    { type: 'image/jpeg', build: jpegHeader },
+  ])('accepts the exact 20,000-pixel axis boundary', async ({ type, build }) => {
+    stubWorker(20000, 1);
+    const result = await open(build(20000, 1), type);
+    expect(result).toEqual({
+      ok: true,
+      source: expect.objectContaining({ width: 20000, height: 1 }),
+    });
+    if (result.ok) result.source.dispose();
+  });
 
   it('checks the WebP bitstream dimensions even when the extended canvas declares a small image', async () => {
     const bytes = Uint8Array.from(webpHeader(10001, 10000, 'VP8X'));
     bytes.fill(0, 24, 30);
-    expect(await open(bytes)).toMatchObject({
+    expect(await open(bytes, 'image/webp')).toMatchObject({
       ok: false,
-      refusal: expect.stringContaining('100 million pixels'),
+      error: expect.stringContaining('100 million pixels'),
+      retryable: true,
     });
   });
 
   it('refuses a WebP whose first bitstream chunk exceeds limits even when a smaller chunk follows', async () => {
     const multiChunk = webpContainer([webpLosslessChunk(10001, 10000), webpLosslessChunk(64, 64)]);
-    expect(await open(multiChunk)).toMatchObject({
+    expect(await open(multiChunk, 'image/webp')).toMatchObject({
       ok: false,
-      refusal: expect.stringContaining('100 million pixels'),
+      error: expect.stringContaining('100 million pixels'),
+      retryable: true,
     });
   });
 
@@ -209,31 +229,36 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     const badVp8x = Buffer.alloc(16);
     badVp8x.write('VP8X');
     badVp8x.writeUInt32LE(8, 4);
-    expect(await open(webpContainer([badVp8x, webpLosslessChunk(64, 64)]))).toMatchObject({
+    expect(
+      await open(webpContainer([badVp8x, webpLosslessChunk(64, 64)]), 'image/webp')
+    ).toMatchObject({
       ok: false,
-      refusal: 'Choose a picture with valid dimensions.',
+      error: 'Choose a picture with valid dimensions.',
+      retryable: true,
     });
   });
 
   it('refuses a WebP with trailing unparsed bytes inside the RIFF size', async () => {
     const trailing = webpContainer([webpLosslessChunk(64, 64)], Buffer.from([1, 2, 3]));
-    expect(await open(trailing)).toMatchObject({
+    expect(await open(trailing, 'image/webp')).toMatchObject({
       ok: false,
-      refusal: 'Choose a picture with valid dimensions.',
+      error: 'Choose a picture with valid dimensions.',
+      retryable: true,
     });
   });
 
-  it.each([new Uint8Array([255, 216, 255, 192, 0, 30]), pngHeader(0, 10)])(
-    'refuses missing or zero dimensions before decoding',
-    async (bytes) => {
-      const decode = vi.fn();
-      vi.stubGlobal('createImageBitmap', decode);
-      vi.stubGlobal('Worker', undefined);
-      expect(await open(bytes)).toMatchObject({
-        ok: false,
-        refusal: expect.stringContaining('valid dimensions'),
-      });
-      expect(decode).not.toHaveBeenCalled();
-    }
-  );
+  it.each([
+    { type: 'image/jpeg', bytes: new Uint8Array([255, 216, 255, 192, 0, 30]) },
+    { type: 'image/png', bytes: pngHeader(0, 10) },
+  ])('refuses missing or zero dimensions before decoding', async ({ type, bytes }) => {
+    const decode = vi.fn();
+    vi.stubGlobal('createImageBitmap', decode);
+    vi.stubGlobal('Worker', undefined);
+    expect(await open(bytes, type)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('valid dimensions'),
+      retryable: true,
+    });
+    expect(decode).not.toHaveBeenCalled();
+  });
 });

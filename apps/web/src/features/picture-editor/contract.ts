@@ -97,10 +97,10 @@ export type HdrPictureModel =
   | 'old-apple-gain-map-jpeg'
   | 'new-apple-gain-map-jpeg';
 
-/** Outcome of inspecting and opening a chosen file for editing. */
 export type PictureOpenResult<Bytes> =
   | { readonly ok: true; readonly source: PictureSource<Bytes> }
-  | { readonly ok: false; readonly refusal: string; readonly retryable?: boolean };
+  | { readonly ok: false; readonly refusal: string }
+  | { readonly ok: false; readonly error: string; readonly retryable?: boolean };
 
 export interface PictureSelection<Input, Bytes> {
   file: Input;
@@ -130,12 +130,12 @@ export interface PictureEditorDependencies<Input, Bytes> {
   /** Only an edit needs `asset`, which can fail or hang while Asset is down. */
   refresh: () => Promise<{ version: number; asset: Promise<PictureAsset | null> }>;
   notify: (message: string) => void;
-  /** Inspects a chosen file and opens it as a local SDR or framed HDR source. */
   openPicture: (
     file: Input,
     policy: PictureSelectionPolicy,
     limits: PictureDecodedLimits,
-    signal: AbortSignal
+    signal: AbortSignal,
+    onLocalDecode?: () => void
   ) => Promise<PictureOpenResult<Bytes>>;
   previews: { create: (preview: Bytes) => string; release: (url: string) => void };
 }

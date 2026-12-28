@@ -210,18 +210,21 @@ async function openFramedSource(file: Blob, signal: AbortSignal): Promise<Pictur
   }
 }
 
-/** Public browser adapter: inspects a chosen file once and opens it as local SDR or framed HDR. */
 export async function openPicture(
   file: Blob,
   policy: PictureSelectionPolicy,
   limits: PictureDecodedLimits | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onLocalDecode?: () => void
 ): Promise<PictureOpenResult<Blob>> {
   const inspection = await inspectPictureSource(file, policy, signal);
-  if (inspection.kind === 'refused')
+  if (inspection.kind === 'refused') return { ok: false, refusal: inspection.refusal };
+  if (inspection.kind === 'error')
     return inspection.retryable
-      ? { ok: false, refusal: inspection.refusal, retryable: true }
-      : { ok: false, refusal: inspection.refusal };
+      ? { ok: false, error: inspection.error, retryable: true }
+      : { ok: false, error: inspection.error };
   if (inspection.kind === 'hdr') return openFramedSource(file, signal);
+  onLocalDecode?.();
+  signal.throwIfAborted();
   return { ok: true, source: await openLocalSource(file, limits, signal) };
 }

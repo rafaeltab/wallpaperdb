@@ -8,14 +8,17 @@ import { drivenAdapterUnitTests } from '../../../../test/helpers/tags';
 /** A looping GIF of single-pixel frames that each last 100 ms. */
 function animation(frames: number) {
   const frame = Buffer.from('21f904040a0000002c0000000001000100000202440100', 'hex');
-  return new Blob([
-    Buffer.concat([
-      Buffer.from('47494638396101000100800000000000ffffff', 'hex'),
-      Buffer.from('21ff0b4e45545343415045322e300301000000', 'hex'),
-      ...Array<Buffer>(frames).fill(frame),
-      Buffer.from('3b', 'hex'),
-    ]),
-  ]);
+  return new Blob(
+    [
+      Buffer.concat([
+        Buffer.from('47494638396101000100800000000000ffffff', 'hex'),
+        Buffer.from('21ff0b4e45545343415045322e300301000000', 'hex'),
+        ...Array<Buffer>(frames).fill(frame),
+        Buffer.from('3b', 'hex'),
+      ]),
+    ],
+    { type: 'image/gif' }
+  );
 }
 
 /** A WebP container of 20 bytes around the image payload. */

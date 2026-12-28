@@ -96,7 +96,7 @@ function finalizeWebp(
   declaredType: string,
   policy: PictureSelectionPolicy
 ): SourceInspection {
-  const format = checkFormatAllowed(declaredType, 'image/webp', policy.acceptedSourceFormats);
+  const format = checkFormatAllowed(declaredType, policy.acceptedSourceFormats);
   if (format) return format;
   if (state.animated) return invalidLocal(animatedWebpRefusal);
   if (state.truncated) return invalidLocal('Unable to decode this WebP picture.');
@@ -123,7 +123,7 @@ export async function inspectWebp(
   let offset = 12;
   while (offset + 8 <= bytes.size) {
     if (++chunks % 256 === 0) await yieldPictureWork(signal);
-    const header = await bytes.read(offset, 8);
+    const header = await (state.hasImage ? bytes.readExact(offset, 8) : bytes.read(offset, 8));
     const type = text(header, 0, 4);
     const length = header.getUint32(4, true);
     const next = offset + 8 + length + (length % 2);

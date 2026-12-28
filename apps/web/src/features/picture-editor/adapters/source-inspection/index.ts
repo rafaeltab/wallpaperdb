@@ -30,17 +30,13 @@ async function dispatchInspection(
   if (start.startsWith('RIFF') && start.slice(8, 12) === 'WEBP')
     return inspectWebp(bytes, file.type, policy, signal);
   if (start.startsWith('GIF87a') || start.startsWith('GIF89a'))
-    return (
-      checkFormatAllowed(file.type, 'image/gif', policy.acceptedSourceFormats) ?? {
-        kind: 'local',
-      }
-    );
+    return checkFormatAllowed(file.type, policy.acceptedSourceFormats) ?? { kind: 'local' };
   if (start.length >= 16 && start.slice(4, 8) === 'ftyp') {
     const heif = await inspectHeif(bytes, policy.temporaryInput);
     if (heif) return heif;
   }
   return (
-    checkFormatAllowed(file.type, null, policy.acceptedSourceFormats) ??
+    checkFormatAllowed(file.type, policy.acceptedSourceFormats) ??
     invalidLocal(invalidSourceRefusal)
   );
 }

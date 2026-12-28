@@ -11,11 +11,9 @@ export class ReadFailure extends Error {}
 
 export interface PictureBytes {
   readonly size: number;
-  /** Reads up to `length` bytes from the start of the file without failing on short reads. */
   peek(length: number): Promise<DataView<ArrayBuffer>>;
-  /** Fails with `DamagedPicture` when the range is not completely inside the file. */
   read(offset: number, length: number): Promise<DataView<ArrayBuffer>>;
-  /** Returns the next index of `byte` at or after `from`, or -1 at EOF. */
+  readExact(offset: number, length: number): Promise<DataView<ArrayBuffer>>;
   findByte(byte: number, from: number): Promise<number>;
 }
 
@@ -24,13 +22,14 @@ export type HdrTransfer = 'pq' | 'hlg';
 export type SourceInspection =
   | { readonly kind: 'local' }
   | { readonly kind: 'hdr' }
-  | { readonly kind: 'refused'; readonly refusal: string; readonly retryable?: boolean };
+  | { readonly kind: 'refused'; readonly refusal: string }
+  | { readonly kind: 'error'; readonly error: string; readonly retryable?: boolean };
 
 export const refused = (refusal: string): SourceInspection => ({ kind: 'refused', refusal });
 
-export const invalidLocal = (refusal: string): SourceInspection => ({
-  kind: 'refused',
-  refusal,
+export const invalidLocal = (error: string): SourceInspection => ({
+  kind: 'error',
+  error,
   retryable: true,
 });
 
@@ -79,6 +78,22 @@ export function pictureBytes(file: Blob, signal: AbortSignal): PictureBytes {
       await load(offset, length);
       if (offset - start + length > window.byteLength) throw new DamagedPicture();
       return new DataView(window, offset - start, length);
+    },
+    async readExact(offset, length) {
+      signal.throwIfAborted();
+      if (offset + length > file.size) throw new DamagedPicture();
+      if (offset >= start && offset + length <= start + window.byteLength)
+        return new DataView(window, offset - start, length);
+      let slice: ArrayBuffer;
+      try {
+        slice = await file.slice(offset, offset + length).arrayBuffer();
+      } catch (cause) {
+        if (signal.aborted) throw cause;
+        throw new ReadFailure('Unable to read picture bytes.', { cause });
+      }
+      signal.throwIfAborted();
+      if (slice.byteLength < length) throw new DamagedPicture();
+      return new DataView(slice);
     },
     async findByte(byte, from) {
       for (let offset = from; offset < file.size; ) {
@@ -160,17 +175,15 @@ export function checkHdrExtent(
 
 export function checkFormatAllowed(
   declaredType: string,
-  detectedMime: string | null,
   acceptedSourceFormats: readonly string[]
 ): SourceInspection | null {
-  const effective = detectedMime ?? declaredType;
-  if (!effective || acceptedSourceFormats.includes(effective)) return null;
+  if (acceptedSourceFormats.includes(declaredType)) return null;
   const list = new Intl.ListFormat('en', { type: 'disjunction' }).format(
     acceptedSourceFormats.map((format) =>
       format === 'image/webp' ? 'WebP' : format.replace('image/', '').toUpperCase()
     )
   );
-  return refused(`Choose a ${list} picture.`);
+  return { kind: 'error', error: `Choose a ${list} picture.` };
 }
 
 export function checkLocalDimensions(

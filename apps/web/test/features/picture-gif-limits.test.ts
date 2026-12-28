@@ -79,7 +79,7 @@ it.each([
       }),
     });
     const source = await openLocal(
-      new Blob([Buffer.from(hex, 'hex')]),
+      new Blob([Buffer.from(hex, 'hex')], { type: 'image/gif' }),
       new AbortController().signal,
       { maxPixels: 2, maxDecodedBytes: budget }
     );
@@ -116,10 +116,11 @@ it(
       '47494638396102000100800000000000ffffff2c00000000010001000002024401003b',
       'hex'
     );
-    const source = await openLocal(new Blob([bytes]), new AbortController().signal, {
-      maxPixels: 2,
-      maxDecodedBytes: 1048591,
-    });
+    const source = await openLocal(
+      new Blob([bytes], { type: 'image/gif' }),
+      new AbortController().signal,
+      { maxPixels: 2, maxDecodedBytes: 1048591 }
+    );
     try {
       await expect(
         source.process(
@@ -170,7 +171,11 @@ it(
       '47494638396101000100800000000000ffffff2c00000000010001000002024401003b',
       'hex'
     );
-    const source = await openLocal(new Blob([bytes]), operation.signal, resolvedLimits);
+    const source = await openLocal(
+      new Blob([bytes], { type: 'image/gif' }),
+      operation.signal,
+      resolvedLimits
+    );
     try {
       await expect(
         source.process(
@@ -213,7 +218,12 @@ it(
       'hex'
     );
     await expect(
-      openPicture(new Source([bytes]), picturePolicy, undefined, new AbortController().signal)
+      openPicture(
+        new Source([bytes], { type: 'image/gif' }),
+        picturePolicy,
+        undefined,
+        new AbortController().signal
+      )
     ).rejects.toThrow('resource limits');
     expect(copy).not.toHaveBeenCalled();
     expect(allocate).not.toHaveBeenCalled();
@@ -238,7 +248,7 @@ it(
         return copy();
       }
     }
-    const file = new OversizedGif(['GIF89a']);
+    const file = new OversizedGif(['GIF89a'], { type: 'image/gif' });
     await expect(
       openPicture(file, picturePolicy, resolvedLimits, new AbortController().signal)
     ).rejects.toThrow('50 MiB');
@@ -270,7 +280,7 @@ it(
       }
     }
     const source = await openLocal(
-      new LargeGif([bytes]),
+      new LargeGif([bytes], { type: 'image/gif' }),
       new AbortController().signal,
       resolvedLimits
     );
@@ -314,7 +324,7 @@ it.each([false, true])(
       Buffer.from('2c00000000010001000002024401003b', 'hex'),
     ]);
     const picture = await openLocal(
-      new Blob([bytes]),
+      new Blob([bytes], { type: 'image/gif' }),
       new AbortController().signal,
       resolvedLimits
     );
@@ -350,7 +360,7 @@ it(
     );
     await expect(
       openPicture(
-        new Blob([bytes]),
+        new Blob([bytes], { type: 'image/gif' }),
         picturePolicy,
         { maxPixels: 3, maxDecodedBytes: 100 },
         new AbortController().signal
@@ -391,10 +401,14 @@ it(
       '47494638396101000100800000000000ffffff2c00000000010001000002024401002c00000000010001000002024401003b',
       'hex'
     );
-    const picture = await openLocal(new Blob([bytes]), new AbortController().signal, {
-      maxPixels: 1,
-      maxDecodedBytes: 512 * 512 * 4 + 9,
-    });
+    const picture = await openLocal(
+      new Blob([bytes], { type: 'image/gif' }),
+      new AbortController().signal,
+      {
+        maxPixels: 1,
+        maxDecodedBytes: 512 * 512 * 4 + 9,
+      }
+    );
     const policy: PictureEncodingPolicy = {
       output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
       maxOutputBytes: 4096,
@@ -445,7 +459,11 @@ it(
       'hex'
     );
     const limits = { maxPixels: 9, maxDecodedBytes: 36 };
-    const picture = await openLocal(new Blob([bytes]), new AbortController().signal, limits);
+    const picture = await openLocal(
+      new Blob([bytes], { type: 'image/gif' }),
+      new AbortController().signal,
+      limits
+    );
     const policy: PictureEncodingPolicy = {
       output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
       maxOutputBytes: 5242880,

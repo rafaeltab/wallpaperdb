@@ -49,6 +49,7 @@ export function setup() {
     policy: PictureSelectionPolicy;
     limits: PictureDecodedLimits;
     signal: AbortSignal;
+    onLocalDecode?: () => void;
     result: ReturnType<typeof deferred<PictureOpenResult<Blob>>>;
   }[] = [];
   const previews = new Set<string>();
@@ -110,9 +111,9 @@ export function setup() {
         .then(({ version, asset }) => ({ version, asset: Promise.resolve(asset) }))
         .finally(() => setBusy(false));
     },
-    openPicture(file, selectionPolicy, limits, signal) {
+    openPicture(file, selectionPolicy, limits, signal, onLocalDecode) {
       const result = deferred<PictureOpenResult<Blob>>();
-      opens.push({ file, policy: selectionPolicy, limits, signal, result });
+      opens.push({ file, policy: selectionPolicy, limits, signal, onLocalDecode, result });
       return result.promise;
     },
     previews: {

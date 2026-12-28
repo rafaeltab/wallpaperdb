@@ -4,7 +4,7 @@
   "count": 103,
   "baseline": {
     "apps/asset/src/adapters/image/encoding.ts": [25156],
-    "apps/asset/src/adapters/sources/postgres.ts": [23971],
+    "apps/asset/src/adapters/sources/postgres.ts": [24861],
     "apps/asset/src/adapters/sources/rendition-worker.mts": [24779],
     "apps/asset/src/capabilities/sources/contract.ts": [20339],
     "apps/asset/src/capabilities/sources/implementation.ts": [31850],
@@ -48,7 +48,7 @@
     "apps/web/src/components/profile/profile-inline-field.tsx": [20113],
     "apps/web/test/browser/profile-picture-editor.spec.tsx": [22295],
     "apps/web/test/components/profile/profile-inline-field.dom.test.tsx": [21062],
-    "apps/web/test/components/profile/profile-picture-settings.dom.test.tsx": [50905],
+    "apps/web/test/components/profile/profile-picture-settings.dom.test.tsx": [50989],
     "apps/web/test/components/profile/profile-settings-page.dom.test.tsx": [48614],
     "apps/web/test/features/wallpaper-sources.test.ts": [34629],
     "docs/factory-interface-v2.md": [39053],

@@ -28,12 +28,12 @@ afterEach(() => vi.unstubAllGlobals());
 it('rejects an incomplete JPEG before decoding', drivenAdapterUnitTests, async () => {
   expect(
     await openPicture(
-      new Blob([jpeg.subarray(0, -2)]),
+      new Blob([jpeg.subarray(0, -2)], { type: 'image/jpeg' }),
       picturePolicy,
       undefined,
       new AbortController().signal
     )
-  ).toMatchObject({ ok: false, refusal: 'Choose a valid JPEG picture.' });
+  ).toMatchObject({ ok: false, error: 'Choose a valid JPEG picture.', retryable: true });
   expect(decode).not.toHaveBeenCalled();
   expect(worker).not.toHaveBeenCalled();
 });
@@ -50,7 +50,12 @@ it(
       }
     }
     await expect(
-      openPicture(new CancelledBlob([jpeg]), picturePolicy, undefined, controller.signal)
+      openPicture(
+        new CancelledBlob([jpeg], { type: 'image/jpeg' }),
+        picturePolicy,
+        undefined,
+        controller.signal
+      )
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(decode).not.toHaveBeenCalled();
     expect(worker).not.toHaveBeenCalled();

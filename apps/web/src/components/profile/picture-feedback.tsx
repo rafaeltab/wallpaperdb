@@ -7,7 +7,7 @@ import type { Profile } from '@/lib/api/user';
 
 /** An open edit can fill the dialog and leave its messages below the visible part. */
 function reveal(message: HTMLElement | null) {
-  message?.scrollIntoView?.({ block: 'nearest' });
+  message?.scrollIntoView({ block: 'nearest' });
 }
 
 export function PictureFeedback({

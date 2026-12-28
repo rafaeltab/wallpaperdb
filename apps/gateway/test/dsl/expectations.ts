@@ -12,3 +12,15 @@ export function expectMatch(actual: unknown, expected: object, options?: MatchOp
     expect(actual).toMatchObject(expected);
   }
 }
+
+export function expectVisible<A>(
+  found: A | null,
+  description: string,
+  expected?: object,
+  options?: MatchOptions
+): A {
+  expect(found).not.toBeNull();
+  if (found === null) throw new Error(`Expected ${description} to be visible`);
+  if (expected !== undefined) expectMatch(found, expected, options);
+  return found;
+}

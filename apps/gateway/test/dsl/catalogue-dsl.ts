@@ -28,7 +28,7 @@ import {
 } from './domain/events.js';
 import { AliasedCatalogueDriver } from './drivers/aliased-catalogue-driver.js';
 import type { CatalogueDomainDriver, ScopedCatalogueDriver } from './drivers/types.js';
-import { expectMatch, type MatchOptions } from './expectations.js';
+import { expectMatch, expectVisible, type MatchOptions } from './expectations.js';
 import type {
   CatalogueOutcome,
   ProfileByHandleLookup,
@@ -226,11 +226,12 @@ export class CatalogueDomainDsl<
     expected?: Record<string, unknown> | Wallpaper,
     options?: MatchOptions
   ): Promise<Wallpaper> {
-    const wallpaper = this.expectValue(await this.getWallpaper(id));
-    expect(wallpaper).not.toBeNull();
-    if (wallpaper === null) throw new Error(`Expected wallpaper ${id} to be visible`);
-    if (expected !== undefined) expectMatch(wallpaper, expected, options);
-    return wallpaper;
+    return expectVisible(
+      this.expectValue(await this.getWallpaper(id)),
+      `wallpaper ${id}`,
+      expected,
+      options
+    );
   }
 
   async expectWallpaperAbsent(id: string): Promise<void> {
@@ -248,11 +249,12 @@ export class CatalogueDomainDsl<
     expected?: Record<string, unknown> | Profile,
     options?: MatchOptions
   ): Promise<Profile> {
-    const profile = this.expectValue(await this.getProfile(id));
-    expect(profile).not.toBeNull();
-    if (profile === null) throw new Error(`Expected profile ${id} to be visible`);
-    if (expected !== undefined) expectMatch(profile, expected, options);
-    return profile;
+    return expectVisible(
+      this.expectValue(await this.getProfile(id)),
+      `profile ${id}`,
+      expected,
+      options
+    );
   }
 
   async expectProfileAbsent(id: string): Promise<void> {

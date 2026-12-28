@@ -2,6 +2,7 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Catalogue } from '../src/capabilities/catalogue/index.js';
 import { buildProfile, buildWallpaper } from './dsl/domain/catalogue.js';
+import { emptyColorMeasurements } from './dsl/domain/events.js';
 import { gatewayDsl } from './dsl/index.js';
 import { CatalogueServiceQueries } from './dsl/protocols/catalogue-protocol.js';
 import { EmptyCatalogue } from './dsl/protocols/http-fixture.js';
@@ -100,5 +101,73 @@ describe('CatalogueServiceQueries wallpaper pagination guard', functionalDetailT
     expect(items).toHaveLength(52);
     expect(items[0]).toMatchObject({ wallpaperId: 'wlpr_00', profile: { id: 'owner' } });
     expect(items[51]).toMatchObject({ wallpaperId: 'wlpr_51', profile: { id: 'owner' } });
+  });
+
+  it('rejects a page that reports hasNextPage without an endCursor', async () => {
+    const empty = new EmptyCatalogue();
+    const missingCursorCatalogue: Catalogue = {
+      searchProfiles: () => empty.searchProfiles(),
+      wallpaper: () => empty.wallpaper(),
+      profile: () => empty.profile(),
+      profileByHandle: () => empty.profileByHandle(),
+      search() {
+        return Effect.succeed({
+          _tag: 'Found' as const,
+          value: {
+            wallpapers: [buildWallpaper('wlpr_1')],
+            pageInfo: {
+              hasNextPage: true,
+              hasPreviousPage: false,
+              startCursor: null,
+              endCursor: null,
+            },
+          },
+        });
+      },
+      profiles(ids) {
+        return Effect.succeed(ids.map(() => null));
+      },
+    };
+    const queries = new (class extends CatalogueServiceQueries {
+      protected get catalogue() {
+        return missingCursorCatalogue;
+      }
+    })();
+
+    await expect(queries.browseWallpapersWithProfiles()).rejects.toThrow(
+      'hasNextPage without an endCursor'
+    );
+  });
+
+  it('rounds multi-target color scores to float32 like OpenSearch before ID tie-breaking', async () => {
+    const dsl = await gatewayDsl.catalogue.inProcess();
+    const descriptor = (vivid: number, muted: number) => {
+      const base = emptyColorMeasurements();
+      return {
+        ...base,
+        named: {
+          ...base.named,
+          vivid: { coverage: vivid, quality: 1 },
+          muted: { coverage: muted, quality: 1 },
+          dark: { coverage: 5000, quality: 1 },
+        },
+      };
+    };
+
+    // Double-precision sums put 'b' ahead of 'a', while OpenSearch float32 rounding ties them.
+    await dsl.publishDeliverableWallpaper('a', { profileId: 'owner' });
+    await dsl.publishDeliverableWallpaper('b', { profileId: 'owner' });
+    await dsl.measureColors('asset-a', 'source-a', { descriptor: descriptor(1003, 1005) });
+    await dsl.measureColors('asset-b', 'source-b', { descriptor: descriptor(1004, 1004) });
+
+    await dsl.expectVisibleWallpapers(['a', 'b'], {
+      profileId: 'owner',
+      color: {
+        mode: 'vibe',
+        quality: 'relaxed',
+        targets: [{ name: 'vivid' }, { name: 'muted' }, { name: 'dark' }],
+      },
+      first: 10,
+    });
   });
 });

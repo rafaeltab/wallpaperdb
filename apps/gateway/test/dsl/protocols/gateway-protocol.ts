@@ -20,8 +20,8 @@ import {
   buildAssetColorsMeasured,
   buildCloudEvent,
   buildProfilePublished,
-  buildWallpaperDeleted,
   buildWallpaperPublished,
+  wallpaperDeletedEventId,
 } from '../domain/events.js';
 import { RealStackCatalogueDriver } from '../drivers/real-stack-catalogue-driver.js';
 import { defaultGatewayOperatorToken, GatewayInstanceDsl } from '../gateway-instance-dsl.js';
@@ -323,12 +323,11 @@ export class GatewayStackProtocol {
     await this.publishCloudEvent(
       'wallpaper',
       'wallpaper.deleted',
-      buildWallpaperDeleted(options.wallpaperId, {
-        assetId,
+      wallpaperDeletedEventId(options.wallpaperId, {
         version,
         eventId: options.eventId,
         occurredAt: options.time,
-      }).occurrence.id,
+      }),
       {
         wallpaperId: options.wallpaperId,
         assetId,

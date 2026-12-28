@@ -247,6 +247,29 @@ describe('GraphQL catalogue queries', functionalDetailTests, () => {
     }
   );
 
+  it('rejects a GraphQL page that reports hasNextPage without an endCursor', async () => {
+    const queries = new GraphqlCatalogueQueries(async () => ({
+      status: 200,
+      body: {
+        data: {
+          searchWallpapers: {
+            edges: [{ node: { wallpaperId: 'w1', profileId: 'owner', profile: null } }],
+            pageInfo: {
+              hasNextPage: true,
+              hasPreviousPage: false,
+              startCursor: null,
+              endCursor: null,
+            },
+          },
+        },
+      },
+    }));
+
+    await expect(queries.browseWallpapersWithProfiles()).rejects.toThrow(
+      'hasNextPage without an endCursor'
+    );
+  });
+
   it('follows advancing GraphQL wallpaper pages to completion', async () => {
     const pages = [
       { wallpaperId: 'w1', endCursor: 'c1', hasNextPage: true },

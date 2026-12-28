@@ -82,11 +82,13 @@ export interface MeasuredWallpaper {
 
 function colorScore(descriptor: ColorDescriptor, ranking: ColorRanking): number {
   const utilities = encodeColorUtilities(descriptor);
-  return ranking.utilities.reduce(
-    (score, { key, multiplicity }) =>
-      score + ((utilities[key] ?? 0) * multiplicity) / ranking.targetCount,
-    0
-  );
+  let total = 0;
+  for (const { key, multiplicity } of ranking.utilities) {
+    const value = Math.fround(utilities[key] ?? 0);
+    const factor = Math.fround(multiplicity / ranking.targetCount);
+    total += Math.fround(value * factor);
+  }
+  return Math.fround(total);
 }
 
 export function rankWallpapers(

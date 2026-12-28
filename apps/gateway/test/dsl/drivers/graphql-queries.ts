@@ -205,16 +205,21 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
       const seenBefore = seenWallpapers.size;
       for (const wallpaper of page.wallpapers) seenWallpapers.add(wallpaper.wallpaperId);
       wallpapers.push(...page.wallpapers);
-      const next = page.pageInfo.hasNextPage ? (page.pageInfo.endCursor ?? undefined) : undefined;
-      if (next !== undefined) {
+      if (page.pageInfo.hasNextPage) {
+        const next = page.pageInfo.endCursor;
+        if (!next) {
+          throw new Error('Wallpaper search reported hasNextPage without an endCursor');
+        }
         if (seenCursors.has(next) || seenWallpapers.size === seenBefore) {
           throw new Error(
             `Wallpaper search did not advance: it repeated the page before cursor ${next}`
           );
         }
         seenCursors.add(next);
+        after = next;
+      } else {
+        after = undefined;
       }
-      after = next;
     } while (after);
     return { _tag: 'Ok', value: wallpapers };
   }

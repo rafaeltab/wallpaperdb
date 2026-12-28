@@ -270,6 +270,31 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     ).rejects.toThrow('accepted cursor foreign, which this scope did not issue');
   });
 
+  it('fails a scoped search when a page reports hasNextPage without an endCursor', async () => {
+    const missingCursorCatalogue: SearchPhysicalProfiles = async ({ after }) =>
+      after === undefined
+        ? {
+            _tag: 'Ok',
+            value: {
+              _tag: 'Found',
+              value: {
+                profiles: [buildProfile('first')],
+                pageInfo: {
+                  hasNextPage: true,
+                  hasPreviousPage: false,
+                  startCursor: null,
+                  endCursor: null,
+                },
+              },
+            },
+          }
+        : foundPage();
+
+    await expect(
+      searchScopedProfiles(missingCursorCatalogue, createAliasScope(), { query: 'aurora' })
+    ).rejects.toThrow('hasNextPage without an endCursor');
+  });
+
   it.each([
     { outcome: { _tag: 'InvalidCursor' as const } },
     { outcome: { _tag: 'InvalidSearch' as const, reason: 'bad' } },

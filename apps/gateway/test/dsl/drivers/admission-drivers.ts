@@ -10,6 +10,9 @@ export interface SharedAdmissionDriverOptions {
   readonly windowMs?: number;
 }
 
+// Matches inspectOperation's cost for `{ getWallpaper(wallpaperId: "wlpr_probe") { wallpaperId } }` (base 5 + 1 field).
+const VALID_PROBE_COST = 6;
+
 class InProcessAdmissionDriver implements AdmissionDriver {
   readonly kind = 'in-process' as const;
 
@@ -18,16 +21,22 @@ class InProcessAdmissionDriver implements AdmissionDriver {
     private readonly disposeRuntime: () => Promise<void>
   ) {}
 
+  private decodeDecision(tag: string): AdmissionDecision {
+    if (tag === 'Allowed') return 'Allowed';
+    if (tag === 'Limited') return 'Limited';
+    throw new Error(`Unexpected in-process admission decision: ${tag}`);
+  }
+
   async admitValid(visitor: string): Promise<AdmissionDecision> {
     const result = await Effect.runPromise(
-      this.admission.admit(visitor, { _tag: 'Valid', cost: 1 })
+      this.admission.admit(visitor, { _tag: 'Valid', cost: VALID_PROBE_COST })
     );
-    return result._tag === 'Allowed' ? 'Allowed' : 'Limited';
+    return this.decodeDecision(result._tag);
   }
 
   async admitInvalid(visitor: string): Promise<AdmissionDecision> {
     const result = await Effect.runPromise(this.admission.admit(visitor, { _tag: 'Rejected' }));
-    return result._tag === 'Allowed' ? 'Allowed' : 'Limited';
+    return this.decodeDecision(result._tag);
   }
 
   close(): Promise<void> {
@@ -50,7 +59,9 @@ class HttpAdmissionDriver implements AdmissionDriver {
       remoteAddress: visitor,
       payload: { query: '{ getWallpaper(wallpaperId: "wlpr_probe") { wallpaperId } }' },
     });
-    return response.statusCode === 429 ? 'Limited' : 'Allowed';
+    if (response.statusCode === 200) return 'Allowed';
+    if (response.statusCode === 429) return 'Limited';
+    throw new Error(`Unexpected HTTP status for valid admission request: ${response.statusCode}`);
   }
 
   async admitInvalid(visitor: string): Promise<AdmissionDecision> {
@@ -60,7 +71,9 @@ class HttpAdmissionDriver implements AdmissionDriver {
       remoteAddress: visitor,
       payload: { query: '{ invalid syntax' },
     });
-    return response.statusCode === 429 ? 'Limited' : 'Allowed';
+    if (response.statusCode === 400) return 'Allowed';
+    if (response.statusCode === 429) return 'Limited';
+    throw new Error(`Unexpected HTTP status for invalid admission request: ${response.statusCode}`);
   }
 
   async close(): Promise<void> {

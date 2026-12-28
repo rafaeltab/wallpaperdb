@@ -73,6 +73,8 @@ const PostgresTester = createDefaultTesterBuilder()
 /** Every request with a new name gets a new database on the one server. */
 const postgres = () => {
   const created = new Map<string, Promise<object>>();
+  // PostgreSQL rejects concurrent CREATE DATABASE calls cloning template1.
+  let creating: Promise<unknown> = Promise.resolve();
   return sharedServer({
     async start() {
       const tester = new PostgresTester().withPostgres();
@@ -82,7 +84,9 @@ const postgres = () => {
     describe({ postgres: { config } }, options) {
       const name = options.get('name');
       if (!name) throw new Error('Name the database');
-      const create = async () => {
+      const existing = created.get(name);
+      if (existing) return existing;
+      const database = creating.then(async () => {
         const { exitCode, output } = await config.container.exec([
           'createdb',
           `--username=${config.options.username}`,
@@ -92,8 +96,8 @@ const postgres = () => {
         const url = new URL(config.connectionStrings.fromHost);
         url.pathname = `/${name}`;
         return { url: url.href };
-      };
-      const database = created.get(name) ?? create();
+      });
+      creating = database.catch(() => {});
       created.set(name, database);
       return database;
     },

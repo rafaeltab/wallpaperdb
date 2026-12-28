@@ -29,18 +29,24 @@ describe.each(orders)(
     let colors: Awaited<ReturnType<typeof startColorExtractor>>;
 
     beforeAll(async () => {
-      await stack.setup();
-      const settings = async () => ({
-        databaseUrl: await gatewayDsl.createDatabase(),
-        natsUrl: stack.nats.config.endpoints.fromHost,
-        token: gatewayDsl.backfillToken,
-      });
-      wallpapers = await startWallpaperApplication(await settings());
-      closing.push(wallpapers.stop);
-      assets = await startAssetApplication(await settings());
-      closing.push(assets.stop);
-      colors = await startColorExtractor(await settings());
-      closing.push(colors.stop);
+      const [forWallpapers, forAssets, forColors] = await Promise.all([
+        gatewayDsl.createDatabase(),
+        gatewayDsl.createDatabase(),
+        gatewayDsl.createDatabase(),
+        stack.setup(),
+      ]);
+      const natsUrl = stack.nats.config.endpoints.fromHost;
+      const token = gatewayDsl.backfillToken;
+      const closedLater = async <T extends { stop(): Promise<unknown> }>(starting: Promise<T>) => {
+        const owner = await starting;
+        closing.push(owner.stop);
+        return owner;
+      };
+      [wallpapers, assets, colors] = await Promise.all([
+        closedLater(startWallpaperApplication({ databaseUrl: forWallpapers, natsUrl, token })),
+        closedLater(startAssetApplication({ databaseUrl: forAssets, natsUrl, token })),
+        closedLater(startColorExtractor({ databaseUrl: forColors, natsUrl, token })),
+      ]);
     }, gatewayDsl.openSearch.setupTimeout);
 
     afterAll(async () => {

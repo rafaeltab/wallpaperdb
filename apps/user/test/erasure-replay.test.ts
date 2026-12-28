@@ -36,10 +36,16 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
   async function replays(entries: readonly LedgerEntry[], { createdAt = daysBefore(100) } = {}) {
     const db = await database.runtime().runPromise(Database);
     const sent: ErasureCommand[] = [];
+    const recorded: LedgerEntry[] = [];
     const deps = Layer.mergeAll(
       Layer.succeed(Database, db),
       Layer.succeed(IdentityDeletion, { delete: () => Effect.void }),
-      Layer.succeed(ErasureLedger, { record: () => Effect.void }),
+      Layer.succeed(ErasureLedger, {
+        record: (item) =>
+          Effect.sync(() => {
+            recorded.push(item);
+          }),
+      }),
       Layer.succeed(ErasureCommands, {
         send: (command) =>
           Effect.sync(() => {
@@ -95,6 +101,7 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
       );
     return {
       sent,
+      recorded,
       confirmAll,
       run,
       runWithClock,
@@ -127,6 +134,12 @@ describe('erasure replay after a restore', drivenAdapterIntegrationTests, () => 
     expect(outcome).toEqual({ _tag: 'Replayed', erasures: 2 });
     expect(await test.isErased('first')).toBe(true);
     expect(await test.isErased('second')).toBe(true);
+    await test.runWithClock(
+      new Date(start.getTime() + 60_000),
+      Erasures.use((e) => e.recordDue())
+    );
+    expect(test.recorded).toEqual(expect.arrayContaining([entry('first'), entry('second')]));
+    expect(test.recorded).toHaveLength(2);
   });
 
   it('gives an existing fence another 14 days without changing a completed receipt', async () => {

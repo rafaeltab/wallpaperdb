@@ -310,6 +310,14 @@ describe('PNG and WebP container inspection', drivenAdapterUnitTests, () => {
     );
   });
 
+  it('refuses a truncated PNG ending in cICP or mDCV without its CRC', async () => {
+    const base = (await png()).subarray(0, 33);
+    const cicpNoCrc = pngChunk('cICP', Buffer.from([9, 16, 0, 1])).subarray(0, -4);
+    expect(await openPng(Buffer.concat([base, cicpNoCrc]))).toEqual(refused(unsupportedMsg));
+    const mdcvNoCrc = pngChunk('mDCV', Buffer.alloc(24)).subarray(0, -4);
+    expect(await openPng(Buffer.concat([base, mdcvNoCrc]))).toEqual(refused(unclearMsg));
+  });
+
   it('refuses a truncated PNG before decoding', async () => {
     expect(await openPng((await png()).subarray(0, 30))).toMatchObject(
       localError('Choose a valid PNG picture.')
@@ -362,6 +370,14 @@ describe('PNG and WebP container inspection', drivenAdapterUnitTests, () => {
       'Animated WebP pictures are not supported as an editor source. Choose a GIF to preserve animation.';
     expect(await openWebp(anmf)).toMatchObject(localError(expected));
     expect(await openWebp(vp8xAnim)).toMatchObject(localError(expected));
+  });
+
+  it('refuses a truncated WebP ANMF chunk as animated WebP', async () => {
+    const webp = await fixture('profile-canonical.webp');
+    const truncatedAnmf = Buffer.concat([webp, Buffer.from('414e4d46ff000000', 'hex')]);
+    expect(await openWebp(truncatedAnmf)).toMatchObject(
+      localError('Animated WebP pictures are not supported')
+    );
   });
 
   it('refuses a truncated WebP container or chunk', async () => {

@@ -165,6 +165,60 @@ describe('choosing a picture the editor refuses', capabilityTests, () => {
     });
   });
 
+  it.each([
+    {
+      name: 'unsupported file type',
+      result: { ok: false as const, error: 'Choose a PNG or GIF picture.' },
+    },
+    {
+      name: 'invalid container',
+      result: { ok: false as const, error: 'Choose a valid PNG picture.', retryable: true },
+    },
+  ])(
+    'preserves the open edit with a busy refusal when Profile becomes busy before a $name error',
+    async ({ result }) => {
+      const context = setup();
+      const first = await selectReady(context);
+      const selecting = context.editor.select(file('bad.png'), policy);
+      await expect.poll(() => context.opens.length).toBe(2);
+      context.setBusy(true);
+      context.opens[1].result.resolve(result);
+      await selecting;
+      expect(first.isDisposed()).toBe(false);
+      expect(context.editor.getSnapshot()).toMatchObject({
+        selection: { source: first.picture },
+        error: null,
+        refusal: expect.stringContaining('Your Profile is busy'),
+      });
+    }
+  );
+
+  it('captures the latest Profile version and asset after inspection instead of before it', async () => {
+    const context = setup();
+    const nextAsset = { assetId: 'asset_newer', sourceSetRevision: '9' };
+    const selecting = context.editor.select(file('portrait.png'), policy);
+    await expect.poll(() => context.opens.length).toBe(1);
+    context.editor.receiveProfile({
+      version: 9,
+      asset: nextAsset,
+      limits: { maxPixels: 20000000, maxDecodedBytes: 80000000 },
+    });
+    context.opens[0].onLocalDecode?.();
+    // A second callback for the same open is a no-op and does not re-capture later updates.
+    context.editor.receiveProfile({
+      version: 10,
+      asset: { assetId: 'asset_ignored', sourceSetRevision: '10' },
+      limits: { maxPixels: 20000000, maxDecodedBytes: 80000000 },
+    });
+    context.opens[0].onLocalDecode?.();
+    context.opens[0].result.resolve({ ok: true, source: source().picture });
+    await selecting;
+    expect(context.editor.getSnapshot().selection).toMatchObject({
+      expectedVersion: 9,
+      asset: nextAsset,
+    });
+  });
+
   it('keeps an open edit exactly as it was, and still saves it', async () => {
     const context = setup();
     const decoded = await selectReady(context);

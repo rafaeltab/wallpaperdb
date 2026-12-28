@@ -1,6 +1,16 @@
 import { Blob as NativeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openPicture } from '@/features/picture-editor/adapters/browser';
+import {
+  avif,
+  box,
+  CountedBlob,
+  fixture,
+  multiPicture,
+  nclx,
+  withSegments,
+  xmp,
+} from '../fixtures/picture-containers';
 import { picturePolicy } from '../fixtures/picture-policy';
 import { drivenAdapterUnitTests } from '../helpers/tags';
 
@@ -238,6 +248,29 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     });
   });
 
+  it('refuses a WebP with a VP8X chunk not at offset 12 or an oversized VP8X-only canvas', async () => {
+    const badLateVp8x = Buffer.alloc(16);
+    badLateVp8x.write('VP8X');
+    badLateVp8x.writeUInt32LE(8, 4);
+    expect(
+      await open(webpContainer([webpLosslessChunk(64, 64), badLateVp8x]), 'image/webp')
+    ).toMatchObject({
+      ok: false,
+      error: 'Choose a picture with valid dimensions.',
+      retryable: true,
+    });
+    const oversizedVp8x = Buffer.alloc(18);
+    oversizedVp8x.write('VP8X');
+    oversizedVp8x.writeUInt32LE(10, 4);
+    oversizedVp8x.writeUIntLE(20000, 12, 3);
+    oversizedVp8x.writeUIntLE(0, 15, 3);
+    expect(await open(webpContainer([oversizedVp8x]), 'image/webp')).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('20,000 pixels per side'),
+      retryable: true,
+    });
+  });
+
   it('refuses a WebP with trailing unparsed bytes inside the RIFF size', async () => {
     const trailing = webpContainer([webpLosslessChunk(64, 64)], Buffer.from([1, 2, 3]));
     expect(await open(trailing, 'image/webp')).toMatchObject({
@@ -260,5 +293,61 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
       retryable: true,
     });
     expect(decode).not.toHaveBeenCalled();
+  });
+
+  it('stops at the VP8X animation flag without scanning large animated WebP frames', async () => {
+    const header = Buffer.alloc(30);
+    header.write('RIFF', 0);
+    header.write('WEBPVP8X', 8);
+    header.writeUInt32LE(10, 16);
+    header[20] = 2;
+    const hugeAnmf = Buffer.alloc(4 * 1024 * 1024, 1);
+    hugeAnmf.write('ANMF', 0);
+    hugeAnmf.writeUInt32LE(hugeAnmf.length - 8, 4);
+    const file = new CountedBlob([header, hugeAnmf], { type: 'image/webp' });
+    expect(
+      await openPicture(file, picturePolicy, limits, new AbortController().signal)
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Animated WebP pictures are not supported'),
+    });
+    expect(file.bytesRead).toBeLessThanOrEqual(65536);
+  });
+
+  it('jumps over 32 MiB of pixels to a JPEG gain map or AVIF header without reading them', async () => {
+    const pixels = Buffer.alloc(32 * 1024 * 1024, 1);
+    const jpeg = await fixture('profile-jpeg-colors/profile-sdr.jpg');
+    const photo = Buffer.concat([jpeg.subarray(0, -2), pixels, jpeg.subarray(-2)]);
+    const map = withSegments(jpeg, xmp("xmlns:a='urn:com:apple:photo:2020:aux:hdrgainmap'>"));
+    const mpFile = new CountedBlob([multiPicture(photo, [{ type: 0, bytes: map }])]);
+    expect(await openPicture(mpFile, picturePolicy, limits, new AbortController().signal)).toEqual({
+      ok: false,
+      refusal: expect.stringContaining('do not support this kind of HDR picture yet'),
+    });
+    expect(mpFile.bytesRead).toBeLessThanOrEqual(2 * 65536);
+
+    const ispe = Buffer.alloc(12);
+    ispe.writeUInt32BE(64, 4);
+    ispe.writeUInt32BE(64, 8);
+    for (const data of [
+      box('mdat', pixels),
+      Buffer.concat([
+        Buffer.from([0, 0, 0, 1]),
+        Buffer.from('mdat'),
+        Buffer.from([0, 0, 0, 0, 2, 0, 0, 16]),
+        pixels,
+      ]),
+      Buffer.concat([Buffer.alloc(4), Buffer.from('mdat'), pixels]),
+    ]) {
+      const avifFile = new CountedBlob([avif([box('ispe', ispe), nclx(16)]), data]);
+      const avifResult = await openPicture(
+        avifFile,
+        picturePolicy,
+        limits,
+        new AbortController().signal
+      );
+      expect(avifResult.ok && 'original' in avifResult.source).toBe(true);
+      expect(avifFile.bytesRead).toBeLessThanOrEqual(65536);
+    }
   });
 });

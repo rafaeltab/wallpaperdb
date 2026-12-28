@@ -18,38 +18,52 @@ import { inspectWebp } from './webp';
 
 const invalidSourceRefusal = 'Choose a valid JPEG, PNG, WebP, or GIF picture.';
 
+function admitLocal(
+  declaredType: string,
+  policy: PictureSelectionPolicy,
+  signal: AbortSignal,
+  onLocalDecode: (() => void) | undefined,
+  result: SourceInspection
+): SourceInspection {
+  const format = checkFormatAllowed(declaredType, policy.acceptedSourceFormats);
+  if (format) return format;
+  onLocalDecode?.();
+  signal.throwIfAborted();
+  return result;
+}
+
 async function dispatchInspection(
   bytes: ReturnType<typeof pictureBytes>,
   file: Blob,
   policy: PictureSelectionPolicy,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onLocalDecode?: () => void
 ): Promise<SourceInspection> {
   const start = text(await bytes.peek(16));
-  if (start.startsWith('\xff\xd8\xff')) return inspectJpeg(bytes, file.type, policy, signal);
-  if (start.startsWith('\x89PNG\r\n\x1a\n')) return inspectPng(bytes, file.type, policy, signal);
+  if (start.startsWith('\xff\xd8\xff'))
+    return inspectJpeg(bytes, file.type, policy, signal, onLocalDecode);
+  if (start.startsWith('\x89PNG\r\n\x1a\n'))
+    return inspectPng(bytes, file.type, policy, signal, onLocalDecode);
   if (start.startsWith('RIFF') && start.slice(8, 12) === 'WEBP')
-    return inspectWebp(bytes, file.type, policy, signal);
+    return inspectWebp(bytes, file.type, policy, signal, onLocalDecode);
   if (start.startsWith('GIF87a') || start.startsWith('GIF89a'))
-    return checkFormatAllowed(file.type, policy.acceptedSourceFormats) ?? { kind: 'local' };
+    return admitLocal(file.type, policy, signal, onLocalDecode, { kind: 'local' });
   if (start.length >= 16 && start.slice(4, 8) === 'ftyp') {
     const heif = await inspectHeif(bytes, policy.temporaryInput);
     if (heif) return heif;
   }
-  return (
-    checkFormatAllowed(file.type, policy.acceptedSourceFormats) ??
-    invalidLocal(invalidSourceRefusal)
-  );
+  return admitLocal(file.type, policy, signal, onLocalDecode, invalidLocal(invalidSourceRefusal));
 }
 
-/** Inspects a chosen file in a single container pass before any pixel decoding starts. */
 export async function inspectPictureSource(
   file: Blob,
   policy: PictureSelectionPolicy,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onLocalDecode?: () => void
 ): Promise<SourceInspection> {
   const bytes = pictureBytes(file, signal);
   try {
-    return await dispatchInspection(bytes, file, policy, signal);
+    return await dispatchInspection(bytes, file, policy, signal, onLocalDecode);
   } catch (cause) {
     if (cause instanceof ReadFailure)
       return refused('Unable to read this picture. Choose it again.');

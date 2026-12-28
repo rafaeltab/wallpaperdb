@@ -247,7 +247,8 @@ export async function inspectJpeg(
   bytes: PictureBytes,
   declaredType: string,
   policy: PictureSelectionPolicy,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onLocalDecode?: () => void
 ): Promise<SourceInspection> {
   const header = await readHeader(bytes, 0, true);
   const gainMap = gainMapResult(header.gainMaps, await attachedGainMaps(bytes, header.pictures));
@@ -257,6 +258,8 @@ export async function inspectJpeg(
   if (await profileTransfer(pictureBytes(new Blob(header.profile), signal))) return unsupportedHdr;
   const format = checkFormatAllowed(declaredType, policy.acceptedSourceFormats);
   if (format) return format;
+  onLocalDecode?.();
+  signal.throwIfAborted();
   const dimensions = checkLocalDimensions(header.dimensions);
   if (dimensions) return dimensions;
   if (header.stop === 'eoi') return { kind: 'local' };

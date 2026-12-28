@@ -1,3 +1,4 @@
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { and, asc, eq, gt, isNull, lt, ne, notExists, sql } from 'drizzle-orm';
@@ -16,10 +17,10 @@ type Database = ReturnType<typeof drizzle>;
 const table = capabilityAnnouncements;
 const other = alias(table, 'other');
 
-const outboxOver = (db: Database): AnnouncementOutboxPort => {
-  const run = <A>(operation: string, work: () => Promise<A>) =>
+const outboxOver = (pool: Pool): AnnouncementOutboxPort => {
+  const run = <A>(operation: string, work: (db: Database) => Promise<A>) =>
     Effect.tryPromise({
-      try: work,
+      try: () => withPostgresClient(pool, (client) => work(drizzle(client))),
       catch: (cause) => new AnnouncementFailure({ operation, cause: databaseFailure(cause) }),
     }).pipe(
       Effect.tapError((error) =>
@@ -32,7 +33,7 @@ const outboxOver = (db: Database): AnnouncementOutboxPort => {
     );
   return {
     pending: (limit) =>
-      run('pending', async () => {
+      run('pending', async (db) => {
         const rows = await db
           .select()
           .from(table)
@@ -64,21 +65,21 @@ const outboxOver = (db: Database): AnnouncementOutboxPort => {
         }));
       }),
     published: (id) =>
-      run('published', async () => {
+      run('published', async (db) => {
         await db
           .update(table)
           .set({ status: 'published', availableAt: sql`now()` })
           .where(and(eq(table.id, id), eq(table.status, 'pending')));
       }),
     quarantine: (id) =>
-      run('quarantine', async () => {
+      run('quarantine', async (db) => {
         await db
           .update(table)
           .set({ status: 'quarantined' })
           .where(and(eq(table.id, id), eq(table.status, 'pending')));
       }),
     pendingAlerts: (applicationIds, limit) =>
-      run('pending-alerts', async () => {
+      run('pending-alerts', async (db) => {
         const rows = await db
           .select()
           .from(table)
@@ -97,14 +98,14 @@ const outboxOver = (db: Database): AnnouncementOutboxPort => {
         }));
       }),
     alerted: ({ id, notificationId }) =>
-      run('alerted', async () => {
+      run('alerted', async (db) => {
         await db
           .update(table)
           .set({ notifiedAt: sql`now()` })
           .where(and(eq(table.id, id), eq(table.notificationId, notificationId)));
       }),
     recover: (id) =>
-      run('recover', async () => {
+      run('recover', async (db) => {
         const recovered = await db
           .update(table)
           .set({
@@ -165,7 +166,7 @@ export function announcementPostgresLayer(options: { readonly databaseUrl: strin
         }),
         (pool) => Effect.promise(() => pool.end())
       );
-      return outboxOver(drizzle(pool));
+      return outboxOver(pool);
     })
   );
 }

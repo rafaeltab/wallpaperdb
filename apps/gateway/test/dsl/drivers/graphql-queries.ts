@@ -75,17 +75,36 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
     variables: Record<string, unknown>,
     reject: (code: string | undefined, message: string) => R | undefined = () => undefined
   ): Promise<CatalogueOutcome<A | R>> {
-    const { body } = await this.execute(document, variables);
-    const { data, errors } = Schema.decodeUnknownSync(EnvelopeSchema)(body);
-    const error = errors?.[0];
-    if (error) {
-      const code = error.extensions?.code;
-      if (code === 'SERVICE_UNAVAILABLE') return { _tag: 'Unavailable', cause: error.message };
-      const rejection = reject(code, error.message);
-      if (rejection === undefined) throw new Error(`GraphQL ${operation} failed: ${error.message}`);
-      return { _tag: 'Ok', value: rejection };
+    const { status, body } = await this.execute(document, variables);
+    if (status !== 200) {
+      throw new Error(`GraphQL ${operation} failed with HTTP ${status}`);
     }
-    return { _tag: 'Ok', value: decode(data ?? {}) };
+    const { data, errors } = Schema.decodeUnknownSync(EnvelopeSchema)(body);
+    if (errors && errors.length > 0) {
+      const outcomes = errors.map((error): CatalogueOutcome<R> => {
+        const code = error.extensions?.code;
+        if (code === 'SERVICE_UNAVAILABLE') return { _tag: 'Unavailable', cause: error.message };
+        const rejection = reject(code, error.message);
+        if (rejection === undefined) {
+          throw new Error(`GraphQL ${operation} failed: ${error.message}`);
+        }
+        return { _tag: 'Ok', value: rejection };
+      });
+      const [first, ...rest] = outcomes;
+      if (first === undefined) {
+        throw new Error(`GraphQL ${operation} failed without error details`);
+      }
+      if (rest.some((outcome) => outcome._tag !== first._tag)) {
+        throw new Error(
+          `GraphQL ${operation} returned mixed errors: ${errors.map((error) => error.message).join('; ')}`
+        );
+      }
+      return first;
+    }
+    if (!data) {
+      throw new Error(`GraphQL ${operation} returned no data`);
+    }
+    return { _tag: 'Ok', value: decode(data) };
   }
 
   private request<A, R = never>(
@@ -96,7 +115,18 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
     reject?: (code: string | undefined, message: string) => R | undefined
   ): Promise<CatalogueOutcome<A | R>> {
     const decode = Schema.decodeUnknownSync(schema);
-    return this.send(field, (data) => decode(data[field] ?? null), document, variables, reject);
+    return this.send(
+      field,
+      (data) => {
+        if (!Object.hasOwn(data, field)) {
+          throw new Error(`GraphQL ${field} response omitted field "${field}"`);
+        }
+        return decode(data[field]);
+      },
+      document,
+      variables,
+      reject
+    );
   }
 
   async getWallpaperAs<Node, A>(
@@ -217,7 +247,14 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
       const chunk = ids.slice(offset, offset + MAX_PROFILE_BATCH_ALIASES);
       const outcome = await this.send(
         'profile batch',
-        (data) => chunk.map((_, index) => decodeProfileNode(data[`p${index}`])),
+        (data) =>
+          chunk.map((_, index) => {
+            const alias = `p${index}`;
+            if (!Object.hasOwn(data, alias)) {
+              throw new Error(`GraphQL profile batch response omitted field "${alias}"`);
+            }
+            return decodeProfileNode(data[alias]);
+          }),
         `query (${chunk.map((_, index) => `$id${index}: ID!`).join(', ')}) {
           ${chunk.map((_, index) => `p${index}: profile(id: $id${index}) { ${PROFILE_FIELDS} }`).join('\n')}
         }`,

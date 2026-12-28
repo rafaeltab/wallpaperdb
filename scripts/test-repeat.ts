@@ -174,11 +174,11 @@ const namesTest = /^(-t|--testNamePattern)(=|$)/;
 function focusedArguments(words: string[]) {
 	return words
 		.map((word, index) => {
-			const isName = [word, words[index - 1] ?? ""].some((option) =>
-				namesTest.test(option),
-			);
-			if (/^[\w@+=:,./-]+$/.test(word) && (word === "-t" || !isName))
-				return word;
+			const option = namesTest.exec(word);
+			const isName =
+				option?.[2] === "=" ||
+				namesTest.exec(words[index - 1] ?? "")?.[2] === "";
+			if (/^[\w@+=:,./-]+$/.test(word) && !isName) return word;
 			env[`TEST_REPEAT_ARG_${index}`] = word;
 			return `"$$TEST_REPEAT_ARG_${index}"`;
 		})

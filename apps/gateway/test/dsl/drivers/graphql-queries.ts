@@ -95,7 +95,15 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
       if (first === undefined) {
         throw new Error(`GraphQL ${operation} failed without error details`);
       }
-      if (rest.some((outcome) => outcome._tag !== first._tag)) {
+      const outcomeKey = (outcome: CatalogueOutcome<R>) => {
+        if (outcome._tag === 'Unavailable') return 'Unavailable';
+        const value = outcome.value;
+        return typeof value === 'object' && value !== null && '_tag' in value
+          ? `Ok:${String(value._tag)}`
+          : 'Ok';
+      };
+      const firstKey = outcomeKey(first);
+      if (rest.some((outcome) => outcomeKey(outcome) !== firstKey)) {
         throw new Error(
           `GraphQL ${operation} returned mixed errors: ${errors.map((error) => error.message).join('; ')}`
         );

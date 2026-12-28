@@ -287,6 +287,61 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     }
   );
 
+  it('forwards an upper-case handle-shaped query without folding its case first', async () => {
+    const aliases = createAliasScope();
+    const seen: string[] = [];
+    const spy: SearchPhysicalProfiles = async ({ query }) => {
+      seen.push(query);
+      return foundPage();
+    };
+
+    await searchScopedProfiles(spy, aliases, { query: ' @DISCOVER ' });
+
+    expect(seen).toContain(` @${aliases.handleQuery('DISCOVER')} `);
+    expect(seen.some((query) => query.includes('discover'))).toBe(false);
+  });
+
+  it('collects owned Profiles across multiple Found continuation pages and ignores initial prefixed InvalidSearch', async () => {
+    const aliases = createAliasScope();
+    const firstOwned = buildProfile(aliases.profile('first'), aliases.handle('first'));
+    const secondOwned = buildProfile(aliases.profile('second'), aliases.handle('second'));
+    const longQuery = 'a'.repeat(100);
+    const search: SearchPhysicalProfiles = async ({ query, after }) => {
+      if (query.startsWith(`${aliases.prefix}-`)) {
+        return { _tag: 'Ok', value: { _tag: 'InvalidSearch', reason: 'too long' } };
+      }
+      if (after === undefined) return foundPage([firstOwned], 'page-2');
+      if (after === 'page-2') return foundPage([secondOwned]);
+      return { _tag: 'Ok', value: { _tag: 'InvalidCursor' } };
+    };
+
+    const result = await searchScopedProfiles(search, aliases, { query: longQuery });
+
+    expect(result).toMatchObject({
+      _tag: 'Ok',
+      value: { _tag: 'Found', value: { profiles: [firstOwned, secondOwned] } },
+    });
+  });
+
+  it('filters foreign Wallpapers before applying first in browseWallpapersWithProfiles', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const foreign = raw.scoped();
+    const ours = raw.scoped();
+
+    await foreign.publishProfile(buildProfile('other', 'other', { displayName: 'Foreign' }));
+    await foreign.publishDeliverableWallpaper('foreign-1', { profileId: 'other' });
+    await foreign.publishDeliverableWallpaper('foreign-2', { profileId: 'other' });
+    await ours.publishProfile(buildProfile('artist', 'artist', { displayName: 'Ours' }));
+    await ours.publishDeliverableWallpaper('ours-1', { profileId: 'artist' });
+    await ours.publishDeliverableWallpaper('ours-2', { profileId: 'artist' });
+
+    const limited = ours.expectValue(await ours.browseWallpapersWithProfiles({ first: 1 }));
+
+    expect(limited).toMatchObject([
+      { wallpaperId: 'ours-1', profileId: 'artist', profile: { id: 'artist' } },
+    ]);
+  });
+
   it('rejects a cursor that the scope issued for a different query', async () => {
     const raw = await gatewayDsl.catalogue.inProcess();
     const dsl = raw.scoped();

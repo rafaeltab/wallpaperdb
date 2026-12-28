@@ -15,12 +15,16 @@ describe('Aliased search store', functionalDetailTests, () => {
   it('keeps two scopes with the same logical names apart in one store', async () => {
     const { store, projection } = (await gatewayDsl.catalogue.inProcess()).driver;
     const physical = { adapter: { read: store }, project: projection };
-    const [first, second] = [createAliasScope(), createAliasScope()].map((aliases) => {
+    const [firstAliases, secondAliases] = [createAliasScope(), createAliasScope()];
+    const [first, second] = [firstAliases, secondAliases].map((aliases) => {
       const scoped = aliasSearchStore(physical, aliases);
       return new ProjectedStoreClient(() => scoped);
     });
     const published = buildWallpaperPublished('kept', { profileId: 'owner' });
-    const profile = buildProfile('owner', 'owner', { pictureAssetId: 'picture' });
+    const profile = buildProfile('owner', 'owner', {
+      pictureAssetId: 'picture',
+      aliases: [{ handle: 'former', claimGeneration: 1 }],
+    });
     for (const change of [
       published,
       buildAssetCapabilitiesAnnounced(published.assetId, '1'),
@@ -41,6 +45,18 @@ describe('Aliased search store', functionalDetailTests, () => {
     expect(await first.readProfileByHandle('owner')).toEqual(profile);
     // Only the Catalogue normalizes Handles, so the controlled store must miss one it did not.
     expect(await first.readProfileByHandle('OWNER')).toBeNull();
+    expect(
+      (await first.searchProfiles(firstAliases.handle('owner').toUpperCase())).entries
+    ).toEqual([]);
+    expect(
+      (await first.searchProfiles(firstAliases.handle('former').toUpperCase())).entries
+    ).toEqual([]);
+    expect((await first.searchProfiles('owner')).entries.map((entry) => entry.profile)).toEqual([
+      profile,
+    ]);
+    expect((await first.searchProfiles('former')).entries.map((entry) => entry.profile)).toEqual([
+      profile,
+    ]);
     expect(await first.readProfiles(['missing', 'owner'])).toEqual([null, profile]);
 
     expect((await second.searchWallpapers(selection)).entries).toEqual([]);

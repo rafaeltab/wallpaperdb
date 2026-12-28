@@ -71,16 +71,25 @@ export class AliasedCatalogueDriver<D extends CatalogueDomainDriver = CatalogueD
   async browseWallpapersWithProfiles(
     query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
   ): Promise<CatalogueOutcome<WallpaperWithProfile[]>> {
+    const scopeUnfiltered = query.profileId === undefined && query.first !== undefined;
+    const innerQuery = scopeUnfiltered
+      ? {
+          ...(query.rendition !== undefined ? { rendition: query.rendition } : {}),
+          ...(query.color !== undefined ? { color: query.color } : {}),
+        }
+      : query;
     return mapOutcome(
-      await this.inner.browseWallpapersWithProfiles(aliasContributor(this.aliases, query)),
-      (items) =>
-        items
+      await this.inner.browseWallpapersWithProfiles(aliasContributor(this.aliases, innerQuery)),
+      (items) => {
+        const owned = items
           .filter((item) => this.aliases.ownsWallpaper(item.wallpaperId))
           .map((item) => ({
             wallpaperId: this.aliases.unaliasWallpaper(item.wallpaperId),
             profileId: this.aliases.unaliasProfile(item.profileId),
             profile: item.profile && unaliasProfile(this.aliases, item.profile),
-          }))
+          }));
+        return scopeUnfiltered ? owned.slice(0, Math.max(0, query.first ?? 0)) : owned;
+      }
     );
   }
 

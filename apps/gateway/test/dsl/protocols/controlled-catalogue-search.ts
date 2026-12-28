@@ -148,13 +148,12 @@ export function resolveHandle(
   handle: string,
   nowMs: number
 ): Profile | null {
-  const normalized = handle.toLowerCase();
   const claims = profiles.flatMap((profile) => [
-    ...(profile.handle.toLowerCase() === normalized
+    ...(profile.handle === handle
       ? [{ profile, generation: profile.claimGeneration, current: true }]
       : []),
     ...activeAliases(profile, nowMs)
-      .filter((alias) => alias.handle.toLowerCase() === normalized)
+      .filter((alias) => alias.handle === handle)
       .map((alias) => ({ profile, generation: alias.claimGeneration, current: false })),
   ]);
   claims.sort(

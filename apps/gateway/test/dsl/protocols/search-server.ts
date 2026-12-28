@@ -16,7 +16,6 @@ export class SearchServer {
   private readonly received = new ChangeSignal();
   private readonly held = new Map<string, Promise<void>>();
 
-  /** Requests whose name starts with one of these. */
   count(...names: readonly string[]) {
     return this.events.filter((event) => names.some((name) => event.startsWith(name))).length;
   }

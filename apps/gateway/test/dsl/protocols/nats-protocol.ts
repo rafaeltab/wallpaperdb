@@ -27,7 +27,6 @@ export class ControlledNatsProjection implements ProjectCatalogue {
   readonly changes: ProjectionChange[] = [];
   outcomes: Array<ProjectionOutcome | ProjectionUnavailable> = [];
   nextEffect: Effect.Effect<ProjectionOutcome, ProjectionUnavailable> | undefined;
-  /** Answers every change. */
   respond:
     | ((change: ProjectionChange) => Effect.Effect<ProjectionOutcome, ProjectionUnavailable>)
     | undefined;
@@ -232,7 +231,6 @@ export class NatsBrokerProtocol {
     return { waiting: info.num_pending, unacknowledged: info.num_ack_pending };
   }
 
-  /** Waits until the consumer handled every event of its stream. */
   async expectAcknowledged(stream: string, consumerName: string) {
     await this.signals.waitForBrokerState(
       async () => {

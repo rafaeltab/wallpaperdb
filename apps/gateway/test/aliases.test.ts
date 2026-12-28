@@ -329,6 +329,20 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     });
   });
 
+  it('keeps a foreign profile that names the scope out of its search', async () => {
+    const raw = await gatewayDsl.catalogue.inProcess();
+    const foreign = raw.scoped();
+    const dsl = raw.scoped();
+    const token = dsl.aliases.token('shared');
+
+    await foreign.publishProfile(buildProfile('intruder', 'intruder', { displayName: token }));
+    await dsl.publishProfile(buildProfile('ours', 'ours', { displayName: token }));
+
+    const page = dsl.expectFoundProfiles(await dsl.searchProfiles({ query: token }));
+
+    expect(page.profiles.map((profile) => profile.id)).toEqual(['ours']);
+  });
+
   it('round-trips a 60-64 character logical handle through publish, lookup, and search', async () => {
     const raw = await gatewayDsl.catalogue.inProcess();
     const dsl = raw.scoped();

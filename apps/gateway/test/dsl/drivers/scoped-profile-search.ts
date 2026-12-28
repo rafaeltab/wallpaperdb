@@ -4,7 +4,7 @@ import type {
   SearchProfiles,
 } from '../../../src/capabilities/catalogue/index.js';
 import type { AliasScope } from '../domain/aliases.js';
-import type { CatalogueOutcome } from '../protocols/catalogue-protocol.js';
+import { type CatalogueOutcome, mapOutcome } from '../protocols/catalogue-protocol.js';
 
 type SearchProfilesIn = (query: SearchProfiles) => Promise<CatalogueOutcome<ProfileSearchOutcome>>;
 
@@ -55,8 +55,9 @@ function decodeCursor(aliases: AliasScope, cursor: string | undefined) {
 
 /**
  * Searches a catalogue that other scopes write to as if it held only this scope's profiles.
- * A query that names the scope matches nothing else, so the catalogue pages it. Any other query
- * is validated by the catalogue and paged here, because its pages count other scopes' profiles.
+ * A query that names the scope is paged by the catalogue, whose pages hold little else. Any other
+ * query is validated by the catalogue and paged here, because its pages count other scopes'
+ * profiles.
  */
 export async function searchScopedProfiles(
   search: SearchProfilesIn,
@@ -65,7 +66,13 @@ export async function searchScopedProfiles(
 ): Promise<CatalogueOutcome<ProfileSearchOutcome>> {
   const [, leading = '', written = '', trailing = ''] = QUERY_PARTS.exec(query.query) ?? [];
   const fragment = written.toLowerCase();
-  if (fragment.startsWith(aliases.prefix)) return search(query);
+  if (fragment.startsWith(aliases.prefix)) {
+    return mapOutcome(await search(query), (outcome) => {
+      if (outcome._tag !== 'Found') return outcome;
+      const profiles = outcome.value.profiles.filter(({ id }) => aliases.ownsProfile(id));
+      return { ...outcome, value: { ...outcome.value, profiles } };
+    });
+  }
 
   const resumed = decodeCursor(aliases, query.after);
   const validated = await search({ ...query, after: resumed ? undefined : query.after });

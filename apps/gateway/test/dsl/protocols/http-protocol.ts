@@ -93,6 +93,16 @@ export class HttpSecurityProtocol {
     });
   }
 
+  searchWallpapers(options: { first?: number; remoteAddress?: string } = {}) {
+    return this.query(
+      'query ($first: Int) { searchWallpapers(first: $first) { edges { node { wallpaperId } } } }',
+      {
+        variables: options.first !== undefined ? { first: options.first } : {},
+        remoteAddress: options.remoteAddress,
+      }
+    );
+  }
+
   getGraphql(params: Record<string, string>) {
     return this.app.inject({
       url: `/graphql?${new URLSearchParams(params)}`,
@@ -133,13 +143,21 @@ export class LiveHttpServerProtocol {
     readonly address: string
   ) {}
 
-  postGraphql(query: string, signal?: AbortSignal) {
+  postGraphql(query: string, signal?: AbortSignal, variables?: Record<string, unknown>) {
     return fetch(`${this.address}/graphql`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query }),
+      body: JSON.stringify(variables ? { query, variables } : { query }),
       signal,
     });
+  }
+
+  getProfileWithWallpapers(profileId: string, signal?: AbortSignal) {
+    return this.postGraphql(
+      'query ($id: ID!) { profile(id: $id) { id wallpapers { edges { node { wallpaperId } } } } }',
+      signal,
+      { id: profileId }
+    );
   }
 
   get(path: string) {

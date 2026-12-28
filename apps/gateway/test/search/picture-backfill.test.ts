@@ -48,12 +48,9 @@ describe('Gateway filling a new index with Profile pictures', serviceComposition
     });
     try {
       await gateway.expectEventuallyReady(20_000);
-      const response = await gateway.query(
-        '{ profile(id: "artist") { picture { id hdr { format motion gamut } } } }'
-      );
-      expect(response.body.data.profile.picture).toEqual({
+      expect(await gateway.getProfilePicture('artist')).toEqual({
         id: assetId,
-        hdr: { format: 'AVIF', motion: 'STATIC', gamut: 'P3' },
+        hdr: { format: 'avif', motion: 'static', gamut: 'p3' },
       });
     } finally {
       await gateway.close();

@@ -42,33 +42,11 @@ describe('Gateway filling a new Wallpaper index from Wallpaper', serviceComposit
   });
 
   /** The Assets among these that have color records. */
-  async function colored(...assetIds: string[]) {
-    const client = stack.searchClient();
-    try {
-      await client.indices.refresh({ index: stack.search.options.assetColorsIndex });
-      const { body } = await client.search({
-        index: stack.search.options.assetColorsIndex,
-        body: { query: { terms: { assetId: assetIds } } },
-      });
-      return body.hits.hits.map((hit: { _source?: { assetId?: string } }) => hit._source?.assetId);
-    } finally {
-      await client.close();
-    }
-  }
+  const colored = (...assetIds: string[]) => stack.findColoredAssetIds(assetIds);
 
   async function listed(gateway: GatewayInstanceDsl) {
-    const found: Array<{ wallpaperId: string; uploadedAt: string }> = [];
-    let after = '';
-    do {
-      const response =
-        await gateway.query(`{ searchWallpapers(filter: { profileId: "${contributor}" }, first: 50${after}) {
-        edges { node { wallpaperId uploadedAt } } pageInfo { hasNextPage endCursor }
-      } }`);
-      const { edges, pageInfo } = response.body.data.searchWallpapers;
-      found.push(...edges.map(({ node }: { node: (typeof found)[number] }) => node));
-      after = pageInfo.hasNextPage ? `, after: "${pageInfo.endCursor}"` : '';
-    } while (after);
-    return found;
+    const wallpapers = await gateway.browseAllWallpapers({ profileId: contributor });
+    return wallpapers.map(({ wallpaperId, uploadedAt }) => ({ wallpaperId, uploadedAt }));
   }
 
   const byId = (left: { wallpaperId: string }, right: { wallpaperId: string }) =>

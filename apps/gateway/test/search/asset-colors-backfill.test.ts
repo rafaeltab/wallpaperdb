@@ -1,4 +1,3 @@
-import type { Client } from '@opensearch-project/opensearch';
 import { backfillPageSchema } from '@wallpaperdb/backfill';
 import {
   createDefaultTesterBuilder,
@@ -7,10 +6,10 @@ import {
 } from '@wallpaperdb/test-utils';
 import { Redacted } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { gatewayDsl } from '../dsl/index.js';
 import type { GatewayInstanceDsl } from '../dsl/protocols/gateway-protocol.js';
 import { serveEmptyOwners, startColorExtractor } from '../dsl/protocols/owner-applications.js';
 import { slowNetwork } from '../dsl/protocols/slow-network.js';
-import { gatewayDsl } from '../dsl/index.js';
 import { serviceCompositionTests } from '../tags.js';
 
 const contributor = 'user_contributor';
@@ -23,12 +22,10 @@ const PostgresTester = createDefaultTesterBuilder()
 describe('Gateway filling a new index with colors', serviceCompositionTests, () => {
   const stack = gatewayDsl.withRealStack({ app: false });
   const database = new PostgresTester().withPostgres();
-  let client: Client;
   let owner: Awaited<ReturnType<typeof startColorExtractor>>;
 
   beforeAll(async () => {
     await Promise.all([stack.setup(), database.setup()]);
-    client = stack.searchClient();
     owner = await startColorExtractor({
       databaseUrl: database.postgres.config.connectionStrings.fromHost,
       natsUrl: stack.nats.config.endpoints.fromHost,
@@ -38,7 +35,6 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
 
   afterAll(async () => {
     await owner?.stop();
-    await client?.close();
     await Promise.all([database.destroy(), stack.destroy()]);
   });
 
@@ -62,14 +58,11 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
 
   /** The Wallpapers with known colors, the reddest first. */
   async function byRed(gateway: GatewayInstanceDsl): Promise<string[]> {
-    const response = await gateway.query(`{ searchWallpapers(
-      filter: { profileId: "${contributor}" }
-      sort: { color: { targets: [{ color: "#FF0000" }] } }
-      first: 50
-    ) { edges { node { wallpaperId } } } }`);
-    return response.body.data.searchWallpapers.edges.map(
-      ({ node }: { node: { wallpaperId: string } }) => node.wallpaperId
-    );
+    const wallpapers = await gateway.rankWallpapersByColor({
+      profileId: contributor,
+      color: { targets: [{ color: '#FF0000' }] },
+    });
+    return wallpapers.map(({ wallpaperId }) => wallpaperId);
   }
 
   it('matches Color Extractor after colors changed, appeared and ended behind a stale page', async () => {
@@ -123,12 +116,13 @@ describe('Gateway filling a new index with colors', serviceCompositionTests, () 
       ).toEqual(expect.arrayContaining(['asset-a-deleted', 'asset-a-unknown']));
       expect(stale.nextCursor, 'another page follows').toBeDefined();
       expect(await byRed(gateway)).toEqual(['a-kept', 'b-appeared', 'z-kept', 'a-remeasured']);
-      await client.indices.refresh({ index: config.opensearchAssetColorsIndex });
-      const { body } = await client.count({
-        index: config.opensearchAssetColorsIndex,
-        body: { query: { terms: { assetId: ['asset-a-deleted', 'asset-a-unknown'] } } },
-      });
-      expect(body.count, 'colors of deleted Wallpapers').toBe(0);
+      expect(
+        await stack.countAssetColorRecords(
+          ['asset-a-deleted', 'asset-a-unknown'],
+          config.opensearchAssetColorsIndex
+        ),
+        'colors of deleted Wallpapers'
+      ).toBe(0);
 
       await publishWallpaper('a-late');
       await expect

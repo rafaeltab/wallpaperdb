@@ -12,8 +12,8 @@ describe('Profile erasure through Gateway', serviceCompositionTests, () => {
     const erased = buildProfile('erased', 'erased-handle', { displayName: 'Erased' });
     await gateway.publishLegacyProfileEvent('profile.created', erased, { eventId: 'created' });
     await expect
-      .poll(() => gateway.app.profileByHandle(erased.handle), { timeout: 10_000 })
-      .toEqual({ data: { profileByHandle: { profile: { id: 'erased' } } } });
+      .poll(() => gateway.app.getProfileByHandle(erased.handle), { timeout: 10_000 })
+      .toMatchObject({ profile: { id: 'erased' } });
 
     await gateway.publishLegacyProfileEvent(
       'profile.deleted',
@@ -21,28 +21,19 @@ describe('Profile erasure through Gateway', serviceCompositionTests, () => {
       { eventId: 'deleted' }
     );
     await expect
-      .poll(() => gateway.app.profileByHandle(erased.handle), { timeout: 10_000 })
-      .toEqual({ data: { profileByHandle: null } });
+      .poll(() => gateway.app.getProfileByHandle(erased.handle), { timeout: 10_000 })
+      .toBeNull();
   });
 
   it('sweeps expired tombstones when it starts', async () => {
-    const client = gateway.searchClient();
     const index = gateway.search.options.profileIndex;
     const id = 'long-erased';
-    await client.index({
-      index,
-      id,
-      body: { id, version: 2, deletedAt: DEFAULT_TIMESTAMP },
-      refresh: true,
-    });
+    await gateway.indexDocument(index, id, { id, version: 2, deletedAt: DEFAULT_TIMESTAMP });
     const restarted = await gateway.startGateway();
     try {
-      await expect
-        .poll(async () => (await client.exists({ index, id })).body, { timeout: 10_000 })
-        .toBe(false);
+      await expect.poll(() => gateway.documentExists(index, id), { timeout: 10_000 }).toBe(false);
     } finally {
       await restarted.close();
-      await client.close();
     }
   });
 });

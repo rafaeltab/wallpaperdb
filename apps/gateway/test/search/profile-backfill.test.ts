@@ -75,22 +75,14 @@ describe('Gateway filling a new Profile index from User', serviceCompositionTest
       await gateway.expectEventuallyReady(waiting.timeout);
 
       for (const profile of [steady, changed, appeared]) {
-        const result = await gateway.query(
-          `{ profile(id: "${profile.id}") { id handle displayName biographyMarkdown version createdAt updatedAt } }`
-        );
-        expect(result.body.data).toEqual({ profile });
+        expect(await gateway.getProfile(profile.id)).toMatchObject(profile);
       }
-      const erasedResult = await gateway.query(
-        `{ profile(id: "user_erased") { id } profileByHandle(handle: "${erased.handle}") { profile { id } } }`
-      );
-      expect(erasedResult.body.data).toEqual({ profile: null, profileByHandle: null });
+      expect(await gateway.getProfile('user_erased')).toBeNull();
+      expect(await gateway.getProfileByHandle(erased.handle)).toBeNull();
 
-      const aliasResult = await gateway.profileByHandle(
-        'name-of-user-steady',
-        'isAlias canonicalHandle'
-      );
-      expect(aliasResult.data).toEqual({
-        profileByHandle: { isAlias: true, canonicalHandle: 'steady-address' },
+      expect(await gateway.getProfileByHandle('name-of-user-steady')).toMatchObject({
+        isAlias: true,
+        canonicalHandle: 'steady-address',
       });
     } finally {
       network.deliver();

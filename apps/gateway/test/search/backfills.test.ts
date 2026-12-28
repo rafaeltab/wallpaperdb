@@ -54,7 +54,7 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
       yield* first.report('profiles', { ...run, pages: 1, facts: 1 }, {});
       expect((yield* first.records(['profiles'])).size).toBe(1);
 
-      yield* Effect.promise(() => store.client.indices.delete({ index: options.profileIndex }));
+      yield* Effect.promise(() => store.deleteIndex(options.profileIndex));
       const second = yield* store.openBackfillStore(options);
       expect(second.required).toEqual(['profiles']);
       expect((yield* second.records(['profiles'])).size).toBe(0);
@@ -111,18 +111,8 @@ describe('OpenSearch backfill runs', drivenAdapterIntegrationTests, () => {
       const options = { ...store.nextCatalogueOptions(), backfills: profiles };
       const { wallpaperIndex, profileIndex } = options;
       yield* store.openBackfillStore({ ...store.nextCatalogueOptions(), wallpaperIndex });
-      const { body } = yield* Effect.promise(() =>
-        store.client.indices.getMapping({ index: wallpaperIndex })
-      );
-      yield* Effect.promise(() => store.client.indices.delete({ index: wallpaperIndex }));
-      const { _meta, ...mappings } = body[wallpaperIndex].mappings;
-      yield* Effect.promise(() =>
-        store.client.indices.create({
-          index: wallpaperIndex,
-          body: { settings: { 'index.mapping.total_fields.limit': 10100 }, mappings },
-        })
-      );
-      yield* Effect.promise(() => store.client.indices.create({ index: profileIndex }));
+      yield* Effect.promise(() => store.recreateIndexWithoutMeta(wallpaperIndex));
+      yield* Effect.promise(() => store.createIndex(profileIndex));
 
       const opened = yield* store.openBackfillStore(options);
       expect(opened.required).toEqual([]);

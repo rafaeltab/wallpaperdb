@@ -28,7 +28,9 @@ describe('Rendition filter GraphQL contract', drivingAdapterUnitTests, () => {
   ])('translates {%s} into the inbound query', async (filter, rendition) => {
     const gateway = await gatewayDsl.graphql.controlled();
 
-    const response = await gateway.searchWallpapers(`filter:{rendition:{${filter}}}`);
+    const response = await gateway.query(
+      `{ searchWallpapers(filter:{rendition:{${filter}}}) { edges { node { wallpaperId } } } }`
+    );
 
     gateway.expectNoErrors(response);
     expect(gateway.inbound.calls).toEqual([{ operation: 'search', input: { rendition } }]);

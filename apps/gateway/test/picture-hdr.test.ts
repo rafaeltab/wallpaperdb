@@ -161,31 +161,30 @@ describe('Profile picture HDR GraphQL contract', drivingAdapterUnitTests, () => 
         },
       });
 
-    const response = await gateway.query(`{
-      profile(id:"profile_a") { picture { id hdr { format motion gamut } } }
-      profileByHandle(handle:"artist") { profile { picture { id hdr { format motion gamut } } } }
-      searchProfiles(query:"artist", first:50) { edges { node { id version handle displayName canonicalPath picture { id hdr { format motion gamut } } } } }
-      getWallpaper(wallpaperId:"wlpr_a") { profile { picture { id hdr { format motion gamut } } } }
-    }`);
-    const data = gateway.expectNoErrors(response);
+    const [byId, byHandle, searched, wallpaper] = await Promise.all([
+      gateway.getProfile('profile_a', { fields: 'picture' }),
+      gateway.getProfileByHandle('artist', { fields: 'picture' }),
+      gateway.searchProfiles({ query: 'artist', first: 50, fields: 'picture' }),
+      gateway.getWallpaper('wlpr_a', { fields: 'profilePicture' }),
+    ]);
     const expected = {
       id: 'asset_hdr',
       hdr: { format: 'AVIF', motion: 'STATIC', gamut: 'REC2020' },
     };
-    expect(data.profile.picture).toEqual(expected);
-    expect(data.profileByHandle.profile.picture).toEqual(expected);
-    expect(data.searchProfiles.edges[0].node.picture).toEqual(expected);
-    expect(data.getWallpaper.profile.picture).toEqual(expected);
+    expect(gateway.expectNoErrors(byId).profile.picture).toEqual(expected);
+    expect(gateway.expectNoErrors(byHandle).profileByHandle.profile.picture).toEqual(expected);
+    expect(gateway.expectNoErrors(searched).searchProfiles.edges[0].node.picture).toEqual(expected);
+    expect(gateway.expectNoErrors(wallpaper).getWallpaper.profile.picture).toEqual(expected);
 
     gateway.givenProfile({ ...sampleGraphqlProfile, pictureAssetId: 'asset_sdr' });
-    const sdr = await gateway.getProfile('profile_a', 'picture { id hdr { format motion gamut } }');
+    const sdr = await gateway.getProfile('profile_a', { fields: 'picture' });
     expect(sdr.body.data.profile.picture).toEqual({ id: 'asset_sdr', hdr: null });
 
     gateway.givenProfile({ ...sampleGraphqlProfile, pictureAssetId: 'pic_legacy' });
-    const legacy = await gateway.getProfile('profile_a', 'picture { id }');
+    const legacy = await gateway.getProfile('profile_a', { fields: 'pictureId' });
     expect(legacy.body.data.profile.picture).toBeNull();
 
-    const retiredField = await gateway.getProfile('profile_a', 'picture { url }');
+    const retiredField = await gateway.query('{ profile(id:"profile_a") { picture { url } } }');
     expect(retiredField.body.errors[0].message).toContain(
       'Cannot query field "url" on type "ProfilePicture"'
     );

@@ -199,14 +199,10 @@ describe('Asset color projection', drivenAdapterIntegrationTests, () => {
     async (_, name, change) => {
       const id = `left-behind-${name}`;
       await store.record(change(id));
-      await store.refreshIndex(store.options.assetColorsIndex);
-      const { body } = await store.client.search({
-        index: store.options.assetColorsIndex,
-        body: { query: { term: { assetId: `asset-${id}` } } },
-      });
-      const [left] = body.hits.hits;
+      const left = await store.findAssetColorRecord(`asset-${id}`);
+      if (!left) throw new Error('Expected stored asset color record');
       await store.record(deleted(id));
-      await store.indexDocument(store.options.assetColorsIndex, left._id, left._source ?? {});
+      await store.indexDocument(store.options.assetColorsIndex, left.id, left.source);
       await store.record(change(id));
       expect(await store.countColorRecords(`asset-${id}`)).toBe(0);
     }

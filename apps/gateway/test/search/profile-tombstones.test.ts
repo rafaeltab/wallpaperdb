@@ -1,5 +1,4 @@
 import { it as effectIt } from '@effect/vitest';
-import { Client } from '@opensearch-project/opensearch';
 import { OpenSearchContainer } from '@wallpaperdb/testcontainers';
 import { DateTime, Effect } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,7 +25,7 @@ describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
 
   effectIt.effect('hides a deleted Profile from every read and keeps no other Profile data', () =>
     Effect.gen(function* () {
-      const { adapter, project, indices, client } = yield* empty;
+      const { adapter, project, readProfileSource } = yield* empty;
       const erased = profile('erased', 2, {
         aliases: [{ handle: 'former-handle', claimGeneration: 1 }],
       });
@@ -69,10 +68,8 @@ describe('OpenSearch Profile tombstones', drivenAdapterIntegrationTests, () => {
         searches: [[], [], []],
       });
 
-      const stored = yield* Effect.promise(() =>
-        client.get({ index: indices.options.profileIndex, id: erased.id })
-      );
-      expect(stored.body._source).toEqual({
+      const stored = yield* readProfileSource(erased.id);
+      expect(stored).toEqual({
         id: erased.id,
         version: 3,
         deletedAt: DateTime.formatIso(yield* DateTime.now),
@@ -103,9 +100,7 @@ describe('OpenSearch restart after a Profile deletion', drivenAdapterIntegration
     } finally {
       await before.dispose();
     }
-    const client = new Client({ node: options().url });
-    await client.indices.flush({ index: 'profiles', force: true });
-    await client.close();
+    await gatewayDsl.openSearch.flushIndex(options().url, 'profiles');
 
     await container.restart();
 

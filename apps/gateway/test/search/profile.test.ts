@@ -34,7 +34,7 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
     expect(await store.readProfileByHandle('profile-read')).toBeNull();
   });
 
-  it.each(['without-aliases', 'without-lifetimes'])(
+  it.each(['without-aliases', 'without-lifetimes'] as const)(
     'upgrades an existing Profile index %s without losing stored Profiles',
     async (legacy) => {
       const existing = createSearchFixture();
@@ -42,35 +42,7 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
       const snapshot = profile(`legacy-${legacy}`);
       let upgraded: Awaited<ReturnType<typeof acquireSearchFixture>> | undefined;
       try {
-        await store.client.indices.create({
-          index: existing.index('profiles'),
-          body: {
-            mappings: {
-              properties: {
-                id: { type: 'keyword' },
-                displayName: { type: 'text' },
-                handle: { type: 'keyword' },
-                claimGeneration: { type: 'long' },
-                biographyMarkdown: { type: 'text', index: false },
-                pictureAssetId: { type: 'keyword' },
-                version: { type: 'long' },
-                createdAt: { type: 'date' },
-                updatedAt: { type: 'date' },
-                ...(legacy === 'without-lifetimes'
-                  ? {
-                      aliases: {
-                        type: 'nested',
-                        properties: {
-                          handle: { type: 'keyword' },
-                          claimGeneration: { type: 'long' },
-                        },
-                      },
-                    }
-                  : {}),
-              },
-            },
-          },
-        });
+        await store.createLegacyProfileIndex(existing.index('profiles'), legacy);
         await store.indexDocument(
           existing.index('profiles'),
           snapshot.id,
@@ -98,8 +70,8 @@ describe('OpenSearch profile projection port contract', drivenAdapterIntegration
             upgraded.adapter.read.profileByHandle(withAlias.aliases[0].handle)
           )
         ).toEqual(withAlias);
-        const mapping = await store.client.indices.get({ index: existing.index('profiles') });
-        expect(mapping.body[existing.index('profiles')].mappings.properties.aliases).toMatchObject({
+        const mapping = await store.getIndexMapping(existing.index('profiles'));
+        expect(mapping.properties.aliases).toMatchObject({
           type: 'nested',
           properties: { createdAt: { type: 'date' }, expiresAt: { type: 'date' } },
         });

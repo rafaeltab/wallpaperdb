@@ -13,9 +13,6 @@ const profile = buildProfile('profile-lifecycle', 'lifecycle', {
   updatedAt: '2026-09-16T00:00:00.000Z',
 });
 
-const lifecycleQuery =
-  '{ profile(id: "profile-lifecycle") { id wallpapers { edges { node { wallpaperId } } } } }';
-
 afterEach(gatewayDsl.http.closeAll);
 
 describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
@@ -32,7 +29,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
       }
     );
 
-    const pending = server.postGraphql(lifecycleQuery);
+    const pending = server.getProfileWithWallpapers(profile.id);
     await expect.poll(() => entered).toBe(true);
 
     const rejected = await server.postGraphql('invalid GraphQL');
@@ -48,7 +45,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     expect(first.status).toBe(200);
     await first.json();
 
-    const next = await server.postGraphql(lifecycleQuery);
+    const next = await server.getProfileWithWallpapers(profile.id);
     expect(next.status).toBe(200);
     expect(
       Number(first.headers.get('x-ratelimit-cost-remaining')) -
@@ -79,7 +76,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
       { config: { graphqlMaxActive: 1, graphqlDeadlineMs: 50, quotaCapacity: 2000 } }
     );
 
-    const timedOut = await server.postGraphql(lifecycleQuery);
+    const timedOut = await server.getProfileWithWallpapers(profile.id);
     expect(timedOut.status).toBe(503);
     expect(await timedOut.json()).toMatchObject({
       errors: [{ extensions: { code: 'GATEWAY_OVERLOADED', reason: 'timeout' } }],
@@ -87,7 +84,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     await expect.poll(() => interrupted).toBe(true);
     expect(searched).toBe(false);
 
-    const next = await server.postGraphql(lifecycleQuery);
+    const next = await server.getProfileWithWallpapers(profile.id);
     expect(next.status).toBe(200);
     expect(Number(next.headers.get('x-ratelimit-cost-remaining'))).toBeLessThan(
       Number(timedOut.headers.get('x-ratelimit-cost-remaining'))
@@ -124,7 +121,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
       );
       const abort = new AbortController();
       const pending = server
-        .postGraphql(lifecycleQuery, abort.signal)
+        .getProfileWithWallpapers(profile.id, abort.signal)
         .catch((error: unknown) => error);
       try {
         await expect.poll(() => entered).toBe(true);
@@ -137,12 +134,14 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
           if (response instanceof Response) expect(response.status).toBe(503);
         }
         await expect.poll(() => cancelling).toBe(true);
-        expect((await server.postGraphql(lifecycleQuery)).status).toBe(503);
+        expect((await server.getProfileWithWallpapers(profile.id)).status).toBe(503);
         expect(calls).toBe(1);
       } finally {
         await Effect.runPromise(Deferred.succeed(cleanup, undefined));
       }
-      await expect.poll(async () => (await server.postGraphql(lifecycleQuery)).status).toBe(200);
+      await expect
+        .poll(async () => (await server.getProfileWithWallpapers(profile.id)).status)
+        .toBe(200);
     }
   );
 
@@ -161,11 +160,11 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
       gatewayDsl.http.controlledProfileCatalogue(Effect.succeed(profile)),
       { config: { graphqlMaxActive: 1 } }
     );
-    const pending = first.postGraphql(lifecycleQuery);
+    const pending = first.getProfileWithWallpapers(profile.id);
     try {
       await expect.poll(() => entered).toBe(true);
-      expect((await first.postGraphql(lifecycleQuery)).status).toBe(503);
-      expect((await second.postGraphql(lifecycleQuery)).status).toBe(200);
+      expect((await first.getProfileWithWallpapers(profile.id)).status).toBe(503);
+      expect((await second.getProfileWithWallpapers(profile.id)).status).toBe(200);
       expect((await first.get('/health')).status).toBe(200);
     } finally {
       await Effect.runPromise(Deferred.succeed(release, undefined));
@@ -186,7 +185,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
       })
     );
 
-    const response = server.postGraphql(lifecycleQuery).then((res) => res.json());
+    const response = server.getProfileWithWallpapers(profile.id).then((res) => res.json());
     await expect.poll(() => entered).toBe(true);
     const stopped = server.close();
     await expect.poll(() => server.app.connectionsState.isShuttingDown).toBe(true);
@@ -219,7 +218,7 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     );
 
     const response = server
-      .postGraphql(lifecycleQuery)
+      .getProfileWithWallpapers(profile.id)
       .then((res) => res.json())
       .catch((error: unknown) => error);
     await expect.poll(() => entered).toBe(true);
@@ -254,13 +253,13 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     );
     const abort = new AbortController();
     const response = server
-      .postGraphql(lifecycleQuery, abort.signal)
+      .getProfileWithWallpapers(profile.id, abort.signal)
       .catch((error: unknown) => error);
     await expect.poll(() => entered).toBe(true);
     abort.abort();
     expect(await response).toBeInstanceOf(Error);
     await expect.poll(() => interrupted).toBe(true);
-    expect((await server.postGraphql(lifecycleQuery)).status).toBe(429);
+    expect((await server.getProfileWithWallpapers(profile.id)).status).toBe(429);
     await server.close();
   });
 });

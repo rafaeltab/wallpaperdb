@@ -168,25 +168,7 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     // The retention period starts when the Catalogue deletes, not when the event occurred.
     expect(Date.parse(String(document?.deletedAt))).toBeGreaterThanOrEqual(before);
 
-    const indexed = await store.client.search({
-      index: store.options.wallpaperIndex,
-      body: {
-        query: {
-          bool: {
-            filter: [{ term: { wallpaperId: 'deleted' } }],
-            should: [
-              { exists: { field: 'userId' } },
-              { exists: { field: 'colorReady' } },
-              { exists: { field: `utilities.${colorUtilityFields[0]}` } },
-              { exists: { field: 'asset.assetId' } },
-              { exists: { field: 'asset.deliverable' } },
-            ],
-            minimum_should_match: 1,
-          },
-        },
-      },
-    });
-    expect(indexed.body.hits.hits).toEqual([]);
+    expect(await store.hasIndexedFieldsOnDeletedWallpaper('deleted')).toBe(false);
   });
 
   it('keeps a wallpaper deleted when the deletion races with its other events', async () => {
@@ -293,16 +275,7 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
 
   it('adds the tombstone fields to an index created before them and keeps its wallpapers', async () => {
     const index = store.search.index('before-tombstones');
-    const current = await store.client.indices.getMapping({
-      index: store.options.wallpaperIndex,
-    });
-    const mappings = structuredClone(current.body[store.options.wallpaperIndex].mappings);
-    delete mappings.properties.deleted;
-    delete mappings.properties.deletedAt;
-    await store.client.indices.create({
-      index,
-      body: { settings: { 'index.mapping.total_fields.limit': 10100 }, mappings },
-    });
+    await store.createWallpaperIndexWithoutFields(index, ['deleted', 'deletedAt']);
     await store.indexDocument(index, 'existing', {
       wallpaperId: 'existing',
       userId: 'owner',
@@ -312,8 +285,8 @@ describe('Deleted wallpapers in OpenSearch', drivenAdapterIntegrationTests, () =
     });
     const upgraded = await acquireSearchFixture({ ...store.options, wallpaperIndex: index });
     try {
-      const mapping = await store.client.indices.getMapping({ index });
-      expect(mapping.body[index].mappings.properties).toMatchObject({
+      const mapping = await store.getIndexMapping(index);
+      expect(mapping.properties).toMatchObject({
         deleted: { type: 'boolean' },
         deletedAt: { type: 'date' },
       });

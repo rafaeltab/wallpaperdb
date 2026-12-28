@@ -150,16 +150,7 @@ describe('Versions of the owners of a Wallpaper', drivenAdapterIntegrationTests,
     const { wpVer, colorVer, ...unversioned } = (await store.readWallpaperSource(id)) ?? {};
     expect([wpVer, colorVer]).toEqual([1, 1]);
     await store.indexDocument(store.options.wallpaperIndex, id, unversioned);
-    await store.refreshIndex(store.options.assetColorsIndex);
-    const { body } = await store.client.updateByQuery({
-      index: store.options.assetColorsIndex,
-      body: {
-        query: { term: { assetId: `asset-${id}` } },
-        script: { source: 'ctx._source.measured.remove("revision")' },
-      },
-      refresh: true,
-    });
-    expect(body.updated).toBe(1);
+    expect(await store.removeAssetColorRevision(`asset-${id}`)).toBe(1);
 
     for (const change of [publication(id, 1, 'someone-else'), colors(id, 1, 'dark-red')]) {
       expect(await store.record(change)).toEqual({ _tag: 'Ignored' });

@@ -415,14 +415,7 @@ describe('Gateway bootstrap and process entrypoint', serviceCompositionTests, ()
       const proc = await startGatewayExecutable({ env: environment(), source, port });
       try {
         await proc.waitUntilReady();
-        const response = await fetch(`${proc.origin}/graphql`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query: '{ searchWallpapers { edges { node { wallpaperId } } } }',
-          }),
-        });
-        expect(await response.json()).toEqual({ data: { searchWallpapers: { edges: [] } } });
+        expect(await proc.browseWallpaperIds()).toEqual([]);
         expect(await proc.stopWithSigint()).toEqual([0, null]);
       } finally {
         await proc.cleanup();

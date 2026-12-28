@@ -28,7 +28,6 @@ for (const selector of [
 	delete env[selector];
 }
 
-/** Runs a target for real, unlike `make`. */
 export function runMake(args: string[], childEnv = env) {
 	return spawnSync("make", ["--no-print-directory", ...args], {
 		encoding: "utf8",

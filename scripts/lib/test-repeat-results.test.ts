@@ -197,7 +197,7 @@ describe("test-repeat verdict", functionalDetailTests, () => {
 	test("proves nothing with one clean run too few", () => {
 		expect(verdict(side(0, 19), side(5, 10))).toEqual({
 			result: "NOT PROVEN",
-			reason: expect.stringContaining("20 clean runs"),
+			reason: expect.stringContaining("asks for 20"),
 		});
 	});
 

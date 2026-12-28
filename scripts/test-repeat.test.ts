@@ -302,7 +302,7 @@ describe("make test-repeat with BASE", commandTests, () => {
 		expect(result.status, result.stdout + result.stderr).toBe(0);
 		expect(result.stdout).toContain("base: 10 of 10 runs failed");
 		expect(result.stdout).toContain("current: 0 of 10 runs failed");
-		expect(result.stdout).toContain("PROVEN: 10 of the 5 clean runs");
+		expect(result.stdout).toMatch(/^PROVEN: 10 clean runs;.* asks for 5$/m);
 		expect(f.baseCheckouts()).toEqual([]);
 	});
 

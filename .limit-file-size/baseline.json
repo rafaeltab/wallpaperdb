@@ -35,7 +35,7 @@
     "apps/factory/test/v2-live.test.ts": [270163],
     "apps/factory/test/v2-refresh-composition.test.ts": [27691],
     "apps/gateway/test/graphql-security.test.ts": [39004],
-    "apps/gateway/test/graphql.test.ts": [24159],
+    "apps/gateway/test/graphql.test.ts": [24442],
     "apps/gateway/test/nats.test.ts": [35048],
     "apps/gateway/test/redis.test.ts": [21853],
     "apps/user/src/adapters/pictures/picture-encoder.mts": [28041],

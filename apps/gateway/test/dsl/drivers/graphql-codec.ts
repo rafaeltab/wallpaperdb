@@ -22,6 +22,16 @@ export type GraphqlExecutor = (
   variables?: Record<string, unknown>
 ) => Promise<GraphqlQueryResponse>;
 
+const WALLPAPER_SUMMARY_FIELDS = `
+  wallpaperId
+  profileId
+  uploadedAt
+  updatedAt
+  asset {
+    id
+  }
+`;
+
 const WALLPAPER_FIELDS = `
   wallpaperId
   profileId
@@ -148,6 +158,23 @@ const AssetCapabilitySchema = Schema.Struct({
   ),
 });
 
+const WallpaperSummaryNodeSchema = Schema.Struct({
+  wallpaperId: Schema.String,
+  profileId: Schema.String,
+  uploadedAt: Schema.String,
+  updatedAt: Schema.String,
+  asset: Schema.Struct({
+    id: Schema.String,
+  }),
+});
+
+export type WallpaperSummary = typeof WallpaperSummaryNodeSchema.Type;
+
+export interface WallpaperSummaryPage {
+  readonly wallpapers: readonly WallpaperSummary[];
+  readonly pageInfo: typeof PageInfoSchema.Type;
+}
+
 const WallpaperNodeSchema = Schema.Struct({
   wallpaperId: Schema.String,
   profileId: Schema.String,
@@ -267,7 +294,7 @@ function enumUpper(value: string): string {
   return value.toUpperCase().replaceAll('-', '_');
 }
 
-export function toGraphqlRenditionFilter(rendition: RenditionFilter): Record<string, unknown> {
+function toGraphqlRenditionFilter(rendition: RenditionFilter): Record<string, unknown> {
   return {
     ...(rendition.format ? { format: enumUpper(rendition.format) } : {}),
     ...(rendition.motion ? { motion: enumUpper(rendition.motion) } : {}),
@@ -277,13 +304,7 @@ export function toGraphqlRenditionFilter(rendition: RenditionFilter): Record<str
   };
 }
 
-export interface GraphqlColorQueryInput {
-  readonly mode?: ColorQuery['mode'];
-  readonly quality?: ColorQuery['quality'];
-  readonly targets: ReadonlyArray<ColorQuery['targets'][number]>;
-}
-
-export function toGraphqlColorQuery(color: GraphqlColorQueryInput): Record<string, unknown> {
+function toGraphqlColorQuery(color: ColorQuery): Record<string, unknown> {
   return {
     ...(color.mode ? { mode: enumUpper(color.mode) } : {}),
     ...(color.quality ? { quality: enumUpper(color.quality) } : {}),
@@ -377,25 +398,124 @@ export async function browseWallpapersViaGraphql(
   };
 }
 
-export async function browseAllWallpapersViaGraphql(
+const MAX_FULL_WALLPAPER_PAGE_SIZE = 20;
+const MAX_SUMMARY_WALLPAPER_PAGE_SIZE = 50;
+
+export async function queryWallpaperSummaryViaGraphql(
+  execute: GraphqlExecutor,
+  id: string
+): Promise<CatalogueOutcome<WallpaperSummary | null>> {
+  const response = await execute(
+    `query ($wallpaperId: ID!) { getWallpaper(wallpaperId: $wallpaperId) { ${WALLPAPER_SUMMARY_FIELDS} } }`,
+    { wallpaperId: id }
+  );
+  const envelope = parseEnvelope(response);
+  const firstError = envelope.errors?.[0];
+  if (firstError) {
+    if (firstError.extensions?.code === 'SERVICE_UNAVAILABLE') {
+      return { _tag: 'Unavailable', cause: firstError.message };
+    }
+    throw new Error(`GraphQL getWallpaper failed: ${firstError.message}`);
+  }
+  const node = Schema.decodeUnknownSync(Schema.NullOr(WallpaperSummaryNodeSchema))(
+    envelope.data?.getWallpaper ?? null
+  );
+  return { _tag: 'Ok', value: node };
+}
+
+export async function browseWallpaperSummariesViaGraphql(
+  execute: GraphqlExecutor,
+  query: SearchWallpapers = {}
+): Promise<CatalogueOutcome<WallpaperSummaryPage>> {
+  const response = await execute(
+    `query ($filter: WallpaperFilter, $sort: WallpaperSort, $first: Int, $after: String, $last: Int, $before: String) {
+      searchWallpapers(filter: $filter, sort: $sort, first: $first, after: $after, last: $last, before: $before) {
+        edges { node { ${WALLPAPER_SUMMARY_FIELDS} } }
+        pageInfo { ${PAGE_INFO_FIELDS} }
+      }
+    }`,
+    toGraphqlSearchVariables(query)
+  );
+  const envelope = parseEnvelope(response);
+  const firstError = envelope.errors?.[0];
+  if (firstError) {
+    if (firstError.extensions?.code === 'SERVICE_UNAVAILABLE') {
+      return { _tag: 'Unavailable', cause: firstError.message };
+    }
+    throw new Error(`GraphQL searchWallpapers failed: ${firstError.message}`);
+  }
+  const connection = Schema.decodeUnknownSync(
+    Schema.Struct({
+      edges: Schema.Array(Schema.Struct({ node: WallpaperSummaryNodeSchema })),
+      pageInfo: PageInfoSchema,
+    })
+  )(envelope.data?.searchWallpapers);
+  return {
+    _tag: 'Ok',
+    value: {
+      wallpapers: connection.edges.map((edge) => edge.node),
+      pageInfo: connection.pageInfo,
+    },
+  };
+}
+
+async function collectWallpaperPages<T>(
+  maxPageSize: number,
+  limit: number | undefined,
+  fetchPage: (
+    first: number,
+    after: string | undefined
+  ) => Promise<CatalogueOutcome<{ items: readonly T[]; pageInfo: typeof PageInfoSchema.Type }>>
+): Promise<CatalogueOutcome<T[]>> {
+  const items: T[] = [];
+  const pageSize = Math.min(limit ?? maxPageSize, maxPageSize);
+  let after: string | undefined;
+  while (true) {
+    const remaining = limit !== undefined ? limit - items.length : pageSize;
+    if (remaining <= 0) break;
+    const outcome = await fetchPage(Math.min(pageSize, remaining), after);
+    if (outcome._tag === 'Unavailable') return outcome;
+    items.push(...outcome.value.items);
+    if (!outcome.value.pageInfo.hasNextPage) break;
+    after = outcome.value.pageInfo.endCursor ?? undefined;
+    if (!after) break;
+  }
+  return { _tag: 'Ok', value: items };
+}
+
+export function browseAllWallpaperSummariesViaGraphql(
+  execute: GraphqlExecutor,
+  query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
+): Promise<CatalogueOutcome<WallpaperSummary[]>> {
+  return collectWallpaperPages(
+    MAX_SUMMARY_WALLPAPER_PAGE_SIZE,
+    query.first,
+    async (first, after) => {
+      const outcome = await browseWallpaperSummariesViaGraphql(execute, { ...query, first, after });
+      if (outcome._tag === 'Unavailable') return outcome;
+      return {
+        _tag: 'Ok',
+        value: { items: outcome.value.wallpapers, pageInfo: outcome.value.pageInfo },
+      };
+    }
+  );
+}
+
+export function browseAllWallpapersViaGraphql(
   execute: GraphqlExecutor,
   query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
 ): Promise<CatalogueOutcome<Wallpaper[]>> {
-  const wallpapers: Wallpaper[] = [];
-  const first = query.first ?? 20;
-  let after: string | undefined;
-  while (true) {
+  return collectWallpaperPages(MAX_FULL_WALLPAPER_PAGE_SIZE, query.first, async (first, after) => {
     const outcome = await browseWallpapersViaGraphql(execute, { ...query, first, after });
     if (outcome._tag === 'Unavailable') return outcome;
     if (outcome.value._tag !== 'Found') {
       throw new Error(`GraphQL searchWallpapers failed: ${outcome.value._tag}`);
     }
-    wallpapers.push(...outcome.value.value.wallpapers);
-    if (!outcome.value.value.pageInfo.hasNextPage) break;
-    after = outcome.value.value.pageInfo.endCursor ?? undefined;
-    if (!after) break;
-  }
-  return { _tag: 'Ok', value: wallpapers };
+    return {
+      _tag: 'Ok',
+      value: { items: outcome.value.value.wallpapers, pageInfo: outcome.value.value.pageInfo },
+    };
+  });
 }
 
 export async function queryProfileViaGraphql(

@@ -6,7 +6,6 @@ import type {
   CatalogueUnavailable,
   Profile,
   ProfileSearchOutcome,
-  RenditionFilter,
   SearchOutcome,
   Wallpaper,
 } from '../../src/capabilities/catalogue/index.js';
@@ -15,11 +14,6 @@ import type {
   ProjectionUnavailable,
 } from '../../src/capabilities/projection/index.js';
 import { gatewayConfig, loadConfig } from '../../src/config.js';
-import {
-  type GraphqlColorQueryInput,
-  toGraphqlColorQuery,
-  toGraphqlRenditionFilter,
-} from './drivers/graphql-codec.js';
 import type { createAdmissionLayer } from './protocols/admission-protocol.js';
 import type {
   HttpAvailabilityProtocol,
@@ -41,21 +35,15 @@ export type GraphqlWallpaperSelection =
   | 'details'
   | 'profilePicture';
 
-export type GraphqlWallpaperSearchSelection =
-  | 'id'
-  | 'page'
-  | 'legacyUserId'
-  | 'withProfile'
-  | 'withCapabilities'
-  | 'withCapabilitiesAndLimits';
+export type GraphqlWallpaperSearchSelection = 'id' | 'legacyUserId' | 'withProfile';
 
 export interface GraphqlWallpaperSearchOptions {
   readonly filter?: {
     readonly profileId?: string | null;
     readonly userId?: string | null;
-    readonly rendition?: RenditionFilter | null;
+    readonly rendition?: null;
   } | null;
-  readonly color?: GraphqlColorQueryInput | null;
+  readonly sort?: null;
   readonly first?: number | null;
   readonly after?: string | null;
   readonly last?: number | null;
@@ -94,32 +82,8 @@ const WALLPAPER_SELECTIONS: Record<GraphqlWallpaperSelection, string> = {
 
 const WALLPAPER_SEARCH_SELECTIONS: Record<GraphqlWallpaperSearchSelection, string> = {
   id: 'edges { node { wallpaperId } }',
-  page: 'edges { node { wallpaperId } } pageInfo { hasNextPage hasPreviousPage startCursor endCursor }',
   legacyUserId: 'edges { node { userId profileId } }',
   withProfile: 'edges { node { wallpaperId profile { id } } }',
-  withCapabilities: `edges { node {
-    asset {
-      id url capabilities {
-        kind format motion range gamut
-        depth { kind bits baseBits mapBits }
-        alpha
-        coverage { width height }
-      }
-    }
-  } }`,
-  withCapabilitiesAndLimits: `edges { node {
-    asset {
-      id url capabilities {
-        kind format motion range gamut
-        depth { kind bits baseBits mapBits }
-        alpha
-        coverage {
-          width height
-          limits { maxWidth maxHeight maxPixels maxAnimationFrames maxAnimationPixels maxOutputBytes fits }
-        }
-      }
-    }
-  } }`,
 };
 
 const PROFILE_SELECTIONS = {
@@ -208,27 +172,15 @@ export class GraphqlGatewayDsl {
     return this.query(`{ __type(name:"${typeName}") { enumValues { name } } }`);
   }
 
+  rawSearchWallpapers(args: string, selection = 'edges { node { wallpaperId } }') {
+    return this.query(`{ searchWallpapers(${args}) { ${selection} } }`);
+  }
+
   browseWallpapers(options: GraphqlWallpaperSearchOptions = {}) {
     const selection = WALLPAPER_SEARCH_SELECTIONS[options.fields ?? 'id'];
     const variables: Record<string, unknown> = {};
-    if (options.filter === null) {
-      variables.filter = null;
-    } else if (options.filter !== undefined) {
-      const filter: Record<string, unknown> = {};
-      if (options.filter.profileId !== undefined) filter.profileId = options.filter.profileId;
-      if (options.filter.userId !== undefined) filter.userId = options.filter.userId;
-      if (options.filter.rendition === null) {
-        filter.rendition = null;
-      } else if (options.filter.rendition !== undefined) {
-        filter.rendition = toGraphqlRenditionFilter(options.filter.rendition);
-      }
-      variables.filter = filter;
-    }
-    if (options.color === null) {
-      variables.sort = null;
-    } else if (options.color !== undefined) {
-      variables.sort = { color: toGraphqlColorQuery(options.color) };
-    }
+    if (options.filter !== undefined) variables.filter = options.filter;
+    if (options.sort !== undefined) variables.sort = options.sort;
     if (options.first !== undefined) variables.first = options.first;
     if (options.after !== undefined) variables.after = options.after;
     if (options.last !== undefined) variables.last = options.last;

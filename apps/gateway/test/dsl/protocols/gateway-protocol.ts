@@ -10,7 +10,6 @@ import type {
   Profile,
   ProfileSearchOutcome,
   RenditionFilter,
-  SearchOutcome,
   SearchProfiles,
   SearchWallpapers,
   Wallpaper,
@@ -30,19 +29,21 @@ import {
 } from '../domain/events.js';
 import {
   browseAllWallpapersViaGraphql,
-  browseWallpapersViaGraphql,
+  browseAllWallpaperSummariesViaGraphql,
+  browseWallpaperSummariesViaGraphql,
   type GraphqlExecutor,
   queryProfileByHandleViaGraphql,
   queryProfileViaGraphql,
-  queryWallpaperViaGraphql,
+  queryWallpaperSummaryViaGraphql,
   searchProfilesViaGraphql,
+  type WallpaperSummary,
+  type WallpaperSummaryPage,
 } from '../drivers/graphql-codec.js';
 import type { CatalogueOutcome, ProfileByHandleLookup } from './catalogue-protocol.js';
 
 export const defaultGatewayBackfillToken = 'gateway-backfill-token-of-more-than-32-characters';
 export const defaultGatewayOperatorToken = 'gateway-operator-token-of-more-than-32-characters';
 
-type WallpaperSearchPage = Extract<SearchOutcome, { _tag: 'Found' }>['value'];
 type ProfileSearchPage = Extract<ProfileSearchOutcome, { _tag: 'Found' }>['value'];
 
 function unwrapCatalogueOutcome<A>(outcome: CatalogueOutcome<A>, operation: string): A {
@@ -95,30 +96,35 @@ export class GatewayInstanceDsl {
     });
   }
 
-  async getWallpaper(id: string): Promise<Wallpaper | null> {
+  async getWallpaper(id: string): Promise<WallpaperSummary | null> {
     return unwrapCatalogueOutcome(
-      await queryWallpaperViaGraphql(this.executeGraphql, id),
+      await queryWallpaperSummaryViaGraphql(this.executeGraphql, id),
       'getWallpaper'
     );
   }
 
-  async browseWallpapers(query: SearchWallpapers = {}): Promise<WallpaperSearchPage> {
-    const outcome = unwrapCatalogueOutcome(
-      await browseWallpapersViaGraphql(this.executeGraphql, query),
+  async browseWallpapers(query: SearchWallpapers = {}): Promise<WallpaperSummaryPage> {
+    return unwrapCatalogueOutcome(
+      await browseWallpaperSummariesViaGraphql(this.executeGraphql, query),
       'browseWallpapers'
     );
-    if (outcome._tag !== 'Found') {
-      throw new Error(`Gateway browseWallpapers returned ${outcome._tag}`);
-    }
-    return outcome.value;
   }
 
   async browseAllWallpapers(
     query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
+  ): Promise<WallpaperSummary[]> {
+    return unwrapCatalogueOutcome(
+      await browseAllWallpaperSummariesViaGraphql(this.executeGraphql, query),
+      'browseAllWallpapers'
+    );
+  }
+
+  async browseAllDetailedWallpapers(
+    query: Omit<SearchWallpapers, 'after' | 'before' | 'last'> = {}
   ): Promise<Wallpaper[]> {
     return unwrapCatalogueOutcome(
       await browseAllWallpapersViaGraphql(this.executeGraphql, query),
-      'browseAllWallpapers'
+      'browseAllDetailedWallpapers'
     );
   }
 
@@ -127,10 +133,7 @@ export class GatewayInstanceDsl {
     rendition?: RenditionFilter;
     color: ColorQuery;
     first?: number;
-  }): Promise<Wallpaper[]> {
-    if (options.first !== undefined) {
-      return (await this.browseWallpapers(options)).wallpapers;
-    }
+  }): Promise<WallpaperSummary[]> {
     return this.browseAllWallpapers(options);
   }
 
@@ -173,7 +176,7 @@ export class GatewayInstanceDsl {
 
   async visibleWallpapers(
     filter: { profileId?: string; rendition?: RenditionFilter } = {}
-  ): Promise<Wallpaper[]> {
+  ): Promise<WallpaperSummary[]> {
     return this.browseAllWallpapers(filter);
   }
 
@@ -186,6 +189,7 @@ export class GatewayStackProtocol {
   readonly tester;
   private readonly managedApps: FastifyInstance[] = [];
   private defaultInstance: GatewayInstanceDsl | undefined;
+  private managedSearchClient: Client | undefined;
 
   constructor(options: { app?: boolean; configOverrides?: Partial<Config> } = {}) {
     this.tester = createGatewayTester(options);
@@ -224,6 +228,8 @@ export class GatewayStackProtocol {
 
   async destroy() {
     await this.closeManagedApps();
+    await this.managedSearchClient?.close();
+    this.managedSearchClient = undefined;
     await this.tester.destroy();
   }
 
@@ -470,98 +476,83 @@ export class GatewayStackProtocol {
       .toBe(0);
   }
 
-  private async withSearchClient<A>(fn: (client: Client) => Promise<A>): Promise<A> {
-    const client = this.searchClient();
-    try {
-      return await fn(client);
-    } finally {
-      await client.close();
+  private getManagedSearchClient(): Client {
+    if (!this.managedSearchClient) {
+      this.managedSearchClient = new Client({ node: this.tester.search.options.url });
     }
+    return this.managedSearchClient;
   }
 
   searchClient() {
     return new Client({ node: this.tester.search.options.url });
   }
 
-  countAssetColorRecords(
+  async countAssetColorRecords(
     assetIds: readonly string[],
     index = this.tester.search.options.assetColorsIndex
   ): Promise<number> {
-    return this.withSearchClient(async (client) => {
-      await client.indices.refresh({ index });
-      const { body } = await client.count({
-        index,
-        body: { query: { terms: { assetId: [...assetIds] } } },
-      });
-      return body.count;
+    if (assetIds.length === 0) return 0;
+    const client = this.getManagedSearchClient();
+    await client.indices.refresh({ index });
+    const { body } = await client.count({
+      index,
+      body: { query: { terms: { assetId: [...assetIds] } } },
     });
+    return body.count;
   }
 
-  findColoredAssetIds(
+  async findColoredAssetIds(
     assetIds: readonly string[],
     index = this.tester.search.options.assetColorsIndex
   ): Promise<string[]> {
-    return this.withSearchClient(async (client) => {
-      await client.indices.refresh({ index });
-      const { body } = await client.search({
-        index,
-        body: { query: { terms: { assetId: [...assetIds] } } },
-      });
-      return body.hits.hits.flatMap((hit: { _source?: { assetId?: string } }) =>
-        hit._source?.assetId ? [hit._source.assetId] : []
-      );
+    if (assetIds.length === 0) return [];
+    const client = this.getManagedSearchClient();
+    await client.indices.refresh({ index });
+    const { body } = await client.search({
+      index,
+      body: { size: assetIds.length, query: { terms: { assetId: [...assetIds] } } },
     });
+    return body.hits.hits.flatMap((hit: { _source?: { assetId?: string } }) =>
+      hit._source?.assetId ? [hit._source.assetId] : []
+    );
   }
 
-  readWallpaperSource(
+  async readWallpaperSource(
     id: string,
     index = this.tester.search.options.wallpaperIndex
   ): Promise<Record<string, unknown> | undefined> {
-    return this.withSearchClient(async (client) => {
-      const { body } = await client.mget({ index, body: { ids: [id] } });
-      return (body.docs[0] as { _source?: Record<string, unknown> } | undefined)?._source;
-    });
+    const { body } = await this.getManagedSearchClient().mget({ index, body: { ids: [id] } });
+    return (body.docs[0] as { _source?: Record<string, unknown> } | undefined)?._source;
   }
 
-  indexDocument(index: string, id: string, body: Record<string, unknown>): Promise<void> {
-    return this.withSearchClient(async (client) => {
-      await client.index({ index, id, body, refresh: true });
-    });
+  async indexDocument(index: string, id: string, body: Record<string, unknown>): Promise<void> {
+    await this.getManagedSearchClient().index({ index, id, body, refresh: true });
   }
 
-  documentExists(index: string, id: string): Promise<boolean> {
-    return this.withSearchClient(async (client) => {
-      const { body } = await client.exists({ index, id });
-      return Boolean(body);
-    });
+  async documentExists(index: string, id: string): Promise<boolean> {
+    const { body } = await this.getManagedSearchClient().exists({ index, id });
+    return Boolean(body);
   }
 
-  getIndexMapping(index: string | readonly string[]) {
-    return this.withSearchClient(async (client) => {
-      const target = typeof index === 'string' ? index : index.join(',');
-      const { body } = await client.indices.getMapping({ index: target });
-      return body as Record<string, { mappings: Record<string, unknown> }>;
-    });
+  async getIndexMapping(index: string | readonly string[]) {
+    const target = typeof index === 'string' ? index : index.join(',');
+    const { body } = await this.getManagedSearchClient().indices.getMapping({ index: target });
+    return body as Record<string, { mappings: Record<string, unknown> }>;
   }
 
-  getIndexSettings(index: string) {
-    return this.withSearchClient(async (client) => {
-      const { body } = await client.indices.getSettings({ index });
-      return body as Record<string, { settings: Record<string, unknown> }>;
-    });
+  async getIndexSettings(index: string) {
+    const { body } = await this.getManagedSearchClient().indices.getSettings({ index });
+    return body as Record<string, { settings: Record<string, unknown> }>;
   }
 
-  indexExists(index: string): Promise<boolean> {
-    return this.withSearchClient(async (client) => {
-      const { body } = await client.indices.exists({ index });
-      return Boolean(body);
-    });
+  async indexExists(index: string): Promise<boolean> {
+    const { body } = await this.getManagedSearchClient().indices.exists({ index });
+    return Boolean(body);
   }
 
-  createAndCloseIndex(index: string): Promise<void> {
-    return this.withSearchClient(async (client) => {
-      await client.indices.create({ index });
-      await client.indices.close({ index });
-    });
+  async createAndCloseIndex(index: string): Promise<void> {
+    const client = this.getManagedSearchClient();
+    await client.indices.create({ index });
+    await client.indices.close({ index });
   }
 }

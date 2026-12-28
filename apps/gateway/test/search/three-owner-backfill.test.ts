@@ -130,19 +130,21 @@ describe.each(orders)(
         /** Everything a visitor can see, with the Wallpapers that have colors apart. */
         catalogue: async () => ({
           listed: byId(
-            (await gateway.browseAllWallpapers({ profileId: contributor })).map((wallpaper) => ({
-              wallpaperId: wallpaper.wallpaperId,
-              profileId: wallpaper.profileId,
-              uploadedAt: wallpaper.uploadedAt,
-              updatedAt: wallpaper.updatedAt,
-              asset: {
-                id: wallpaper.asset.id,
-                capabilities: wallpaper.asset.capabilities.map(({ kind, format }) => ({
-                  kind,
-                  format,
-                })),
-              },
-            }))
+            (await gateway.browseAllDetailedWallpapers({ profileId: contributor })).map(
+              (wallpaper) => ({
+                wallpaperId: wallpaper.wallpaperId,
+                profileId: wallpaper.profileId,
+                uploadedAt: wallpaper.uploadedAt,
+                updatedAt: wallpaper.updatedAt,
+                asset: {
+                  id: wallpaper.asset.id,
+                  capabilities: wallpaper.asset.capabilities.map(({ kind, format }) => ({
+                    kind,
+                    format,
+                  })),
+                },
+              })
+            )
           ),
           colored: byId(
             (await gateway.browseAllWallpapers({ color: { targets: [{ name: 'red' }] } })).map(

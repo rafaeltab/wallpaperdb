@@ -13,26 +13,6 @@ import { drivenAdapterIntegrationTests } from '../tags.js';
 
 const timestamp = '2026-09-30T00:00:00.000Z';
 const rendition = { format: 'png' as const, coverage: { minWidth: 1920, minHeight: 1080 } };
-const filters = [
-  { exists: { field: 'userId' } },
-  { term: { 'asset.deliverable': true } },
-  { term: { userId: 'ranking' } },
-  {
-    nested: {
-      path: 'asset.outputs',
-      query: {
-        bool: {
-          filter: [
-            { term: { 'asset.outputs.format': 'png' } },
-            { range: { 'asset.outputs.width': { gte: 1920 } } },
-            { range: { 'asset.outputs.height': { gte: 1080 } } },
-          ],
-        },
-      },
-    },
-  },
-  { term: { colorReady: COLOR_UTILITY_VERSION } },
-];
 
 describe('Native wallpaper search port contract', drivenAdapterIntegrationTests, () => {
   const store = gatewayDsl.openSearch.live();
@@ -94,7 +74,10 @@ describe('Native wallpaper search port contract', drivenAdapterIntegrationTests,
     'matches every complete frozen %s ordered ranking and score',
     async (quality) => {
       for (const entry of references.filter((reference) => reference.quality === quality)) {
-        const reference = await store.executeReferenceColorRanking(entry.body, filters);
+        const reference = await store.executeReferenceColorRanking(entry.body, {
+          profileId: 'ranking',
+          rendition,
+        });
         expect(reference.timedOut).toBe(false);
         expect(reference.failedShards).toBe(0);
         const expected = reference.hits;

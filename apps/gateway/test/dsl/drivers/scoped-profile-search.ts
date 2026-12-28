@@ -22,22 +22,26 @@ async function scanOwnedProfiles(
   owned: Map<string, ObservedProfile>
 ): Promise<CatalogueOutcome<void>> {
   const seen = new Set<string>();
+  const scanned = new Set<string>();
   let after: string | undefined;
   do {
     const outcome = await search({ query, first: SCAN_PAGE_SIZE, after });
     if (outcome._tag !== 'Ok') return outcome;
     if (outcome.value._tag !== 'Found') break;
     const { profiles, pageInfo } = outcome.value.value;
+    const scannedBefore = scanned.size;
     for (const profile of profiles) {
+      scanned.add(profile.id);
       if (aliases.ownsProfile(profile.id) && !owned.has(profile.id)) {
         owned.set(profile.id, profile);
       }
     }
     const next = pageInfo.hasNextPage ? (pageInfo.endCursor ?? undefined) : undefined;
     if (next !== undefined) {
-      if (seen.has(next)) {
+      // Most catalogues issue a fresh cursor every time, even for a page they repeat.
+      if (seen.has(next) || scanned.size === scannedBefore) {
         throw new Error(
-          `Profile search for "${query}" did not advance: it repeated cursor ${next}`
+          `Profile search for "${query}" did not advance: it repeated the page before cursor ${next}`
         );
       }
       seen.add(next);

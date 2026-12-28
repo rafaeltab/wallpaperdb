@@ -270,6 +270,23 @@ describe('AliasedCatalogueDriver', functionalDetailTests, () => {
     ).rejects.toThrow('accepted cursor foreign, which this scope did not issue');
   });
 
+  it.each([
+    { outcome: { _tag: 'InvalidCursor' as const } },
+    { outcome: { _tag: 'InvalidSearch' as const, reason: 'bad' } },
+  ])(
+    'fails a scoped search when a continuation page returns $outcome._tag',
+    async ({ outcome }) => {
+      const failingContinuation: SearchPhysicalProfiles = async ({ after }) =>
+        after === undefined
+          ? foundPage([buildProfile('first')], 'page-2')
+          : { _tag: 'Ok', value: outcome };
+
+      await expect(
+        searchScopedProfiles(failingContinuation, createAliasScope(), { query: 'aurora' })
+      ).rejects.toThrow(outcome._tag);
+    }
+  );
+
   it('rejects a cursor that the scope issued for a different query', async () => {
     const raw = await gatewayDsl.catalogue.inProcess();
     const dsl = raw.scoped();

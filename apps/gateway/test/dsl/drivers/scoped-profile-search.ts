@@ -27,7 +27,19 @@ async function scanOwnedProfiles(
   do {
     const outcome = await search({ query, first: SCAN_PAGE_SIZE, after });
     if (outcome._tag !== 'Ok') return outcome;
-    if (outcome.value._tag !== 'Found') break;
+    if (outcome.value._tag !== 'Found') {
+      if (after !== undefined) {
+        throw new Error(
+          `Profile search for "${query}" returned ${outcome.value._tag} while paging after cursor ${after}`
+        );
+      }
+      if (outcome.value._tag !== 'InvalidSearch') {
+        throw new Error(
+          `Profile search for "${query}" returned ${outcome.value._tag} without a cursor`
+        );
+      }
+      break;
+    }
     const { profiles, pageInfo } = outcome.value.value;
     const scannedBefore = scanned.size;
     for (const profile of profiles) {

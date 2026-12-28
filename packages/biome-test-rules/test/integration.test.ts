@@ -146,6 +146,35 @@ test.each(["turbo.json", "turbo.jsonc"])(
 	},
 );
 
+test.each([
+	["a client checked out from a pool", "await pool.connect();", true],
+	["a pool property", "await this.readPool.connect();", true],
+	["drizzle over a pool", "drizzle(pool);", true],
+	["drizzle with options", "drizzle(options.pool, { schema });", true],
+	["drizzle configuration", "drizzle({ client: pool });", true],
+	["a shared checkout", "withPostgresClient(pool, work);", false],
+	["drizzle over a client", "drizzle(client, { schema });", false],
+	["a single pool query", "pool.query('SELECT 1');", false],
+	["another connection", "broker.connect();", false],
+])(
+	"noRawPostgresPool on %s: %s is rejected=%s",
+	commandTests,
+	(_, source, rejected) => {
+		const directory = createScopedBiomeFixture({
+			plugins: ["./rules/src/no-raw-postgres-pool.grit"],
+			linter: { rules: { preset: "none" } },
+		});
+		try {
+			writeFileSync(join(directory, "store.ts"), `${source}\n`);
+			const result = runBiomeLint(directory, ["store.ts"]);
+			expect(result.status, result.output).toBe(rejected ? 1 : 0);
+			expect(result.output.includes("Use withPostgresClient")).toBe(rejected);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 test(
 	"unit coverage reports executed source alongside unloaded TypeScript rules",
 	commandTests,

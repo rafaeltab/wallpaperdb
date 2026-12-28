@@ -63,6 +63,7 @@ function rejectSearch(code: string | undefined, reason: string): SearchRejection
 }
 
 const decodeProfileNode = Schema.decodeUnknownSync(Schema.NullOr(ProfileNodeSchema));
+const MAX_PROFILE_BATCH_ALIASES = 20;
 
 export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
   constructor(private readonly execute: GraphqlExecutor) {}
@@ -211,15 +212,21 @@ export class GraphqlCatalogueQueries implements CatalogueQueryDriver {
 
   async getProfiles(ids: string[]): Promise<CatalogueOutcome<Array<PublicProfile | null>>> {
     if (ids.length === 0) return { _tag: 'Ok', value: [] };
-    const outcome = await this.send(
-      'profile batch',
-      (data) => ids.map((_, index) => decodeProfileNode(data[`p${index}`])),
-      `query (${ids.map((_, index) => `$id${index}: ID!`).join(', ')}) {
-        ${ids.map((_, index) => `p${index}: profile(id: $id${index}) { ${PROFILE_FIELDS} }`).join('\n')}
-      }`,
-      Object.fromEntries(ids.map((id, index) => [`id${index}`, id]))
-    );
-    return mapOutcome(outcome, (nodes) => nodes.map((node) => node && decodeProfile(node)));
+    const profiles: Array<PublicProfile | null> = [];
+    for (let offset = 0; offset < ids.length; offset += MAX_PROFILE_BATCH_ALIASES) {
+      const chunk = ids.slice(offset, offset + MAX_PROFILE_BATCH_ALIASES);
+      const outcome = await this.send(
+        'profile batch',
+        (data) => chunk.map((_, index) => decodeProfileNode(data[`p${index}`])),
+        `query (${chunk.map((_, index) => `$id${index}: ID!`).join(', ')}) {
+          ${chunk.map((_, index) => `p${index}: profile(id: $id${index}) { ${PROFILE_FIELDS} }`).join('\n')}
+        }`,
+        Object.fromEntries(chunk.map((id, index) => [`id${index}`, id]))
+      );
+      if (outcome._tag !== 'Ok') return outcome;
+      profiles.push(...outcome.value.map((node) => node && decodeProfile(node)));
+    }
+    return { _tag: 'Ok', value: profiles };
   }
 
   async searchProfiles(

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildProfile } from './dsl/domain/catalogue.js';
 import { GraphqlCatalogueQueries } from './dsl/drivers/graphql-queries.js';
 import { gatewayDsl } from './dsl/index.js';
+import { createTestHttpApp, httpConfig } from './dsl/protocols/http-fixture.js';
 import { functionalDetailTests } from './tags.js';
 
 describe('GraphQL catalogue queries', functionalDetailTests, () => {
@@ -30,6 +31,38 @@ describe('GraphQL catalogue queries', functionalDetailTests, () => {
       value: [{ id: 'second' }, null, { id: 'first' }, { id: 'second' }],
     });
     expect(requests).toHaveLength(1);
+  });
+
+  it('chunks a Profile batch above the GraphQL alias limit across requests in order', async () => {
+    const backing = await gatewayDsl.catalogue.inProcess();
+    const app = await createTestHttpApp(httpConfig, { catalogue: backing.driver.catalogue });
+    try {
+      const requests: string[] = [];
+      const queries = new GraphqlCatalogueQueries(async (query, variables) => {
+        requests.push(query);
+        const response = await app.inject({
+          method: 'POST',
+          url: '/graphql',
+          payload: { query, variables },
+        });
+        return { status: response.statusCode, body: response.json() };
+      });
+      const ids = Array.from({ length: 21 }, (_, index) => `p${index}`);
+      for (const id of ids) {
+        if (id !== 'p10') backing.driver.storeProfile(buildProfile(id));
+      }
+
+      const outcome = await queries.getProfiles(ids);
+
+      expect(outcome._tag).toBe('Ok');
+      if (outcome._tag !== 'Ok') return;
+      expect(outcome.value.map((profile) => profile?.id ?? null)).toEqual(
+        ids.map((id) => (id === 'p10' ? null : id))
+      );
+      expect(requests).toHaveLength(2);
+    } finally {
+      await app.close();
+    }
   });
 
   it('answers an empty batch without a request', async () => {

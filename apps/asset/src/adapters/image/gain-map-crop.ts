@@ -91,9 +91,7 @@ function triangle(from: number, to: number) {
 /** Resamples a square that arrives row by row, so a large crop is never held in linear light. */
 function squareResampler(from: number, to: number) {
   const taps = triangle(from, to);
-  const byRow = Array.from({ length: from }, (): { target: number; weight: number }[] => []);
-  for (const [target, row] of taps.entries())
-    for (const { at, weight } of row) byRow[at]?.push({ target, weight });
+  const rows = taps.flatMap((row, target) => row.map(({ at, weight }) => ({ at, weight, target })));
   const output: Light = new Float64Array(to * to * 3);
   const narrow = new Float64Array(to * 3);
   return {
@@ -105,10 +103,12 @@ function squareResampler(from: number, to: number) {
           for (let channel = 0; channel < 3; channel++)
             narrow[x * 3 + channel] =
               floatAt(narrow, x * 3 + channel) + weight * floatAt(light, at * 3 + channel);
-      for (const { target, weight } of byRow[y] ?? [])
+      for (const { at, weight, target } of rows) {
+        if (at !== y) continue;
         for (let i = 0; i < narrow.length; i++)
           output[target * to * 3 + i] =
             floatAt(output, target * to * 3 + i) + weight * floatAt(narrow, i);
+      }
     },
   };
 }

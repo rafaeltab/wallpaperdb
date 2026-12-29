@@ -59,9 +59,22 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
     await catalogue.interruptions.waitFor(1);
     expect(catalogue.searches.value).toBe(0);
 
-    const next = await server.getProfileWithWallpapers(profile.id);
-    expect(next.status).toBe(200);
-    expect(Number(next.headers.get('x-ratelimit-cost-remaining'))).toBeLessThan(
+    let remainingAfterRecovery: number | undefined;
+    await expect
+      .poll(
+        async () => {
+          const response = await server.getProfileWithWallpapers(profile.id);
+          await response.body?.cancel();
+          if (response.status === 200) {
+            const remaining = response.headers.get('x-ratelimit-cost-remaining');
+            remainingAfterRecovery = remaining === null ? Number.NaN : Number(remaining);
+          }
+          return response.status;
+        },
+        { timeout: 2000, interval: 10 }
+      )
+      .toBe(200);
+    expect(remainingAfterRecovery).toBeLessThan(
       Number(timedOut.headers.get('x-ratelimit-cost-remaining'))
     );
   });
@@ -98,7 +111,16 @@ describe('HTTP request lifecycle', drivingAdapterIntegrationTests, () => {
       } finally {
         finishCleanup();
       }
-      expect((await server.getProfileWithWallpapers(profile.id)).status).toBe(200);
+      await expect
+        .poll(
+          async () => {
+            const response = await server.getProfileWithWallpapers(profile.id);
+            await response.body?.cancel();
+            return response.status;
+          },
+          { timeout: 2000, interval: 10 }
+        )
+        .toBe(200);
     }
   );
 

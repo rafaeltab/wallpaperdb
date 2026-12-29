@@ -33,7 +33,7 @@ import {
   type StagedByteBudget,
   type StagedByteReservation,
 } from './storage-helpers.js';
-import { persistentWorkerExits } from './worker-exits.js';
+import { failedPersistently } from './worker-exits.js';
 
 type ProcessedFacts = Extract<WorkerOutcome, { facts: unknown }>['facts'];
 /** Output facts take at most 4 KiB plus nine bytes per frame delay: eight digits of a 24-bit
@@ -41,19 +41,12 @@ type ProcessedFacts = Extract<WorkerOutcome, { facts: unknown }>['facts'];
 const maxStdoutBytes = (job: RenditionProcessingJob) =>
   4096 + 9 * (job.sourceFacts.animation?.frames ?? 1);
 const failure = (operation: string) => (cause: unknown) => new SourceFailure({ operation, cause });
-const workerFailure = (cause: unknown) => {
-  const exit =
-    cause instanceof Error && typeof cause.cause === 'object' && cause.cause !== null
-      ? { code: Reflect.get(cause.cause, 'code'), aborted: Reflect.get(cause.cause, 'aborted') }
-      : undefined;
-  return new SourceFailure({
+const workerFailure = (cause: unknown) =>
+  new SourceFailure({
     operation: 'resize-rendition',
     cause,
-    ...(exit && persistentWorkerExits.has(exit.code) && exit.aborted === false
-      ? { persistent: true as const }
-      : {}),
+    ...(failedPersistently(cause) ? { persistent: true as const } : {}),
   });
-};
 
 interface Options {
   /** Complete per-request deadline spanning native slot wait, Source read and resize. */

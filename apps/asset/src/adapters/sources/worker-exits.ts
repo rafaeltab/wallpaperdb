@@ -27,3 +27,13 @@ export function workerExitFor(error: unknown) {
     (typeof message === 'string' && /unix error:|out of memory|allocation failed/i.test(message));
   return host ? workerExits.environment : workerExits.processing;
 }
+
+/** Whether a native child's failure repeats on every retry of the same bytes. */
+export function failedPersistently(failure: unknown): boolean {
+  if (!(failure instanceof Error) || typeof failure.cause !== 'object' || failure.cause === null)
+    return false;
+  return (
+    persistentWorkerExits.has(Reflect.get(failure.cause, 'code')) &&
+    Reflect.get(failure.cause, 'aborted') === false
+  );
+}

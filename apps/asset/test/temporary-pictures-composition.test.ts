@@ -1,5 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Sources } from '../src/capabilities/sources/index.js';
+import { splitJpegs } from './fixtures/gain-map.js';
+import {
+  comparePicture,
+  displayedPicture,
+  gainMapPictures,
+  privateData,
+  withOrientation,
+} from './fixtures/gain-map-picture.js';
 import { compareAppearance, cropSquare, resample, turnAndMirror } from './fixtures/hdr-color.js';
 import { type Chart, chartSource, pq10 } from './fixtures/hdr-processing.js';
 import { decodeAvif } from './fixtures/hdr-tools.js';
@@ -7,6 +16,7 @@ import { serviceCompositionTests } from './helpers/tags.js';
 import {
   accept,
   acceptedBytes,
+  attemptOriginal,
   createPicture,
   crop,
   expectReclaimed,
@@ -81,6 +91,79 @@ describe('temporary pictures in the composed service', serviceCompositionTests, 
       }
     }
   );
+
+  it.each(gainMapPictures)(
+    'accepts the crop of an $name photo, still HDR and without private metadata',
+    async ({ path, gamut }) => {
+      const asset = service();
+      try {
+        // The older Apple photo is stored turned, as a phone held upright does.
+        const orientation = path.includes('apple-old') ? 6 : 1;
+        const stored = readFileSync(path);
+        const photo = privateData(orientation === 1 ? stored : withOrientation(stored, 6));
+        const displayed = await displayedPicture(photo.bytes, orientation);
+        const { width, height } = displayed.sdr;
+        const assetId = await createPicture(asset);
+        const candidateId = await sendOriginal(asset, assetId, photo.bytes);
+        const square = [21, 9, 230] as const;
+        expect(
+          await crop(asset, assetId, candidateId, {
+            x: 21 / width,
+            y: 9 / height,
+            width: 230 / width,
+            height: 230 / height,
+          })
+        ).toMatchObject({ candidate: { status: 'ready' } });
+        expect(await accept(asset, assetId, candidateId)).toMatchObject({
+          candidate: { status: 'accepted' },
+        });
+        const { facts, bytes } = await acceptedBytes(asset, assetId);
+        expect(facts).toMatchObject({
+          model: 'gain-map-iso-jpeg',
+          mimeType: 'image/jpeg',
+          width: 512,
+          height: 512,
+          orientation: 1,
+        });
+        for (const secret of [...photo.markers, 'Exif', 'GPS', 'Apple'])
+          expect([secret, bytes.includes(secret)]).toEqual([secret, false]);
+        expect(await comparePicture(displayed, square, bytes, gamut)).toEqual({ sdr: [], hdr: [] });
+        await asset.reclaim();
+        await expectReclaimed(candidateId);
+      } finally {
+        await asset.dispose();
+      }
+    }
+  );
+
+  it.each([
+    [
+      'damaged',
+      'invalid-image',
+      (photo: Buffer) => photo.fill(0, photo.length - 4000, photo.length - 2),
+    ],
+    ['missing', 'unsupported-source-model', (photo: Buffer) => splitJpegs(photo)[0] ?? photo],
+    [
+      'contradictory',
+      'unsupported-source-model',
+      (photo: Buffer) =>
+        Buffer.from(
+          photo.toString('latin1').replace('>131072<', '>999999<').replace('4.532783', '0.000000'),
+          'latin1'
+        ),
+    ],
+  ] as const)('refuses a photo whose gain map is %s', async (_fault, reason, damage) => {
+    const asset = service();
+    try {
+      const assetId = await createPicture(asset);
+      const photo = damage(readFileSync(gainMapPictures[2].path));
+      expect(await attemptOriginal(asset, assetId, photo)).toMatchObject({
+        candidate: { status: 'rejected', reason },
+      });
+    } finally {
+      await asset.dispose();
+    }
+  });
 
   it('keeps the winning picture when two crops replace the same one', async () => {
     const asset = service();

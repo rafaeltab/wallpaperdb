@@ -16,6 +16,7 @@ import {
   NativeWork,
   openHdrToolchain,
 } from '../native/index.js';
+import { cropGainMapJpeg, isGainMapJpeg } from './gain-map-crop.js';
 import { hdrAvifScratchBytes, transformHdrAvif } from './hdr-avif.js';
 import { transformAnimatedHdrAvif } from './hdr-avif-animation.js';
 import { hdrResizeFilterGraph } from './hdr-avif-filters.js';
@@ -25,7 +26,7 @@ interface Options {
   /** Complete deadline of one crop, spanning the native slot wait, staging and every tool. */
   readonly timeoutMs: number;
   readonly stagedBudget: StagedByteBudget;
-  /** The pinned HDR toolchain bundle. Without the qualified build nothing is cropped. */
+  /** The pinned HDR toolchain bundle. Without the qualified build no AVIF is cropped. */
   readonly hdrToolchainDir?: string;
   readonly hdrThreads?: number;
   readonly stagingDir?: string;
@@ -74,7 +75,7 @@ function arrivals(bytes: AsyncIterable<Uint8Array>) {
 
 const staticHdrModels: ReadonlySet<string> = new Set(['hdr-pq-avif', 'hdr-hlg-avif']);
 
-const croppable = (facts: SourceFacts) => {
+const croppableAvif = (facts: SourceFacts) => {
   if (staticHdrModels.has(facts.model)) return !facts.animation;
   return (
     facts.model === 'animated-hdr-pq-avif' &&
@@ -97,7 +98,8 @@ const cropGraph =
       region: pixels,
     });
 
-/** Crops temporary HDR pictures with the pinned HDR tools in the shared native limiter. Each
+/** Crops temporary HDR pictures in the shared native limiter: AVIF with the pinned HDR tools and
+ * gain-map JPEG with a worker of its own. Each
  * crop owns a scratch directory counted against the staged-byte budget and removed when it
  * ends, by success, failure, cancellation, deadline or shutdown. */
 export function pictureCropLayer(options: Options) {
@@ -116,15 +118,16 @@ export function pictureCropLayer(options: Options) {
           await Promise.allSettled(children.map((child) => child.exited));
         })
       );
-      const supports = (facts: SourceFacts) => toolchain !== undefined && croppable(facts);
+      const supports = (facts: SourceFacts) =>
+        isGainMapJpeg(facts) || (toolchain !== undefined && croppableAvif(facts));
 
       const run = (job: PictureCropJob, scratch: ReturnType<typeof ownReservations>) =>
         Effect.scoped(
           Effect.gen(function* () {
-            if (!toolchain) return { kind: 'unsupported-source-model' } as const;
             const output = { width: job.size, height: job.size };
+            const gainMap = isGainMapJpeg(job.facts);
             const release = scratch.reserve(
-              hdrAvifScratchBytes(job.facts, output) + job.maxOutputBytes
+              (gainMap ? 0 : hdrAvifScratchBytes(job.facts, output)) + job.maxOutputBytes
             );
             if (!release) return yield* bounded('capacity', 'staged-bytes-limit');
             yield* Effect.addFinalizer(() => Effect.sync(release));
@@ -135,6 +138,8 @@ export function pictureCropLayer(options: Options) {
               }),
               (created) => Effect.promise(() => rm(created, { recursive: true, force: true }))
             );
+            if (gainMap) return yield* cropGainMapJpeg({ job, dir, operation, active });
+            if (!toolchain) return { kind: 'unsupported-source-model' } as const;
             const common = {
               operation,
               dir,

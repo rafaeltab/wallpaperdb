@@ -1,6 +1,6 @@
 /** Test-side gain-map JPEG base reader, independent of the production container code. */
 import sharp from 'sharp';
-import { apply, inverse, type Matrix, type Raster, type Triple, toXyz } from './hdr-color.js';
+import { apply, inverse, type Raster, type Triple, toXyz } from './hdr-color.js';
 
 /** Splits concatenated JPEG images by walking markers, so it needs no MPF directory. */
 export function splitJpegs(bytes: Buffer): Buffer[] {
@@ -35,7 +35,7 @@ function endOfImage(bytes: Buffer, start: number): number {
   }
 }
 
-interface Codes {
+export interface Codes {
   readonly width: number;
   readonly height: number;
   readonly channels: number;
@@ -56,13 +56,7 @@ const srgbToLinear = (code: number) => {
   return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 };
 
-// IEC 61966-2-1 sRGB primaries with a D65 white.
-const srgbToXyz: Matrix = [
-  [0.4123907992659595, 0.357584339383878, 0.1804807884018343],
-  [0.2126390058715104, 0.715168678767756, 0.0721923153607337],
-  [0.0193308187155918, 0.119194779794626, 0.9505321522496608],
-];
-const xyzToSrgb = inverse(srgbToXyz);
+const xyzToSrgb = inverse(toXyz.srgb);
 const srgbEncode = (linear: number) =>
   linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055;
 

@@ -4,6 +4,7 @@
 
 export type Transfer = 'pq' | 'hlg';
 export type Gamut = 'p3' | 'rec2020';
+type Primaries = Gamut | 'srgb';
 
 export interface Raster {
   readonly width: number;
@@ -12,11 +13,12 @@ export interface Raster {
   readonly data: Float64Array;
 }
 
-const luma: Readonly<Record<Gamut, readonly [number, number, number]>> = {
+const luma: Readonly<Record<Primaries, readonly [number, number, number]>> = {
   rec2020: [0.2627002120112671, 0.6779980715188708, 0.059301716469862],
   p3: [0.2289745640697488, 0.6917385218365064, 0.079286914093745],
+  srgb: [0.2126390058715104, 0.715168678767756, 0.0721923153607337],
 };
-const luminance = (gamut: Gamut, r: number, g: number, b: number) =>
+const luminance = (gamut: Primaries, r: number, g: number, b: number) =>
   luma[gamut][0] * r + luma[gamut][1] * g + luma[gamut][2] * b;
 
 // SMPTE ST 2084.
@@ -225,7 +227,7 @@ export function turnAndMirror(
 // BT.2124 Delta E ITP, from display light in BT.2020 primaries.
 export type Matrix = readonly [Triple, Triple, Triple];
 // D65 RGB to CIE XYZ from each gamut's chromaticities (CSS Color 4 conversion matrices).
-export const toXyz: Readonly<Record<Gamut, Matrix>> = {
+export const toXyz: Readonly<Record<Primaries, Matrix>> = {
   rec2020: [
     [0.6369580483012914, 0.1446169035862083, 0.1688809751641721],
     [0.2627002120112671, 0.6779980715188708, 0.059301716469862],
@@ -235,6 +237,11 @@ export const toXyz: Readonly<Record<Gamut, Matrix>> = {
     [0.4865709486482162, 0.2656676931690931, 0.1982172852343625],
     [0.2289745640697488, 0.6917385218365064, 0.079286914093745],
     [0, 0.0451133818589026, 1.043944368900976],
+  ],
+  srgb: [
+    [0.4123907992659595, 0.357584339383878, 0.1804807884018343],
+    [0.2126390058715104, 0.715168678767756, 0.0721923153607337],
+    [0.0193308187155918, 0.119194779794626, 0.9505321522496608],
   ],
 };
 export const apply = (m: Matrix, v: Triple): Triple => [
@@ -251,7 +258,7 @@ export function inverse([[a_, b1, c_], [d, e, f], [g, h, i]]: Matrix): Matrix {
   ];
 }
 export const xyzToRec2020 = inverse(toXyz.rec2020);
-function itp(gamut: Gamut, rgb: Triple): Triple {
+function itp(gamut: Primaries, rgb: Triple): Triple {
   const [r, g, b_] = gamut === 'rec2020' ? rgb : apply(xyzToRec2020, apply(toXyz[gamut], rgb));
   const l = pqEncode((1688 * r + 2146 * g + 262 * b_) / 4096);
   const m_ = pqEncode((683 * r + 2951 * g + 462 * b_) / 4096);
@@ -309,7 +316,7 @@ const regionOf = (nits: number) =>
 export function compareAppearance(
   reference: Raster,
   actual: Raster,
-  gamut: Gamut,
+  gamut: Primaries,
   limits: Thresholds
 ): Appearance {
   if (reference.width !== actual.width || reference.height !== actual.height)

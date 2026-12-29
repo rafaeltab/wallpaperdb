@@ -83,5 +83,5 @@ export {
   initialSourcePolicies,
   resolveRenditionLimits,
   resolveSourceOperations,
-  withoutHdrModels,
+  withoutHdrToolModels,
 } from './policy.js';

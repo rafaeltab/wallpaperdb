@@ -259,12 +259,22 @@ export function parseAuthority(input: unknown) {
             'hdr-pq-avif',
             'hdr-hlg-avif',
             'animated-hdr-pq-avif',
+            'gain-map-iso-jpeg',
+            'gain-map-ultra-hdr-jpeg',
+            'gain-map-apple-jpeg',
+            'gain-map-apple-maker-note-jpeg',
           ].includes(model)
       ))
   )
     throw new Error(
-      'Picture policy requires one canonical WebP or HDR AVIF Source and full-set replacement'
+      'Picture policy requires one canonical WebP, HDR AVIF or gain-map JPEG Source and full-set replacement'
     );
+  const pictureModels = picture?.admission.sourceModels ?? [];
+  if (
+    pictureModels.some((model) => model.startsWith('gain-map-')) &&
+    !pictureModels.includes('gain-map-iso-jpeg')
+  )
+    throw new Error('Picture policy requires gain-map-iso-jpeg, the model of every gain-map crop');
   const users = validateAuthorityRelationships(parsed);
   const renditionProcessing = processingLimits(parsed);
   const materialization = resolveMaterialization({

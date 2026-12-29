@@ -134,7 +134,8 @@ export async function createPicture({ runtime }: Service) {
 export const first = { operation: 'add', expectedSourceSetRevision: '0' } as const;
 type Intent = typeof first | { operation: 'replace-set'; expectedSourceSetRevision: string };
 
-export async function sendOriginal(
+/** Uploads an original and returns whatever the service made of it. */
+export async function attemptOriginal(
   { runtime }: Service,
   assetId: string,
   body: Buffer,
@@ -151,11 +152,15 @@ export async function sendOriginal(
     })(),
     { cancel: () => {} }
   );
-  const sent = await runtime.runPromise(
+  return runtime.runPromise(
     Sources.use((sources) => sources.uploadTemporary(owner, assetId, candidateId, bytes))
   );
-  expect(sent).toMatchObject({ kind: 'candidate', candidate: { status: 'awaiting-crop' } });
-  return candidateId;
+}
+export async function sendOriginal(...args: Parameters<typeof attemptOriginal>) {
+  const sent = await attemptOriginal(...args);
+  if (sent.kind !== 'candidate') throw new Error(`Refused: ${JSON.stringify(sent)}`);
+  expect(sent.candidate).toMatchObject({ status: 'awaiting-crop' });
+  return sent.candidate.candidateId;
 }
 export const crop = (
   { runtime }: Service,

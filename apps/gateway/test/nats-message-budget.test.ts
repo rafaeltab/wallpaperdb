@@ -152,11 +152,13 @@ describe('NATS projection message budget auditing', drivingAdapterIntegrationTes
         ' '.repeat(65537 - original.byteLength - Buffer.byteLength(headerPrefix + headerSuffix)) +
         headerSuffix
     );
-    const url = new URL(broker.url);
-    const socket = connect(Number(url.port), url.hostname);
     const reply = createInbox();
     const stored = connection.subscribe(reply, { max: 1, timeout: 10_000 });
+    let socket: ReturnType<typeof connect> | undefined;
     try {
+      await connection.flush();
+      const url = new URL(broker.url);
+      socket = connect(Number(url.port), url.hostname);
       await once(socket, 'connect');
       socket.write(
         Buffer.concat([
@@ -171,7 +173,8 @@ describe('NATS projection message budget auditing', drivingAdapterIntegrationTes
       for await (const ack of stored) expect(ack.json()).toMatchObject({ stream: 'WALLPAPER' });
       expect((await manager.streams.info('WALLPAPER')).state.messages).toBe(1);
     } finally {
-      socket.destroy();
+      stored.unsubscribe();
+      socket?.destroy();
     }
     const snapshot = await manager.streams.update('WALLPAPER', { max_msg_size: 65536 });
     await expect(broker.startConsumer(nats.controlledProjection())).rejects.toMatchObject({

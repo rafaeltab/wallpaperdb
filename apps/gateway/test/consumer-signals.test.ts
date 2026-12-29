@@ -1,6 +1,8 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Msg, NatsConnection } from 'nats';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { gatewayDsl } from './dsl/index.js';
-import { drivingAdapterIntegrationTests } from './tags.js';
+import { ConsumerSignals } from './dsl/protocols/consumer-signals.js';
+import { drivingAdapterIntegrationTests, functionalDetailTests } from './tags.js';
 
 const consumer = 'gateway-wallpaper-published-v1';
 const published = JSON.stringify({
@@ -65,5 +67,121 @@ describe('Waiting for a published event', drivingAdapterIntegrationTests, () => 
     ).rejects.toThrow(
       /^Timed out waiting for gateway-wallpaper-published-v1 to acknowledge wallpaper\.published \(WALLPAPER sequence \d+\)$/
     );
+  });
+});
+
+function createFakeNatsConnection() {
+  const callbacks = new Map<string, (error: unknown, message: Msg) => void>();
+  const connection = {
+    subscribe(subject: string, options?: { callback?: (error: unknown, message: Msg) => void }) {
+      if (options?.callback) callbacks.set(subject, options.callback);
+      return {};
+    },
+    publish(_subject: string, data?: Uint8Array, options?: { reply?: string }) {
+      if (!options?.reply) return;
+      for (const [pattern, callback] of callbacks) {
+        if (pattern.endsWith('.*') && options.reply.startsWith(pattern.slice(0, -1))) {
+          callback(null, { subject: options.reply, data: data ?? new Uint8Array() } as Msg);
+        }
+      }
+    },
+    flush: async () => undefined,
+  } as unknown as NatsConnection;
+
+  const emitAck = (subject: string, payload: string) => {
+    const callback = callbacks.get('$JS.ACK.>');
+    if (!callback) throw new Error('Expected $JS.ACK.> subscription');
+    const data = new TextEncoder().encode(payload);
+    callback(null, { subject, data, string: () => payload } as Msg);
+  };
+
+  return { connection, emitAck };
+}
+
+describe('Waiting for broker state', functionalDetailTests, () => {
+  it('resolves promptly when broker state flips without a $JS.ACK.> signal', async () => {
+    const { connection } = createFakeNatsConnection();
+    const signals = await ConsumerSignals.observe(connection);
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    let ready = false;
+    let checks = 0;
+    try {
+      await signals.waitForBrokerState(
+        async () => {
+          checks++;
+          if (checks === 1) {
+            queueMicrotask(() => {
+              ready = true;
+            });
+            return false;
+          }
+          return ready;
+        },
+        () => 'pull prefetch state without acknowledgement',
+        300
+      );
+      expect(checks).toBeGreaterThanOrEqual(2);
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      clearIntervalSpy.mockRestore();
+    }
+  });
+
+  it('wakes immediately on a $JS.ACK.> signal without waiting for the fallback poll interval', async () => {
+    const { connection, emitAck } = createFakeNatsConnection();
+    const signals = await ConsumerSignals.observe(connection);
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    let ready = false;
+    let checks = 0;
+    let resolveFirstCheck: (() => void) | undefined;
+    const firstCheckDone = new Promise<void>((resolve) => {
+      resolveFirstCheck = resolve;
+    });
+    try {
+      const waiting = signals.waitForBrokerState(
+        async () => {
+          checks++;
+          if (checks === 1) {
+            resolveFirstCheck?.();
+            return false;
+          }
+          return ready;
+        },
+        () => 'ack-driven broker state',
+        500,
+        5_000
+      );
+      await firstCheckDone;
+      await Promise.resolve();
+      ready = true;
+      emitAck(
+        '$JS.ACK.WALLPAPER.gateway-wallpaper-published-v1.1.1.1.1700000000000000000.0',
+        '+ACK'
+      );
+      await waiting;
+      expect(checks).toBe(2);
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      clearIntervalSpy.mockRestore();
+    }
+  });
+
+  it('times out with the described reason and clears its fallback timer when state never holds', async () => {
+    const { connection } = createFakeNatsConnection();
+    const signals = await ConsumerSignals.observe(connection);
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    try {
+      await expect(
+        signals.waitForBrokerState(
+          async () => false,
+          () => 'broker state that never holds',
+          60,
+          10
+        )
+      ).rejects.toThrow('Timed out waiting for broker state that never holds');
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      clearIntervalSpy.mockRestore();
+    }
   });
 });

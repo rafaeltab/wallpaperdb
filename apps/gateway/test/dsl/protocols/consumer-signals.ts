@@ -82,21 +82,46 @@ export class ConsumerSignals {
     );
   }
 
-  /** Reads broker state again after every signal, because only a consumer can change it. */
+  /**
+   * Reads broker state again after every consumer signal, with a periodic fallback so state
+   * changes that emit no acknowledgement signal (such as a pull prefetch) cannot stall.
+   */
   async waitForBrokerState(
     holds: () => Promise<boolean>,
     describe: () => string,
-    timeoutMs = 10_000
+    timeoutMs = 10_000,
+    pollIntervalMs = 25
   ): Promise<void> {
+    const timedOut = new Error();
     const deadline = performance.now() + timeoutMs;
-    for (;;) {
-      const seen = this.changes;
-      if (await holds()) return;
-      await this.changed.waitUntil(
-        () => this.changes !== seen,
-        describe,
-        Math.max(0, Math.ceil(deadline - performance.now()))
-      );
+    let ticks = 0;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    try {
+      for (;;) {
+        const seenChanges = this.changes;
+        const seenTicks = ticks;
+        if (await holds()) return;
+        const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0) {
+          timedOut.message = `Timed out waiting for ${describe()}`;
+          throw timedOut;
+        }
+        if (this.changes !== seenChanges || ticks !== seenTicks) continue;
+        if (!interval) {
+          interval = setInterval(() => {
+            ticks++;
+            this.changed.notify();
+          }, pollIntervalMs);
+          interval.unref();
+        }
+        await this.changed.waitUntil(
+          () => this.changes !== seenChanges || ticks !== seenTicks,
+          describe,
+          remaining
+        );
+      }
+    } finally {
+      if (interval) clearInterval(interval);
     }
   }
 

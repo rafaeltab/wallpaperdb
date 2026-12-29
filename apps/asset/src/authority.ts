@@ -243,38 +243,41 @@ function processingLimits(parsed: z.infer<typeof schema>): RenditionLimits {
   };
 }
 
-export function parseAuthority(input: unknown) {
-  const parsed = schema.parse(input);
-  const picture = parsed.assetTypes.picture;
+function validatePicturePolicy(picture: z.infer<typeof schema>['assetTypes'][string] | undefined) {
+  if (!picture) return;
   if (
-    picture &&
-    (picture.maxActiveSources !== 1 ||
-      picture.operations.some((operation) => !['add', 'replace-set'].includes(operation)) ||
-      picture.admission.squareSize === undefined ||
-      picture.admission.sourceModels.some(
-        (model) =>
-          ![
-            'sdr-webp',
-            'animated-sdr-webp',
-            'hdr-pq-avif',
-            'hdr-hlg-avif',
-            'animated-hdr-pq-avif',
-            'gain-map-iso-jpeg',
-            'gain-map-ultra-hdr-jpeg',
-            'gain-map-apple-jpeg',
-            'gain-map-apple-maker-note-jpeg',
-          ].includes(model)
-      ))
+    picture.maxActiveSources !== 1 ||
+    picture.operations.some((operation) => !['add', 'replace-set'].includes(operation)) ||
+    picture.admission.squareSize === undefined ||
+    picture.admission.sourceModels.some(
+      (model) =>
+        ![
+          'sdr-webp',
+          'animated-sdr-webp',
+          'hdr-pq-avif',
+          'hdr-hlg-avif',
+          'animated-hdr-pq-avif',
+          'gain-map-iso-jpeg',
+          'gain-map-ultra-hdr-jpeg',
+          'gain-map-apple-jpeg',
+          'gain-map-apple-maker-note-jpeg',
+        ].includes(model)
+    )
   )
     throw new Error(
       'Picture policy requires one canonical WebP, HDR AVIF or gain-map JPEG Source and full-set replacement'
     );
-  const pictureModels = picture?.admission.sourceModels ?? [];
+  const pictureModels = picture.admission.sourceModels;
   if (
     pictureModels.some((model) => model.startsWith('gain-map-')) &&
     !pictureModels.includes('gain-map-iso-jpeg')
   )
     throw new Error('Picture policy requires gain-map-iso-jpeg, the model of every gain-map crop');
+}
+
+export function parseAuthority(input: unknown) {
+  const parsed = schema.parse(input);
+  validatePicturePolicy(parsed.assetTypes.picture);
   const users = validateAuthorityRelationships(parsed);
   const renditionProcessing = processingLimits(parsed);
   const materialization = resolveMaterialization({

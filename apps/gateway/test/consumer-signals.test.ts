@@ -99,89 +99,122 @@ function createFakeNatsConnection() {
 }
 
 describe('Waiting for broker state', functionalDetailTests, () => {
-  it('resolves promptly when broker state flips without a $JS.ACK.> signal', async () => {
-    const { connection } = createFakeNatsConnection();
-    const signals = await ConsumerSignals.observe(connection);
-    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
-    let ready = false;
-    let checks = 0;
-    try {
-      await signals.waitForBrokerState(
-        async () => {
-          checks++;
-          if (checks === 1) {
-            queueMicrotask(() => {
-              ready = true;
-            });
-            return false;
-          }
-          return ready;
-        },
-        () => 'pull prefetch state without acknowledgement',
-        300
-      );
-      expect(checks).toBeGreaterThanOrEqual(2);
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      clearIntervalSpy.mockRestore();
-    }
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it('wakes immediately on a $JS.ACK.> signal without waiting for the fallback poll interval', async () => {
-    const { connection, emitAck } = createFakeNatsConnection();
+  it('resolves when broker state flips without a $JS.ACK.> signal', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { connection } = createFakeNatsConnection();
     const signals = await ConsumerSignals.observe(connection);
-    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
     let ready = false;
     let checks = 0;
     let resolveFirstCheck: (() => void) | undefined;
     const firstCheckDone = new Promise<void>((resolve) => {
       resolveFirstCheck = resolve;
     });
-    try {
-      const waiting = signals.waitForBrokerState(
-        async () => {
-          checks++;
-          if (checks === 1) {
-            resolveFirstCheck?.();
-            return false;
-          }
-          return ready;
-        },
-        () => 'ack-driven broker state',
-        500,
-        5_000
-      );
-      await firstCheckDone;
-      await Promise.resolve();
-      ready = true;
-      emitAck(
-        '$JS.ACK.WALLPAPER.gateway-wallpaper-published-v1.1.1.1.1700000000000000000.0',
-        '+ACK'
-      );
-      await waiting;
-      expect(checks).toBe(2);
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      clearIntervalSpy.mockRestore();
-    }
+
+    const waiting = signals.waitForBrokerState(
+      async () => {
+        checks++;
+        if (checks === 1) {
+          resolveFirstCheck?.();
+          return false;
+        }
+        return ready;
+      },
+      () => 'pull prefetch state without acknowledgement',
+      5_000,
+      25
+    );
+    await firstCheckDone;
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(1);
+    ready = true;
+    await vi.advanceTimersByTimeAsync(25);
+    await waiting;
+    expect(checks).toBe(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('times out with the described reason and clears its fallback timer when state never holds', async () => {
+  it('wakes immediately on a $JS.ACK.> signal without waiting for periodic re-checks', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { connection, emitAck } = createFakeNatsConnection();
+    const signals = await ConsumerSignals.observe(connection);
+    let ready = false;
+    let checks = 0;
+    let resolveFirstCheck: (() => void) | undefined;
+    const firstCheckDone = new Promise<void>((resolve) => {
+      resolveFirstCheck = resolve;
+    });
+
+    const waiting = signals.waitForBrokerState(
+      async () => {
+        checks++;
+        if (checks === 1) {
+          resolveFirstCheck?.();
+          return false;
+        }
+        return ready;
+      },
+      () => 'ack-driven broker state',
+      5_000,
+      30_000
+    );
+    await firstCheckDone;
+    await Promise.resolve();
+    ready = true;
+    emitAck('$JS.ACK.WALLPAPER.gateway-wallpaper-published-v1.1.1.1.1700000000000000000.0', '+ACK');
+    await waiting;
+    expect(checks).toBe(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('times out with the described reason when state never holds', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const { connection } = createFakeNatsConnection();
     const signals = await ConsumerSignals.observe(connection);
-    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
-    try {
-      await expect(
-        signals.waitForBrokerState(
-          async () => false,
-          () => 'broker state that never holds',
-          60,
-          10
-        )
-      ).rejects.toThrow('Timed out waiting for broker state that never holds');
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      clearIntervalSpy.mockRestore();
-    }
+
+    await expect(
+      signals.waitForBrokerState(
+        async () => false,
+        () => 'broker state that never holds',
+        50,
+        25
+      )
+    ).rejects.toThrow('Timed out waiting for broker state that never holds');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops polling when the broker state check rejects', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { connection } = createFakeNatsConnection();
+    const signals = await ConsumerSignals.observe(connection);
+    let checks = 0;
+    let resolveFirstCheck: (() => void) | undefined;
+    const firstCheckDone = new Promise<void>((resolve) => {
+      resolveFirstCheck = resolve;
+    });
+
+    const waiting = signals.waitForBrokerState(
+      async () => {
+        checks++;
+        if (checks === 1) {
+          resolveFirstCheck?.();
+          return false;
+        }
+        throw new Error('broker query failed');
+      },
+      () => 'failing broker state check',
+      5_000,
+      25
+    );
+    const outcome = waiting.catch((error: unknown) => error);
+    await firstCheckDone;
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(25);
+    expect(await outcome).toEqual(new Error('broker query failed'));
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -54,7 +54,7 @@ import { analysisInputsLayer } from './capabilities/analysis-inputs/index.js';
 import {
   resolveRenditionLimits,
   sourcesLayer,
-  withoutHdrModels,
+  withoutHdrToolModels,
 } from './capabilities/sources/index.js';
 import { firstSourcesLayer } from './capabilities/first-sources/index.js';
 import { makeMaterializationLayer } from './capabilities/materialization/index.js';
@@ -173,13 +173,13 @@ function authorityComposition(config: Config) {
     animationLimits: authority.renditionProcessing,
     ...hdrTools,
   }).pipe(Layer.provide(Layer.merge(native, sourceStorage)));
-  // Without the HDR tools nothing HDR can be admitted, so Asset must not offer it either.
+  // Without the HDR tools no HDR AVIF can be admitted, so Asset must not offer it either.
   const types = config.hdrToolchainDir
     ? authority.assetTypes
     : Object.fromEntries(
         Object.entries(authority.assetTypes).map(([type, policy]) => [
           type,
-          withoutHdrModels(policy),
+          withoutHdrToolModels(policy),
         ])
       );
   const sources = sourcesLayer({

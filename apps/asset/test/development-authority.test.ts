@@ -267,16 +267,39 @@ it(
   }
 );
 
+const currentPictureModels = [
+  'sdr-webp',
+  'animated-sdr-webp',
+  'hdr-pq-avif',
+  'hdr-hlg-avif',
+  'animated-hdr-pq-avif',
+  'gain-map-iso-jpeg',
+  'gain-map-ultra-hdr-jpeg',
+  'gain-map-apple-jpeg',
+  'gain-map-apple-maker-note-jpeg',
+];
+
 it.each([
   {
     name: 'adds HDR to pictures that accept the former SDR list',
     before: ['sdr-webp', 'animated-sdr-webp'],
-    after: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif', 'animated-hdr-pq-avif'],
+    after: currentPictureModels,
   },
   {
     name: 'adds animated HDR to pictures that accept the former HDR list',
     before: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'],
-    after: ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif', 'animated-hdr-pq-avif'],
+    after: currentPictureModels,
+  },
+  {
+    name: 'adds gain-map JPEG to pictures that accept the former AVIF list',
+    before: [
+      'sdr-webp',
+      'animated-sdr-webp',
+      'hdr-pq-avif',
+      'hdr-hlg-avif',
+      'animated-hdr-pq-avif',
+    ],
+    after: currentPictureModels,
   },
   {
     name: 'leaves a list the developer chose alone',

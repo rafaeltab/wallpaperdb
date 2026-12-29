@@ -24,7 +24,7 @@ import {
   SourceStore,
   Sources,
   sourcesLayer,
-  withoutHdrModels,
+  withoutHdrToolModels,
 } from '../src/capabilities/sources/index.js';
 import { authorityFixture } from './fixtures/authority.js';
 import {
@@ -252,7 +252,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
     const raw = authorityFixture();
     const parsed = parseAuthority(raw);
     expect(parsed.assetTypes.picture?.admission.sourceModels).toContain('animated-hdr-pq-avif');
-    expect(withoutHdrModels(parsed.assetTypes.picture!).admission.sourceModels).not.toContain(
+    expect(withoutHdrToolModels(parsed.assetTypes.picture!).admission.sourceModels).not.toContain(
       'animated-hdr-pq-avif'
     );
   });

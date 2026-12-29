@@ -42,6 +42,7 @@ export function developmentIssuer(environment: Readonly<Record<string, string | 
 const formerPictureModels = [
   ['sdr-webp', 'animated-sdr-webp'],
   ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'],
+  ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif', 'animated-hdr-pq-avif'],
 ];
 const secret = () => randomBytes(32).toString('hex');
 const credential = (user: string) => ({ user, password: secret(), revision: '1' });

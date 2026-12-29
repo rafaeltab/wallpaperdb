@@ -1,7 +1,5 @@
 import { encodingSignals } from './encoding.js';
-import { type GainMapFamily, gainMapParameters } from './gain-map-parameters.js';
-
-export type { GainMapFamily } from './gain-map-parameters.js';
+import { type GainMapParameters, gainMapParameters } from './gain-map-parameters.js';
 
 export interface JpegSegment {
   readonly marker: number;
@@ -18,15 +16,12 @@ export class GainMapJpegError extends Error {
 }
 
 /** A JPEG whose second image is a gain map over the first, the authored SDR base. */
-export interface GainMapJpeg {
-  readonly family: GainMapFamily;
+export interface GainMapJpeg extends GainMapParameters {
   /** The complete base JPEG, with its own metadata. */
   readonly base: Buffer;
   /** The complete gain-map JPEG. */
   readonly map: Buffer;
   readonly mapChannels: 1 | 3;
-  /** How far the full effect reaches above SDR white, in stops. */
-  readonly headroomStops: number;
 }
 
 const invalid = (): never => {

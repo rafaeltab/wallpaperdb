@@ -37,6 +37,7 @@
 			"entry": [
 				"src/adapters/inspection/supplementary-worker.mts",
 				"src/adapters/sources/gain-map-base-worker.mts",
+				"src/adapters/sources/gain-map-crop-worker.mts",
 				"src/adapters/sources/hdr-sdr-still-worker.mts",
 				"src/adapters/sources/hdr-webp-worker.mts",
 				"src/adapters/sources/inspect-worker.mts",

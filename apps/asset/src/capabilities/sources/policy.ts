@@ -49,13 +49,19 @@ export function resolveRenditionLimits(input: Partial<RenditionLimits> = {}): Re
     ...(input.hdrAnimation ? { hdrAnimation: input.hdrAnimation } : {}),
   };
 }
-export const withoutHdrModels = (policy: SourcePolicy): SourcePolicy => ({
+const without = (policy: SourcePolicy, models: RegExp): SourcePolicy => ({
   ...policy,
   admission: {
     ...policy.admission,
-    sourceModels: policy.admission.sourceModels.filter((model) => !/^(animated-)?hdr-/.test(model)),
+    sourceModels: policy.admission.sourceModels.filter((model) => !models.test(model)),
   },
 });
+/** Leaves out the models that only the HDR tools can read. */
+export const withoutHdrToolModels = (policy: SourcePolicy): SourcePolicy =>
+  without(policy, /^(animated-)?hdr-/);
+/** Leaves out every HDR model, including gain-map JPEG. */
+export const withoutHdrModels = (policy: SourcePolicy): SourcePolicy =>
+  without(policy, /^((animated-)?hdr|gain-map)-/);
 export const describePolicy = (
   policy: SourcePolicy,
   { revision }: { readonly revision: string },
@@ -122,6 +128,10 @@ export const initialSourcePolicies = {
         'hdr-pq-avif',
         'hdr-hlg-avif',
         'animated-hdr-pq-avif',
+        'gain-map-iso-jpeg',
+        'gain-map-ultra-hdr-jpeg',
+        'gain-map-apple-jpeg',
+        'gain-map-apple-maker-note-jpeg',
       ],
     },
     retention: { evidenceMs: 2592000000, candidateMs: 86400000 },

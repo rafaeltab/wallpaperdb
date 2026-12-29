@@ -7,10 +7,30 @@ interface Segment {
   readonly data: Buffer;
 }
 
+type Triple = readonly [number, number, number];
+
+/** How a map sample in [0, 1] becomes a gain on the base's linear light. */
+export type Gain =
+  | {
+      /** Per channel, `(base + offsetSdr) * 2 ** gain - offsetHdr`, with the gain between min and
+       * max in stops. */
+      readonly kind: 'log';
+      readonly min: Triple;
+      readonly max: Triple;
+      readonly gamma: Triple;
+      readonly offsetSdr: Triple;
+      readonly offsetHdr: Triple;
+      /** Whether the gain applies in the base's primaries instead of the map profile's. */
+      readonly inBasePrimaries: boolean;
+    }
+  /** Apple's `base * (1 + (headroom - 1) * light)`, from the sample's BT.709 light. */
+  | { readonly kind: 'apple' };
+
 export interface GainMapParameters {
   readonly family: GainMapFamily;
   /** How far the full effect reaches above SDR white, in stops. */
   readonly headroomStops: number;
+  readonly gain: Gain;
 }
 
 const isoHeader = Buffer.from('urn:iso:std:iso:ts:21496:-1\0', 'latin1');
@@ -20,14 +40,10 @@ const startsWith = (data: Buffer, prefix: Buffer) => data.subarray(0, prefix.len
 const usable = (value: number | undefined): value is number =>
   value !== undefined && Number.isFinite(value);
 
-type Triple = readonly [number, number, number];
+type ChannelGains = Omit<Extract<Gain, { kind: 'log' }>, 'kind' | 'inBasePrimaries'>;
 
-interface LogGain {
-  readonly min: Triple;
-  readonly max: Triple;
-  readonly gamma: Triple;
-  readonly offsetSdr: Triple;
-  readonly offsetHdr: Triple;
+interface LogGain extends ChannelGains {
+  readonly inBasePrimaries: boolean;
   readonly baseHeadroom: number;
   readonly headroomStops: number;
 }
@@ -71,10 +87,7 @@ function readIsoChannel(data: Buffer, at: number): IsoChannel | undefined {
     : undefined;
 }
 
-function readIsoChannels(
-  data: Buffer,
-  channels: 1 | 3
-): Omit<LogGain, 'baseHeadroom' | 'headroomStops'> | undefined {
+function readIsoChannels(data: Buffer, channels: 1 | 3): ChannelGains | undefined {
   const read: IsoChannel[] = [];
   for (let channel = 0; channel < channels; channel++) {
     const parsed = readIsoChannel(data, 21 + 40 * channel);
@@ -122,7 +135,8 @@ function isoGain(map: readonly Segment[]): LogGain | 'unusable' | undefined {
   // The base must be the SDR rendition, with the alternate above it.
   if (baseHeadroom !== 0 || !usable(headroomStops) || headroomStops <= 0) return 'unusable';
   const parsed = readIsoChannels(data, channels);
-  return parsed ? { ...parsed, baseHeadroom, headroomStops } : 'unusable';
+  const inBasePrimaries = ((data[4] ?? 0) & 0x40) !== 0;
+  return parsed ? { ...parsed, inBasePrimaries, baseHeadroom, headroomStops } : 'unusable';
 }
 
 const xmpPackets = (segments: readonly Segment[]) =>
@@ -148,9 +162,7 @@ function validChannelRanges(min: Triple, max: Triple, gamma: Triple): boolean {
   return [0, 1, 2].every((i) => (max[i] ?? 0) >= (min[i] ?? 0) && (gamma[i] ?? 0) > 0);
 }
 
-function readUltraHdrChannels(
-  xmp: string
-): Omit<LogGain, 'baseHeadroom' | 'headroomStops'> | undefined {
+function readUltraHdrChannels(xmp: string): ChannelGains | undefined {
   const max = toTriple(
     property(xmp, 'hdrgm:GainMapMax') ? numbers(xmp, 'hdrgm:GainMapMax', 0) : []
   );
@@ -193,7 +205,7 @@ function ultraHdrGain(map: readonly Segment[]): LogGain | 'unusable' | undefined
   const channels = readUltraHdrChannels(xmp);
   const headroom = readUltraHdrHeadroom(xmp);
   return channels !== undefined && headroom !== undefined
-    ? { ...channels, ...headroom }
+    ? { ...channels, ...headroom, inBasePrimaries: true }
     : 'unusable';
 }
 
@@ -274,13 +286,15 @@ const appleAuxiliaryType = 'urn:com:apple:photo:2020:aux:hdrgainmap';
 
 function appleLegacyGain(base: readonly Segment[]): GainMapParameters | 'unusable' {
   const headroomStops = makerNoteHeadroomStops(base);
-  return headroomStops === undefined ? 'unusable' : { family: 'apple-maker-note', headroomStops };
+  return headroomStops === undefined
+    ? 'unusable'
+    : { family: 'apple-maker-note', headroomStops, gain: { kind: 'apple' } };
 }
 
 function appleDeclaredGain(xmp: string): GainMapParameters | 'unusable' {
   const [headroom] = numbers(xmp, 'HDRGainMap:HDRGainMapHeadroom', 0);
   return usable(headroom) && headroom > 1
-    ? { family: 'apple', headroomStops: Math.log2(headroom) }
+    ? { family: 'apple', headroomStops: Math.log2(headroom), gain: { kind: 'apple' } }
     : 'unusable';
 }
 
@@ -325,8 +339,14 @@ function resolveLogGain(
 ): GainMapParameters | undefined {
   // An Ultra HDR file may carry both declarations; the ISO one then names the model.
   if (iso && ultraHdr && !agree(iso, ultraHdr)) return undefined;
-  if (iso) return { family: 'iso', headroomStops: iso.headroomStops };
-  return ultraHdr ? { family: 'ultra-hdr', headroomStops: ultraHdr.headroomStops } : undefined;
+  const declared = iso ?? ultraHdr;
+  if (!declared) return undefined;
+  const { baseHeadroom: _baseHeadroom, headroomStops, ...gain } = declared;
+  return {
+    family: iso ? 'iso' : 'ultra-hdr',
+    headroomStops,
+    gain: { kind: 'log', ...gain },
+  };
 }
 
 /** The gain-map model of a two-image JPEG, or nothing when its gain-map data is missing,

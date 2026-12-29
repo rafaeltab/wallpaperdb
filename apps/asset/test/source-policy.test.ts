@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseAuthority } from '../src/authority.js';
-import { initialSourcePolicies, withoutHdrModels } from '../src/capabilities/sources/index.js';
+import { initialSourcePolicies, withoutHdrToolModels } from '../src/capabilities/sources/index.js';
 import { authorityFixture } from './fixtures/authority.js';
 import { functionalDetailTests } from './helpers/tags.js';
 
@@ -52,11 +52,21 @@ it(
   }
 );
 
-it('offers no HDR pictures without the HDR tools', functionalDetailTests, () => {
+it('offers gain-map JPEG but no HDR AVIF without the HDR tools', functionalDetailTests, () => {
   const { picture } = initialSourcePolicies;
-  expect(withoutHdrModels(picture)).toEqual({
+  expect(withoutHdrToolModels(picture)).toEqual({
     ...picture,
-    admission: { ...picture.admission, sourceModels: ['sdr-webp', 'animated-sdr-webp'] },
+    admission: {
+      ...picture.admission,
+      sourceModels: [
+        'sdr-webp',
+        'animated-sdr-webp',
+        'gain-map-iso-jpeg',
+        'gain-map-ultra-hdr-jpeg',
+        'gain-map-apple-jpeg',
+        'gain-map-apple-maker-note-jpeg',
+      ],
+    },
   });
 });
 
@@ -108,19 +118,17 @@ it(
       parseAuthority({ ...raw, assetTypes: { ...raw.assetTypes, wallpaper: withGainMaps } })
         .assetTypes.wallpaper?.admission.sourceModels
     ).toEqual(expect.arrayContaining([...gainMapModels]));
-    for (const model of gainMapModels) {
-      expect(() =>
-        parseAuthority({
-          ...raw,
-          assetTypes: {
-            ...raw.assetTypes,
-            picture: {
-              ...picture,
-              admission: { ...picture.admission, sourceModels: [model] },
-            },
-          },
-        })
-      ).toThrow();
-    }
+    const pictureModels = (sourceModels: readonly string[]) =>
+      parseAuthority({
+        ...raw,
+        assetTypes: {
+          ...raw.assetTypes,
+          picture: { ...picture, admission: { ...picture.admission, sourceModels } },
+        },
+      }).assetTypes.picture?.admission.sourceModels;
+    expect(pictureModels(['sdr-webp', ...gainMapModels])).toEqual(['sdr-webp', ...gainMapModels]);
+    // Every gain-map crop is written as the ISO model, so the others are useless without it.
+    expect(pictureModels(['sdr-webp', 'gain-map-iso-jpeg'])).toHaveLength(2);
+    expect(() => pictureModels(['sdr-webp', 'gain-map-apple-jpeg'])).toThrow('gain-map-iso-jpeg');
   }
 );

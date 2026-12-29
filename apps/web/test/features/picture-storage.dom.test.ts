@@ -155,6 +155,32 @@ describe('picture policy', drivenAdapterUnitTests, () => {
     expect(temporaryInput.models).toEqual(['pq-avif', 'hlg-avif']);
   });
 
+  it('takes HDR JPEG photos from phones when Asset admits their gain maps', async () => {
+    const offered = async (...gainMaps: string[]) => {
+      const admission = { ...policy.policy.admission, sourceModels: ['sdr-webp', ...gainMaps] };
+      serve({
+        'GET /asset/asset-types/picture/policy': {
+          body: { ...policy, policy: { ...policy.policy, admission } },
+        },
+      });
+      return (await pictureStorage.policy({ tokenProvider })).temporaryInput;
+    };
+    expect(
+      await offered(
+        'gain-map-iso-jpeg',
+        'gain-map-ultra-hdr-jpeg',
+        'gain-map-apple-jpeg',
+        'gain-map-apple-maker-note-jpeg'
+      )
+    ).toMatchObject({
+      models: ['android-gain-map-jpeg', 'new-apple-gain-map-jpeg', 'old-apple-gain-map-jpeg'],
+      formats: ['image/jpeg'],
+    });
+    expect(await offered('gain-map-iso-jpeg', 'gain-map-apple-jpeg')).toMatchObject({
+      models: ['android-gain-map-jpeg', 'new-apple-gain-map-jpeg'],
+    });
+  });
+
   it('turns animation off when Asset does not admit it', async () => {
     const admission = { ...policy.policy.admission, sourceModels: ['sdr-webp'] };
     serve({

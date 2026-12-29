@@ -344,10 +344,9 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     const photo = Buffer.concat([jpeg.subarray(0, -2), pixels, jpeg.subarray(-2)]);
     const map = withSegments(jpeg, xmp("xmlns:a='urn:com:apple:photo:2020:aux:hdrgainmap'>"));
     const mpFile = new CountedBlob([multiPicture(photo, [{ type: 0, bytes: map }])]);
-    expect(await openPicture(mpFile, picturePolicy, limits, new AbortController().signal)).toEqual({
-      ok: false,
-      refusal: expect.stringContaining('do not support this kind of HDR picture yet'),
-    });
+    const mpResult = await openPicture(mpFile, picturePolicy, limits, new AbortController().signal);
+    expect(mpResult).toEqual({ ok: true, source: expect.objectContaining({ original: mpFile }) });
+    if (mpResult.ok) mpResult.source.dispose();
     expect(mpFile.bytesRead).toBeLessThanOrEqual(2 * 65536);
 
     const ispe = Buffer.alloc(12);
@@ -397,6 +396,37 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     });
     expect(worker).not.toHaveBeenCalled();
     expect(decode).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: 'has more pixels than Asset crops',
+      change: (photo: Buffer) => {
+        const sof = photo.indexOf(Buffer.from([255, 192]));
+        photo.writeUInt16BE(5000, sof + 5);
+        photo.writeUInt16BE(5000, sof + 7);
+        return photo;
+      },
+      message: 'more than 16 million pixels',
+    },
+    {
+      name: 'ends early',
+      change: (photo: Buffer) => photo.subarray(0, 30000),
+      message: 'Unable to tell whether this picture is HDR',
+    },
+  ])('refuses an HDR JPEG that $name before decoding a preview', async ({ change, message }) => {
+    const worker = vi.fn();
+    vi.stubGlobal('Worker', worker);
+    const photo = Buffer.from(await fixture('profile-jpeg-colors/apple_gainmap_new.jpg'));
+    expect(
+      await openPicture(
+        new Blob([new Uint8Array(change(photo))], { type: 'image/jpeg' }),
+        picturePolicy,
+        limits,
+        new AbortController().signal
+      )
+    ).toEqual({ ok: false, refusal: expect.stringContaining(message) });
+    expect(worker).not.toHaveBeenCalled();
   });
 
   it('refuses a JPEG whose first SOF segment is too short even when a valid SOF follows', async () => {

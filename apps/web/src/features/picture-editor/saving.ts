@@ -138,7 +138,7 @@ function rejectedPicture(reason: string | undefined): PictureSaveError {
     case 'unsupported-source-model':
       return new PictureSaveError(
         'rejected',
-        'This kind of picture cannot be saved. Choose another picture.'
+        'The format or HDR data of this picture is not supported, so it cannot be saved. Choose another picture.'
       );
     case 'candidate-expired':
     case 'temporary-input-expired':

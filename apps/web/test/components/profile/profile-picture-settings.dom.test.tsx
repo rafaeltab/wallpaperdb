@@ -241,7 +241,7 @@ describe('Profile picture settings', componentTests, () => {
     const drop = await screen.findByRole('group', { name: 'Picture source' });
     expect(within(drop).getByText('Drop an image here')).toBeVisible();
     expect(within(drop).getByText('Or paste an image from your clipboard')).toBeVisible();
-    expect(within(drop).getByText('PNG, WebP or HDR AVIF')).toBeVisible();
+    expect(within(drop).getByText('PNG, WebP, HDR AVIF or HDR JPEG')).toBeVisible();
     expect(screen.queryByText(/512 × 512 WebP/)).not.toBeInTheDocument();
     expect(pictureStorage.policy).toHaveBeenCalledWith(
       expect.objectContaining({ tokenProvider: expect.any(Function) })
@@ -1014,7 +1014,7 @@ describe('Profile picture settings', componentTests, () => {
     async (format) => {
       vi.mocked(pictureStorage.policy).mockResolvedValue({ ...picturePolicy, maxOutputBytes: 4 });
       await renderPage();
-      expect(await screen.findByText('JPEG, PNG, WebP, GIF or HDR AVIF')).toBeInTheDocument();
+      await screen.findByText('JPEG, PNG, WebP, GIF, HDR AVIF or HDR JPEG');
       const user = userEvent.setup();
       await user.upload(
         screen.getByLabelText('Choose picture'),

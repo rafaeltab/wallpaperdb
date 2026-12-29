@@ -29,6 +29,10 @@ const framedModels: Record<string, { model: HdrPictureModel; format: string }> =
   'hdr-pq-avif': { model: 'pq-avif', format: 'image/avif' },
   'hdr-hlg-avif': { model: 'hlg-avif', format: 'image/avif' },
   'animated-hdr-pq-avif': { model: 'animated-pq-avif', format: 'image/avif' },
+  'gain-map-iso-jpeg': { model: 'android-gain-map-jpeg', format: 'image/jpeg' },
+  'gain-map-ultra-hdr-jpeg': { model: 'android-gain-map-jpeg', format: 'image/jpeg' },
+  'gain-map-apple-maker-note-jpeg': { model: 'old-apple-gain-map-jpeg', format: 'image/jpeg' },
+  'gain-map-apple-jpeg': { model: 'new-apple-gain-map-jpeg', format: 'image/jpeg' },
 };
 
 const attachmentStates: readonly PictureAttachment['state'][] = [
@@ -114,7 +118,7 @@ function picturePolicy(value: unknown): PicturePolicy {
     output: { width: size, height: size, mimeType: 'image/webp', colorSpace: 'srgb' },
     maxOutputBytes: positive(maxBytes),
     temporaryInput: {
-      models: framed.map(({ model }) => model),
+      models: [...new Set(framed.map(({ model }) => model))],
       formats: [...new Set(framed.map(({ format }) => format))],
       maxBytes: positive(object(temporaryInput).maxBytes),
       maxPixels: positive(temporaryLimitsObject.maxPixels),

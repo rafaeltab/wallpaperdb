@@ -4,8 +4,15 @@ export const picturePolicy: PicturePolicy = {
   output: { width: 512, height: 512, mimeType: 'image/webp', colorSpace: 'srgb' },
   maxOutputBytes: 5242880,
   temporaryInput: {
-    models: ['pq-avif', 'hlg-avif', 'animated-pq-avif'],
-    formats: ['image/avif'],
+    models: [
+      'pq-avif',
+      'hlg-avif',
+      'animated-pq-avif',
+      'android-gain-map-jpeg',
+      'old-apple-gain-map-jpeg',
+      'new-apple-gain-map-jpeg',
+    ],
+    formats: ['image/avif', 'image/jpeg'],
     maxBytes: 52428800,
     maxPixels: 16777216,
     animation: { maxFrames: 95, maxPixels: 25000000 },

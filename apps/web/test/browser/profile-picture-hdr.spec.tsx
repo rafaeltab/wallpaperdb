@@ -87,10 +87,6 @@ const alertText = () => screen.queryByRole('alert')?.textContent;
 
 it.each([
   { file: 'profile-hdr/animated-hlg.avif', message: 'This kind of HDR picture is not supported' },
-  {
-    file: 'profile-jpeg-colors/apple_gainmap_old.jpg',
-    message: 'do not support this kind of HDR picture',
-  },
   { file: 'profile-pq.png', message: 'This kind of HDR picture is not supported' },
   { file: 'profile-hdr/still.heic', message: 'HEIC pictures are not supported' },
 ])('explains the refusal of $file', uiCompositionTests, async ({ file, message }) => {
@@ -198,6 +194,73 @@ it.each([pq, '../../../web-e2e/fixtures/profile-hlg-turned.avif'])(
     }
     await expect.poll(alertText).toContain('Nothing should be uploaded.');
     await expect.element(selected()).toBeVisible();
+  }
+);
+
+it.each([
+  { file: 'profile-hdr/android-iso.jpg', turned: false },
+  { file: 'profile-hdr/android-xmp.jpg', turned: false },
+  { file: 'profile-jpeg-colors/apple_gainmap_old.jpg', turned: true },
+  { file: 'profile-jpeg-colors/apple_gainmap_new.jpg', turned: false },
+])(
+  'frames the HDR photo $file upright and saves the original with that frame',
+  uiCompositionTests,
+  async ({ file, turned }) => {
+    let chosen: Uint8Array | undefined;
+    await drop(`../fixtures/${file}`, (bytes) => {
+      // The photo's EXIF orientation: a quarter turn clockwise.
+      const field = [1, 18, 0, 3, 0, 0, 0, 1, 0];
+      if (turned)
+        bytes[bytes.findIndex((_, i) => field.every((v, n) => bytes[i + n] === v)) + 9] = 6;
+      chosen = bytes;
+    });
+    await expect.element(selected()).toBeVisible();
+    const image = screen.getByRole<HTMLImageElement>('img', { name: 'Selected avatar' });
+    await image.decode();
+    const { naturalWidth: width, naturalHeight: height } = image;
+    if (turned) expect([width, height]).toEqual([512, 384]);
+    await expect.element(page.getByText(/^This is an HDR picture\./)).toBeInViewport({ ratio: 1 });
+    await userEvent.click(page.getByRole('button', { name: 'Apply', exact: true }));
+    await expect.poll(() => vi.mocked(pictureStorage.save).mock.calls.length).toBe(1);
+    const [command] = vi.mocked(pictureStorage.save).mock.calls[0];
+    const size = Math.min(width, height);
+    expect(command.region).toEqual({
+      x: (width - size) / 2 / width,
+      y: (height - size) / 2 / height,
+      width: size / width,
+      height: size / height,
+    });
+    expect(new Uint8Array(await command.picture.arrayBuffer())).toEqual(chosen);
+    expect(localDecodeStarted).not.toHaveBeenCalled();
+    const opened = await vi.mocked(openPicture).mock.results[0]?.value;
+    expect(opened?.ok).toBe(true);
+    if (opened?.ok) {
+      expect('original' in opened.source).toBe(true);
+      expect('process' in opened.source).toBe(false);
+    }
+  }
+);
+
+it(
+  'keeps the edit when a photo says it has a gain map but has none',
+  uiCompositionTests,
+  async () => {
+    await drop('../../../web-e2e/fixtures/profile-small.png');
+    await expect.element(selected()).toBeVisible();
+    const preview = selected().element().getAttribute('src');
+    await drop('../fixtures/profile-hdr/android-xmp.jpg', (bytes) => {
+      // The second picture starts with the last start marker.
+      let last = bytes.length - 2;
+      while (bytes[last] !== 255 || bytes[last + 1] !== 216) last -= 1;
+      bytes.fill(0, last);
+    });
+    await expect.poll(alertText).toContain('Unable to tell whether this picture is HDR');
+    expect(selected().element().getAttribute('src')).toBe(preview);
+    expect(localDecodeStarted).toHaveBeenCalledTimes(1);
+    expect(await vi.mocked(openPicture).mock.results[1]?.value).toEqual({
+      ok: false,
+      refusal: expect.stringContaining('Unable to tell whether this picture is HDR'),
+    });
   }
 );
 

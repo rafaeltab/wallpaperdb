@@ -71,6 +71,7 @@ it(
       'hdr-webp-worker',
       'hdr-sdr-still-worker',
       'gain-map-base-worker',
+      'gain-map-crop-worker',
       'supplementary-worker',
     ])
       expect(await readFile(`dist/${worker}.mjs`, 'utf8')).toContain('sharp');
@@ -92,6 +93,7 @@ it('starts image workers without the service runtime', serviceCompositionTests, 
   const workers = (await readdir('dist')).filter((name) => name.endsWith('-worker.mjs')).sort();
   expect(workers).toEqual([
     'gain-map-base-worker.mjs',
+    'gain-map-crop-worker.mjs',
     'hdr-sdr-still-worker.mjs',
     'hdr-webp-worker.mjs',
     'inspect-worker.mjs',

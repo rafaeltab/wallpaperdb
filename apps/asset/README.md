@@ -7,7 +7,7 @@ Read the [domain context](GLOSSARY.md) and [storage ownership decision](../../do
 ## Core capabilities
 
 - Keep Source admission separate from accepted membership. First acceptance atomically records the Default Source, revisions and the Creating application's confirmation.
-- Preserve encoded originals and their verified geometry and format. Wallpapers admit SDR JPEG, PNG and WebP; Profile pictures are square SDR WebP, including animation, or still HDR AVIF.
+- Preserve encoded originals and their verified geometry and format. Wallpapers admit SDR JPEG, PNG and WebP; Profile pictures are square SDR WebP or HDR AVIF, including animation, or HDR JPEG with a gain map.
 - Inspect each accepted Source in the background for range, color primaries, depth and alpha. Unknown facts stay explicit.
 - Answer byte-free reads of an Asset's capability snapshot and its Default Source's facts and readiness.
 - Serve exact Source bytes and qualified SDR resizes and conversions to JPEG, PNG, WebP, AVIF and GIF at the stable [Asset URL](src/http/renditions.ts), using the shared [Rendition request](src/capabilities/sources/rendition-request.ts). Pending or incomplete Sources serve only their original. Animations stay animated in WebP and GIF. Delivery never stores on-request output.

@@ -1,4 +1,5 @@
 import { displaySlope } from './srgb-transfer.js';
+import { floatAt, valueAt } from './value-at.js';
 
 /** Order in which JPEG stores a block's coefficients, by their row-major index. */
 const zigzag = [
@@ -33,7 +34,7 @@ function huffmanCodes(lengths: readonly number[], symbols: readonly number[]) {
   let next = 0;
   for (const [index, count] of lengths.entries()) {
     for (let i = 0; i < count; i++)
-      codes.set(symbols[next++] ?? 0, { bits: bits++, length: index + 1 });
+      codes.set(valueAt(symbols, next++), { bits: bits++, length: index + 1 });
     bits <<= 1;
   }
   return (symbol: number): Code => codes.get(symbol) ?? { bits: 0, length: 0 };
@@ -53,7 +54,7 @@ function forwardTransform(block: Float64Array, scratch: Float64Array) {
     for (let u = 0; u < 8; u++)
       for (let row = 0; row < 8; row++) {
         let sum = 0;
-        for (let x = 0; x < 8; x++) sum += (basis[u * 8 + x] ?? 0) * (from[row * 8 + x] ?? 0);
+        for (let x = 0; x < 8; x++) sum += floatAt(basis, u * 8 + x) * floatAt(from, row * 8 + x);
         to[u * 8 + row] = sum;
       }
   };
@@ -80,8 +81,8 @@ function inverseTransform(block: Float64Array, scratch: Float64Array) {
         let even = half;
         let odd = 0;
         for (let u = 0; u < 8; u += 2) {
-          even += (row[u] ?? 0) * (from[line * other + u * step] ?? 0);
-          odd += (row[u + 1] ?? 0) * (from[line * other + (u + 1) * step] ?? 0);
+          even += floatAt(row, u) * floatAt(from, line * other + u * step);
+          odd += floatAt(row, u + 1) * floatAt(from, line * other + (u + 1) * step);
         }
         to[line * other + sample * step] = Math.floor((even + odd) / 2 ** bits);
         to[line * other + (7 - sample) * step] = Math.floor((even - odd) / 2 ** bits);
@@ -130,9 +131,9 @@ function blockFitter(rounds: number) {
     worst = 0;
     let total = 0;
     for (let i = 0; i < 64; i++) {
-      const error = (target[i] ?? 0) - Math.max(0, Math.min(255, (work[i] ?? 0) + 128));
+      const error = floatAt(target, i) - Math.max(0, Math.min(255, floatAt(work, i) + 128));
       errors[i] = error;
-      const cost = (weight[i] ?? 0) * error * error;
+      const cost = floatAt(weight, i) * error * error;
       worst = Math.max(worst, cost);
       total += cost * cost;
     }
@@ -140,9 +141,9 @@ function blockFitter(rounds: number) {
   };
 
   const round = () => {
-    for (let i = 0; i < 64; i++) work[i] = (input[i] ?? 0) - 128;
+    for (let i = 0; i < 64; i++) work[i] = floatAt(input, i) - 128;
     forwardTransform(work, scratch);
-    for (let i = 0; i < 64; i++) coefficients[i] = Math.round(within(i, work[i] ?? 0));
+    for (let i = 0; i < 64; i++) coefficients[i] = Math.round(within(i, floatAt(work, i)));
   };
 
   /** Steps single coefficients for as long as that helps, and returns the score reached. */
@@ -150,7 +151,7 @@ function blockFitter(rounds: number) {
     let lowest = score(target, block);
     for (let next = 0, unchanged = 0; unchanged < 128 && searches > 0; next = (next + 1) % 128) {
       const index = next >> 1;
-      const before = block[index] ?? 0;
+      const before = valueAt(block, index);
       block[index] = within(index, before + (next & 1 ? 1 : -1));
       searches--;
       const reached = score(target, block);
@@ -173,7 +174,7 @@ function blockFitter(rounds: number) {
     for (let start = 1; start <= maxStarts && remaining > severeError && searches > 0; start++) {
       // A fixed scatter of up to half a code, different for every start.
       for (let i = 0; i < 64; i++)
-        input[i] = (target[i] ?? 0) + (((i * 37 + 11) * (start * 29 + 7)) % 65) / 64 - 0.5;
+        input[i] = floatAt(target, i) + (((i * 37 + 11) * (start * 29 + 7)) % 65) / 64 - 0.5;
       round();
       const reached = search(target, coefficients);
       if (reached >= lowest) continue;
@@ -186,8 +187,8 @@ function blockFitter(rounds: number) {
   return (target: Float64Array, best: Int16Array) => {
     let strongest = 0;
     for (let i = 0; i < 64; i++) {
-      weight[i] = visibility[target[i] ?? 0] ?? 0;
-      strongest = Math.max(strongest, weight[i] ?? 0);
+      weight[i] = floatAt(visibility, floatAt(target, i));
+      strongest = Math.max(strongest, floatAt(weight, i));
     }
     input.set(target);
     let lowest = Number.POSITIVE_INFINITY;
@@ -202,7 +203,7 @@ function blockFitter(rounds: number) {
       }
       if (next === 0) return;
       for (let i = 0; i < 64; i++)
-        input[i] = (input[i] ?? 0) + (0.5 * (errors[i] ?? 0) * (weight[i] ?? 0)) / strongest;
+        input[i] = floatAt(input, i) + (0.5 * floatAt(errors, i) * floatAt(weight, i)) / strongest;
     }
     if (rounds > 0 && remaining > acceptableError) searchAround(target, best);
   };
@@ -241,12 +242,12 @@ function writeBlock(
     length,
   });
   const sizeOf = (value: number) => 32 - Math.clz32(Math.abs(value));
-  const difference = (coefficients[0] ?? 0) - previousDc;
+  const difference = valueAt(coefficients, 0) - previousDc;
   write(dcCode(sizeOf(difference)));
   write(amplitude(difference, sizeOf(difference)));
   let zeros = 0;
   for (const index of zigzag.slice(1)) {
-    const value = coefficients[index] ?? 0;
+    const value = valueAt(coefficients, index);
     if (value === 0) {
       zeros++;
       continue;
@@ -296,11 +297,13 @@ export function encodeRgbJpeg(
     for (let left = 0; left < size; left += 8)
       for (let channel = 0; channel < 3; channel++) {
         for (let i = 0; i < 64; i++)
-          target[i] =
-            samples[(inside(top + (i >> 3)) * size + inside(left + (i & 7))) * 3 + channel] ?? 0;
+          target[i] = valueAt(
+            samples,
+            (inside(top + (i >> 3)) * size + inside(left + (i & 7))) * 3 + channel
+          );
         approach(target, coefficients);
-        writeBlock(write, coefficients, previousDc[channel] ?? 0);
-        previousDc[channel] = coefficients[0] ?? 0;
+        writeBlock(write, coefficients, valueAt(previousDc, channel));
+        previousDc[channel] = valueAt(coefficients, 0);
       }
   const frame = Buffer.from([8, size >> 8, size & 255, size >> 8, size & 255, 3]);
   return {

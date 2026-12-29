@@ -1,6 +1,7 @@
 import type { GainMapJpeg } from './gain-map-jpeg.js';
 import type { GainMapDeclaration } from './gain-map-writer.js';
 import { linearCodes, linearToSrgb } from './srgb-transfer.js';
+import { floatAt, valueAt } from './value-at.js';
 
 /** Interleaved 8-bit samples as a decoder returns them. */
 export interface Samples {
@@ -39,7 +40,7 @@ function mapReader(map: Samples, orientation: number) {
     const [above, below, down] = near(y, map.height);
     for (let channel = 0; channel < 3; channel++) {
       const at = (row: number, column: number) =>
-        map.data[(row * map.width + column) * map.channels + channel * green] ?? 0;
+        valueAt(map.data, (row * map.width + column) * map.channels + channel * green);
       const upper = at(above, left) * (1 - across) + at(above, right) * across;
       const lower = at(below, left) * (1 - across) + at(below, right) * across;
       into[channel] = (upper * (1 - down) + lower * down) / 255;
@@ -58,12 +59,12 @@ function fullGain({ gain, headroomStops }: Pick<GainMapJpeg, 'gain' | 'headroomS
   }
   const { min, max, gamma, offsetSdr, offsetHdr } = gain;
   return (light: number, sample: number, channel: number) => {
-    const low = min[channel] ?? 0;
-    const position = gamma[channel] === 1 ? sample : sample ** (1 / (gamma[channel] ?? 1));
-    const stops = low + ((max[channel] ?? 0) - low) * position;
+    const low = valueAt(min, channel);
+    const position = sample ** (1 / valueAt(gamma, channel));
+    const stops = low + (valueAt(max, channel) - low) * position;
     return Math.max(
       0,
-      (light + (offsetSdr[channel] ?? 0)) * 2 ** stops - (offsetHdr[channel] ?? 0)
+      (light + valueAt(offsetSdr, channel)) * 2 ** stops - valueAt(offsetHdr, channel)
     );
   };
 }
@@ -103,11 +104,11 @@ function squareResampler(from: number, to: number) {
         for (const { at, weight } of columns)
           for (let channel = 0; channel < 3; channel++)
             narrow[x * 3 + channel] =
-              (narrow[x * 3 + channel] ?? 0) + weight * (light[at * 3 + channel] ?? 0);
+              floatAt(narrow, x * 3 + channel) + weight * floatAt(light, at * 3 + channel);
       for (const { target, weight } of byRow[y] ?? [])
         for (let i = 0; i < narrow.length; i++)
           output[target * to * 3 + i] =
-            (output[target * to * 3 + i] ?? 0) + weight * (narrow[i] ?? 0);
+            floatAt(output, target * to * 3 + i) + weight * floatAt(narrow, i);
     },
   };
 }
@@ -142,10 +143,10 @@ export function resampleCrop(crop: GainMapCrop, size: number): { sdr: Light; hdr
       read((left + x + 0.5) / width, (top + y + 0.5) / height, gain);
       for (let channel = 0; channel < 3; channel++) {
         const at = x * 3 + channel;
-        const code = base.data[(y * base.width + x) * base.channels + channel] ?? 0;
-        const light = linearCodes[code] ?? 0;
+        const code = valueAt(base.data, (y * base.width + x) * base.channels + channel);
+        const light = floatAt(linearCodes, code);
         sdrRow[at] = light;
-        hdrRow[at] = apply(light, gain[channel] ?? 0, channel);
+        hdrRow[at] = apply(light, floatAt(gain, channel), channel);
       }
     }
     sdr.row(y, sdrRow);
@@ -167,14 +168,14 @@ export function gainMapBetween(
   headroomStops: number
 ): { samples: Uint8Array; declaration: GainMapDeclaration } {
   const stops = Float64Array.from(hdr, (light, i) =>
-    Math.log2((light + offset) / ((linearCodes[base[i] ?? 0] ?? 0) + offset))
+    Math.log2((light + offset) / (floatAt(linearCodes, valueAt(base, i)) + offset))
   );
   const range = (channel: number) => {
     let min = Number.POSITIVE_INFINITY;
     let max = Number.NEGATIVE_INFINITY;
     for (let i = channel; i < stops.length; i += 3) {
-      min = Math.min(min, stops[i] ?? 0);
-      max = Math.max(max, stops[i] ?? 0);
+      min = Math.min(min, floatAt(stops, i));
+      max = Math.max(max, floatAt(stops, i));
     }
     // A constant gain still needs a range to divide by.
     return { min, max: Math.max(max, min + 1 / 1024) };

@@ -90,7 +90,7 @@ TURBO_FLAGS = $(FILTER) $(if $(filter 1,$(FORCE)),--force)
         infra-start infra-start-admin infra-stop infra-reset infra-logs apps-start apps-stop apps-build apps-logs hdr-toolchain \
         restore-replay restore-purge-unowned migrate psql redis-cli redis-flush redis-info nats-setup-streams nats-stream-list nats-stream-info \
         coverage coverage-tasks coverage-summary crap check-crap \
-        worktree-remove ci clean toolchain
+        worktree-remove ci clean toolchain adopt-skills
 
 help: ## Show commands and selectors
 	@echo "WallpaperDB — project=$(COMPOSE_PROJECT_NAME), ingress=http://localhost:$(INGRESS_PORT)"
@@ -111,6 +111,9 @@ install: ## Install dependencies and initialize this worktree
 
 toolchain: ## Verify effective project executables and version pins
 	@node scripts/toolchain.ts
+
+adopt-skills: ## Sync categorized skills in .agents/skills for Claude Code and Antigravity
+	@node scripts/adopt-skills.ts
 
 dev: ## Watch all app containers, or one workspace with PACKAGE
 ifneq ($(strip $(PACKAGE)),)

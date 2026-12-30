@@ -3,7 +3,10 @@ export type {
   Occurrence,
   ProjectionChange,
   ProjectionOutcome,
-  ProjectionWrite,
 } from './contract.js';
-export { ProjectCatalogue, ProjectionStore, ProjectionUnavailable } from './contract.js';
-export { projectionLayer } from './implementation.js';
+export { ProjectCatalogue, ProjectionUnavailable } from './contract.js';
+export {
+  compatibleMeasurements,
+  tombstoneCutoffs,
+  tombstoneSweepInterval,
+} from './policy.js';

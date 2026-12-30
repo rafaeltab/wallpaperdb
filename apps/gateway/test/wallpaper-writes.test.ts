@@ -1,3 +1,6 @@
+import { it as effectIt } from '@effect/vitest';
+import { Clock, Effect, Fiber } from 'effect';
+import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
 import type { ProjectionChange } from '../src/capabilities/projection/index.js';
 import {
@@ -186,7 +189,7 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
     });
   });
 
-  it('holds later changes back until failing storage answers again', async () => {
+  it('holds later changes back until failing storage answers again, then stops probing', async () => {
     await openSearch.withSearchServer(async (server, gateway) => {
       server.failing.add('read').add('write');
       openSearch.expectUnavailable(
@@ -199,6 +202,58 @@ describe('Concurrent wallpaper writes', drivenAdapterIntegrationTests, () => {
       expect(server.count('read asset-capabilities/asset-held')).toBe(0);
       server.failing.clear();
       openSearch.expectAllApplied(await Promise.all(held));
+      const probesAfterRecovery = server.count('read wallpapers/availability');
+      openSearch.expectApplied(
+        await openSearch.apply(gateway, buildWallpaperPublished('after-recovery'))
+      );
+      expect(server.count('read wallpapers/availability')).toBe(probesAfterRecovery);
     });
   });
+
+  effectIt.effect(
+    'holds a change for 20 seconds before letting it try again while storage stays down',
+    () =>
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        let sleeps = 0;
+        const observedClock: Clock.Clock = {
+          currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+          currentTimeMillis: clock.currentTimeMillis,
+          monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+          monotonicTimeNanos: clock.monotonicTimeNanos,
+          currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+          currentTimeNanos: clock.currentTimeNanos,
+          sleep: (duration) =>
+            Effect.suspend(() => {
+              sleeps++;
+              return clock.sleep(duration);
+            }),
+        };
+        const { server, gateway } = yield* openSearch.acquireSearchServer();
+        server.failing.add('read').add('write');
+        openSearch.expectUnavailable(
+          yield* gateway.project.record(buildWallpaperPublished('down')).pipe(Effect.result)
+        );
+        const held = yield* Effect.forkChild(
+          gateway.project
+            .record(buildWallpaperPublished('still-down'))
+            .pipe(Effect.provideService(Clock.Clock, observedClock), Effect.result)
+        );
+        // Wait for timeoutOption('20 seconds') and the first retry sleep after probe #1.
+        yield* Effect.promise(async () => {
+          await expect.poll(() => sleeps).toBe(2);
+        });
+        yield* TestClock.adjust('19 seconds');
+        // If the hold were shorter than 20 seconds, timeoutOption would interrupt probing before
+        // probe #2 schedules the 3rd sleep, and asset-still-down would be read immediately.
+        yield* Effect.promise(async () => {
+          await expect.poll(() => sleeps).toBe(3);
+        });
+        expect(server.count('read asset-capabilities/asset-still-down')).toBe(0);
+        expect(held.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust('1 second');
+        openSearch.expectUnavailable(yield* Fiber.join(held));
+        expect(server.count('read asset-capabilities/asset-still-down')).toBe(1);
+      })
+  );
 });

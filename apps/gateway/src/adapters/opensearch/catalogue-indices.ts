@@ -1,11 +1,14 @@
 import type { Client } from '@opensearch-project/opensearch';
 import { Effect } from 'effect';
-import { assetCapabilitiesIndexMapping } from './asset-capabilities.js';
-import { assetColorsIndexMapping } from './asset-colors.js';
 import { searchBackfillStore } from './backfills.js';
 import type { SearchRequest } from './conditional-write.js';
 import { ensureIndex } from './indices.js';
-import { profilesIndexMapping, wallpapersIndexMapping } from './mappings.js';
+import {
+  assetCapabilitiesIndexMapping,
+  assetColorsIndexMapping,
+  profilesIndexMapping,
+  wallpapersIndexMapping,
+} from './mappings.js';
 
 export interface IndexOptions {
   readonly wallpaperIndex?: string;

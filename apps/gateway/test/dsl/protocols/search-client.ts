@@ -72,7 +72,7 @@ export class SearchAdapterClient extends CatalogueReadClient {
   }
 
   apply(change: ProjectionChange) {
-    return settle(this.adapter.projectionStore.apply(change));
+    return settle(this.adapter.project.record(change));
   }
 }
 

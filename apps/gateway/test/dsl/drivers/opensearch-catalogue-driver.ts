@@ -74,7 +74,7 @@ export function acquireOpenSearchScopedDriver(
       record: (change) => scoped.project.record(change),
       getWallpaper: (id) => scoped.adapter.read.wallpaper(id),
       getProfile: (id) => scoped.adapter.read.profile(id),
-      sweepTombstones: () => scoped.retention.sweep(),
+      sweepTombstones: () => scoped.project.sweepTombstones(),
     }))
   );
 }

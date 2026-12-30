@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { ProjectionUnavailable } from '../src/capabilities/projection/index.js';
+import { originalOnlyDelivery } from './dsl/domain/assets.js';
 import { buildProfile } from './dsl/domain/catalogue.js';
 import {
+  buildAssetCapabilitiesAnnounced,
   buildAssetColorsMeasured,
   buildProfilePublished,
   buildWallpaperPublished,
 } from './dsl/domain/events.js';
 import { gatewayDsl } from './dsl/index.js';
-import { capabilityTests } from './tags.js';
+import { drivenAdapterIntegrationTests } from './tags.js';
 
+const { openSearch } = gatewayDsl;
 const occurrence = {
   source: 'wallpaperdb/color-extractor',
   id: 'colors-1',
@@ -59,7 +61,7 @@ function withoutRed(replacement: Record<string, { coverage: number; quality: num
   return { descriptor: { ...valid.descriptor, named: { ...named, ...replacement } } };
 }
 
-describe('Catalogue projection', capabilityTests, () => {
+describe('Catalogue projection', drivenAdapterIntegrationTests, () => {
   it.each([
     ['an unsupported version', { descriptor: { ...valid.descriptor, version: 'unsupported' } }],
     ['no layers', { descriptor: { ...valid.descriptor, layers: [] } }],
@@ -116,143 +118,134 @@ describe('Catalogue projection', capabilityTests, () => {
       { provenance: { ...valid.provenance, originalSha256: 'a'.repeat(65) } },
     ],
   ])('rejects %s without changing persistence', async (_name, invalid) => {
-    const projection = gatewayDsl.projection.inProcess();
-
-    const result = await projection.record({ ...valid, ...invalid });
-
-    projection.expectRejected(result, 'incompatible-color-measurements');
-    projection.expectNoChanges();
-  });
-
-  it('rejects Asset colors from another algorithm revision without changing persistence', async () => {
-    const projection = gatewayDsl.projection.inProcess();
-    const measured = buildAssetColorsMeasured('asset', 'source');
-
-    const result = await projection.record({
-      ...measured,
-      descriptor: { ...measured.descriptor, version: 'unsupported' },
+    await openSearch.withSearchServer(async (server, gateway) => {
+      const outcome = await gateway.apply({ ...valid, ...invalid });
+      expect(outcome).toEqual({ _tag: 'Rejected', reason: 'incompatible-color-measurements' });
+      expect(server.events).toEqual([]);
     });
-
-    projection.expectRejected(result, 'incompatible-color-measurements');
-    projection.expectNoChanges();
   });
 
   it('accepts a float32 quality that rounds just below its cutoff', async () => {
-    const projection = gatewayDsl.projection.inProcess();
-    // The extractor emits float32 qualities, and float32 0.9 is below the cutoff 0.9.
-    const event = {
-      ...valid,
-      ...withAnchor({
-        level: strictest,
-        anchor: measuredAnchor,
-        coverage: 10000,
-        quality: Math.fround(0.9),
-      }),
-    };
-
-    const result = await projection.record(event);
-
-    projection.expectCompleted(result);
-    expect(projection.recordedChanges).toEqual([event]);
+    await openSearch.withSearchServer(async (server, gateway) => {
+      // The extractor emits float32 qualities, and float32 0.9 is below the cutoff 0.9.
+      const event = {
+        ...valid,
+        ...withAnchor({
+          level: strictest,
+          anchor: measuredAnchor,
+          coverage: 10000,
+          quality: Math.fround(0.9),
+        }),
+      };
+      expect(await gateway.apply(event)).toEqual({ _tag: 'Completed' });
+      expect(server.documentsIn('asset-colors')).toEqual([
+        {
+          assetId: event.assetId,
+          sourceId: event.sourceId,
+          measured: {
+            revision: event.revision,
+            descriptor: event.descriptor,
+            provenance: event.provenance,
+            occurrence: event.occurrence,
+          },
+        },
+      ]);
+    });
   });
 
-  it('publishes validated measurements with their provenance for complete atomic indexing', async () => {
-    const projection = gatewayDsl.projection.inProcess();
-    const event = buildAssetColorsMeasured('asset', 'source');
-
-    const result = await projection.record(event);
-
-    projection.expectCompleted(result);
-    expect(projection.recordedChanges).toEqual([event]);
+  it('publishes validated measurements with their provenance and ignores replays', async () => {
+    await openSearch.withSearchServer(async (server, gateway) => {
+      const event = buildAssetColorsMeasured('asset', 'source');
+      expect(await gateway.apply(event)).toEqual({ _tag: 'Completed' });
+      expect(await gateway.apply(event)).toEqual({ _tag: 'Ignored' });
+      expect(server.documentsIn('asset-colors')).toEqual([
+        {
+          assetId: event.assetId,
+          sourceId: event.sourceId,
+          measured: {
+            revision: event.revision,
+            descriptor: event.descriptor,
+            provenance: event.provenance,
+            occurrence: event.occurrence,
+          },
+        },
+      ]);
+    });
   });
 
   it('publishes quantized named strength while preserving its nonzero quality', async () => {
-    const projection = gatewayDsl.projection.inProcess();
-    const measured = buildAssetColorsMeasured('asset', 'source');
-    // Frozen corpus-features: hue counts [1366 x 4, 1365 x 8] round strength to 0 bp, quality 1.
-    const event = {
-      ...measured,
-      descriptor: {
-        ...measured.descriptor,
-        named: {
-          ...measured.descriptor.named,
-          monochromatic: { coverage: 0, quality: 1 },
+    await openSearch.withSearchServer(async (server, gateway) => {
+      const measured = buildAssetColorsMeasured('asset', 'source');
+      // Frozen corpus-features: hue counts [1366 x 4, 1365 x 8] round strength to 0 bp, quality 1.
+      const event = {
+        ...measured,
+        descriptor: {
+          ...measured.descriptor,
+          named: {
+            ...measured.descriptor.named,
+            monochromatic: { coverage: 0, quality: 1 },
+          },
         },
-      },
-    };
-
-    const result = await projection.record(event);
-
-    projection.expectCompleted(result);
-    expect(projection.recordedChanges).toEqual([event]);
+      };
+      expect(await gateway.apply(event)).toEqual({ _tag: 'Completed' });
+      expect(server.documentsIn('asset-colors')).toEqual([
+        {
+          assetId: event.assetId,
+          sourceId: event.sourceId,
+          measured: {
+            revision: event.revision,
+            descriptor: event.descriptor,
+            provenance: event.provenance,
+            occurrence: event.occurrence,
+          },
+        },
+      ]);
+    });
   });
 
-  it('preserves occurrence identity and creates a deterministic publication snapshot', async () => {
-    const projection = gatewayDsl.projection.inProcess();
-    const published = buildWallpaperPublished('wallpaper', {
-      profileId: 'profile',
-      assetId: 'asset',
-      sourceId: 'source',
-      source: occurrence.source,
-      eventId: occurrence.id,
-      occurredAt: occurrence.occurredAt,
+  it('joins a published Wallpaper with its Asset capabilities for discovery', async () => {
+    await openSearch.withSearchServer(async (_server, gateway) => {
+      const published = buildWallpaperPublished('wallpaper', {
+        profileId: 'profile',
+        assetId: 'asset',
+        sourceId: 'source',
+        source: occurrence.source,
+        eventId: occurrence.id,
+        occurredAt: occurrence.occurredAt,
+      });
+      expect(await gateway.apply(published)).toEqual({ _tag: 'Completed' });
+      expect(await gateway.readWallpaper('wallpaper')).toBeNull();
+      expect(
+        await gateway.apply(buildAssetCapabilitiesAnnounced('asset', '1', originalOnlyDelivery))
+      ).toEqual({ _tag: 'Completed' });
+      expect(await gateway.readWallpaper('wallpaper')).toMatchObject({
+        wallpaperId: 'wallpaper',
+        profileId: 'profile',
+        asset: { id: 'asset' },
+      });
     });
-
-    const result = await projection.record(published);
-
-    projection.expectCompleted(result);
-    expect(projection.recordedChanges).toEqual([published]);
   });
 
   it('propagates typed persistence unavailability', async () => {
-    const unavailable = new ProjectionUnavailable({ cause: 'controlled outage' });
-    const projection = gatewayDsl.projection.inProcess(unavailable);
-
-    const result = await projection.record(buildAssetColorsMeasured('asset', 'source'));
-
-    projection.expectUnavailable(result, unavailable);
+    await openSearch.withSearchServer(async (server, gateway) => {
+      server.failing.add('read');
+      openSearch.expectUnavailable(
+        await openSearch.apply(gateway, buildAssetColorsMeasured('asset', 'source'))
+      );
+    });
   });
 
-  it('translates unchanged persistence writes into ignored outcomes', async () => {
-    const projection = gatewayDsl.projection.inProcess({ _tag: 'Unchanged' });
-    const published = buildWallpaperPublished('wallpaper', {
-      profileId: 'profile',
-      assetId: 'asset',
-      sourceId: 'source',
-      source: occurrence.source,
-      eventId: occurrence.id,
-      occurredAt: occurrence.occurredAt,
+  it('projects profile snapshots and ignores equal or older versions', async () => {
+    await openSearch.withSearchServer(async (_server, gateway) => {
+      const profile = buildProfile('profile', 'artist');
+      const change = buildProfilePublished(profile, {
+        source: occurrence.source,
+        eventId: occurrence.id,
+        occurredAt: occurrence.occurredAt,
+      });
+      expect(await gateway.apply(change)).toEqual({ _tag: 'Completed' });
+      expect(await gateway.apply(change)).toEqual({ _tag: 'Ignored' });
+      expect(await gateway.readProfile('profile')).toEqual(profile);
     });
-
-    projection.expectIgnored(await projection.record(published));
-  });
-
-  it('translates rejected persistence writes into invalid-projection rejections', async () => {
-    const projection = gatewayDsl.projection.inProcess({ _tag: 'Rejected' });
-    const published = buildWallpaperPublished('wallpaper', {
-      profileId: 'profile',
-      assetId: 'asset',
-      sourceId: 'source',
-      source: occurrence.source,
-      eventId: occurrence.id,
-      occurredAt: occurrence.occurredAt,
-    });
-
-    projection.expectRejected(await projection.record(published), 'invalid-projection');
-  });
-
-  it('publishes profile snapshots through the transactional port', async () => {
-    const projection = gatewayDsl.projection.inProcess();
-    const profile = buildProfile('profile', 'artist');
-    const change = buildProfilePublished(profile, {
-      source: occurrence.source,
-      eventId: occurrence.id,
-      occurredAt: occurrence.occurredAt,
-    });
-
-    const result = await projection.record(change);
-
-    projection.expectCompleted(result);
-    expect(projection.recordedChanges).toEqual([change]);
   });
 });

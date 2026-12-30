@@ -18,9 +18,7 @@ import {
   ProjectCatalogue,
   type ProjectionChange,
   type ProjectionOutcome,
-  ProjectionStore,
   ProjectionUnavailable,
-  projectionLayer,
 } from '../../../src/capabilities/projection/index.js';
 import { ChangeSignal, Tally } from './change-signal.js';
 import { ConsumerSignals } from './consumer-signals.js';
@@ -110,25 +108,20 @@ export class ControlledNatsProjection implements ProjectCatalogue {
   }
 }
 
-/** The real projection capability over a store that applies each occurrence once. */
+/** A projection stub that records each occurrence once. */
 export async function projectOccurrences() {
   const changes: ProjectionChange[] = [];
   const occurrences = new Set<string>();
-  const store = ProjectionStore.of({
-    apply: (change) =>
+  const project = ProjectCatalogue.of({
+    record: (change) =>
       Effect.sync(() => {
         changes.push(change);
         const identity = JSON.stringify([change.occurrence.source, change.occurrence.id]);
-        if (occurrences.has(identity)) return { _tag: 'Unchanged' };
+        if (occurrences.has(identity)) return { _tag: 'Ignored' };
         occurrences.add(identity);
-        return { _tag: 'Applied' };
+        return { _tag: 'Completed' };
       }),
   });
-  const project = await Effect.runPromise(
-    ProjectCatalogue.pipe(
-      Effect.provide(projectionLayer.pipe(Layer.provide(Layer.succeed(ProjectionStore, store))))
-    )
-  );
   return { project, changes, occurrences };
 }
 

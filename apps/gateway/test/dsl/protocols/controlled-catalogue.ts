@@ -11,13 +11,14 @@ import {
   type SearchSelection,
   type Wallpaper,
 } from '../../../src/capabilities/catalogue/index.js';
-import type {
-  AssetSnapshot,
-  ProjectionChange,
-  ProjectionStore,
-  ProjectionWrite,
+import {
+  type AssetSnapshot,
+  compatibleMeasurements,
+  type ProjectCatalogue,
+  type ProjectionChange,
+  type ProjectionOutcome,
+  tombstoneCutoffs,
 } from '../../../src/capabilities/projection/index.js';
-import type { TombstoneStore } from '../../../src/capabilities/tombstones/index.js';
 import {
   type MeasuredWallpaper,
   pageProfiles,
@@ -106,7 +107,7 @@ function profileVersion(record: ProfileRecord | undefined): number {
   return record.kind === 'live' ? record.profile.version : record.version;
 }
 
-export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore, TombstoneStore {
+export class ControlledCatalogueStore implements CatalogueRead, ProjectCatalogue {
   readonly selections: SearchSelection[] = [];
   readonly profileSelections: ProfileSearchSelection[] = [];
   unavailable = false;
@@ -149,15 +150,18 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
     this.clearAssetColors(assetId);
   }
 
-  readonly apply = Effect.fn('test.catalogue.apply')(function* (
+  readonly record = Effect.fn('test.catalogue.record')(function* (
     this: ControlledCatalogueStore,
     change: ProjectionChange
-  ): Effect.fn.Return<ProjectionWrite> {
+  ): Effect.fn.Return<ProjectionOutcome> {
+    if (change._tag === 'AssetColorsMeasured' && !compatibleMeasurements(change)) {
+      return { _tag: 'Rejected', reason: 'incompatible-color-measurements' };
+    }
     const now = DateTime.formatIso(yield* DateTime.now);
     switch (change._tag) {
       case 'AssetCapabilitiesAnnounced': {
         const existing = this.assets.get(change.snapshot.assetId);
-        if (existing?.kind === 'ended') return { _tag: 'Unchanged' };
+        if (existing?.kind === 'ended') return { _tag: 'Ignored' };
         if (change.snapshot.terminal) {
           this.markAssetEnded(change.snapshot.assetId, now);
           for (const [id, record] of this.wallpapers) {
@@ -168,11 +172,11 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
           for (const [id, item] of this.directWallpapers) {
             if (item.asset.id === change.snapshot.assetId) this.directWallpapers.delete(id);
           }
-          return { _tag: 'Applied' };
+          return { _tag: 'Completed' };
         }
         const revision = BigInt(change.snapshot.revision);
         if (existing?.kind === 'live' && existing.revision >= revision) {
-          return { _tag: 'Unchanged' };
+          return { _tag: 'Ignored' };
         }
         this.assets.set(change.snapshot.assetId, {
           kind: 'live',
@@ -180,37 +184,37 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
           capabilities: expandAssetCapabilities(change.snapshot),
           announcedAt: change.occurrence.occurredAt,
         });
-        return { _tag: 'Applied' };
+        return { _tag: 'Completed' };
       }
       case 'AssetColorsMeasured': {
-        if (this.assets.get(change.assetId)?.kind === 'ended') return { _tag: 'Unchanged' };
+        if (this.assets.get(change.assetId)?.kind === 'ended') return { _tag: 'Ignored' };
         const key = `${change.assetId}:${change.sourceId}`;
         const existing = this.colors.get(key);
         if (existing !== undefined && existing.revision >= change.revision) {
-          return { _tag: 'Unchanged' };
+          return { _tag: 'Ignored' };
         }
         this.colors.set(key, {
           revision: change.revision,
           descriptor: change.descriptor,
           measuredAt: change.occurrence.occurredAt,
         });
-        return { _tag: 'Applied' };
+        return { _tag: 'Completed' };
       }
       case 'WallpaperDeleted': {
         const current = this.wallpapers.get(change.wallpaperId);
-        if (current?.kind === 'tombstone') return { _tag: 'Unchanged' };
+        if (current?.kind === 'tombstone') return { _tag: 'Ignored' };
         this.directWallpapers.delete(change.wallpaperId);
         this.markAssetEnded(change.assetId, now);
         this.wallpapers.set(change.wallpaperId, { kind: 'tombstone', storedAt: now });
-        return { _tag: 'Applied' };
+        return { _tag: 'Completed' };
       }
       case 'WallpaperPublished': {
         const current = this.wallpapers.get(change.wallpaperId);
-        if (current?.kind === 'tombstone') return { _tag: 'Unchanged' };
+        if (current?.kind === 'tombstone') return { _tag: 'Ignored' };
         if (current?.kind === 'live' && current.version >= change.version) {
-          return { _tag: 'Unchanged' };
+          return { _tag: 'Ignored' };
         }
-        if (this.assets.get(change.assetId)?.kind === 'ended') return { _tag: 'Unchanged' };
+        if (this.assets.get(change.assetId)?.kind === 'ended') return { _tag: 'Ignored' };
         this.wallpapers.set(change.wallpaperId, {
           kind: 'live',
           wallpaperId: change.wallpaperId,
@@ -220,25 +224,35 @@ export class ControlledCatalogueStore implements CatalogueRead, ProjectionStore,
           sourceId: change.sourceId,
           uploadedAt: change.occurrence.occurredAt,
         });
-        return { _tag: 'Applied' };
+        return { _tag: 'Completed' };
       }
       case 'ProfilePublished': {
         const existing = this.profileRecords.get(change.profile.id);
-        if (profileVersion(existing) >= change.profile.version) return { _tag: 'Unchanged' };
+        if (profileVersion(existing) >= change.profile.version) return { _tag: 'Ignored' };
         this.profileRecords.set(change.profile.id, { kind: 'live', profile: change.profile });
-        return { _tag: 'Applied' };
+        return { _tag: 'Completed' };
       }
       case 'ProfileDeleted': {
         const existing = this.profileRecords.get(change.profileId);
-        if (profileVersion(existing) >= change.version) return { _tag: 'Unchanged' };
+        if (profileVersion(existing) >= change.version) return { _tag: 'Ignored' };
         this.profileRecords.set(change.profileId, {
           kind: 'tombstone',
           version: change.version,
           storedAt: now,
         });
-        return { _tag: 'Applied' };
+        return { _tag: 'Completed' };
       }
     }
+  });
+
+  readonly sweepTombstones = Effect.fn('test.catalogue.sweep')(function* (
+    this: ControlledCatalogueStore
+  ) {
+    const { tombstonesBefore, endedAssetsBefore } = tombstoneCutoffs(yield* DateTime.now);
+    return (
+      (yield* this.removeStoredUntil(tombstonesBefore)) +
+      (yield* this.removeEndedAssetsUntil(endedAssetsBefore))
+    );
   });
 
   removeStoredUntil(instant: string) {

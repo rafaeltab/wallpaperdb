@@ -127,8 +127,8 @@ describe('Catalogue backfill', capabilityTests, () => {
         read: () =>
           Effect.gen(function* () {
             const page = { changes: [published(profile('a', 2)), published(profile('b', 2))] };
-            yield* catalogue.apply(published(profile('a', 3)));
-            yield* catalogue.apply(deleted('b', 3));
+            yield* catalogue.record(published(profile('a', 3)));
+            yield* catalogue.record(deleted('b', 3));
             return page;
           }),
       });
@@ -157,7 +157,7 @@ describe('Catalogue backfill', capabilityTests, () => {
       ]);
       const forget = Effect.gen(function* () {
         profiles.delete('erased');
-        yield* catalogue.apply(deleted('erased', 2));
+        yield* catalogue.record(deleted('erased', 2));
         yield* catalogue.removeStoredUntil(DateTime.formatIso(yield* DateTime.now));
       });
       return { catalogue, profiles, forget };
@@ -394,7 +394,7 @@ describe('Catalogue backfill', capabilityTests, () => {
             reads++;
             return page;
           }),
-        beforeWrite: () => Effect.succeed({ _tag: 'Rejected' }),
+        beforeWrite: () => Effect.succeed({ _tag: 'Rejected', reason: 'invalid-projection' }),
       });
 
       yield* dsl.backfills.advance();

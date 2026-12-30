@@ -83,7 +83,7 @@ export class RealStackCatalogueDriver
   async sweepTombstones(): Promise<number> {
     const fixture = await acquireSearchFixture(this.stack.search.options);
     try {
-      return await Effect.runPromise(fixture.retention.sweep());
+      return await Effect.runPromise(fixture.project.sweepTombstones());
     } finally {
       await fixture.dispose();
     }

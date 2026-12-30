@@ -71,3 +71,24 @@ export const profilesIndexMapping = {
     deletedAt: { type: 'date' },
   },
 };
+
+export const assetCapabilitiesIndexMapping = {
+  properties: {
+    assetId: { type: 'keyword' },
+    wallpaperId: { type: 'keyword' },
+    terminal: { type: 'boolean' },
+    revision: { type: 'long' },
+    deletedAt: { type: 'date' },
+    announcedAt: { type: 'date' },
+    snapshot: { type: 'object', enabled: false },
+  },
+};
+
+export const assetColorsIndexMapping = {
+  properties: {
+    assetId: { type: 'keyword' },
+    sourceId: { type: 'keyword' },
+    wallpaperId: { type: 'keyword' },
+    measured: { type: 'object', enabled: false },
+  },
+};

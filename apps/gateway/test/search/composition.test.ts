@@ -341,10 +341,10 @@ describe('Gateway composition with real adapters', () => {
                 occurredAt: timestamp,
               })
             )
-          ).toEqual({ _tag: 'Applied' });
+          ).toEqual({ _tag: 'Completed' });
           expect(
             await search.apply(buildAssetCapabilitiesAnnounced('asset-shared-wallpaper', '1'))
-          ).toEqual({ _tag: 'Applied' });
+          ).toEqual({ _tag: 'Completed' });
           expect(
             await search.apply(
               buildProfilePublished(
@@ -356,7 +356,7 @@ describe('Gateway composition with real adapters', () => {
                 { source: 'test', eventId: `profile-${name}`, occurredAt: timestamp }
               )
             )
-          ).toEqual({ _tag: 'Applied' });
+          ).toEqual({ _tag: 'Completed' });
         }
 
         expect(await first.readWallpaper('shared-wallpaper')).toMatchObject({

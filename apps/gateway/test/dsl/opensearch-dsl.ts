@@ -278,7 +278,7 @@ function acquireEmptiedOpenSearchDsl(store: LiveOpenSearchProtocol) {
         expect(outcome).toEqual({ _tag: 'Ignored' });
       }),
     expectSweptTombstones: (count: number) =>
-      Effect.map(scoped.retention.sweep(), (swept) => {
+      Effect.map(scoped.project.sweepTombstones(), (swept) => {
         expect(swept).toBe(count);
       }),
   }));

@@ -12,17 +12,10 @@ import {
   type SearchSelection,
   type Wallpaper,
 } from '../../../src/capabilities/catalogue/index.js';
-import {
+import type {
   ProjectCatalogue,
-  type ProjectionChange,
-  ProjectionStore,
-  projectionLayer,
+  ProjectionChange,
 } from '../../../src/capabilities/projection/index.js';
-import {
-  TombstoneRetention,
-  TombstoneStore,
-  tombstoneRetentionLayer,
-} from '../../../src/capabilities/tombstones/index.js';
 import {
   CatalogueServiceQueries,
   ControlledCursors,
@@ -40,12 +33,14 @@ export class InProcessCatalogueDriver
 
   constructor(
     readonly catalogue: Catalogue,
-    readonly projection: ProjectCatalogue,
-    readonly retention: TombstoneRetention,
     readonly store: ControlledCatalogueStore,
     readonly cursors: ControlledCursors
   ) {
     super();
+  }
+
+  get projection(): ProjectCatalogue {
+    return this.store;
   }
 
   get wallpaperSelections(): readonly SearchSelection[] {
@@ -85,11 +80,11 @@ export class InProcessCatalogueDriver
   }
 
   record(change: ProjectionChange): Promise<ProjectionResult> {
-    return captureProjection(this.projection.record(change));
+    return captureProjection(this.store.record(change));
   }
 
   sweepTombstones(): Promise<number> {
-    return Effect.runPromise(this.retention.sweep());
+    return Effect.runPromise(this.store.sweepTombstones());
   }
 }
 
@@ -97,32 +92,19 @@ export function createInProcessCatalogueDriverEffect(): Effect.Effect<InProcessC
   return Effect.gen(function* () {
     const store = new ControlledCatalogueStore();
     const cursors = new ControlledCursors();
-    const capabilitiesLayer = Layer.mergeAll(
-      catalogueLayer(),
-      projectionLayer,
-      tombstoneRetentionLayer
-    ).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(CatalogueRead, store),
-          Layer.succeed(CatalogueCursors, cursors),
-          Layer.succeed(ProjectionStore, store),
-          Layer.succeed(TombstoneStore, store)
+    const catalogue = yield* Catalogue.pipe(
+      Effect.provide(
+        catalogueLayer().pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(CatalogueRead, store),
+              Layer.succeed(CatalogueCursors, cursors)
+            )
+          )
         )
       )
     );
-    const services = yield* Effect.all({
-      catalogue: Catalogue,
-      projection: ProjectCatalogue,
-      retention: TombstoneRetention,
-    }).pipe(Effect.provide(capabilitiesLayer));
-    return new InProcessCatalogueDriver(
-      services.catalogue,
-      services.projection,
-      services.retention,
-      store,
-      cursors
-    );
+    return new InProcessCatalogueDriver(catalogue, store, cursors);
   });
 }
 
@@ -135,25 +117,13 @@ export function acquireInProcessScopedDriver(): Effect.Effect<
   never,
   Scope.Scope
 > {
-  return Effect.gen(function* () {
+  return Effect.sync(() => {
     const store = new ControlledCatalogueStore();
-    const services = yield* Layer.build(
-      Layer.merge(projectionLayer, tombstoneRetentionLayer).pipe(
-        Layer.provide(
-          Layer.merge(Layer.succeed(ProjectionStore, store), Layer.succeed(TombstoneStore, store))
-        )
-      )
-    );
-    const { project, retention } = yield* Effect.all({
-      project: ProjectCatalogue,
-      retention: TombstoneRetention,
-    }).pipe(Effect.provide(services));
-
     return {
-      record: (change) => project.record(change),
+      record: (change) => store.record(change),
       getWallpaper: (id) => store.wallpaper(id),
       getProfile: (id) => store.profile(id),
-      sweepTombstones: () => retention.sweep(),
+      sweepTombstones: () => store.sweepTombstones(),
     };
   });
 }

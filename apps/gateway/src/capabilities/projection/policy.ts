@@ -5,7 +5,28 @@ import {
   COLOR_MEASUREMENT_VERSION,
   COLOR_REFERENCE_COMMIT,
 } from '@wallpaperdb/events/color-vocabulary';
-import type { ProjectionChange } from './contract.js';
+import { DateTime } from 'effect';
+import type { ColorDescriptor } from '../catalogue/index.js';
+import type { ColorProvenance } from './contract.js';
+
+const tombstoneRetention = { days: 14 } as const;
+/** Events from before the end can arrive until then: after 7 days in their stream, 14 in quarantine
+ * and 7 in the stream again. */
+const endedAssetRetention = { days: 28 } as const;
+
+export const tombstoneSweepInterval = '1 hour' as const;
+
+export function tombstoneCutoffs(now: DateTime.Utc): {
+  readonly tombstonesBefore: string;
+  readonly endedAssetsBefore: string;
+} {
+  return {
+    tombstonesBefore: DateTime.formatIso(DateTime.subtract(now, tombstoneRetention)),
+    endedAssetsBefore: DateTime.formatIso(DateTime.subtract(now, endedAssetRetention)),
+  };
+}
+
+const originalHashPattern = /^[a-f0-9]{64}$/;
 
 function validPair(coverage: number, quality: number): boolean {
   return (
@@ -18,17 +39,19 @@ function validPair(coverage: number, quality: number): boolean {
     Math.fround(quality) === quality
   );
 }
-export function compatibleMeasurements(
-  change: Extract<ProjectionChange, { _tag: 'AssetColorsMeasured' }>
-): boolean {
-  const { descriptor, provenance } = change;
+
+export function compatibleMeasurements(measured: {
+  readonly descriptor: ColorDescriptor;
+  readonly provenance: ColorProvenance;
+}): boolean {
+  const { descriptor, provenance } = measured;
   if (
     descriptor.version !== COLOR_MEASUREMENT_VERSION ||
     descriptor.sampleCount !== 16384 ||
     descriptor.layers.length !== 5 ||
     provenance.referenceCommit !== COLOR_REFERENCE_COMMIT ||
     provenance.anchorsSha256 !== COLOR_ANCHORS_SHA256 ||
-    !/^[a-f0-9]{64}$/.test(provenance.originalSha256)
+    !originalHashPattern.test(provenance.originalSha256)
   )
     return false;
   if (

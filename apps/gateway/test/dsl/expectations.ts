@@ -26,8 +26,8 @@ export function expectVisible<A>(
   return found;
 }
 
-const applied = { _tag: 'Success', success: { _tag: 'Applied' } };
-const unchanged = { _tag: 'Success', success: { _tag: 'Unchanged' } };
+const applied = { _tag: 'Success', success: { _tag: 'Completed' } };
+const unchanged = { _tag: 'Success', success: { _tag: 'Ignored' } };
 const unavailable = { _tag: 'Failure', failure: { _tag: 'ProjectionUnavailable' } };
 
 export function expectWriteApplied(outcome: SearchWriteOutcome) {

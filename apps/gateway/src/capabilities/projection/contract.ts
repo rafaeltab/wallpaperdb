@@ -13,7 +13,7 @@ export interface Occurrence {
   readonly occurredAt: string;
 }
 
-interface ColorProvenance {
+export interface ColorProvenance {
   readonly referenceCommit: string;
   readonly anchorsSha256: string;
   readonly originalSha256: string;
@@ -89,37 +89,6 @@ export class ProjectionUnavailable extends Schema.TaggedError<ProjectionUnavaila
   { cause: Schema.Defect() }
 ) {}
 
-export type ProjectionWrite =
-  | { readonly _tag: 'Applied' }
-  | { readonly _tag: 'Unchanged' }
-  | { readonly _tag: 'Rejected' };
-
-/** Each target mutation is atomic. A complete compatible utility bank and its readiness
- * marker commit together with the measurement snapshot. Metadata updates preserve the
- * entire bank, including values unavailable in stored source. Replays never reset
- * enrichment; enrichment before upload is durable but invisible to Catalogue readers.
- * Colors converge by precise occurrence time and identity. A wallpaper
- * deletion replaces everything stored about it with a tombstone, also when nothing was
- * stored yet, and no change replaces that tombstone. Profile
- * snapshots only advance version. A Profile deletion counts as a version: no read
- * returns the deleted Profile, and until its tombstone is swept only a later version
- * replaces it. Asset colors reach a Wallpaper once both name the same Asset and Source,
- * in either order. A published Wallpaper and its Asset's snapshot also meet in either
- * order. Each owner's version orders only its own facts; an equal version changes nothing,
- * but completes an interrupted join.
- * A terminal snapshot removes the Wallpaper with its contributor, and no later change
- * restores it. A Wallpaper deletion and a terminal snapshot each end the Asset: they remove
- * its stored colors, and no later or concurrent change stores them again. Reads see completed
- * writes. Independent target documents and the broker acknowledgement do not share a
- * transaction. */
-export interface ProjectionStore {
-  apply(change: ProjectionChange): Effect.Effect<ProjectionWrite, ProjectionUnavailable>;
-}
-
-export const ProjectionStore = Context.Service<ProjectionStore>(
-  'wallpaperdb.gateway.projection.ProjectionStore'
-);
-
 export type ProjectionOutcome =
   | { readonly _tag: 'Completed' }
   | { readonly _tag: 'Ignored' }
@@ -128,6 +97,23 @@ export type ProjectionOutcome =
       readonly reason: 'incompatible-color-measurements' | 'invalid-projection';
     };
 
+/** Each target mutation is atomic. A complete compatible utility bank and its readiness
+ * marker commit together with the measurement snapshot. Metadata updates preserve the
+ * entire bank, including values unavailable in stored source. Replays never reset
+ * enrichment; enrichment before upload is durable but invisible to Catalogue readers.
+ * Colors converge by precise occurrence time and identity. A wallpaper deletion replaces
+ * everything stored about it with a tombstone, also when nothing was stored yet, and no
+ * change replaces that tombstone. Profile snapshots only advance version. A Profile
+ * deletion counts as a version: no read returns the deleted Profile, and until its
+ * tombstone is swept only a later version replaces it. Asset colors reach a Wallpaper once
+ * both name the same Asset and Source, in either order. A published Wallpaper and its
+ * Asset's snapshot also meet in either order. Each owner's version orders only its own
+ * facts; an equal version changes nothing, but completes an interrupted join.
+ * A terminal snapshot removes the Wallpaper with its contributor, and no later change
+ * restores it. A Wallpaper deletion and a terminal snapshot each end the Asset: they remove
+ * its stored colors, and no later or concurrent change stores them again. Reads see
+ * completed writes. Independent target documents and the broker acknowledgement do not
+ * share a transaction. */
 export interface ProjectCatalogue {
   record(change: ProjectionChange): Effect.Effect<ProjectionOutcome, ProjectionUnavailable>;
 }

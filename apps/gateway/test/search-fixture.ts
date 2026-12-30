@@ -1,20 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from '@opensearch-project/opensearch';
-import { Effect, Layer, ManagedRuntime } from 'effect';
+import { Effect, ManagedRuntime } from 'effect';
 import {
   OpenSearchGateway,
   type OpenSearchGatewayOptions,
   openSearchLayer,
 } from '../src/adapters/opensearch/index.js';
-import {
-  ProjectCatalogue,
-  type ProjectionChange,
-  projectionLayer,
-} from '../src/capabilities/projection/index.js';
-import {
-  TombstoneRetention,
-  tombstoneRetentionLayer,
-} from '../src/capabilities/tombstones/index.js';
+import type { ProjectionChange } from '../src/capabilities/projection/index.js';
 import { SearchAdapterClient } from './dsl/protocols/search-client.js';
 import { connectSharedServer } from './shared-servers.js';
 
@@ -106,21 +98,15 @@ export function createSearchFixture() {
 }
 
 export async function acquireSearchFixture(options: OpenSearchGatewayOptions) {
-  const runtime = ManagedRuntime.make(
-    Layer.merge(projectionLayer, tombstoneRetentionLayer).pipe(
-      Layer.provideMerge(openSearchLayer(options))
-    )
-  );
+  const runtime = ManagedRuntime.make(openSearchLayer(options));
   try {
     const adapter = await runtime.runPromise(OpenSearchGateway);
-    const project = await runtime.runPromise(ProjectCatalogue);
-    const retention = await runtime.runPromise(TombstoneRetention);
+    const project = adapter.project;
     return {
       adapter,
       client: new SearchAdapterClient(adapter),
       project,
       record: (change: ProjectionChange) => Effect.runPromise(project.record(change)),
-      retention,
       dispose: () => runtime.dispose(),
     };
   } catch (error) {

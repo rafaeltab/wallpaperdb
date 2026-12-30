@@ -115,7 +115,7 @@ export class LiveOpenSearchProtocol {
   }
 
   sweepTombstones() {
-    return Effect.runPromise(this.fixture.retention.sweep());
+    return Effect.runPromise(this.fixture.project.sweepTombstones());
   }
 
   async readSource(index: string, id: string): Promise<Record<string, unknown> | undefined> {

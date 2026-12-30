@@ -8,7 +8,6 @@ import {
 } from '../../../src/adapters/opensearch/index.js';
 import { BackfillStore } from '../../../src/capabilities/backfill/index.js';
 import { colorUtilityFields } from '../../../src/capabilities/catalogue/index.js';
-import { TombstoneStore } from '../../../src/capabilities/tombstones/index.js';
 import { SearchAdapterClient } from './search-client.js';
 
 /** A supplied wire mapping tests inspection only; native contracts prove server acceptance. */
@@ -135,11 +134,11 @@ export async function withBackfillRecords<T>(
 /** Why a tombstone sweep fails, with what it logs. Rejects if the sweep succeeds. */
 export async function tombstoneSweepFailure(
   options: OpenSearchGatewayOptions,
-  storedUntil: string
+  _storedUntil?: string
 ) {
   const logged: string[] = [];
   const failure = await Effect.runPromise(
-    TombstoneStore.use((store) => store.removeStoredUntil(storedUntil)).pipe(
+    OpenSearchGateway.use((gateway) => gateway.project.sweepTombstones()).pipe(
       Effect.flip,
       Effect.provide(
         Layer.merge(

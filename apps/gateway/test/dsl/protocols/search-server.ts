@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { text } from 'node:stream/consumers';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
+import { OpenSearchGateway, openSearchLayer } from '../../../src/adapters/opensearch/index.js';
 import type { ProjectionChange } from '../../../src/capabilities/projection/index.js';
 import type { SearchIndices } from '../../search-fixture.js';
 import { ChangeSignal } from './change-signal.js';
@@ -22,6 +23,10 @@ export class SearchServer {
 
   count(...names: readonly string[]) {
     return this.events.filter((event) => names.some((name) => event.startsWith(name))).length;
+  }
+
+  documentsIn(index: string): object[] {
+    return this.storedIn(index).map((document) => document.source);
   }
 
   /** Waits until the server received exactly this many of them, answered or not. */
@@ -64,6 +69,7 @@ export class SearchServer {
       }));
     }
     const id = decodeURIComponent(encoded);
+    if (operation === '_update') return this.update(index, id, body);
     if (request.method === 'GET' && operation === '_doc') return this.readOne(index, id);
     if (request.method === 'DELETE' && operation === '_doc') return this.removeOne(index, id);
     if (operation === '_doc' || operation === '_create')
@@ -78,6 +84,44 @@ export class SearchServer {
       },
       501,
     ];
+  }
+
+  private async update(index: string, id: string, rawBody: string): Promise<[object, number]> {
+    const payload = JSON.parse(rawBody) as {
+      upsert?: Record<string, unknown>;
+      script?: { params?: { document?: Record<string, unknown> } };
+    };
+    if (payload.upsert === undefined) {
+      return [
+        {
+          error: {
+            type: 'unsupported_operation',
+            reason: `Controlled search server does not support POST /${index}/_update/${id}`,
+          },
+          status: 501,
+        },
+        501,
+      ];
+    }
+    const document = payload.script?.params?.document ?? payload.upsert;
+    const key = `${index}/${id}`;
+    return this.reply(`update ${key}`, () => {
+      const existing = this.documents.get(key);
+      if (existing === undefined) {
+        this.documents.set(key, { seqNo: ++this.sequence, source: document, searchable: true });
+        return { result: 'created' };
+      }
+      const nextVersion = typeof document.version === 'number' ? document.version : 0;
+      const currentVersion =
+        typeof (existing.source as Record<string, unknown>).version === 'number'
+          ? ((existing.source as Record<string, unknown>).version as number)
+          : 0;
+      if (nextVersion > currentVersion) {
+        this.documents.set(key, { seqNo: ++this.sequence, source: document, searchable: true });
+        return { result: 'updated' };
+      }
+      return { result: 'noop' };
+    });
   }
 
   private async readOne(index: string, id: string): Promise<[object, number]> {
@@ -225,15 +269,25 @@ export function createControlledSearchFixture(): SearchIndices {
   };
 }
 
+export function acquireSearchServer() {
+  return Effect.gen(function* () {
+    const server = new SearchServer();
+    const endpoint = yield* Effect.acquireRelease(
+      Effect.promise(() => startSearchEndpoint(answering(server))),
+      (handle) => Effect.promise(() => handle.close())
+    );
+    const services = yield* Layer.build(openSearchLayer(endpoint.options).pipe(Layer.orDie));
+    const gateway = yield* OpenSearchGateway.pipe(Effect.provide(services));
+    return { server, gateway };
+  });
+}
+
 export function apply(
   gateway: SearchAdapterClient,
   change: ProjectionChange,
   options?: CallOptions
 ) {
-  return Effect.runPromise(
-    gateway.adapter.projectionStore.apply(change).pipe(Effect.result),
-    options
-  );
+  return Effect.runPromise(gateway.adapter.project.record(change).pipe(Effect.result), options);
 }
 
 export type SearchWriteOutcome = Awaited<ReturnType<typeof apply>>;

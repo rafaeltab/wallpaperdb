@@ -5,7 +5,6 @@ import type { Catalogue, Profile } from '../../src/capabilities/catalogue/index.
 import type {
   ProjectionOutcome,
   ProjectionUnavailable,
-  ProjectionWrite,
 } from '../../src/capabilities/projection/index.js';
 import type { Config } from '../../src/config.js';
 import type { AssetUrls } from '../../src/graphql/index.js';
@@ -63,7 +62,7 @@ import {
 } from './expectations.js';
 import { GraphqlGatewayDsl } from './graphql-dsl.js';
 import { LiveOpenSearchDsl } from './opensearch-dsl.js';
-import { EventDeliveryDsl, ProjectionDsl } from './projection-dsl.js';
+import { EventDeliveryDsl } from './projection-dsl.js';
 import {
   type AdmissionPolicy,
   ControllableQuota,
@@ -143,6 +142,7 @@ import {
 } from './protocols/otel-protocol.js';
 import { RedisQuotaClusterProtocol } from './protocols/redis-protocol.js';
 import {
+  acquireSearchServer,
   apply,
   createControlledSearchFixture,
   withSearchServer,
@@ -210,9 +210,6 @@ export const gatewayDsl = {
   },
 
   projection: {
-    inProcess(result?: ProjectionWrite | ProjectionUnavailable) {
-      return new ProjectionDsl(result);
-    },
     eventDelivery(
       options: { outcome?: ProjectionOutcome | ProjectionUnavailable; captureLogs?: boolean } = {}
     ) {
@@ -331,6 +328,7 @@ export const gatewayDsl = {
     startupFailure: searchStartupFailure,
     withBackfillRecords,
     tombstoneSweepFailure,
+    acquireSearchServer,
     withSearchServer,
     apply,
     expectApplied: expectWriteApplied,

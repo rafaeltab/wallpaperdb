@@ -5,28 +5,29 @@ import {
 import { Effect, Layer, Redacted } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { availabilityProbeLayer } from './adapters/availability/index.js';
-import { NatsProjectionConsumer, natsProjectionLayer } from './adapters/events/index.js';
-import { OpenSearchGateway, openSearchLayer } from './adapters/opensearch/index.js';
-import { redisQuotaLayer } from './adapters/redis/index.js';
-import { tombstoneSweepLayer } from './adapters/tombstone-sweep/index.js';
-import { admissionLayer } from './capabilities/admission/index.js';
-import { backfillSupervisorLayer } from './adapters/backfill-supervisor/index.js';
 import {
+  assetCapabilitiesCollection,
   assetColorsCollection,
   httpBackfillSource,
   type OwnerCollection,
   profileCollection,
-  assetCapabilitiesCollection,
   wallpaperCollection,
 } from './adapters/backfill-sources/index.js';
-import { backfillLayer, Backfills, BackfillSources } from './capabilities/backfill/index.js';
+import { backfillSupervisorLayer } from './adapters/backfill-supervisor/index.js';
+import { NatsProjectionConsumer, natsProjectionLayer } from './adapters/events/index.js';
+import {
+  OpenSearchGateway,
+  openSearchLayer,
+  tombstoneSweepLayer,
+} from './adapters/opensearch/index.js';
+import { redisQuotaLayer } from './adapters/redis/index.js';
+import { admissionLayer } from './capabilities/admission/index.js';
 import { availabilityLayer } from './capabilities/availability/index.js';
+import { BackfillSources, Backfills, backfillLayer } from './capabilities/backfill/index.js';
 import { catalogueLayer } from './capabilities/catalogue/index.js';
-import { tombstoneRetentionLayer } from './capabilities/tombstones/index.js';
 import type { Config } from './config.js';
 import { signedCursorsLayer } from './cursors/index.js';
 import { createHttpApp } from './http/index.js';
-import { projectionLayer } from './capabilities/projection/index.js';
 import { gatewayTracingLayer } from './runtime.js';
 
 /** The collection of an owning service that fills one of the catalogue's indices. */
@@ -72,19 +73,17 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
     projectionVersion: config.projectionVersion,
     backfills: { wallpapers: filling('wallpapers'), profiles: filling('profiles') },
   });
-  const projection = projectionLayer.pipe(Layer.provide(search));
   const consumers = natsProjectionLayer({
     url: config.natsUrl,
     projectionVersion: config.projectionVersion,
     wallpaperStream: config.natsStream,
     shutdownTimeoutMs: options.shutdownTimeoutMs,
-  }).pipe(Layer.provide(projection));
+  }).pipe(Layer.provide(search));
   const token = config.backfillServiceToken && Redacted.value(config.backfillServiceToken);
   const backfills = backfillLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
         search,
-        projection,
         consumers,
         Layer.succeed(
           BackfillSources,
@@ -92,10 +91,6 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
         )
       )
     )
-  );
-  const tombstoneSweep = tombstoneSweepLayer.pipe(
-    Layer.provide(tombstoneRetentionLayer),
-    Layer.provide(search)
   );
   const catalogue = catalogueLayer().pipe(
     Layer.provide(
@@ -146,7 +141,7 @@ function gatewayLayer(config: Config, options: AppOptions = {}) {
   return Layer.mergeAll(
     catalogue,
     admission,
-    tombstoneSweep,
+    tombstoneSweepLayer.pipe(Layer.provide(search)),
     backfills,
     backfillSupervisorLayer.pipe(Layer.provide(backfills)),
     quotaUsageTelemetryLayer.pipe(Layer.provide(quota)),

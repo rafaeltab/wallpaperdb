@@ -20,11 +20,10 @@ import {
   LiveProjection,
 } from '../../../src/capabilities/backfill/index.js';
 import {
+  ProjectCatalogue,
   type ProjectionChange,
-  ProjectionStore,
+  type ProjectionOutcome,
   type ProjectionUnavailable,
-  type ProjectionWrite,
-  projectionLayer,
 } from '../../../src/capabilities/projection/index.js';
 import { buildVersionedProfile } from '../domain/catalogue.js';
 import { buildProfilePublished } from '../domain/events.js';
@@ -63,23 +62,23 @@ export const createInProcessBackfill = Effect.fnUntraced(function* (options: {
   readonly live?: LiveProjection;
   readonly beforeWrite?: (
     change: ProjectionChange
-  ) => Effect.Effect<ProjectionWrite | undefined, ProjectionUnavailable>;
+  ) => Effect.Effect<ProjectionOutcome | undefined, ProjectionUnavailable>;
 }) {
   const catalogue = options.catalogue ?? new ControlledCatalogueStore();
   const store = options.store ?? new ControlledBackfillStore(options.required ?? ['profiles']);
-  const projectionStore: ProjectionStore = {
-    apply: (change) =>
+  const projection = ProjectCatalogue.of({
+    record: (change) =>
       (options.beforeWrite?.(change) ?? Effect.undefined).pipe(
-        Effect.flatMap((write) => (write ? Effect.succeed(write) : catalogue.apply(change)))
+        Effect.flatMap((outcome) => (outcome ? Effect.succeed(outcome) : catalogue.record(change)))
       ),
-  };
+  });
   const layer = backfillLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(BackfillSources, [{ name: 'profiles', read: options.read }]),
         Layer.succeed(BackfillStore, store),
         Layer.succeed(LiveProjection, options.live ?? { catchUp: () => Effect.void }),
-        projectionLayer.pipe(Layer.provide(Layer.succeed(ProjectionStore, projectionStore)))
+        Layer.succeed(ProjectCatalogue, projection)
       )
     )
   );

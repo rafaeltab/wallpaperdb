@@ -1,4 +1,4 @@
-import { Effect, Layer, Logger } from 'effect';
+import { Effect, Logger } from 'effect';
 import type { MsgHdrs } from 'nats';
 import { expect } from 'vitest';
 import { deliverProjection } from '../../src/adapters/events/index.js';
@@ -6,60 +6,8 @@ import {
   ProjectCatalogue,
   type ProjectionChange,
   type ProjectionOutcome,
-  ProjectionStore,
   ProjectionUnavailable,
-  type ProjectionWrite,
-  projectionLayer,
 } from '../../src/capabilities/projection/index.js';
-import { captureProjection, type ProjectionResult } from './protocols/catalogue-protocol.js';
-
-export class ProjectionDsl {
-  readonly recordedChanges: ProjectionChange[] = [];
-  private readonly layer: Layer.Layer<ProjectCatalogue>;
-
-  constructor(result: ProjectionWrite | ProjectionUnavailable = { _tag: 'Applied' }) {
-    const store: ProjectionStore = {
-      apply: (change) =>
-        Effect.suspend(() => {
-          if (result._tag === 'ProjectionUnavailable') return Effect.fail(result);
-          this.recordedChanges.push(change);
-          return Effect.succeed(result);
-        }),
-    };
-    this.layer = projectionLayer.pipe(Layer.provide(Layer.succeed(ProjectionStore, store)));
-  }
-
-  record(change: ProjectionChange): Promise<ProjectionResult> {
-    return captureProjection(
-      ProjectCatalogue.use((projection) => projection.record(change)).pipe(
-        Effect.provide(this.layer)
-      )
-    );
-  }
-
-  expectCompleted(result: ProjectionResult) {
-    expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Completed' } });
-  }
-
-  expectIgnored(result: ProjectionResult) {
-    expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Ignored' } });
-  }
-
-  expectRejected(result: ProjectionResult, reason: string) {
-    expect(result).toEqual({ _tag: 'Ok', outcome: { _tag: 'Rejected', reason } });
-  }
-
-  expectUnavailable(result: ProjectionResult, expectedError?: ProjectionUnavailable) {
-    expect(result._tag).toBe('Unavailable');
-    if (result._tag === 'Unavailable' && expectedError !== undefined) {
-      expect(result.error).toBe(expectedError);
-    }
-  }
-
-  expectNoChanges() {
-    expect(this.recordedChanges).toEqual([]);
-  }
-}
 
 type EventDeliveryOutcome = Effect.Success<ReturnType<typeof deliverProjection>>;
 

@@ -389,7 +389,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           options,
           '2026-01-01T00:00:00.000Z'
         );
-        expect(failure).toMatchObject({ _tag: 'TombstonesUnavailable' });
+        expect(failure).toMatchObject({ _tag: 'ProjectionUnavailable' });
         expect(Cause.pretty(Cause.fail(failure))).not.toContain('private-profile-id');
         expect(inspect(failure, { depth: null })).not.toContain('private-profile-id');
       }
@@ -414,7 +414,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
           options,
           '2026-01-01T00:00:00.000Z'
         );
-        expect(failure).toMatchObject({ _tag: 'TombstonesUnavailable' });
+        expect(failure).toMatchObject({ _tag: 'ProjectionUnavailable' });
         expect(logged.some((line) => line.includes('"statusCode":429'))).toBe(true);
         expect(
           logged.some((line) => line.includes('"errorType":"circuit_breaking_exception"'))
@@ -442,7 +442,7 @@ describe('OpenSearch controlled HTTP contracts', drivenAdapterIntegrationTests, 
                 eventId: 'rejected',
               })
             )
-          ).toEqual({ _tag: 'Rejected' });
+          ).toEqual({ _tag: 'Rejected', reason: 'invalid-projection' });
         }
       );
     }

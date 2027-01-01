@@ -1,24 +1,17 @@
 import sharp, { type Metadata, type Sharp } from 'sharp';
 import { z } from 'zod';
 
-class ProfilePictureTooLargeError extends Error {}
-class InvalidProfilePictureError extends Error {}
+class ProfilePictureTooLargeError extends Error {
+  readonly _tag = 'ProfilePictureTooLargeError';
+}
+class InvalidProfilePictureError extends Error {
+  readonly _tag = 'InvalidProfilePictureError';
+}
 class WebpStructureError extends Error {
   readonly _tag = 'WebpStructureError';
 }
 
-interface PictureLimits {
-  maxBytes: number;
-  maxPixels: number;
-  maxDecodedBytes: number;
-  policy: {
-    output: { width: number; height: number; mimeType: 'image/webp'; colorSpace: 'srgb' };
-    maxOutputBytes: number;
-    acceptedSourceFormats: readonly string[];
-    animation: { available: boolean };
-    encoding: { staticQuality: number; animationQuality: number };
-  };
-}
+type PictureLimits = z.infer<typeof limitsSchema>;
 
 interface ProcessedPicture {
   bytes: Buffer;

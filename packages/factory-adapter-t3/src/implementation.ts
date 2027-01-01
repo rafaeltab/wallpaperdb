@@ -2,7 +2,7 @@ import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
 import { inactiveLineage } from './inactivity.js';
 import { settledLineage } from './usage-limit.js';
-import { T3AdapterError } from './errors.js';
+import { ObservationUnknown, T3AdapterError } from './errors.js';
 import { mcpCall, pendingQuestion } from './questions.js';
 import { Effect } from 'effect';
 import { z } from 'zod';
@@ -18,7 +18,7 @@ import { command, type Executable } from '@wallpaperdb/factory-platform';
 import type { ReadMainTip } from './comparison.js';
 import { factoryCiInstructions, receiptInstructions } from './stage-prompts.js';
 import { stageExecution } from './stages.js';
-import { ObservationUnknown, type T3Observations } from './observations.js';
+import type { T3Observations } from './observations.js';
 import { latestRunFields, type ObservedRun, readLatestRun } from './runs.js';
 const associations = z.object({
   pullRequests: z.array(z.object({ url: z.string().url(), source: z.string() })),

@@ -342,7 +342,9 @@ async function loadMutationSnapshot(
   } satisfies ProfileSnapshot;
 }
 
-class ClaimConflict extends Error {}
+class ClaimConflict extends Error {
+  readonly _tag = 'ClaimConflict';
+}
 function detailsChange(
   current: Profile,
   mutation: Extract<ProfileMutation, { type: 'details' }>

@@ -6,7 +6,9 @@ import {
   PictureSource,
 } from '../../capabilities/picture-imports/index.js';
 
-class PermanentPictureImportError extends Error {}
+class PermanentPictureImportError extends Error {
+  readonly _tag = 'PermanentPictureImportError';
+}
 class TransientPictureSourceError extends Data.TaggedError('TransientPictureSourceError')<{
   readonly message: string;
 }> {}

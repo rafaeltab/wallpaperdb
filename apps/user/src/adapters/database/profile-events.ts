@@ -16,7 +16,9 @@ import type { DatabaseReader, DatabaseTransaction } from './types.js';
 
 const nextEventUlid = monotonicFactory();
 
-export class ProfileInvariant extends Error {}
+export class ProfileInvariant extends Error {
+  readonly _tag = 'ProfileInvariant';
+}
 export type ProfileEventTraceMetadata = {
   readonly traceParent: string | null;
   readonly traceState: string | null;

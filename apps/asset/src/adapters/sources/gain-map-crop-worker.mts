@@ -3,12 +3,14 @@ import { writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { z } from 'zod';
 import {
+  canWriteGainMap,
   encodeRgbJpeg,
   type GainMapJpeg,
   gainMapBetween,
   iccSignals,
   readGainMapJpeg,
   resampleCrop,
+  supportedGainMap,
   toCodes,
   writeGainMapJpeg,
 } from '../image/index.js';
@@ -27,6 +29,7 @@ const job = z
     /** The base's size as displayed, after its stored orientation. */
     sourceWidth: positive,
     sourceHeight: positive,
+    maxMapPixels: positive,
     /** The displayed pixels to keep. */
     crop: z.object({ left: offset, top: offset, size: positive }).strict(),
     size: positive,
@@ -56,14 +59,31 @@ if (
 )
   process.exit(workerExits.mismatchedBytes);
 
+const baseOptions = {
+  failOn: 'warning',
+  limitInputPixels: job.sourceWidth * job.sourceHeight,
+} as const;
+const mapOptions = {
+  failOn: 'warning',
+  limitInputPixels: job.maxMapPixels,
+} as const;
+
+/** The SDR gamut an ICC profile names, or nothing for HDR-transfer or other profiles. */
+function sdrGamut(icc: Buffer | undefined): 'srgb' | 'p3' | undefined {
+  if (!icc) return 'srgb';
+  const signals = iccSignals(icc);
+  if (signals.hdr) return undefined;
+  return signals.gamut === 'srgb' || signals.gamut === 'p3' ? signals.gamut : undefined;
+}
+
 /** The profile the crop needs, or nothing when its colours cannot be kept. A profile is written
  * anew, so nothing else that a phone put in its own is copied. */
 async function outputProfile(gainMap: GainMapJpeg, baseIcc: Buffer | undefined) {
-  const gamut = baseIcc ? iccSignals(baseIcc).gamut : 'srgb';
-  if (gamut !== 'srgb' && gamut !== 'p3') return undefined;
+  const gamut = sdrGamut(baseIcc);
+  if (!gamut) return undefined;
   if (gainMap.gain.kind === 'log' && !gainMap.gain.inBasePrimaries) {
-    const { icc } = await sharp(gainMap.map).metadata();
-    if (!icc || iccSignals(icc).gamut !== gamut) return undefined;
+    const { icc } = await sharp(gainMap.map, mapOptions).metadata();
+    if (!icc || sdrGamut(icc) !== gamut) return undefined;
   }
   if (gamut === 'srgb') return {};
   const profiled = await sharp({
@@ -72,7 +92,7 @@ async function outputProfile(gainMap: GainMapJpeg, baseIcc: Buffer | undefined) 
     .withIccProfile('p3')
     .jpeg()
     .toBuffer();
-  const { icc } = await sharp(profiled).metadata();
+  const { icc } = await sharp(profiled, { failOn: 'warning' }).metadata();
   if (!icc) throw new GainMapCropWorkerError('No Display P3 profile');
   return { icc };
 }
@@ -84,17 +104,17 @@ async function samples(image: sharp.Sharp) {
 }
 
 async function cropped(gainMap: GainMapJpeg) {
-  const options = { failOn: 'warning', limitInputPixels: false } as const;
-  const { icc, orientation } = await sharp(gainMap.base, options).metadata();
+  if (!supportedGainMap(gainMap)) return undefined;
+  const { icc, orientation } = await sharp(gainMap.base, baseOptions).metadata();
   const profile = await outputProfile(gainMap, icc);
   if (!profile) return undefined;
   const { left, top, size } = job.crop;
   const { sdr, hdr } = resampleCrop(
     {
       base: await samples(
-        sharp(gainMap.base, options).rotate().extract({ left, top, width: size, height: size })
+        sharp(gainMap.base, baseOptions).rotate().extract({ left, top, width: size, height: size })
       ),
-      map: await samples(sharp(gainMap.map, options)),
+      map: await samples(sharp(gainMap.map, mapOptions)),
       model: gainMap,
       orientation: orientation ?? 1,
       width: job.sourceWidth,
@@ -106,8 +126,14 @@ async function cropped(gainMap: GainMapJpeg) {
   );
   const base = encodeRgbJpeg(toCodes(sdr), job.size, { rounds: baseRounds });
   // The map corrects the base as it decodes, so base rounding does not reach the HDR picture.
-  const decoded = await samples(sharp(Buffer.concat([base.head, base.image]), options));
+  const decoded = await samples(
+    sharp(Buffer.concat([base.head, base.image]), {
+      failOn: 'warning',
+      limitInputPixels: job.size * job.size,
+    })
+  );
   const map = gainMapBetween(decoded.data, hdr, gainMap.headroomStops);
+  if (!canWriteGainMap(map.declaration)) return undefined;
   return writeGainMapJpeg(
     base,
     encodeRgbJpeg(map.samples, job.size, { rounds: 0 }),

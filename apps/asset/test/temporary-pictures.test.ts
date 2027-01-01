@@ -177,18 +177,17 @@ const runFixture = async (
   }
 };
 
+const awaiting = { candidate: { status: 'awaiting-crop' } };
+const ready = { candidate: { status: 'ready' } };
 const rejected = (reason: string) => ({ candidate: { status: 'rejected', reason } });
 
 describe('temporary pictures', capabilityTests, () => {
   it('accepts the crop as the Source and never the uploaded original', () =>
     runFixture(async (f) => {
       const id = await f.propose();
-      expect(await f.send(id)).toMatchObject({
-        kind: 'candidate',
-        candidate: { status: 'awaiting-crop' },
-      });
+      expect(await f.send(id)).toMatchObject({ kind: 'candidate', ...awaiting });
       expect(await f.accept(id)).toEqual({ kind: 'rejected', reason: 'candidate-not-ready' });
-      expect(await f.crop(id)).toMatchObject({ kind: 'candidate', candidate: { status: 'ready' } });
+      expect(await f.crop(id)).toMatchObject({ kind: 'candidate', ...ready });
       expect(f.crops).toMatchObject([
         {
           pixels: { left: 250, top: 0, size: 500 },
@@ -218,9 +217,7 @@ describe('temporary pictures', capabilityTests, () => {
           kind: 'rejected',
           reason: 'encoded-size-limit',
         });
-        expect(await f.send(large, new Uint8Array(20))).toMatchObject({
-          candidate: { status: 'awaiting-crop' },
-        });
+        expect(await f.send(large, new Uint8Array(20))).toMatchObject(awaiting);
         expect(f.inspected.map(({ admission }) => admission)).toEqual([
           {
             sourceModels: picture.admission.sourceModels,
@@ -265,7 +262,7 @@ describe('temporary pictures', capabilityTests, () => {
         f.behavior.facts = { ...original, width, height };
         const id = await f.propose();
         await f.send(id);
-        expect(await f.crop(id, region)).toMatchObject({ candidate: { status: 'ready' } });
+        expect(await f.crop(id, region)).toMatchObject(ready);
         expect(f.crops).toMatchObject([{ pixels }]);
       });
   });
@@ -286,7 +283,7 @@ describe('temporary pictures', capabilityTests, () => {
       await f.send(id);
       expect(await f.crop(id, region)).toEqual({ kind: 'rejected', reason: 'invalid-crop' });
       expect(f.crops).toEqual([]);
-      expect(await f.crop(id)).toMatchObject({ candidate: { status: 'ready' } });
+      expect(await f.crop(id)).toMatchObject(ready);
     })
   );
 
@@ -327,14 +324,14 @@ describe('temporary pictures', capabilityTests, () => {
           new SourceFailure({ operation: 'crop-picture', cause: 'busy', bound: 'capacity' })
         );
       await expect(f.crop(id)).rejects.toMatchObject({ bound: 'capacity' });
-      expect(await f.status(id)).toMatchObject({ candidate: { status: 'awaiting-crop' } });
+      expect(await f.status(id)).toMatchObject(awaiting);
       f.behavior.crop = () => Effect.succeed(cropped('the crop'));
       expect(await f.crop(id, { ...middle, x: 0 })).toEqual({
         kind: 'rejected',
         reason: 'candidate-crop-conflict',
       });
-      expect(await f.crop(id)).toMatchObject({ candidate: { status: 'ready' } });
-      expect(await f.crop(id)).toMatchObject({ candidate: { status: 'ready' } });
+      expect(await f.crop(id)).toMatchObject(ready);
+      expect(await f.crop(id)).toMatchObject(ready);
       expect(f.crops).toHaveLength(2);
     }));
 
@@ -388,9 +385,7 @@ describe('temporary pictures', capabilityTests, () => {
     const sourceModels = ['sdr-webp', 'animated-sdr-webp', 'hdr-pq-avif', 'hdr-hlg-avif'];
     return runFixture(
       async (f) => {
-        expect(await f.send(await f.propose('still'))).toMatchObject({
-          candidate: { status: 'awaiting-crop' },
-        });
+        expect(await f.send(await f.propose('still'))).toMatchObject(awaiting);
         f.behavior.facts = animated(512, 2);
         expect(await f.send(await f.propose('animated'))).toMatchObject(
           rejected('unsupported-source-model')
@@ -437,9 +432,7 @@ describe('temporary pictures', capabilityTests, () => {
     runFixture(async (f) => {
       const gainMap = { ...original, model: 'gain-map-iso-jpeg', mimeType: 'image/jpeg' };
       f.behavior.facts = { ...gainMap, width: 4096, height: 4096 };
-      expect(await f.send(await f.propose('at-limit'))).toMatchObject({
-        candidate: { status: 'awaiting-crop' },
-      });
+      expect(await f.send(await f.propose('at-limit'))).toMatchObject(awaiting);
       f.behavior.facts = { ...gainMap, width: 4096, height: 4097 };
       expect(await f.send(await f.propose('over-limit'))).toMatchObject(rejected('geometry-limit'));
     }));
@@ -450,7 +443,7 @@ describe('temporary pictures', capabilityTests, () => {
       await f.send(id);
       expect(
         await f.sources((s) => s.upload(owner, 'asset_1', id, upload(text('the original'))))
-      ).toMatchObject({ candidate: { status: 'awaiting-crop' } });
+      ).toMatchObject(awaiting);
       expect(
         await f.sources((s) => s.upload(owner, 'asset_1', id, upload(text('other bytes'))))
       ).toEqual({ kind: 'rejected', reason: 'byte-digest-conflict' });
@@ -464,9 +457,7 @@ describe('temporary pictures', capabilityTests, () => {
     runFixture(
       async (f) => {
         f.behavior.facts = animated(512, 190);
-        expect(await f.send(await f.propose('longest'))).toMatchObject({
-          candidate: { status: 'awaiting-crop' },
-        });
+        expect(await f.send(await f.propose('longest'))).toMatchObject(awaiting);
         f.behavior.facts = animated(512, 191);
         expect(await f.send(await f.propose('longer'))).toMatchObject(rejected('geometry-limit'));
       },

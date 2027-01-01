@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import {
+  maxHdrSourcePixels,
   type PictureCropJob,
   type PictureCropResult,
   type SourceFacts,
@@ -57,6 +58,7 @@ export const cropGainMapJpeg = ({
         sourceDigest: facts.digest,
         sourceWidth: facts.width,
         sourceHeight: facts.height,
+        maxMapPixels: maxHdrSourcePixels,
         crop: pixels,
         size,
         maxOutputBytes,

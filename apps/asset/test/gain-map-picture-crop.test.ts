@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
+import { encodeRgbJpeg } from '../src/adapters/image/index.js';
 import { nativeWorkLayer } from '../src/adapters/native/index.js';
 import { createStagedByteBudget, pictureCropLayer } from '../src/adapters/sources/index.js';
 import {
@@ -305,5 +306,177 @@ describe('gain-map JPEG picture crop', drivenAdapterIntegrationTests, () => {
     } finally {
       await runtime.dispose();
     }
+  });
+
+  function hdrP3Icc() {
+    const p3 = [
+      [0.5151, 0.2412, -0.0011],
+      [0.292, 0.6922, 0.0419],
+      [0.1571, 0.0666, 0.7841],
+    ] as const;
+    const tags: [string, Buffer][] = p3.map((xyz, index) => {
+      const tag = Buffer.alloc(20);
+      tag.write('XYZ ', 0, 'ascii');
+      for (const [c, v] of xyz.entries()) tag.writeInt32BE(Math.round(v * 65536), 8 + c * 4);
+      return [['rXYZ', 'gXYZ', 'bXYZ'][index] ?? 'xxxx', tag];
+    });
+    const cicp = Buffer.alloc(12);
+    cicp.write('cicp', 0, 'ascii');
+    Buffer.from([12, 16, 0, 1]).copy(cicp, 8);
+    tags.push(['cicp', cicp]);
+    const table = 4 + tags.length * 12;
+    let offset = 128 + table;
+    const header = Buffer.alloc(128);
+    header.write('RGB ', 16, 'ascii');
+    header.write('acsp', 36, 'ascii');
+    const entries = Buffer.alloc(table);
+    entries.writeUInt32BE(tags.length, 0);
+    tags.forEach(([sig, data], i) => {
+      entries.write(sig, 4 + i * 12, 'ascii');
+      entries.writeUInt32BE(offset, 8 + i * 12);
+      entries.writeUInt32BE(data.length, 12 + i * 12);
+      offset += data.length;
+    });
+    const profile = Buffer.concat([header, entries, ...tags.map(([, data]) => data)]);
+    profile.writeUInt32BE(profile.length, 0);
+    return profile;
+  }
+
+  function withIccProfile(jpeg: Buffer, profile: Buffer) {
+    const marker = Buffer.from('ICC_PROFILE\0', 'latin1');
+    const head = Buffer.from([0xff, 0xe2, 0, 0]);
+    head.writeUInt16BE(2 + marker.length + 2 + profile.length, 2);
+    const segment = Buffer.concat([head, marker, Buffer.from([1, 1]), profile]);
+    const at = jpeg.indexOf(marker) - 4;
+    const end = at + 2 + jpeg.readUInt16BE(at + 2);
+    return Buffer.concat([jpeg.subarray(0, at), segment, jpeg.subarray(end)]);
+  }
+
+  function replaceMapXmp(photo: Buffer, from: string, to: string) {
+    const [base = Buffer.alloc(0), map = Buffer.alloc(0)] = splitJpegs(photo);
+    const start = map.indexOf(Buffer.from('http://ns.adobe.com/xap/1.0/\0', 'latin1')) - 4;
+    const end = start + 2 + map.readUInt16BE(start + 2);
+    const body = Buffer.from(
+      map
+        .subarray(start + 4, end)
+        .toString('latin1')
+        .replace(from, to),
+      'latin1'
+    );
+    const head = Buffer.from([0xff, 0xe1, 0, 0]);
+    head.writeUInt16BE(body.length + 2, 2);
+    return joinedPictures(
+      base,
+      Buffer.concat([map.subarray(0, start), head, body, map.subarray(end)])
+    );
+  }
+
+  it('refuses a gain-map JPEG whose base or map ICC profile signals an HDR transfer', async () => {
+    const { runtime } = await cropper();
+    try {
+      const { picture, size } = upright;
+      const [base = Buffer.alloc(0), map = Buffer.alloc(0)] = splitJpegs(
+        readFileSync(picture.path)
+      );
+      const profile = hdrP3Icc();
+      const square = pixelsOf([0, 0, 128]);
+      const hdrBase = joinedPictures(withIccProfile(base, profile), map);
+      expect(await crop(runtime, hdrBase, facts(hdrBase, picture, size), square)).toEqual({
+        kind: 'unsupported-source-model',
+      });
+      const mapOwnPrimaries = Buffer.from(map);
+      const flags = mapOwnPrimaries.indexOf('urn:iso:std:iso:ts:21496:-1\0', 0, 'latin1') + 28 + 4;
+      mapOwnPrimaries[flags] = 0;
+      const hdrMap = joinedPictures(base, withIccProfile(mapOwnPrimaries, profile));
+      expect(await crop(runtime, hdrMap, facts(hdrMap, picture, size), square)).toEqual({
+        kind: 'unsupported-source-model',
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('handles extreme untrusted headroom and GainMapMax parameters without crashing', async () => {
+    const { runtime } = await cropper();
+    try {
+      const picture = gainMapPictures[1];
+      const source = readFileSync(picture.path);
+      const { width = 0, height = 0 } = await sharp(source).metadata();
+      const size = { width, height };
+      const square = pixelsOf([0, 0, 64]);
+
+      const tinyHeadroom = replaceMapXmp(
+        source,
+        'hdrgm:HDRCapacityMax="3.5"',
+        'hdrgm:HDRCapacityMax="0.0000001"'
+      );
+      const tiny = await crop(runtime, tinyHeadroom, facts(tinyHeadroom, picture, size), square, {
+        size: 64,
+      });
+      expect(tiny).toMatchObject({ kind: 'cropped', facts: { model: 'gain-map-iso-jpeg' } });
+      if (tiny.kind === 'cropped') {
+        const [outBase = Buffer.alloc(0), outMap = Buffer.alloc(0)] = splitJpegs(
+          Buffer.from(tiny.bytes)
+        );
+        const parsed = gainModel(outBase, outMap);
+        expect(parsed.kind === 'log' && parsed.alternateHeadroom > 0).toBe(true);
+      }
+
+      const largeHeadroom = replaceMapXmp(
+        source,
+        'hdrgm:HDRCapacityMax="3.5"',
+        'hdrgm:HDRCapacityMax="3000"'
+      );
+      const large = await crop(
+        runtime,
+        largeHeadroom,
+        facts(largeHeadroom, picture, size),
+        square,
+        { size: 64 }
+      );
+      expect(large).toMatchObject({ kind: 'cropped', facts: { model: 'gain-map-iso-jpeg' } });
+      if (large.kind === 'cropped') {
+        const [outBase = Buffer.alloc(0), outMap = Buffer.alloc(0)] = splitJpegs(
+          Buffer.from(large.bytes)
+        );
+        const parsed = gainModel(outBase, outMap);
+        expect(parsed.kind === 'log' && parsed.alternateHeadroom).toBe(3000);
+      }
+
+      const overflowHeadroom = replaceMapXmp(
+        source,
+        'hdrgm:HDRCapacityMax="3.5"',
+        'hdrgm:HDRCapacityMax="5000"'
+      );
+      expect(
+        await crop(runtime, overflowHeadroom, facts(overflowHeadroom, picture, size), square, {
+          size: 64,
+        })
+      ).toEqual({ kind: 'unsupported-source-model' });
+
+      const hugeMax = replaceMapXmp(source, '<rdf:li>3.5</rdf:li>', '<rdf:li>1024</rdf:li>');
+      expect(
+        await crop(runtime, hugeMax, facts(hugeMax, picture, size), square, { size: 64 })
+      ).toEqual({ kind: 'unsupported-source-model' });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('encodes alternating black and white 8x8 blocks within baseline DC limits', async () => {
+    const size = 16;
+    const data = new Uint8Array(size * size * 3);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const value = ((x >> 3) + (y >> 3)) % 2 === 0 ? 0 : 255;
+        data.fill(value, (y * size + x) * 3, (y * size + x + 1) * 3);
+      }
+    const encoded = encodeRgbJpeg(data, size, { rounds: 6 });
+    const decoded = await sharp(Buffer.concat([encoded.head, encoded.image]), { failOn: 'warning' })
+      .raw()
+      .toBuffer();
+    expect(decoded.length).toBe(data.length);
+    expect(decoded[0]).toBe(0);
+    expect(decoded[8 * 3]).toBe(255);
   });
 });

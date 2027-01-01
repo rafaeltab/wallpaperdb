@@ -15,23 +15,49 @@ export interface GainMapDeclaration {
 }
 
 const denominator = 2 ** 20;
+const minSigned = -(2 ** 31);
+const maxSigned = 2 ** 31 - 1;
+const maxUnsigned = 2 ** 32 - 1;
 const numerator = (value: number) => Math.round(value * denominator);
+const positiveNumerator = (value: number) => Math.max(1, numerator(value));
+const fitsSigned = (value: number) => {
+  const scaled = numerator(value);
+  return Number.isFinite(value) && scaled >= minSigned && scaled <= maxSigned;
+};
+const fitsPositiveUnsigned = (value: number) =>
+  Number.isFinite(value) && value > 0 && numerator(value) <= maxUnsigned;
+
+/** Whether every rational field fits ISO 21496-1's 32-bit signed and unsigned encoding. */
+export function canWriteGainMap({ channels, offset, headroomStops }: GainMapDeclaration): boolean {
+  return (
+    fitsPositiveUnsigned(headroomStops) &&
+    fitsSigned(offset) &&
+    channels.every(({ min, max }) => fitsSigned(min) && fitsSigned(max) && max >= min)
+  );
+}
 
 const isoUrn = Buffer.from('urn:iso:std:iso:ts:21496:-1\0', 'latin1');
 /** Minimum and writer version 0. */
 const isoVersion = Buffer.alloc(4);
 
 function isoMetadata({ channels, offset, headroomStops }: GainMapDeclaration) {
-  const fractions = [
-    0,
-    headroomStops,
-    ...channels.flatMap(({ min, max }) => [min, max, 1, offset, offset]),
+  const fields: readonly { readonly value: number; readonly unsigned: boolean }[] = [
+    { value: 0, unsigned: true },
+    { value: positiveNumerator(headroomStops), unsigned: true },
+    ...channels.flatMap(({ min, max }) => [
+      { value: numerator(min), unsigned: false },
+      { value: numerator(max), unsigned: false },
+      { value: denominator, unsigned: true },
+      { value: numerator(offset), unsigned: false },
+      { value: numerator(offset), unsigned: false },
+    ]),
   ];
-  const data = Buffer.alloc(1 + fractions.length * 8);
+  const data = Buffer.alloc(1 + fields.length * 8);
   // Three channels, applied in the base's primaries.
   data.writeUInt8(0xc0, 0);
-  for (const [index, value] of fractions.entries()) {
-    data.writeInt32BE(numerator(value), 1 + index * 8);
+  for (const [index, field] of fields.entries()) {
+    if (field.unsigned) data.writeUInt32BE(field.value, 1 + index * 8);
+    else data.writeInt32BE(field.value, 1 + index * 8);
     data.writeUInt32BE(denominator, 5 + index * 8);
   }
   return jpegSegment(0xe2, isoUrn, isoVersion, data);
@@ -54,10 +80,11 @@ function ultraHdrMetadata({ channels, offset, headroomStops }: GainMapDeclaratio
   const number = (value: number) => String(numerator(value) / denominator);
   const list = (name: string, values: readonly number[]) =>
     `<hdrgm:${name}><rdf:Seq>${values.map((value) => `<rdf:li>${number(value)}</rdf:li>`).join('')}</rdf:Seq></hdrgm:${name}>`;
+  const headroom = String(positiveNumerator(headroomStops) / denominator);
   return xmpSegment(
     '',
     ` hdrgm:Gamma="1" hdrgm:OffsetSDR="${number(offset)}" hdrgm:OffsetHDR="${number(offset)}"` +
-      ` hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="${number(headroomStops)}" hdrgm:BaseRenditionIsHDR="False"`,
+      ` hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="${headroom}" hdrgm:BaseRenditionIsHDR="False"`,
     list(
       'GainMapMin',
       channels.map(({ min }) => min)
@@ -117,6 +144,7 @@ export function writeGainMapJpeg(
   declaration: GainMapDeclaration,
   baseProfile?: Buffer
 ): Buffer {
+  if (!canWriteGainMap(declaration)) throw new RangeError('Gain map declaration is out of range');
   const mapImage = Buffer.concat([
     map.head,
     ultraHdrMetadata(declaration),

@@ -112,6 +112,7 @@
 				"src/require-effect-log-error-cause.ts",
 				"src/no-plain-error.ts",
 				"src/no-about-blank-problem-type.ts",
+				"src/no-unsafe-nats-jetstream.ts",
 				"src/no-test-set-timeout.ts",
 				"test/biome-boundary.ts"
 			]

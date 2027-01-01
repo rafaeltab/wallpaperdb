@@ -453,6 +453,7 @@ export function natsProjectionLayer(
             (message) =>
               Effect.gen(function* () {
                 if (yield* Ref.get(accepting)) yield* consumeMessage(message, js, options);
+                // biome-ignore lint/plugin/noUnsafeNatsJetstream: Shutdown handoff releases buffered messages for immediate redelivery to another replica.
                 else message.nak();
               }),
             { concurrency: subscription.concurrency, unordered: true }

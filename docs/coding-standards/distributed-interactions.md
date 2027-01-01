@@ -24,4 +24,4 @@ For translation into local models and ownership of persistence/assets, follow [b
 - Consumers classify delivery as completed or durably accepted, intentional no-op, transient retry, or permanent failure. Retries are finite and backed off. Permanent and exhausted failures are durably quarantined.
 - Broker deduplication doesn't replace consumer idempotency. Don't claim exactly-once unless one transactional boundary covers the whole observable effect.
 
-For event diagnostic fields, follow [observability](composition-and-operations.md#observability). For timeouts, in-flight work, and shutdown, follow [resource lifecycle](composition-and-operations.md#configuration-and-lifecycle). For NATS consumer selection, partitioning, acknowledgements, and retention, follow [NATS and JetStream](nats.md).
+For event diagnostic fields, follow [observability](composition-and-operations.md#observability). For timeouts, in-flight work, and shutdown, follow [resource lifecycle](composition-and-operations.md#configuration-and-lifecycle).

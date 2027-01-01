@@ -19,6 +19,7 @@ const probeLines = [
 	"  eff: unknown,",
 	"  pool: { connect: () => unknown },",
 	"  pg: { Pool: new () => unknown },",
+	"  natsMsg: { nak: () => void },",
 	") {",
 	"  const size = value!.length;",
 	"  const key = process.env.API_KEY;",
@@ -29,6 +30,7 @@ const probeLines = [
 	'  const type = "about:blank";',
 	"  const checkout = pool.connect();",
 	"  const testPool = new pg.Pool();",
+	"  natsMsg.nak();",
 	'  if (size) throw new Error("boom");',
 	"  return { key, parsed, run, logged, pause, type, checkout, testPool };",
 	"}",
@@ -47,6 +49,7 @@ const rules = {
 	noPlainError: { native: false, marker: "new Error" },
 	noRawPostgresPool: { native: false, marker: "pool.connect()" },
 	noRawTestPool: { native: false, marker: "new pg.Pool()" },
+	noUnsafeNatsJetstream: { native: false, marker: "natsMsg.nak()" },
 } as const;
 type Rule = keyof typeof rules;
 
@@ -70,6 +73,46 @@ function ruleDiagnostics(diagnostics: readonly Diagnostic[], rule: Rule) {
 }
 
 type Scope = readonly (readonly [string, string, string])[];
+
+const backendApplicationEnforced: Scope = [
+	["driven adapter", "apps/asset", "src/adapters/authors/example.ts"],
+	["capability", "apps/asset", "src/capabilities/sources/example.ts"],
+	["composition root", "apps/gateway", "src/bootstrap.ts"],
+	[
+		"Factory store driven adapter package",
+		"packages/factory-adapter-store",
+		"src/example.ts",
+	],
+	["Factory platform package", "packages/factory-platform", "src/example.ts"],
+];
+
+const backendApplicationExempt: Scope = [
+	["frontend apps/web workspace", "apps/web", "src/lib/logger.ts"],
+	[
+		"frontend apps/web-e2e workspace",
+		"apps/web-e2e",
+		"src/verify-environment.ts",
+	],
+	["Factory frontend package", "packages/factory-frontend", "src/App.tsx"],
+	[
+		"Factory HTTP contract package",
+		"packages/factory-http-contract",
+		"src/example.ts",
+	],
+	[
+		"Factory test fixtures package",
+		"packages/factory-test-fixtures",
+		"src/example.ts",
+	],
+	["shared library package", "packages/connections", "src/example.ts"],
+	["repository script", "scripts", "example.ts"],
+	["unit test file", "apps/asset", "test/example.test.ts"],
+	[
+		"colocated spec file",
+		"apps/asset",
+		"src/capabilities/example/handler.spec.ts",
+	],
+];
 
 const enforced: Record<Rule, Scope> = {
 	noNonNullAssertion: [
@@ -166,17 +209,7 @@ const enforced: Record<Rule, Scope> = {
 			"src/example.ts",
 		],
 	],
-	requireEffectLogErrorCause: [
-		["driven adapter", "apps/asset", "src/adapters/authors/example.ts"],
-		["capability", "apps/asset", "src/capabilities/sources/example.ts"],
-		["composition root", "apps/gateway", "src/bootstrap.ts"],
-		[
-			"Factory store driven adapter package",
-			"packages/factory-adapter-store",
-			"src/example.ts",
-		],
-		["Factory platform package", "packages/factory-platform", "src/example.ts"],
-	],
+	requireEffectLogErrorCause: backendApplicationEnforced,
 	noPlainError: [
 		["backend capability", "apps/asset", "src/capabilities/sources/example.ts"],
 		["backend adapter", "apps/gateway", "src/adapters/opensearch/example.ts"],
@@ -299,6 +332,7 @@ const enforced: Record<Rule, Scope> = {
 		["User test helper", "apps/user", "test/helpers/example.ts"],
 		["Wallpaper test fixture", "apps/wallpaper", "test/fixtures/example.ts"],
 	],
+	noUnsafeNatsJetstream: backendApplicationEnforced,
 };
 
 const exempt: Record<Rule, Scope> = {
@@ -434,33 +468,7 @@ const exempt: Record<Rule, Scope> = {
 			"src/capabilities/example/handler.spec.ts",
 		],
 	],
-	requireEffectLogErrorCause: [
-		["frontend apps/web workspace", "apps/web", "src/lib/logger.ts"],
-		[
-			"frontend apps/web-e2e workspace",
-			"apps/web-e2e",
-			"src/verify-environment.ts",
-		],
-		["Factory frontend package", "packages/factory-frontend", "src/App.tsx"],
-		[
-			"Factory HTTP contract package",
-			"packages/factory-http-contract",
-			"src/example.ts",
-		],
-		[
-			"Factory test fixtures package",
-			"packages/factory-test-fixtures",
-			"src/example.ts",
-		],
-		["shared library package", "packages/connections", "src/example.ts"],
-		["repository script", "scripts", "example.ts"],
-		["unit test file", "apps/asset", "test/example.test.ts"],
-		[
-			"colocated spec file",
-			"apps/asset",
-			"src/capabilities/example/handler.spec.ts",
-		],
-	],
+	requireEffectLogErrorCause: backendApplicationExempt,
 	noPlainError: [
 		["HTTP driving adapter", "apps/asset", "src/http/example.ts"],
 		["GraphQL driving adapter", "apps/gateway", "src/graphql/example.ts"],
@@ -585,6 +593,7 @@ const exempt: Record<Rule, Scope> = {
 		["Wallpaper script", "apps/wallpaper", "scripts/example.ts"],
 		["another service's test", "apps/asset", "test/example.test.ts"],
 	],
+	noUnsafeNatsJetstream: backendApplicationExempt,
 };
 
 // Vendored source and generated Drizzle metadata that Biome never checks.

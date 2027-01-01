@@ -534,7 +534,7 @@ test.each([
 	[
 		"Effect.runFork in capability",
 		staticMember(identifier("Effect"), "runFork"),
-		"packages/factory-capabilities/src/capabilities/job/implementation.ts",
+		"apps/user/src/capabilities/profile/implementation.ts",
 		true,
 	],
 	[
@@ -558,13 +558,13 @@ test.each([
 	[
 		"Effect.runPromiseWith in driven adapter",
 		staticMember(identifier("Effect"), "runPromiseWith"),
-		"packages/factory-adapter-github/src/implementation.ts",
+		"apps/asset/src/adapters/sources/postgres.ts",
 		true,
 	],
 	[
 		"Effect.runSyncWith in driven adapter (Windows path)",
 		staticMember(identifier("Effect"), "runSyncWith"),
-		"C:\\repo\\packages\\factory-adapter-t3\\src\\planner.ts",
+		"C:\\repo\\apps\\wallpaper\\src\\adapters\\workflow\\index.ts",
 		true,
 	],
 	[
@@ -639,7 +639,7 @@ test.each([
 	[
 		"Effect.runSync in composition root",
 		staticMember(identifier("Effect"), "runSync"),
-		"apps/factory/src/composition/implementation.ts",
+		"apps/asset/src/composition/implementation.ts",
 		false,
 	],
 	[
@@ -673,69 +673,15 @@ test.each([
 		false,
 	],
 	[
-		"Effect.runFork in Factory store driven adapter package",
-		staticMember(identifier("Effect"), "runFork"),
-		"/repo/packages/factory-adapter-store/src/attempts.ts",
-		true,
-	],
-	[
-		"Effect.runSync in Factory git driven adapter package",
-		staticMember(identifier("Effect"), "runSync"),
-		"packages/factory-adapter-git/src/clock.ts",
-		true,
-	],
-	[
-		"Effect.runPromise in Factory platform shared adapter package",
+		"Effect.runPromise in test fixtures package",
 		staticMember(identifier("Effect"), "runPromise"),
-		"packages/factory-platform/src/process.ts",
-		true,
-	],
-	[
-		"Effect.runSync in Factory platform (Windows path)",
-		staticMember(identifier("Effect"), "runSync"),
-		"C:\\repo\\packages\\factory-platform\\src\\durable.ts",
-		true,
-	],
-	[
-		"Effect.runPromise in Factory platform package tests",
-		staticMember(identifier("Effect"), "runPromise"),
-		"packages/factory-platform/test/durable.test.ts",
-		false,
-	],
-	[
-		"Effect.runPromise in Factory driven adapter package tests",
-		staticMember(identifier("Effect"), "runPromise"),
-		"packages/factory-adapter-github/test/fixtures/requests.ts",
-		false,
-	],
-	[
-		"Effect.runPromise in Factory frontend package",
-		staticMember(identifier("Effect"), "runPromise"),
-		"packages/factory-frontend/src/adapters/example.ts",
-		false,
-	],
-	[
-		"Effect.runPromise in Factory HTTP contract package",
-		staticMember(identifier("Effect"), "runPromise"),
-		"packages/factory-http-contract/src/server.ts",
-		false,
-	],
-	[
-		"Effect.runPromise in Factory test fixtures package",
-		staticMember(identifier("Effect"), "runPromise"),
-		"packages/factory-test-fixtures/src/protocol.ts",
+		"packages/example-test-fixtures/src/protocol.ts",
 		false,
 	],
 	[
 		"Effect.runPromise in shared library package",
 		staticMember(identifier("Effect"), "runPromise"),
 		"packages/connections/src/adapters/example.ts",
-		false,
-	],
-	[
-		"Effect.runPromise in nested src under Factory adapter package tests",
-		staticMember(identifier("Effect"), "runPromise"),
-		"packages/factory-adapter-github/test/src/example.ts",
 		false,
 	],
 	[
@@ -1010,7 +956,7 @@ test.each([
 		callExpr(staticMember(identifier("Effect"), "logError"), [
 			identifier("error"),
 		]),
-		"packages/factory-adapter-github/src/implementation.ts",
+		"apps/asset/src/adapters/events/broker.ts",
 		false,
 	],
 	[
@@ -1279,51 +1225,11 @@ test.each([
 		false,
 	],
 	[
-		"Factory frontend package is excluded",
-		callExpr(staticMember(identifier("Effect"), "logError"), [
-			stringLiteral("UI error"),
-		]),
-		"packages/factory-frontend/src/canvas/canvas.tsx",
-		false,
-	],
-	[
-		"Factory driven adapter package is checked",
-		callExpr(staticMember(identifier("Effect"), "logError"), [
-			stringLiteral("Adapter failed"),
-		]),
-		"packages/factory-adapter-t3/src/planner.ts",
-		true,
-	],
-	[
-		"Factory capabilities package is checked",
-		callExpr(staticMember(identifier("Effect"), "logError"), [
-			stringLiteral("Capability failed"),
-		]),
-		"/repo/packages/factory-capabilities/src/capabilities/job/implementation.ts",
-		true,
-	],
-	[
-		"Factory platform package is checked",
-		callExpr(staticMember(identifier("Effect"), "logError"), [
-			stringLiteral("Platform failed"),
-		]),
-		"packages/factory-platform/src/durable.ts",
-		true,
-	],
-	[
-		"Factory capabilities package tests are excluded",
+		"test fixtures package is excluded",
 		callExpr(staticMember(identifier("Effect"), "logError"), [
 			stringLiteral("Fixture failed"),
 		]),
-		"packages/factory-capabilities/test/fixtures/job.ts",
-		false,
-	],
-	[
-		"Factory test fixtures package is excluded",
-		callExpr(staticMember(identifier("Effect"), "logError"), [
-			stringLiteral("Fixture failed"),
-		]),
-		"packages/factory-test-fixtures/src/protocol.ts",
+		"packages/example-test-fixtures/src/protocol.ts",
 		false,
 	],
 	[
@@ -1392,25 +1298,7 @@ test.each([
 	[
 		"new Error in backend adapter",
 		newExpr(identifier("Error")),
-		"/repo/apps/factory/src/adapters/example.ts",
-		true,
-	],
-	[
-		"new Error in Factory capabilities package",
-		newExpr(identifier("Error")),
-		"packages/factory-capabilities/src/capabilities/job/implementation.ts",
-		true,
-	],
-	[
-		"new Error in Factory GitHub driven adapter package",
-		newExpr(identifier("Error")),
-		"/repo/packages/factory-adapter-github/src/implementation.ts",
-		true,
-	],
-	[
-		"new Error in Factory git driven adapter package",
-		newExpr(identifier("Error")),
-		"packages/factory-adapter-git/src/managed-rebase.ts",
+		"/repo/apps/gateway/src/adapters/example.ts",
 		true,
 	],
 	[
@@ -1487,19 +1375,7 @@ test.each([
 	[
 		"new Error in composition root",
 		newExpr(identifier("Error")),
-		"apps/factory/src/composition/implementation.ts",
-		false,
-	],
-	[
-		"new Error in Factory platform shared adapter package",
-		newExpr(identifier("Error")),
-		"packages/factory-platform/src/durable.ts",
-		true,
-	],
-	[
-		"new Error in Factory platform package tests",
-		newExpr(identifier("Error")),
-		"packages/factory-platform/test/durable.test.ts",
+		"apps/asset/src/composition/implementation.ts",
 		false,
 	],
 	[
@@ -1515,21 +1391,9 @@ test.each([
 		false,
 	],
 	[
-		"new Error in Factory frontend package",
-		newExpr(identifier("Error")),
-		"packages/factory-frontend/src/adapters/example.ts",
-		false,
-	],
-	[
 		"new Error in shared package",
 		newExpr(identifier("Error")),
 		"packages/connections/src/adapters/example.ts",
-		false,
-	],
-	[
-		"new Error in Factory driven adapter package test fixture",
-		newExpr(identifier("Error")),
-		"packages/factory-adapter-t3/test/fixtures/example.ts",
 		false,
 	],
 	[
@@ -1621,13 +1485,7 @@ test.each([
 	[
 		"TypeScript string literal type about:blank",
 		stringLiteralType("about:blank"),
-		"packages/factory-http-contract/src/protocol.ts",
-		true,
-	],
-	[
-		"about:blank in Factory driven adapter package",
-		stringLiteral("about:blank"),
-		"/repo/packages/factory-adapter-github/src/http.ts",
+		"packages/events/src/protocol.ts",
 		true,
 	],
 	[
@@ -1693,27 +1551,15 @@ test.each([
 		false,
 	],
 	[
-		"browser Factory frontend package is excluded",
+		"test fixtures package source is excluded",
 		stringLiteral("about:blank"),
-		"packages/factory-frontend/src/App.tsx",
-		false,
-	],
-	[
-		"Factory test fixtures package source is excluded",
-		stringLiteral("about:blank"),
-		"/repo/packages/factory-test-fixtures/src/protocol.ts",
+		"/repo/packages/example-test-fixtures/src/protocol.ts",
 		false,
 	],
 	[
 		"checkout below an ancestor apps/web directory is still checked",
 		stringLiteral("about:blank"),
 		"/home/dev/apps/web/wallpaperdb/apps/asset/src/http/problem.ts",
-		true,
-	],
-	[
-		"checkout below an ancestor Factory frontend directory is still checked",
-		stringLiteral("about:blank"),
-		"/srv/packages/factory-frontend/repo/packages/openapi/src/problem.ts",
 		true,
 	],
 	[
@@ -2275,13 +2121,13 @@ test.each([
 	["E2E specs directory", "apps/web-e2e/specs/upload.ts", true],
 	["module test file", "scripts/example.test.mts", true],
 	[
-		"Factory test fixtures package source",
-		"/repo/packages/factory-test-fixtures/src/protocol.ts",
+		"test fixtures package source",
+		"/repo/packages/example-test-fixtures/src/protocol.ts",
 		true,
 	],
 	[
-		"Windows path in Factory test fixtures package source",
-		"C:\\repo\\packages\\factory-test-fixtures\\src\\setup.ts",
+		"Windows path in test fixtures package source",
+		"C:\\repo\\packages\\example-test-fixtures\\src\\setup.ts",
 		true,
 	],
 	["root-level test helper directory", "/repo/test/helpers/tags.ts", true],
@@ -2297,8 +2143,8 @@ test.each([
 		false,
 	],
 	[
-		"Factory adapter source in a checkout below an ancestor specs directory",
-		"C:\\specs\\wallpaperdb\\packages\\factory-adapter-t3\\src\\runtime.ts",
+		"backend adapter source in a checkout below an ancestor specs directory",
+		"C:\\specs\\wallpaperdb\\apps\\asset\\src\\adapters\\runtime.ts",
 		false,
 	],
 	[
@@ -2313,12 +2159,7 @@ test.each([
 	],
 	[
 		"production source in a checkout below an ancestor test-fixtures package",
-		"/srv/packages/factory-test-fixtures/repo/apps/asset/src/timer.ts",
-		false,
-	],
-	[
-		"Factory driven adapter package source",
-		"/repo/packages/factory-adapter-t3/src/runtime.ts",
+		"/srv/packages/example-test-fixtures/repo/apps/asset/src/timer.ts",
 		false,
 	],
 	[

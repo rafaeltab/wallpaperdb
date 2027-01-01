@@ -103,7 +103,7 @@ jobs:
         run: make check
 
       - name: Install Playwright browsers for browser tests
-        run: make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci
+        run: make run PACKAGE=web-e2e SCRIPT=test:browser:install:ci
 
       - name: Run unit and integration coverage
         run: make coverage

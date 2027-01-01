@@ -91,7 +91,7 @@ test(
 			"[Root Makefile](/Makefile) [Missing Sibling](absent.md)\n",
 		);
 		fixture.write(
-			"apps/factory/OPERATIONS.md",
+			"apps/asset/OPERATIONS.md",
 			"[Existing](../../docs/existing.md) [Missing Runbook](runbook.md)\n",
 		);
 		fixture.write(
@@ -123,7 +123,7 @@ test(
 			".agents/skills/wallpaperdb/local-skill/references/details.md:3: missing.md",
 			"AGENTS.md:1: docs/agents/missing.md",
 			"README.md:1: docs/missing.md",
-			"apps/factory/OPERATIONS.md:1: runbook.md",
+			"apps/asset/OPERATIONS.md:1: runbook.md",
 			"docs/guide.md:1: absent.md",
 		]);
 	},

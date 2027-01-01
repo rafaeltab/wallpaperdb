@@ -31,7 +31,7 @@ describe("boat sandbox", commandTests, () => {
 		expect(existsSync(join(remote, "debug.log"))).toBe(false);
 		expect(f.remoteStatus()).toBe(" M tracked.txt\n?? untracked.txt\n");
 		expect(result.stdout).toContain(
-			"ran make run PACKAGE=factory-frontend SCRIPT=test:browser:install",
+			"ran make run PACKAGE=web-e2e SCRIPT=test:browser:install",
 		);
 	});
 

@@ -28,17 +28,11 @@ test(
 				}
 			).scripts;
 
-		const factoryFrontend = readScripts(
-			"packages/factory-frontend/package.json",
-		);
 		const webE2e = readScripts("apps/web-e2e/package.json");
 		const web = readScripts("apps/web/package.json");
 		const reactMuuri = readScripts("packages/react-muuri/package.json");
 
 		// Local developer install scripts retain system dependencies and full Chromium.
-		expect(factoryFrontend["test:browser:install"]).toBe(
-			"playwright install --with-deps chromium firefox",
-		);
 		expect(webE2e["test:browser:install"]).toBe(
 			"playwright install --with-deps chromium",
 		);
@@ -50,12 +44,6 @@ test(
 		);
 
 		// CI install scripts drop --with-deps on ubuntu-24.04 and use --only-shell for Chromium.
-		expect(factoryFrontend["test:browser:install:ci"]).toBe(
-			"playwright install --only-shell chromium firefox",
-		);
-		expect(factoryFrontend["test:browser:install:ci:chromium"]).toBe(
-			"playwright install --only-shell chromium",
-		);
 		expect(webE2e["test:browser:install:ci"]).toBe(
 			"playwright install --only-shell chromium",
 		);
@@ -63,16 +51,15 @@ test(
 );
 
 test(
-	"CI workflow always installs the Chromium and Firefox headless browsers without --with-deps",
+	"CI workflow always installs the Chromium headless shell without --with-deps",
 	functionalDetailTests,
 	() => {
 		const ciJob = workflowJobs("ci").get("ci");
 		expect(ciJob).toBeDefined();
 		expect(ciJob).toContain("runs-on: ubuntu-24.04");
 		expect(ciJob).toContain(
-			"run: make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci\n",
+			"run: make run PACKAGE=web-e2e SCRIPT=test:browser:install:ci\n",
 		);
-		expect(ciJob).not.toContain("test:browser:install:ci:chromium");
 		expect(ciJob).not.toContain("--dry=json");
 		expect(ciJob).not.toMatch(/SCRIPT=test:browser:install(?:\s|$)/);
 		const install = ciJob?.indexOf("SCRIPT=test:browser:install:ci") ?? -1;
@@ -82,7 +69,7 @@ test(
 );
 
 test(
-	"E2E workflows install only Chromium headless shell without --with-deps and drop Firefox from container E2E",
+	"browser E2E installs only the Chromium headless shell without --with-deps and container E2E installs no browser",
 	functionalDetailTests,
 	() => {
 		const jobs = workflowJobs("e2e");
@@ -98,11 +85,6 @@ test(
 
 		expect(containerE2e).toBeDefined();
 		expect(containerE2e).toContain("runs-on: ubuntu-24.04");
-		expect(containerE2e).toContain(
-			"make run PACKAGE=factory-frontend SCRIPT=test:browser:install:ci:chromium",
-		);
-		expect(containerE2e).not.toMatch(
-			/SCRIPT=test:browser:install(?::ci)?(?:\s|$)/,
-		);
+		expect(containerE2e).not.toContain("test:browser:install");
 	},
 );

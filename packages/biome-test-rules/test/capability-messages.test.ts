@@ -167,13 +167,13 @@ test.each([
 });
 
 test(
-	"reports text in a service that is not mutation-tested",
+	"reports text in the capabilities of any service",
 	functionalDetailTests,
 	() => {
 		expect(
 			reported(
 				"const closed = reject('Closed issue');",
-				"apps/factory/src/capabilities/plan/implementation.ts",
+				"apps/tags/src/capabilities/plan/implementation.ts",
 			),
 		).toEqual(["'Closed issue'"]);
 	},

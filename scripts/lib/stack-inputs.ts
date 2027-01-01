@@ -28,12 +28,10 @@ const included = [
 	"turbo.json",
 ];
 // The stack doesn't start these.
-const otherApps = ["factory", "tags", "web-e2e"];
+const otherApps = ["tags", "web-e2e"];
 const excluded = [
 	...otherApps.map((app) => `apps/${app}/**`),
 	"infra/turbo-cache/**",
-	"packages/factory-*/**",
-	"packages/github-*/**",
 	"packages/test*/**",
 	"**/*.md",
 	"**/test/**",

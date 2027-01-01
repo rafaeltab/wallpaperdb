@@ -33,10 +33,6 @@ export function buildServiceOverrides(): Record<
 			OTEL_HTTP_HOST_PORT: (ctx) => String(ctx.ports.OTEL_HTTP_HOST_PORT),
 			OTEL_GRPC_HOST_PORT: (ctx) => String(ctx.ports.OTEL_GRPC_HOST_PORT),
 		},
-		"apps/factory": {
-			FACTORY_PORT: (ctx) => String(ctx.ports.FACTORY_PORT),
-			FACTORY_PROJECT: (ctx) => ctx.repoRoot,
-		},
 		"apps/asset": {
 			DATABASE_URL: databaseUrl("media"),
 		},

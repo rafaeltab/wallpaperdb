@@ -1,8 +1,0 @@
-{
-  "publicModules": [],
-  "allowedCapabilityDependencies": {
-    "board": ["observe", "job", "plan", "node:crypto"],
-    "restack": ["job"],
-    "observe": ["job", "plan"]
-  }
-}

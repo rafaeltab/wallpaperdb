@@ -35,6 +35,11 @@ const enforced: Scope = [
 		"src/example.ts",
 	],
 	["shared connections source", "packages/connections", "src/example.ts"],
+	[
+		"config schema module outside utils barrel",
+		"packages/config",
+		"src/schemas/example.ts",
+	],
 	["web frontend TSX entry point", "apps/web", "src/main.tsx"],
 	[
 		"factory frontend TSX entry point",
@@ -53,15 +58,19 @@ const enforced: Scope = [
 const exempt: Scope = [
 	["app config loader", "apps/asset", "src/config.ts"],
 	["app config directory", "apps/asset", "src/config/example.ts"],
-	["config package index", "packages/config", "src/index.ts"],
-	["config package utils index", "packages/config", "src/utils/index.ts"],
-	["config package env parser", "packages/config", "src/utils/env-parser.ts"],
+	["config package utils barrel", "packages/config", "src/utils/index.ts"],
 	["composition root directory", "apps/factory", "src/composition/example.ts"],
 	["bootstrap composition root", "apps/asset", "src/bootstrap.ts"],
 	["backend executable entry point", "apps/asset", "src/index.mts"],
 	["factory executable entry point", "apps/factory", "src/main.ts"],
 	["factory v2 demo entry point", "apps/factory", "src/http/v2/demo.ts"],
 	["web-e2e verify entry point", "apps/web-e2e", "src/verify-environment.ts"],
+	[
+		"github-tester capture entry point",
+		"packages/github-tester",
+		"src/capture/main.ts",
+	],
+	["limit-file-size CLI entry point", "packages/limit-file-size", "bin/cli.ts"],
 	["coverage-tools CLI entry point", "packages/coverage-tools", "src/crap.mts"],
 	["root scripts workspace", "scripts", "example.ts"],
 	["app scripts directory", "apps/asset", "scripts/example.ts"],
@@ -97,6 +106,23 @@ const exempt: Scope = [
 	],
 ];
 
+const importPatternFixtures: Readonly<Record<string, string>> = {
+	"apps/asset/src/capabilities/example/ban-getenv.ts":
+		'import { getEnv } from "@wallpaperdb/config";\nexport const v = getEnv("A");\n',
+	"apps/asset/src/capabilities/example/ban-requireenv.ts":
+		'import { requireEnv } from "@wallpaperdb/config";\nexport const v = requireEnv("A");\n',
+	"apps/asset/src/capabilities/example/allow-other-config.ts":
+		'import { loadConfig } from "@wallpaperdb/config";\nexport const v = loadConfig;\n',
+	"apps/asset/src/capabilities/example/ban-env-parser-rel.ts":
+		'import { getEnv } from "../../../../packages/config/src/utils/env-parser.ts";\nexport const v = getEnv("A");\n',
+	"apps/asset/src/capabilities/example/ban-env-parser-js.ts":
+		'import { requireEnv } from "./utils/env-parser.js";\nexport const v = requireEnv("A");\n',
+	"apps/asset/src/capabilities/example/ban-env-parser-bare.ts":
+		'import { getEnv } from "@wallpaperdb/config/src/utils/env-parser";\nexport const v = getEnv("A");\n',
+	"apps/asset/src/capabilities/example/allow-env-parser-pure.ts":
+		'import { parseIntEnv } from "./utils/env-parser.js";\nexport const v = parseIntEnv("1");\n',
+};
+
 const cases = [
 	...enforced.map(
 		([label, workspaceDir, relativePath]) =>
@@ -118,9 +144,10 @@ const included = [
 
 let cached: RepositoryLint | undefined;
 function repositoryLint() {
-	cached ??= lintRepository(
-		Object.fromEntries(included.map((path) => [path, probe])),
-	);
+	cached ??= lintRepository({
+		...Object.fromEntries(included.map((path) => [path, probe])),
+		...importPatternFixtures,
+	});
 	return cached;
 }
 
@@ -146,23 +173,7 @@ test(
 	"noRestrictedImports blocks getEnv and requireEnv from @wallpaperdb/config and env-parser paths while allowing other exports",
 	commandTests,
 	() => {
-		const files = {
-			"apps/asset/src/capabilities/example/ban-getenv.ts":
-				'import { getEnv } from "@wallpaperdb/config";\nexport const v = getEnv("A");\n',
-			"apps/asset/src/capabilities/example/ban-requireenv.ts":
-				'import { requireEnv } from "@wallpaperdb/config";\nexport const v = requireEnv("A");\n',
-			"apps/asset/src/capabilities/example/allow-other-config.ts":
-				'import { loadConfig } from "@wallpaperdb/config";\nexport const v = loadConfig;\n',
-			"apps/asset/src/capabilities/example/ban-env-parser-rel.ts":
-				'import { getEnv } from "../../../../packages/config/src/utils/env-parser.ts";\nexport const v = getEnv("A");\n',
-			"apps/asset/src/capabilities/example/ban-env-parser-js.ts":
-				'import { requireEnv } from "./utils/env-parser.js";\nexport const v = requireEnv("A");\n',
-			"apps/asset/src/capabilities/example/ban-env-parser-bare.ts":
-				'import { getEnv } from "@wallpaperdb/config/src/utils/env-parser";\nexport const v = getEnv("A");\n',
-			"apps/asset/src/capabilities/example/allow-env-parser-pure.ts":
-				'import { parseIntEnv } from "./utils/env-parser.js";\nexport const v = parseIntEnv("1");\n',
-		};
-		const result = lintRepository(files);
+		const result = repositoryLint();
 		const restricted = (path: string) =>
 			restrictedDiagnostics(result.diagnostics.get(path) ?? []);
 

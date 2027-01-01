@@ -1,8 +1,9 @@
 import { Worker } from 'node:worker_threads';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { Data, Effect, Layer, Schema, Semaphore } from 'effect';
 import type { ConnectionOptions } from 'nats';
-import { Pool, type PoolClient } from 'pg';
+import { Pool } from 'pg';
 import { AvailabilityProbe } from '../../capabilities/availability/index.js';
 
 export interface DependencyProbeConfig {
@@ -231,49 +232,10 @@ function brokerWorker(options: ConnectionOptions) {
 }
 
 async function checkDatabase(pool: Pool, signal: AbortSignal): Promise<boolean> {
-  let connectionFailure: Error | undefined;
-  const recordError = (cause: Error) => {
-    connectionFailure ??= cause;
-  };
-  // Take error ownership in the checkout callback, before yielding to a Promise continuation.
-  const client = await new Promise<PoolClient>((resolve, reject) => {
-    pool.connect((cause, acquired) => {
-      if (cause) return reject(cause);
-      if (!acquired)
-        return reject(
-          new DependencyProbeError({ message: 'Database checkout returned no client' })
-        );
-      acquired.on('error', recordError);
-      resolve(acquired);
-    });
+  if (signal.aborted) return false;
+  await withPostgresClient(pool, (client) => client.query('SELECT 1'), {
+    signal,
+    failOnConnectionError: true,
   });
-  let released = false;
-  let queryFailed = false;
-  const cancel = () => {
-    if (released) return;
-    released = true;
-    client.release(true);
-  };
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    if (signal.aborted) {
-      cancel();
-      return false;
-    }
-    await client.query('SELECT 1');
-    // pg can finish the query before emitting an independent fatal client error.
-    if (connectionFailure) throw connectionFailure;
-    return !signal.aborted;
-  } catch (cause) {
-    queryFailed = true;
-    throw cause;
-  } finally {
-    signal.removeEventListener('abort', cancel);
-    if (!released) {
-      released = true;
-      client.release(queryFailed || connectionFailure !== undefined || signal.aborted);
-    }
-    // release restores pg-pool's idle listener before this listener is removed.
-    client.removeListener('error', recordError);
-  }
+  return !signal.aborted;
 }

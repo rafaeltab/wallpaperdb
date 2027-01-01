@@ -1,3 +1,4 @@
+import { withPostgresClient } from '@wallpaperdb/connections/postgres';
 import { databaseFailure } from '@wallpaperdb/telemetry';
 import { and, eq, lte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -30,7 +31,10 @@ export function publishedOutboxLayer(options: { readonly databaseUrl: string }) 
       return {
         prune: (cutoff) =>
           Effect.tryPromise({
-            try: () => pruneBatch(drizzle(pool), workflowOutbox, cutoff),
+            try: () =>
+              withPostgresClient(pool, (client) =>
+                pruneBatch(drizzle(client), workflowOutbox, cutoff)
+              ),
             catch: (cause) =>
               new RetentionFailure({ operation: 'prune', cause: databaseFailure(cause) }),
           }).pipe(

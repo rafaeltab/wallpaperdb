@@ -96,6 +96,16 @@
 			]
 		},
 		{
+			"path": "./src/no-raw-postgres-pool.grit",
+			"resolutionKind": "config",
+			"includes": [
+				"**/src/adapters/**/*.{ts,mts,cts}",
+				"!**/src/adapters/database/**",
+				"!**/*.{test,spec}.{ts,mts,cts}",
+				"!**/{test,tests,specs}/**"
+			]
+		},
+		{
 			"path": "./src/no-test-set-timeout.ts",
 			"resolutionKind": "config",
 			"includes": [

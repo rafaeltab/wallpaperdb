@@ -293,6 +293,20 @@ const enforced: Record<Rule, Scope> = {
 	],
 	noRawPostgresPool: [
 		["Asset adapter", "apps/asset", "src/adapters/example/store.ts"],
+		[
+			"Color extractor adapter",
+			"apps/color-extractor",
+			"src/adapters/measurements/example.ts",
+		],
+		["Factory adapter", "apps/factory", "src/adapters/example.ts"],
+		["Gateway adapter", "apps/gateway", "src/adapters/example.ts"],
+		["Tags adapter", "apps/tags", "src/adapters/dependencies/example.ts"],
+		["User adapter", "apps/user", "src/adapters/profiles/example.ts"],
+		[
+			"Wallpaper adapter",
+			"apps/wallpaper",
+			"src/adapters/retention/example.ts",
+		],
 	],
 	noRawTestPool: [
 		["Tags test", "apps/tags", "test/example.test.ts"],
@@ -577,8 +591,24 @@ const exempt: Record<Rule, Scope> = {
 	],
 	noRawPostgresPool: [
 		["Asset pool owner", "apps/asset", "src/adapters/database/index.ts"],
+		["User pool owner", "apps/user", "src/adapters/database/index.ts"],
+		[
+			"Wallpaper pool owner",
+			"apps/wallpaper",
+			"src/adapters/database/index.ts",
+		],
 		["Asset test", "apps/asset", "test/example.test.ts"],
-		["another service's adapter", "apps/gateway", "src/adapters/example.ts"],
+		[
+			"colocated adapter test file",
+			"apps/gateway",
+			"src/adapters/opensearch/example.test.ts",
+		],
+		[
+			"backend capability source",
+			"apps/asset",
+			"src/capabilities/example/handler.ts",
+		],
+		["HTTP driving adapter", "apps/asset", "src/http/example.ts"],
 	],
 	noRawTestPool: [
 		["User source", "apps/user", "src/adapters/database/example.ts"],

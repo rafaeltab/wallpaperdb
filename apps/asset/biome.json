@@ -1,11 +1,5 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.2/schema.json",
-  "plugins": [
-    {
-      "path": "../../packages/biome-test-rules/src/no-raw-postgres-pool.grit",
-      "includes": ["src/adapters/**", "!src/adapters/database/**"]
-    }
-  ],
   "assist": {
     "actions": {
       "source": {

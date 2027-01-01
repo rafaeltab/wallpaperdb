@@ -17,7 +17,7 @@ Scope: backend NATS adapters and their JetStream publishers, consumers, subjects
 
 ## Publishing
 
-- Check every `PubAck` result when publishing concurrently. A timeout leaves storage unknown. [Publishing](https://docs.nats.io/learn/jetstream/publishing).
+- Confirm `PubAck` before reporting a message stored or marking its outbox publication complete (`noFloatingPromises` catches unhandled publish promises). Check every result when publishing concurrently. A timeout leaves storage unknown. [Publishing](https://docs.nats.io/learn/jetstream/publishing).
 - Give retryable publications a stable `Nats-Msg-Id` and reuse it on retry. Derive it from the event's `source` and `id` so producers can't collide. [Duplicate suppression](https://docs.nats.io/learn/jetstream/publishing#avoiding-duplicate-writes).
 
 ## Acknowledgements, retry, and quarantine

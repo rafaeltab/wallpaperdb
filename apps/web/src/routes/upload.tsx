@@ -86,7 +86,7 @@ export function UploadPage() {
 
   const handleClearAll = () => {
     cancelAll();
-    queryClient.invalidateQueries({ queryKey: ['wallpapers'] });
+    void queryClient.invalidateQueries({ queryKey: ['wallpapers'] });
   };
 
   return (

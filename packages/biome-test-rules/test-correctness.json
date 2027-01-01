@@ -158,8 +158,7 @@
 		},
 		{
 			"includes": [
-				"**/*.{test,spec}.{ts,tsx}",
-				"**/{test,tests,specs}/**/*.{ts,tsx}",
+				"**/*.{ts,mts,cts,tsx}",
 				"!**/node_modules/**",
 				"!**/{dist,build,coverage,.next,.output}/**",
 				"!**/test/fixtures/crap/**"

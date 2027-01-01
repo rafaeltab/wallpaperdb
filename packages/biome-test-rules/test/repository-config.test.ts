@@ -19,6 +19,7 @@ const probeLines = [
 	"  eff: unknown,",
 	"  pool: { connect: () => unknown },",
 	"  pg: { Pool: new () => unknown },",
+	"  work: () => Promise<void>,",
 	") {",
 	"  const size = value!.length;",
 	"  const key = process.env.API_KEY;",
@@ -29,6 +30,7 @@ const probeLines = [
 	'  const type = "about:blank";',
 	"  const checkout = pool.connect();",
 	"  const testPool = new pg.Pool();",
+	"  work();",
 	'  if (size) throw new Error("boom");',
 	"  return { key, parsed, run, logged, pause, type, checkout, testPool };",
 	"}",
@@ -37,16 +39,29 @@ const probeLines = [
 const probe = probeLines.join("\n");
 
 const rules = {
-	noNonNullAssertion: { native: true, marker: "value!" },
-	noProcessEnv: { native: true, marker: "process.env" },
-	noTypeAssertion: { native: false, marker: "input as" },
-	noEffectRuntimeExecution: { native: false, marker: "Effect.runPromise" },
-	requireEffectLogErrorCause: { native: false, marker: "Effect.logError" },
-	noTestSetTimeout: { native: false, marker: "setTimeout(" },
-	noAboutBlankProblemType: { native: false, marker: '"about:blank"' },
-	noPlainError: { native: false, marker: "new Error" },
-	noRawPostgresPool: { native: false, marker: "pool.connect()" },
-	noRawTestPool: { native: false, marker: "new pg.Pool()" },
+	noNonNullAssertion: {
+		category: "lint/style/noNonNullAssertion",
+		marker: "value!",
+	},
+	noProcessEnv: { category: "lint/style/noProcessEnv", marker: "process.env" },
+	noFloatingPromises: {
+		category: "lint/nursery/noFloatingPromises",
+		marker: "work()",
+	},
+	noTypeAssertion: { category: undefined, marker: "input as" },
+	noEffectRuntimeExecution: {
+		category: undefined,
+		marker: "Effect.runPromise",
+	},
+	requireEffectLogErrorCause: {
+		category: undefined,
+		marker: "Effect.logError",
+	},
+	noTestSetTimeout: { category: undefined, marker: "setTimeout(" },
+	noAboutBlankProblemType: { category: undefined, marker: '"about:blank"' },
+	noPlainError: { category: undefined, marker: "new Error" },
+	noRawPostgresPool: { category: undefined, marker: "pool.connect()" },
+	noRawTestPool: { category: undefined, marker: "new pg.Pool()" },
 } as const;
 type Rule = keyof typeof rules;
 
@@ -61,9 +76,10 @@ function probeLocation(rule: Rule) {
 }
 
 function ruleDiagnostics(diagnostics: readonly Diagnostic[], rule: Rule) {
+	const { category } = rules[rule];
 	return diagnostics.filter((diagnostic) =>
-		rules[rule].native
-			? diagnostic.category === `lint/style/${rule}`
+		category
+			? diagnostic.category === category
 			: diagnostic.category === "plugin" &&
 				diagnostic.message.startsWith(`${rule}:`),
 	);
@@ -298,6 +314,18 @@ const enforced: Record<Rule, Scope> = {
 		["Tags test", "apps/tags", "test/example.test.ts"],
 		["User test helper", "apps/user", "test/helpers/example.ts"],
 		["Wallpaper test fixture", "apps/wallpaper", "test/fixtures/example.ts"],
+	],
+	noFloatingPromises: [
+		[
+			"backend capability source",
+			"apps/asset",
+			"src/capabilities/example/handler.ts",
+		],
+		["backend executable entry point", "apps/asset", "src/index.mts"],
+		["frontend TSX component", "apps/web", "src/components/example.tsx"],
+		["shared connections source", "packages/connections", "src/example.ts"],
+		["repository script", "scripts", "example.ts"],
+		["unit test file", "apps/asset", "test/example.test.ts"],
 	],
 };
 
@@ -585,6 +613,7 @@ const exempt: Record<Rule, Scope> = {
 		["Wallpaper script", "apps/wallpaper", "scripts/example.ts"],
 		["another service's test", "apps/asset", "test/example.test.ts"],
 	],
+	noFloatingPromises: [],
 };
 
 // Vendored source and generated Drizzle metadata that Biome never checks.

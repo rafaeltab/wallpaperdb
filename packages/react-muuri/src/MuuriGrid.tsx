@@ -325,7 +325,7 @@ export const MuuriGrid = forwardRef<Muuri | null, MuuriGridProps>(function Muuri
       }
     };
 
-    initMuuri();
+    void initMuuri();
 
     return () => {
       isCancelled = true;

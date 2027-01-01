@@ -150,7 +150,7 @@ class NatsHelpers {
   async publishEvent(subject: string, data: unknown): Promise<void> {
     // const conn = await this.getConnection();
     const js = await this.getJsClient();
-    js.publish(subject, JSON.stringify(data));
+    await js.publish(subject, JSON.stringify(data));
   }
 
   /**

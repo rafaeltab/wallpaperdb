@@ -4,7 +4,7 @@ Refer to [change publication](docs/agents/change-publication.md) for GitHub publ
 
 ## Coding standards
 
-Use the [coding guidelines index](CODING_STANDARDS.md) to select the authoritative guidelines relevant to the work. Skills govern their respective workflows; implementation examples do not add coding standards.
+Follow [CODING_STANDARDS.md](CODING_STANDARDS.md). Skills govern their respective workflows; implementation examples do not add coding standards.
 
 ## Quality checks
 

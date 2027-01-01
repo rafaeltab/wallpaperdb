@@ -476,7 +476,7 @@ test(
 			"README.md",
 			"apps/asset/src/authority.ts",
 			"apps/factory/README.md",
-			"docs/coding-standards/project-organization.md",
+			"docs/agents/change-publication.md",
 			".agents/skills/README.md",
 			".agents/skills/delivery/testing/SKILL.md",
 			".github/ISSUE_TEMPLATE/scaffold-new-service.md",

@@ -10,4 +10,4 @@ Shared configuration validation, service health aggregation, and injectable time
 
 ## Ownership boundaries
 
-This package holds pure operational primitives backed only by Zod; it does not read process environments on import, manage live connections, or define service-specific configuration keys. Each service composes its own config schema, registers its own health checks, and wires its own runtime lifecycle. See the [module organization guidelines](../../docs/coding-standards/project-organization.md#module-organization) and the [package exports](package.json).
+This package holds pure operational primitives backed only by Zod; it does not read process environments on import, manage live connections, or define service-specific configuration keys. Each service composes its own config schema, registers its own health checks, and wires its own runtime lifecycle. See the [package exports](package.json).

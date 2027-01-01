@@ -74,6 +74,8 @@ async function renderPage(initial = profile, openPicture = true) {
   return view;
 }
 
+const choosePicture = () => screen.getByLabelText('Choose picture');
+
 describe('Profile picture settings', componentTests, () => {
   it('warns below Zoom when a crop needs enlargement, clears on reset, and still permits Apply', async () => {
     vi.mocked(openPicture).mockResolvedValue(opened(1024, 1024));
@@ -84,10 +86,7 @@ describe('Profile picture settings', componentTests, () => {
     });
     await renderPage();
     const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['source'], 'picture.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['source'], 'picture.png', { type: 'image/png' }));
     const zoom = await screen.findByRole('slider', { name: 'Zoom' });
     const warning = 'This crop will be enlarged and may look pixelated.';
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
@@ -193,10 +192,7 @@ describe('Profile picture settings', componentTests, () => {
     const saved = { ...profile, pictureAssetId: 'saved-picture' };
     const { client } = await renderPage(saved);
     const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['source'], 'picture.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['source'], 'picture.png', { type: 'image/png' }));
     const dialog = screen.getByRole('dialog', { name: 'Profile picture' });
     await within(dialog).findByRole('slider', { name: 'Zoom' });
     expect(
@@ -265,10 +261,7 @@ describe('Profile picture settings', componentTests, () => {
     await renderPage();
     const user = userEvent.setup();
     expect(screen.queryByRole('group', { name: 'Picture feedback' })).not.toBeInTheDocument();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['png'], 'portrait.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['png'], 'portrait.png', { type: 'image/png' }));
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     const progress = screen.getByRole('list', { name: 'Picture editing progress' });
     expect(progress.querySelector('[aria-current=step]')).toHaveTextContent('3Save');
@@ -306,19 +299,19 @@ describe('Profile picture settings', componentTests, () => {
     await renderPage();
     const user = userEvent.setup();
     const file = new File(['png'], 'portrait.png', { type: 'image/png' });
-    await user.upload(screen.getByLabelText('Choose picture'), file);
+    await user.upload(choosePicture(), file);
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByRole('button', { name: 'Retry' })).toBeEnabled();
     expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
     expect(screen.getByRole('group', { name: 'Picture source' })).toBeVisible();
-    await user.upload(screen.getByLabelText('Choose picture'), file);
+    await user.upload(choosePicture(), file);
     expect(await screen.findByRole('group', { name: 'Picture crop' })).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(openPicture).toHaveBeenCalledTimes(2);
     await user.click(screen.getByRole('button', { name: 'Back' }));
     vi.mocked(openPicture).mockRejectedValueOnce(new Error('Decode failed'));
-    await user.upload(screen.getByLabelText('Choose picture'), file);
+    await user.upload(choosePicture(), file);
     await user.click(
       within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry' })
     );
@@ -616,10 +609,7 @@ describe('Profile picture settings', componentTests, () => {
     vi.mocked(pictureStorage.save).mockResolvedValue({ ...profile, version: 2 });
     await renderPage();
     const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['source'], 'picture.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['source'], 'picture.png', { type: 'image/png' }));
     const zoom = await screen.findByRole('slider', { name: 'Zoom' });
     fireEvent.change(zoom, { target: { value: '2' } });
     const crop = screen.getByRole('group', { name: 'Picture crop' });
@@ -670,10 +660,7 @@ describe('Profile picture settings', componentTests, () => {
     );
     const { client } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['png'], 'portrait.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['png'], 'portrait.png', { type: 'image/png' }));
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     let finishOtherCommand: (() => void) | undefined;
     const otherCommand = client.getMutationCache().build(client, {
@@ -727,10 +714,7 @@ describe('Profile picture settings', componentTests, () => {
     });
     const { unmount } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['png'], 'portrait.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['png'], 'portrait.png', { type: 'image/png' }));
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     unmount();
     expect(signal?.aborted).toBe(true);
@@ -767,10 +751,7 @@ describe('Profile picture settings', componentTests, () => {
     );
     const { client, unmount } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['png'], 'portrait.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['png'], 'portrait.png', { type: 'image/png' }));
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     unmount();
     client.removeQueries({ queryKey: profileQueryKey(profile.id) });
@@ -791,10 +772,7 @@ describe('Profile picture settings', componentTests, () => {
     );
     const { client } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['png'], 'portrait.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['png'], 'portrait.png', { type: 'image/png' }));
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     const form = screen.getByRole('button', { name: 'Apply' }).closest('form');
     if (!form) throw new Error('Picture form missing');
@@ -995,10 +973,7 @@ describe('Profile picture settings', componentTests, () => {
     );
     const { client, unmount } = await renderPage();
     const user = userEvent.setup();
-    await user.upload(
-      screen.getByLabelText('Choose picture'),
-      new File(['png'], 'portrait.png', { type: 'image/png' })
-    );
+    await user.upload(choosePicture(), new File(['png'], 'portrait.png', { type: 'image/png' }));
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(finish).toBeDefined());
     unmount();
@@ -1014,10 +989,16 @@ describe('Profile picture settings', componentTests, () => {
     async (format) => {
       vi.mocked(pictureStorage.policy).mockResolvedValue({ ...picturePolicy, maxOutputBytes: 4 });
       await renderPage();
-      await screen.findByText('JPEG, PNG, WebP, GIF, HDR AVIF or HDR JPEG');
+      expect(
+        await screen.findByText('JPEG, PNG, WebP, GIF, HDR AVIF or HDR JPEG')
+      ).toBeInTheDocument();
+      expect(choosePicture()).toHaveAttribute(
+        'accept',
+        'image/jpeg,image/png,image/webp,image/gif,image/avif'
+      );
       const user = userEvent.setup();
       await user.upload(
-        screen.getByLabelText('Choose picture'),
+        choosePicture(),
         new File(['12345'], `large.${format}`, { type: `image/${format}` })
       );
       processPicture.mockRejectedValue(
@@ -1041,7 +1022,7 @@ describe('Profile picture settings', componentTests, () => {
     const { client } = await renderPage();
     const user = userEvent.setup();
     const file = new File(['gif'], 'animation.gif', { type: 'image/gif' });
-    await user.upload(screen.getByLabelText('Choose picture'), file);
+    await user.upload(choosePicture(), file);
     fireEvent.change(await screen.findByRole('slider', { name: 'Zoom' }), {
       target: { value: '2' },
     });

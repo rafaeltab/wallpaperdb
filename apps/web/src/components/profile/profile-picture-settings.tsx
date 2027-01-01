@@ -319,7 +319,10 @@ function PictureSourceControls({
         aria-hidden={showPicker ? undefined : true}
         aria-describedby={showPicker ? 'picture-formats' : undefined}
         accept={
-          policy && [...policy.acceptedSourceFormats, ...policy.temporaryInput.formats].join(',')
+          policy &&
+          [...new Set([...policy.acceptedSourceFormats, ...policy.temporaryInput.formats])].join(
+            ','
+          )
         }
         disabled={pickerDisabled}
         onChange={(event) => {

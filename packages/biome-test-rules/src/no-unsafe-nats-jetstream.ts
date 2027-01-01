@@ -23,7 +23,11 @@ const RULE_NAME = "noUnsafeNatsJetstream";
 
 const FORBIDDEN_ACK_POLICIES = new Set(["None", "All"]);
 const FORBIDDEN_ACK_POLICY_STRINGS = new Set(["none", "all"]);
-const FORBIDDEN_RETENTION_POLICIES = new Set(["Interest", "WorkQueue"]);
+const FORBIDDEN_RETENTION_POLICIES = new Set([
+	"Interest",
+	"Workqueue",
+	"WorkQueue",
+]);
 const FORBIDDEN_RETENTION_POLICY_STRINGS = new Set(["interest", "workqueue"]);
 
 const CONSUMER_CONFIG_KEYS = new Set([
@@ -72,7 +76,7 @@ const MAX_DELIVER_MESSAGE = `${RULE_NAME}: Do not set a finite \`max_deliver\` l
 
 const TERM_CALL_MESSAGE = `${RULE_NAME}: Do not call \`.term()\` on NATS messages because terminating a message drops it without a dead-letter queue. Publish to a durable quarantine stream and confirm its \`PubAck\` before calling \`.ack()\`.`;
 
-const RETENTION_POLICY_MESSAGE = `${RULE_NAME}: Do not use \`RetentionPolicy.Interest\` or \`RetentionPolicy.WorkQueue\` on streams that may need replay or independent fan-out. Use \`RetentionPolicy.Limits\`, or—only for a legitimate non-replayable stream—add a narrow \`// biome-ignore lint/plugin/${RULE_NAME}: <reason>\` suppression.`;
+const RETENTION_POLICY_MESSAGE = `${RULE_NAME}: Do not use \`RetentionPolicy.Interest\` or \`RetentionPolicy.Workqueue\` on streams that may need replay or independent fan-out. Use \`RetentionPolicy.Limits\`, or—only for a legitimate non-replayable stream—add a narrow \`// biome-ignore lint/plugin/${RULE_NAME}: <reason>\` suppression.`;
 
 function stringLiteralValue(expression: AnyJsExpression | undefined) {
 	const unwrapped = unwrapExpression(expression);
@@ -257,12 +261,45 @@ function memberPolicyMessage(node: AnyJsAstNode): string | undefined {
 	return undefined;
 }
 
+function isConsumersTarget(callee: AnyJsExpression) {
+	if (
+		callee.kind !== "JS_STATIC_MEMBER_EXPRESSION" &&
+		callee.kind !== "JS_COMPUTED_MEMBER_EXPRESSION"
+	) {
+		return false;
+	}
+	const target = unwrapExpression(callee.object);
+	return (
+		identifierExpressionName(target) === "consumers" ||
+		staticMemberPropertyName(target) === "consumers"
+	);
+}
+
+function isOrderedConsumerCall(node: JsCallExpression, method: string) {
+	const callee = unwrapExpression(node.callee);
+	if (!callee) return false;
+	if (method === "orderedConsumer") return true;
+	if (!isConsumersTarget(callee)) return false;
+	if (method === "ordered") return true;
+	if (method !== "get") return false;
+	const args = node.arguments?.args ?? [];
+	if (args.length === 1) return true;
+	const second = args[1];
+	return (
+		second !== undefined &&
+		second.kind !== "JS_SPREAD" &&
+		unwrapExpression(second)?.kind === "JS_OBJECT_EXPRESSION"
+	);
+}
+
 function callMessage(node: JsCallExpression): string | undefined {
 	const method = staticMemberPropertyName(unwrapExpression(node.callee));
+	if (!method) return undefined;
 	if (method === "nak" && (node.arguments?.args.length ?? 0) === 0) {
 		return BARE_NAK_MESSAGE;
 	}
 	if (method === "term") return TERM_CALL_MESSAGE;
+	if (isOrderedConsumerCall(node, method)) return ORDERED_CONSUMER_MESSAGE;
 	return undefined;
 }
 

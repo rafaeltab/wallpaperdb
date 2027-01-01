@@ -11,6 +11,7 @@ interface NatsCase {
 	filename: string;
 	source: string;
 	advice?: readonly string[];
+	expectedCount?: number;
 }
 
 const rejected: readonly NatsCase[] = [
@@ -43,6 +44,35 @@ const rejected: readonly NatsCase[] = [
 		filename: adapter,
 		source:
 			'export function sub(js: { consumers: { get: (...a: unknown[]) => unknown } }) { return js.consumers.get("WALLPAPER", { ordered: true }); }\n',
+		advice: ["Ordered consumers"],
+		expectedCount: 2,
+	},
+	{
+		label: "1-arg js.consumers.get(stream) ordered consumer",
+		filename: adapter,
+		source:
+			'export function sub(js: { consumers: { get: (...a: unknown[]) => unknown } }) { return js.consumers.get("WALLPAPER"); }\n',
+		advice: ["Ordered consumers"],
+	},
+	{
+		label: "2-arg js.consumers.get(stream, opts) ordered consumer",
+		filename: adapter,
+		source:
+			'export function sub(js: { consumers: { get: (...a: unknown[]) => unknown } }) { return js.consumers.get("WALLPAPER", { filterSubjects: "wallpaper.>" }); }\n',
+		advice: ["Ordered consumers"],
+	},
+	{
+		label: "js.consumers.ordered(stream) ordered consumer",
+		filename: adapter,
+		source:
+			'export function sub(js: { consumers: { ordered: (...a: unknown[]) => unknown } }) { return js.consumers.ordered("WALLPAPER"); }\n',
+		advice: ["Ordered consumers"],
+	},
+	{
+		label: "legacy consumerOpts().orderedConsumer()",
+		filename: adapter,
+		source:
+			"export function sub(opts: { orderedConsumer: () => unknown }) { return opts.orderedConsumer(); }\n",
 		advice: ["Ordered consumers"],
 	},
 	{
@@ -170,12 +200,23 @@ const rejected: readonly NatsCase[] = [
 		],
 	},
 	{
-		label: "RetentionPolicy.WorkQueue",
+		label: "RetentionPolicy.Workqueue (nats@2 enum casing)",
+		filename: adapter,
+		source:
+			"export function stream(RetentionPolicy: { Workqueue: string }) { return { retention: RetentionPolicy.Workqueue }; }\n",
+		advice: [
+			"RetentionPolicy.Workqueue",
+			"RetentionPolicy.Limits",
+			"biome-ignore lint/plugin/noUnsafeNatsJetstream:",
+		],
+	},
+	{
+		label: "RetentionPolicy.WorkQueue (PascalCase alias)",
 		filename: adapter,
 		source:
 			"export function stream(RetentionPolicy: { WorkQueue: string }) { return { retention: RetentionPolicy.WorkQueue }; }\n",
 		advice: [
-			"RetentionPolicy.WorkQueue",
+			"RetentionPolicy.Workqueue",
 			"RetentionPolicy.Limits",
 			"biome-ignore lint/plugin/noUnsafeNatsJetstream:",
 		],
@@ -238,13 +279,19 @@ const accepted: readonly NatsCase[] = [
 		].join("\n"),
 	},
 	{
+		label: "durable consumer lookup with js.consumers.get(stream, durable)",
+		filename: adapter,
+		source:
+			'export function sub(js: { consumers: { get: (s: string, d: string) => unknown } }, durable: string) { return js.consumers.get("WALLPAPER", durable); }\n',
+	},
+	{
 		label: "documented biome-ignore for legitimate non-replayable stream",
 		filename: adapter,
 		source: [
-			"export function ephemeralStream(RetentionPolicy: { WorkQueue: string }) {",
+			"export function ephemeralStream(RetentionPolicy: { Workqueue: string }) {",
 			"  return {",
 			"    // biome-ignore lint/plugin/noUnsafeNatsJetstream: Ephemeral work-queue stream intentionally discards after ack",
-			"    retention: RetentionPolicy.WorkQueue,",
+			"    retention: RetentionPolicy.Workqueue,",
 			"  };",
 			"}",
 			"",
@@ -304,7 +351,7 @@ test.each(rejected.map((entry, index) => [entry.label, entry, index] as const))(
 	functionalDetailTests,
 	(_, entry, index) => {
 		const matches = natsDiagnostics(diagnosticsFor(index));
-		expect(matches).toHaveLength(1);
+		expect(matches).toHaveLength(entry.expectedCount ?? 1);
 		for (const fragment of entry.advice ?? []) {
 			expect(matches[0].message).toContain(fragment);
 		}

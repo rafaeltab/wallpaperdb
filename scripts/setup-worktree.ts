@@ -135,7 +135,6 @@ function computePorts(slot: number) {
 		OPENSEARCH_HOST_PORT: base + 5,
 		OTEL_HTTP_HOST_PORT: base + 6,
 		OTEL_GRPC_HOST_PORT: base + 7,
-		FACTORY_PORT: base + 8,
 	};
 }
 
@@ -555,7 +554,7 @@ function generateAllEnvFiles(
  */
 function generateBrunoEnv(
 	repoRoot: string,
-	ports: Pick<ReturnType<typeof computePorts>, "INGRESS_PORT" | "FACTORY_PORT">,
+	ports: Pick<ReturnType<typeof computePorts>, "INGRESS_PORT">,
 ) {
 	const examplePath = join(
 		repoRoot,
@@ -576,7 +575,6 @@ function generateBrunoEnv(
 	const ingressPort = ports.INGRESS_PORT;
 
 	const overrides: Record<string, string> = {
-		factoryBaseUrl: `http://localhost:${ports.FACTORY_PORT}`,
 		assetBaseUrl: `http://localhost:${ingressPort}/asset`,
 		gatewayBaseUrl: `http://localhost:${ingressPort}/gateway`,
 		colorExtractorBaseUrl: `http://localhost:${ingressPort}/color-extractor`,

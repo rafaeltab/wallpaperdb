@@ -314,7 +314,7 @@ describe("coverage slot configuration wiring", detail, () => {
 	it("wires exclusive globalSetup and enforce-pre coverage slot plugin for exclusive native configs", () => {
 		withSlotDirEnv("/tmp/slot-config-test", () => {
 			const exclusiveNative = defineNativeConfig(
-				{ test: { name: "factory" } },
+				{ test: { name: "gateway" } },
 				{ exclusive: true },
 			);
 			expect(exclusiveNative.test?.globalSetup).toEqual([exclusiveSetupPath]);
@@ -335,7 +335,7 @@ describe("coverage slot configuration wiring", detail, () => {
 
 	it("wires suite globalSetup and enforce-pre coverage slot plugin for non-docker native configs", () => {
 		withSlotDirEnv("/tmp/slot-config-test", () => {
-			const nonDockerNative = defineNativeConfig({ test: { name: "factory" } });
+			const nonDockerNative = defineNativeConfig({ test: { name: "gateway" } });
 			expect(nonDockerNative.test?.globalSetup).toEqual([suiteSetupPath]);
 			const plugin = (
 				nonDockerNative.plugins as Array<{

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { lint } from "./lint.ts";
 import { functionalDetailTests } from "./helpers/tags.ts";
 
-const factoryConfig = "apps/factory/vitest.config.ts";
+const assetConfig = "apps/asset/vitest.config.ts";
 
 const webConfig = `import { defineWebConfig } from "@wallpaperdb/vitest-config";
 	export default defineWebConfig({ test: {} });`;
@@ -13,8 +13,7 @@ test("allows the Web runner in apps/web", functionalDetailTests, () => {
 
 test("restricts the Web runner outside apps/web", functionalDetailTests, () => {
 	const filenames = [
-		factoryConfig,
-		"packages/factory-frontend/vitest.config.ts",
+		assetConfig,
 		"apps/web-e2e/vitest.config.ts",
 		"packages/react-muuri/vitest.config.ts",
 		"vitest.config.ts",
@@ -44,7 +43,7 @@ test(
 			`export default { test: {} };`,
 		];
 		const results = lint(
-			sources.map((source) => ({ source, filename: factoryConfig })),
+			sources.map((source) => ({ source, filename: assetConfig })),
 		);
 		for (const [index, source] of sources.entries()) {
 			expect(results[index], source).toEqual([
@@ -66,7 +65,7 @@ test(
 				`import { defineNativeConfig } from "@wallpaperdb/vitest-config";
 			export default defineNativeConfig({ test: {} });`,
 				{},
-				factoryConfig,
+				assetConfig,
 			),
 		).toEqual([]);
 	},

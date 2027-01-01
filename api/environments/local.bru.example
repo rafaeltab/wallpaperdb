@@ -1,5 +1,4 @@
 vars {
-  factoryBaseUrl: http://localhost:8008
   assetBaseUrl: http://localhost:8000/asset
   gatewayBaseUrl: http://localhost:8000/gateway
   colorExtractorBaseUrl: http://localhost:8000/color-extractor

@@ -275,9 +275,7 @@ describe("verification stack ownership", commandTests, () => {
 			"apps/web/test/page.ts",
 			"apps/web/src/page.test.tsx",
 			"apps/web-e2e/.env",
-			"apps/factory/src/index.ts",
 			"apps/tags/src/index.ts",
-			"packages/factory-http/src/index.ts",
 			"scripts/verify.ts",
 		])
 			write(path, "changed");

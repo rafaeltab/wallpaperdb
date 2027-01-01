@@ -1,6 +1,6 @@
 ---
 name: verify-wallpaperdb
-description: Prove a WallpaperDB change works by driving the web app in a real browser against a disposable stack, and keep a video, screenshots, and a log as evidence. Use to show your work on user-visible behavior of the web app or the services behind it, before a review or PR. Not for the Factory apps.
+description: Prove a WallpaperDB change works by driving the web app in a real browser against a disposable stack, and keep a video, screenshots, and a log as evidence. Use to show your work on user-visible behavior of the web app or the services behind it, before a review or PR.
 ---
 
 # Verify WallpaperDB

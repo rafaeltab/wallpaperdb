@@ -75,7 +75,7 @@ const bootstrap = [
 	"mise trust -q mise.toml",
 	"make install",
 	"mise exec -- node scripts/setup-worktree.ts",
-	"make run PACKAGE=factory-frontend SCRIPT=test:browser:install",
+	"make run PACKAGE=web-e2e SCRIPT=test:browser:install",
 ].join("\n");
 
 const makeTarget = (target: string) =>

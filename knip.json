@@ -56,9 +56,6 @@
 				"test/fixtures/colors-owner-server.ts"
 			]
 		},
-		"apps/factory": {
-			"entry": ["test/**/*.test.ts", "test/fixtures/startup-lifetime.ts"]
-		},
 		"apps/gateway": {
 			"entry": [
 				"test/**/*.test.ts",
@@ -127,46 +124,6 @@
 		},
 		"packages/events": {
 			"entry": ["test/**/*.test.ts"]
-		},
-		"packages/factory-adapter-git": {
-			"entry": ["test/**/*.test.ts"]
-		},
-		"packages/factory-adapter-github": {
-			"entry": ["test/**/*.test.ts"]
-		},
-		"packages/factory-adapter-store": {
-			"entry": ["test/**/*.test.ts"]
-		},
-		"packages/factory-adapter-t3": {
-			"entry": ["test/**/*.test.ts"]
-		},
-		"packages/factory-capabilities": {
-			"entry": ["test/**/*.test.ts"]
-		},
-		"packages/factory-frontend": {
-			"entry": [
-				"test/**/*.test.{ts,tsx}",
-				"test/dependency-link-worker.setup.ts"
-			]
-		},
-		"packages/factory-http-contract": {
-			"entry": ["test/**/*.test.ts"]
-		},
-		"packages/factory-platform": {
-			"entry": ["test/**/*.test.ts"]
-		},
-		"packages/factory-test-fixtures": {
-			"entry": ["src/persistent-protocol-server.ts", "src/sqlite-process.ts"]
-		},
-		"packages/github-sdk": {
-			"entry": ["test/**/*.test.ts", "test/helpers/loopback-only.ts"]
-		},
-		"packages/github-tester": {
-			"entry": [
-				"test/**/*.test.ts",
-				"test/helpers/loopback-only.ts",
-				"src/capture/main.ts"
-			]
 		},
 		"packages/openapi": {
 			"entry": ["test/**/*.test.ts"]

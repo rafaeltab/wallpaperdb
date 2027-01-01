@@ -195,7 +195,6 @@ test(
 
 test.each([
 	["wallpaper", "coverage/all/**"],
-	["factory", "coverage/all/**"],
 	["web", "coverage/all/**"],
 	["profile-markdown", "coverage/all/**"],
 	["testcontainers", "coverage/all/**"],
@@ -263,18 +262,9 @@ test.each([
 	["asset", "apps/asset"],
 	["gateway", "apps/gateway"],
 	["wallpaper", "apps/wallpaper"],
-	["factory", "apps/factory"],
 	["web-e2e", "apps/web-e2e"],
 	["config", "packages/config"],
 	["connections", "packages/connections"],
-	["factory-adapter-git", "packages/factory-adapter-git"],
-	["factory-adapter-github", "packages/factory-adapter-github"],
-	["factory-adapter-store", "packages/factory-adapter-store"],
-	["factory-adapter-t3", "packages/factory-adapter-t3"],
-	["factory-capabilities", "packages/factory-capabilities"],
-	["factory-platform", "packages/factory-platform"],
-	["factory-test-fixtures", "packages/factory-test-fixtures"],
-	["factory-http-contract", "packages/factory-http-contract"],
 	["openapi", "packages/openapi"],
 	["auth", "packages/auth"],
 	["telemetry", "packages/telemetry"],
@@ -424,10 +414,7 @@ function expectMaintainedInputs(task: PlannedInputs, expected: string[]) {
 	).toEqual([]);
 }
 
-function expectPlannedBesideLint(
-	taskId: string,
-	workspace = "factory-http-contract",
-) {
+function expectPlannedBesideLint(taskId: string, workspace = "openapi") {
 	expect(plannedTask("lint", "root", "lint").dependencies).not.toContain(
 		taskId,
 	);
@@ -475,7 +462,7 @@ test(
 			"AGENTS.md",
 			"README.md",
 			"apps/asset/src/authority.ts",
-			"apps/factory/README.md",
+			"apps/asset/README.md",
 			"docs/coding-standards/project-organization.md",
 			".agents/skills/README.md",
 			".agents/skills/delivery/testing/SKILL.md",
@@ -505,8 +492,8 @@ test(
 			"apps/asset/src/index.mts",
 			"apps/web/src/routes/index.tsx",
 			"packages/connections/src/index.ts",
-			"packages/factory-capabilities/package.json",
-			"packages/factory-frontend/src/main.tsx",
+			"packages/connections/package.json",
+			"packages/react-muuri/src/MuuriGrid.tsx",
 			"scripts/check-markdown-links.ts",
 		]);
 	},
@@ -643,54 +630,6 @@ test.each([
 	},
 );
 
-test.each([
-	["test-unit", "unit"],
-	["test-integration", "integration"],
-] as const)(
-	"factory and factory-frontend %s run as independent cached Turbo tasks",
-	commandTests,
-	(target, tier) => {
-		const backendTask = plannedTask(target, "factory", `test:${tier}`);
-		const frontendTask = plannedTask(
-			target,
-			"factory-frontend",
-			`test:${tier}`,
-		);
-		expect(backendTask.command).toBe(
-			`vitest run --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}`,
-		);
-		expect(frontendTask.command).toBe(
-			`vitest run --tags-filter=boundary/${tier} --coverage.reportsDirectory=coverage/${tier}`,
-		);
-		expect(backendTask.command).not.toContain("&&");
-		expect(frontendTask.command).not.toContain("&&");
-		expect(backendTask.resolvedTaskDefinition.cache).toBe(true);
-		expect(frontendTask.resolvedTaskDefinition.cache).toBe(true);
-		expect(backendTask.dependencies).toContain("@wallpaperdb/factory#build");
-		expect(frontendTask.dependencies).toContain(
-			"@wallpaperdb/factory-frontend#build",
-		);
-		expect(frontendTask.dependencies).not.toContain(
-			"@wallpaperdb/factory#build",
-		);
-		expect(backendTask.resolvedTaskDefinition.outputs).toStrictEqual([
-			`coverage/${tier}/**`,
-		]);
-		expect(frontendTask.resolvedTaskDefinition.outputs).toStrictEqual([
-			`coverage/${tier}/**`,
-		]);
-
-		expect(
-			Object.hasOwn(backendTask.inputs, "vitest.config.ts"),
-			`factory ${tier} must hash vitest.config.ts`,
-		).toBeTruthy();
-		expect(
-			Object.hasOwn(frontendTask.inputs, "vitest.config.ts"),
-			`factory-frontend ${tier} must hash vitest.config.ts`,
-		).toBeTruthy();
-	},
-);
-
 test("test tiers preserve sequential container execution", commandTests, () => {
 	for (const tier of ["integration", "e2e"]) {
 		expect(
@@ -700,14 +639,13 @@ test("test tiers preserve sequential container execution", commandTests, () => {
 });
 
 test(
-	"E2E task graphs retain shared infrastructure and product/operations browser journeys",
+	"E2E task graphs retain shared infrastructure and product browser journeys",
 	commandTests,
 	() => {
 		for (const [filter, expected] of [
 			[
 				"",
 				[
-					"@wallpaperdb/factory",
 					"@wallpaperdb/test-utils",
 					"@wallpaperdb/testcontainers",
 					"@wallpaperdb/web-e2e",
@@ -715,11 +653,7 @@ test(
 			],
 			[
 				"--filter=!@wallpaperdb/web-e2e",
-				[
-					"@wallpaperdb/factory",
-					"@wallpaperdb/test-utils",
-					"@wallpaperdb/testcontainers",
-				],
+				["@wallpaperdb/test-utils", "@wallpaperdb/testcontainers"],
 			],
 		]) {
 			const tasks = turboPlan([
@@ -779,16 +713,6 @@ test.each([
 		excludedInputs: ["README.md"],
 		expectedOutputs: ["coverage/all/**"],
 	},
-	{
-		workspace: "factory",
-		expectedDependencies: [
-			"@wallpaperdb/factory#build",
-			"@wallpaperdb/telemetry#build",
-		],
-		expectedInputs: ["src/composition/index.ts", "test/operations.test.ts"],
-		excludedInputs: ["README.md", "GLOSSARY.md", "OPERATIONS.md"],
-		expectedOutputs: [],
-	},
 ])(
 	"$workspace hermetic E2E suite enables Turbo caching with accurate inputs, outputs, and build dependencies",
 	commandTests,
@@ -815,32 +739,6 @@ test.each([
 				`${excluded} must not invalidate @wallpaperdb/${workspace}#test:e2e`,
 			).toBe(false);
 		}
-	},
-);
-
-test(
-	"factory E2E cache key distinguishes demo video recording runs",
-	commandTests,
-	() => {
-		const hashes = [undefined, "/tmp/factory-demo-output"].map((demoDir) => {
-			const childEnv = { ...env };
-			if (demoDir === undefined) delete childEnv.FACTORY_DEMO_DIRECTORY;
-			else childEnv.FACTORY_DEMO_DIRECTORY = demoDir;
-			const task = turboPlan(
-				[
-					"test-e2e",
-					"PACKAGE=factory",
-					"TURBO_FLAGS=--filter=@wallpaperdb/factory --dry=json",
-				],
-				childEnv,
-			).find(
-				(entry: { taskId: string }) =>
-					entry.taskId === "@wallpaperdb/factory#test:e2e",
-			);
-			expect(task).toBeTruthy();
-			return task.hash;
-		});
-		expect(hashes[0]).not.toBe(hashes[1]);
 	},
 );
 

@@ -50,7 +50,7 @@ const rejected: readonly SourceCase[] = [
 	{
 		label: "Effect.runPromise value reference",
 		rule: "noEffectRuntimeExecution",
-		filename: "packages/factory-adapter-t3/src/example.ts",
+		filename: "apps/asset/src/adapters/sources/example.ts",
 		source:
 			"export function choose(Effect: { runPromise: (x: unknown) => unknown }, custom?: (x: unknown) => unknown) { return custom ?? Effect.runPromise; }\n",
 		start: { line: 1, column: 126 },

@@ -11,11 +11,7 @@ import { isTestFixtureSource, workspacePath } from "./workspace-path.ts";
 
 // Browser frontends are excluded as whole workspaces; vendored and shared
 // test-fixture workspaces only for their sources.
-const EXCLUDED_WORKSPACES = new Set([
-	"apps/web",
-	"apps/web-e2e",
-	"packages/factory-frontend",
-]);
+const EXCLUDED_WORKSPACES = new Set(["apps/web", "apps/web-e2e"]);
 const EXCLUDED_SOURCE_WORKSPACES = new Set([
 	"packages/crap-typescript-core",
 	"packages/istanbul-lib-coverage",

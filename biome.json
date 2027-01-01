@@ -48,7 +48,8 @@
         "rules": {
           "style": {
             "noNonNullAssertion": "off",
-            "noProcessEnv": "off"
+            "noProcessEnv": "off",
+            "noRestrictedImports": "off"
           }
         }
       }
@@ -66,7 +67,8 @@
       "linter": {
         "rules": {
           "style": {
-            "noProcessEnv": "off"
+            "noProcessEnv": "off",
+            "noRestrictedImports": "off"
           }
         }
       }
@@ -84,7 +86,8 @@
       "linter": {
         "rules": {
           "style": {
-            "noProcessEnv": "off"
+            "noProcessEnv": "off",
+            "noRestrictedImports": "off"
           }
         }
       }
@@ -98,7 +101,8 @@
       "linter": {
         "rules": {
           "style": {
-            "noProcessEnv": "off"
+            "noProcessEnv": "off",
+            "noRestrictedImports": "off"
           }
         }
       }
@@ -131,7 +135,25 @@
       },
       "style": {
         "noNonNullAssertion": "error",
-        "noProcessEnv": "error"
+        "noProcessEnv": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "@wallpaperdb/config": {
+                "importNames": ["getEnv", "requireEnv"],
+                "message": "Read environment variables only in startup config, composition roots, entry points, scripts, or tests; pass typed config values inward."
+              }
+            },
+            "patterns": [
+              {
+                "group": ["**/env-parser", "**/env-parser.*"],
+                "importNamePattern": "getEnv|requireEnv",
+                "message": "Read environment variables only in startup config, composition roots, entry points, scripts, or tests; pass typed config values inward."
+              }
+            ]
+          }
+        }
       }
     }
   }

@@ -117,6 +117,24 @@ const rejected: readonly SourceCase[] = [
 		advice: ["readonly _tag"],
 	},
 	{
+		label: "untagged Error subclass with private readonly _tag",
+		rule: "noPlainError",
+		filename: adapter,
+		source:
+			"export class AdapterFailure extends Error { private readonly _tag = 'AdapterFailure'; }\n",
+		start: { line: 1, column: 8 },
+		advice: ["readonly _tag"],
+	},
+	{
+		label: "untagged Error subclass with optional readonly _tag",
+		rule: "noPlainError",
+		filename: adapter,
+		source:
+			"export class AdapterFailure extends Error { readonly _tag?: 'AdapterFailure'; }\n",
+		start: { line: 1, column: 8 },
+		advice: ["readonly _tag"],
+	},
+	{
 		label: "untagged default-exported Error subclass",
 		rule: "noPlainError",
 		filename: adapter,
@@ -251,7 +269,8 @@ const accepted: readonly SourceCase[] = [
 		filename: capability,
 		source: [
 			"class DomainFailure extends Error { readonly _tag = 'DomainFailure'; }",
-			"export function fail(Effect: { fail: (e: unknown) => unknown }) { return Effect.fail(new DomainFailure('failed')); }",
+			"class PublicDomainFailure extends Error { public readonly _tag = 'PublicDomainFailure'; }",
+			"export function fail(Effect: { fail: (e: unknown) => unknown }) { return Effect.fail(new DomainFailure('failed')) ?? Effect.fail(new PublicDomainFailure('failed')); }",
 			"",
 		].join("\n"),
 	},

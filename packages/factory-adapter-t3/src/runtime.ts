@@ -25,6 +25,7 @@ const descriptions: Record<T3RuntimeFailure, string> = {
 };
 
 export class T3RuntimeUnavailable extends Error {
+  readonly _tag = 'T3RuntimeUnavailable';
   constructor(
     readonly reason: T3RuntimeFailure,
     readonly path: string,

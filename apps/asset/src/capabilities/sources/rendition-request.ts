@@ -29,7 +29,9 @@ const selectorNames = new Set([
   'transparency',
 ]);
 
-class Invalid extends Error {}
+class Invalid extends Error {
+  readonly _tag = 'Invalid';
+}
 function invalid(reason: string): never {
   throw new Invalid(reason);
 }

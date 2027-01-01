@@ -14,6 +14,7 @@ import { GitHubAdapterError } from './errors.js';
 export const contentBatchSize = 20;
 
 export class UnreadItem extends Error {
+  readonly _tag = 'UnreadItem';
   constructor(
     readonly reason: GitHubFailure['kind'],
     { message, cause }: Error

@@ -4,6 +4,7 @@ import { T3RuntimeUnavailable } from './runtime.js';
 
 /** T3 answered a tool call with an error result instead of performing it. */
 export class McpToolRejected extends Error {
+  readonly _tag = 'McpToolRejected';
   constructor(
     readonly code: string | undefined,
     readonly detail: string | undefined

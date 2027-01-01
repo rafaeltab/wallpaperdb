@@ -13,9 +13,13 @@ export interface McpAuthorization {
 }
 export type McpAuthenticationHealth = { state: 'ok' } | { state: 'failing'; since: number };
 
-export class MissingMcpAuthorization extends Error {}
+export class MissingMcpAuthorization extends Error {
+  readonly _tag = 'MissingMcpAuthorization';
+}
 /** Session issuing is unavailable; this does not prove that access was denied. */
-export class McpCredentialUnavailable extends Error {}
+export class McpCredentialUnavailable extends Error {
+  readonly _tag = 'McpCredentialUnavailable';
+}
 
 export function mcpAuthenticationHealthTracker(now: () => number = Date.now) {
   let failingSince: number | undefined;

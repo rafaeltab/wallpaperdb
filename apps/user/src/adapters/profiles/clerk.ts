@@ -13,6 +13,7 @@ class IdentityConfigurationError extends Data.TaggedError('IdentityConfiguration
   readonly message: string;
 }> {}
 class IdentityResponseFailure extends Error {
+  readonly _tag = 'IdentityResponseFailure';
   constructor(readonly status: number) {
     super('Identity provider rejected the request');
   }

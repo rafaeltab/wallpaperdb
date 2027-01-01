@@ -13,7 +13,6 @@ Scope: backend capabilities, their application-owned ports, and domain policy.
 ## Outcomes and failures
 
 - Return normal decisions, such as absence, validation rejection, quota denial, and no-ops, as values. Use a discriminated union when callers must tell outcomes apart. Don't wrap a value that already states the outcome.
-- Technical failures that stop an operation are application-owned tagged errors in Effect's error channel. [no-plain-error.ts](../../packages/biome-test-rules/src/no-plain-error.ts) rejects plain `Error` in capabilities and driven adapters. Violated assumptions stay defects.
 - Errors may keep the underlying cause as opaque diagnostic context. Never branch on vendor errors, library validation details, or error-message text.
 - Keep a capability's user-facing text, such as rejection messages and display labels, in its `messages.ts`. Messages only insert the values they are given. Choosing a message, plurals, and date and number formatting stay with the caller.
 

@@ -2,7 +2,7 @@ import type { McpAuthorization } from './mcp-credential.js';
 import { prepareExecution, observeExecutionSettings } from './execution-settings.js';
 import { requestNotAccepted } from './request-outcome.js';
 import type { ExecutionSettings } from '@wallpaperdb/factory-capabilities/job';
-import { T3AdapterError } from './errors.js';
+import { ModelDeadline, T3AdapterError } from './errors.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { maximumPlannerPromptChars, plannerMessage } from './planner-message.js';
@@ -20,7 +20,6 @@ import { plannerState } from './planner-state.js';
 import { command, type Executable } from '@wallpaperdb/factory-platform';
 import { translateProposal } from './planner-proposal.js';
 import { mcpCall } from './questions.js';
-class ModelDeadline extends Error {}
 type PlannerInput = Parameters<IPlanner['propose']>[0];
 type PlannerAttempt = Parameters<IPlanner['propose']>[1];
 export function t3Planner(config: {

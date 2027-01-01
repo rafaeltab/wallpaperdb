@@ -34,7 +34,9 @@ import type { AttachmentDatabase, AttachmentQuery } from './types.js';
 class AttachmentDecisionDefect {
   constructor(readonly cause: unknown) {}
 }
-class AttachmentInvariant extends Error {}
+class AttachmentInvariant extends Error {
+  readonly _tag = 'AttachmentInvariant';
+}
 function decideAttachment<A>(
   decide: (snapshot: AttachmentSnapshot) => AttachmentTransition<A>,
   snapshot: AttachmentSnapshot

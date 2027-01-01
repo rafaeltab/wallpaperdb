@@ -23,6 +23,7 @@ export interface IssuedMcpSession {
  * limited to an HTTP status, an exit code or an error class name.
  */
 export class McpSessionIssueFailed extends Error {
+  readonly _tag = 'McpSessionIssueFailed';
   constructor(
     readonly step: string,
     readonly detail?: string,
@@ -40,7 +41,9 @@ function safeDetail(error: unknown) {
   const code = 'code' in error ? error.code : undefined;
   return typeof code === 'number' ? `exit code ${code}` : error.name;
 }
-class RejectedClient extends Error {}
+class RejectedClient extends Error {
+  readonly _tag = 'RejectedClient';
+}
 
 const callback = 'http://127.0.0.1/wallpaperdb-factory/mcp-callback';
 const access = 'full-access';

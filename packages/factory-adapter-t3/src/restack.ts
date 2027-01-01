@@ -6,7 +6,9 @@ import {
   executionInstructions,
 } from './execution-settings.js';
 import {
+  defaultAgentReconciliationLimit,
   executionProvider,
+  Unavailable,
   type AgentResponse,
   type ExecutionSettings,
 } from '@wallpaperdb/factory-capabilities/job';
@@ -18,13 +20,10 @@ import {
   reconciliationMarker,
   type RecoveryJournal,
 } from './restack-reconciliation.js';
-import {
-  defaultAgentReconciliationLimit,
-  Unavailable,
-} from '@wallpaperdb/factory-capabilities/job';
 import { pendingQuestion, mcpCall } from './questions.js';
 import { inactiveLineage } from './inactivity.js';
-import { ObservationUnknown, type T3Observations } from './observations.js';
+import { ObservationUnknown } from './errors.js';
+import type { T3Observations } from './observations.js';
 import { latestRunFields, readLatestRun, type ObservedRun } from './runs.js';
 import {
   receiptSchema,

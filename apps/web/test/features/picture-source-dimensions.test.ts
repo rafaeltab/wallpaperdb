@@ -429,6 +429,29 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     expect(worker).not.toHaveBeenCalled();
   });
 
+  it('refuses a gain-map JPEG whose SOF segment is missing or too short', async () => {
+    const worker = vi.fn();
+    vi.stubGlobal('Worker', worker);
+    const photo = Buffer.from(await fixture('profile-jpeg-colors/apple_gainmap_new.jpg'));
+    const sof = photo.indexOf(Buffer.from([255, 192]));
+    const shortSof = Buffer.from(photo);
+    // Replace SOF0 with a short (length 7 < 8) SOF0 plus a COM segment filling the remaining bytes.
+    const origLen = photo.readUInt16BE(sof + 2);
+    shortSof.writeUInt16BE(7, sof + 2);
+    shortSof[sof + 9] = 0xff;
+    shortSof[sof + 10] = 0xfe;
+    shortSof.writeUInt16BE(origLen - 9, sof + 11);
+    expect(
+      await openPicture(
+        new Blob([new Uint8Array(shortSof)], { type: 'image/jpeg' }),
+        picturePolicy,
+        limits,
+        new AbortController().signal
+      )
+    ).toEqual({ ok: false, refusal: 'Unable to open this picture. Choose it again.' });
+    expect(worker).not.toHaveBeenCalled();
+  });
+
   it('refuses a JPEG whose first SOF segment is too short even when a valid SOF follows', async () => {
     const bytes = new Uint8Array([
       0xff, 0xd8, 0xff, 0xc0, 0x00, 0x07, 0x01, 0x01, 0x01, 0x01, 0x01, 0xff, 0xc0, 0x00, 0x11,

@@ -9,6 +9,7 @@ import {
   type PictureBytes,
   pictureBytes,
   profileTransfer,
+  refused,
   type SourceInspection,
   text,
   UnclearRange,
@@ -252,11 +253,9 @@ function inspectGainMapJpeg(
 ): SourceInspection {
   const admission = checkHdrAdmission(model, fileSize, temporaryInput);
   if (admission) return admission;
-  if (dimensions) {
-    const extent = checkHdrExtent(dimensions.width * dimensions.height, 1, temporaryInput);
-    if (extent) return extent;
-  }
-  return { kind: 'hdr' };
+  if (!dimensions || dimensions.width <= 0 || dimensions.height <= 0)
+    return refused('Unable to open this picture. Choose it again.');
+  return checkHdrExtent(dimensions.width * dimensions.height, 1, temporaryInput) ?? { kind: 'hdr' };
 }
 
 export async function inspectJpeg(

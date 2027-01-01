@@ -57,6 +57,8 @@ To repair a tracked flaky test:
    - **Journey test:** Choose `n` first, and use the same `n` and CPU load with and without the fix. Without it, at least 10 runs must independently fail with the tracked error. With it, every run must pass. Count all runs, and never rerun only one side.
 5. If you can't reproduce the failure under load, or the proof would take more than two hours, don't call the flake fixed. Report your commands, the failed and total runs with and without the fix, and your evidence for the cause. You may propose the fix, labelled as unproven. Leave the issue open and the tags in place.
 
+For the full diagnosis, stress-testing, and timeout-decision workflow, load $fix-flaky-test.
+
 ## Run tests
 
 - Run selected tests with `make test-focused PACKAGE=<workspace> ARGS='<file or filter>'`.

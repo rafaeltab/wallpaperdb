@@ -64,7 +64,8 @@
       "linter": {
         "rules": {
           "style": {
-            "noProcessEnv": "off"
+            "noProcessEnv": "off",
+            "noRestrictedImports": "off"
           }
         }
       }

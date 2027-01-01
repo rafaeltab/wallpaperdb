@@ -10,7 +10,8 @@
         "rules": {
           "style": {
             "noNonNullAssertion": "off",
-            "noProcessEnv": "off"
+            "noProcessEnv": "off",
+            "noRestrictedImports": "off"
           }
         }
       }

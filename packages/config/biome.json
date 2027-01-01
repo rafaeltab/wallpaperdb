@@ -44,6 +44,16 @@
           }
         }
       }
+    },
+    {
+      "includes": ["src/utils/index.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": "off"
+          }
+        }
+      }
     }
   ],
   "root": false,

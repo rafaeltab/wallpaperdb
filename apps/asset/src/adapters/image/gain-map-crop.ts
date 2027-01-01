@@ -92,21 +92,26 @@ export function supportedGainMap({
   );
 }
 
-/** Applies the full gain to the light of one channel. */
+/** The full gain of one channel: a factor from the map's sample, and how it applies to light. */
 function fullGain({ gain, headroomStops }: Pick<GainMapJpeg, 'gain' | 'headroomStops'>) {
   if (gain.kind === 'apple') {
     const reach = 2 ** headroomStops - 1;
-    return (light: number, sample: number) => light * (1 + reach * bt709ToLinear(sample));
+    return {
+      perChannel: false,
+      factor: (sample: number) => 1 + reach * bt709ToLinear(sample),
+      apply: (light: number, factor: number) => light * factor,
+    };
   }
   const { min, max, gamma, offsetSdr, offsetHdr } = gain;
-  return (light: number, sample: number, channel: number) => {
-    const low = valueAt(min, channel);
-    const position = sample ** (1 / valueAt(gamma, channel));
-    const stops = low + (valueAt(max, channel) - low) * position;
-    return Math.max(
-      0,
-      (light + valueAt(offsetSdr, channel)) * 2 ** stops - valueAt(offsetHdr, channel)
-    );
+  return {
+    perChannel: [min, max, gamma].some(([red, green, blue]) => red !== green || red !== blue),
+    factor: (sample: number, channel: number) => {
+      const low = valueAt(min, channel);
+      const position = sample ** (1 / valueAt(gamma, channel));
+      return 2 ** (low + (valueAt(max, channel) - low) * position);
+    },
+    apply: (light: number, factor: number, channel: number) =>
+      Math.max(0, (light + valueAt(offsetSdr, channel)) * factor - valueAt(offsetHdr, channel)),
   };
 }
 
@@ -194,7 +199,7 @@ export interface GainMapCrop {
 export function resampleCrop(crop: GainMapCrop, size: number): { sdr: Light; hdr: Light } {
   const { base, width, height, left, top } = crop;
   const read = mapReader(crop.map, crop.orientation);
-  const apply = fullGain(crop.model);
+  const { perChannel, factor, apply } = fullGain(crop.model);
   const sdr = squareResampler(base.width, size);
   const hdr = squareResampler(base.width, size);
   const sdrRow = new Float64Array(base.width * 3);
@@ -203,12 +208,16 @@ export function resampleCrop(crop: GainMapCrop, size: number): { sdr: Light; hdr
   for (let y = 0; y < base.height; y++) {
     for (let x = 0; x < base.width; x++) {
       read((left + x + 0.5) / width, (top + y + 0.5) / height, gain);
+      let scale = factor(floatAt(gain, 0), 0);
       for (let channel = 0; channel < 3; channel++) {
         const at = x * 3 + channel;
         const code = valueAt(base.data, (y * base.width + x) * base.channels + channel);
         const light = floatAt(linearCodes, code);
         sdrRow[at] = light;
-        hdrRow[at] = apply(light, floatAt(gain, channel), channel);
+        // Most phones store one gain for all channels, which then needs working out only once.
+        if (channel > 0 && (perChannel || floatAt(gain, channel) !== floatAt(gain, channel - 1)))
+          scale = factor(floatAt(gain, channel), channel);
+        hdrRow[at] = apply(light, scale, channel);
       }
     }
     sdr.row(y, sdrRow);

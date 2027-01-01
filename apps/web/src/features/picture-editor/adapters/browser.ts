@@ -25,7 +25,7 @@ function waitForFallback(reservation: Promise<void>, signal: AbortSignal): Promi
       reject(cancelled());
     };
     signal.addEventListener('abort', abort, { once: true });
-    reservation.then(() => {
+    void reservation.then(() => {
       signal.removeEventListener('abort', abort);
       resolve();
     });

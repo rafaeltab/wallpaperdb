@@ -35,7 +35,7 @@ import {
   type UsableCrop,
   validRevision,
 } from './candidate-rules.js';
-import { maxHdrSourcePixels } from './processing-rules.js';
+import { isGainMapJpeg, maxGainMapJpegPixels, maxHdrSourcePixels } from './processing-rules.js';
 import { withoutHdrModels } from './policy.js';
 import { animationWithinLimits } from './rendition-motion.js';
 
@@ -250,7 +250,8 @@ export function candidateIntake({
     policy: SourcePolicy
   ) => {
     if (
-      facts.width * facts.height > maxHdrSourcePixels ||
+      facts.width * facts.height >
+        (isGainMapJpeg(facts) ? maxGainMapJpegPixels : maxHdrSourcePixels) ||
       (facts.model === 'animated-hdr-pq-avif' &&
         facts.animation !== undefined &&
         !animationWithinLimits(facts, animationLimits))

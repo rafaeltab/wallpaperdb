@@ -68,6 +68,7 @@ it(
                 animation: { maxFrames: 100, maxPixels: 5000000 },
                 temporaryInput: {
                   maxPixels: 16777216,
+                  maxGainMapPixels: 50000000,
                   animation: { maxFrames: 95, maxPixels: 5000000 },
                 },
                 revision: 'revision-1',
@@ -145,7 +146,11 @@ it(
         revision: 'revision-1',
         policy: { maxCandidates: 2 },
         animation: { maxFrames: 100, maxPixels: 5000000 },
-        temporaryInput: { maxPixels: 16777216, animation: { maxFrames: 95, maxPixels: 5000000 } },
+        temporaryInput: {
+          maxPixels: 16777216,
+          maxGainMapPixels: 50000000,
+          animation: { maxFrames: 95, maxPixels: 5000000 },
+        },
       });
       const saved = await app.inject({
         url: '/assets/asset_1/sources',

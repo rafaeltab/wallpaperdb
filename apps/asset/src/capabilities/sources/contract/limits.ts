@@ -58,6 +58,8 @@ export interface DescribedPolicy {
   /** The largest temporary picture that can be cropped, next to the policy's byte limit. */
   readonly temporaryInput: {
     readonly maxPixels: number;
+    /** The same for a gain-map JPEG, which does not need the HDR tools. */
+    readonly maxGainMapPixels: number;
     readonly animation: { readonly maxFrames: number; readonly maxPixels: number };
   };
   readonly revision: string;

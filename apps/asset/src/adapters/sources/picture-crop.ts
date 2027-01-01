@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cause, Effect, Layer } from 'effect';
 import {
+  isGainMapJpeg,
   PictureCrop,
   type PictureCropJob,
   type PictureCropPixels,
@@ -16,7 +17,7 @@ import {
   NativeWork,
   openHdrToolchain,
 } from '../native/index.js';
-import { cropGainMapJpeg, isGainMapJpeg } from './gain-map-crop.js';
+import { cropGainMapJpeg } from './gain-map-crop.js';
 import { hdrAvifScratchBytes, transformHdrAvif } from './hdr-avif.js';
 import { transformAnimatedHdrAvif } from './hdr-avif-animation.js';
 import { hdrResizeFilterGraph } from './hdr-avif-filters.js';

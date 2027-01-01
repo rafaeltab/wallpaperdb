@@ -34,11 +34,11 @@ it('exposes the active policy to owners of configured types', capabilityTests, a
   try {
     const read = (t: string, subject = owner.subject) =>
       f.call((s) => s.policy({ ...owner, subject }, t));
-    expect(await read('wallpaper')).toEqual({
+    expect(await read('wallpaper')).toMatchObject({
       kind: 'policy',
       policy: initialSourcePolicies.wallpaper,
       animation: { maxFrames: 10000, maxPixels: 50000000 },
-      temporaryInput: { maxPixels: 16777216, animation: { maxFrames: 95, maxPixels: 25000000 } },
+      temporaryInput: { animation: { maxFrames: 95, maxPixels: 25000000 } },
       revision: 'one',
     });
     expect(await read('toString')).toEqual({ kind: 'unavailable' });

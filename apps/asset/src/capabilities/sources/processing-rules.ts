@@ -21,6 +21,12 @@ export const keptTransparency: ReadonlySet<RenditionPotentialInput['request']['t
  * pixel of scratch space and more in memory, so this bounds both until they are measured. */
 export const maxHdrSourcePixels = 16777216;
 
+/** The largest gain-map JPEG that is cropped, which admits the 24 and 48 megapixel photos that
+ * phones store. Its samples stay at 8 bits and are resampled row by row, without the HDR tools. */
+export const maxGainMapJpegPixels = 50000000;
+export const isGainMapJpeg = ({ model }: { readonly model: string }) =>
+  /^gain-map-.+-jpeg$/.test(model);
+
 interface HdrAnimationBudget {
   readonly maxStagedBytes: number;
   readonly maxInputBytes: number;

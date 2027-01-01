@@ -12,8 +12,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, join, posix, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, join, posix } from "node:path";
 import { errorMessage } from "./lib/errors.ts";
 
 export interface DiscoveredSkill {
@@ -33,6 +32,25 @@ export interface AdoptSkillsResult {
 	antigravityEntries: string[];
 }
 
+function compareStrings(left: string, right: string): number {
+	return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function lstatIfExists(path: string): ReturnType<typeof lstatSync> | undefined {
+	try {
+		return lstatSync(path);
+	} catch (caught) {
+		if (
+			caught instanceof Error &&
+			"code" in caught &&
+			caught.code === "ENOENT"
+		) {
+			return undefined;
+		}
+		throw caught;
+	}
+}
+
 function collectSkills(
 	rootDir: string,
 	relativeDir: string,
@@ -40,7 +58,7 @@ function collectSkills(
 ) {
 	const absoluteDir = join(rootDir, relativeDir);
 	const entries = readdirSync(absoluteDir, { withFileTypes: true }).sort(
-		(left, right) => left.name.localeCompare(right.name),
+		(left, right) => compareStrings(left.name, right.name),
 	);
 	for (const entry of entries) {
 		if (!entry.isDirectory()) continue;
@@ -77,7 +95,9 @@ function discoverSkills(rootDir: string): DiscoveredSkill[] {
 		byName.set(skill.name, skill);
 	}
 
-	return discovered.sort((left, right) => left.name.localeCompare(right.name));
+	return discovered.sort((left, right) =>
+		compareStrings(left.name, right.name),
+	);
 }
 
 function formatAntigravityManifest(directories: readonly string[]): string {
@@ -93,7 +113,6 @@ function formatAntigravityManifest(directories: readonly string[]): string {
 export function adoptSkills(rootDir: string): AdoptSkillsResult {
 	const skills = discoverSkills(rootDir);
 	const claudeSkillsDir = join(rootDir, ".claude/skills");
-	mkdirSync(claudeSkillsDir, { recursive: true });
 
 	const expected = new Map<string, string>();
 	for (const skill of skills) {
@@ -103,11 +122,29 @@ export function adoptSkills(rootDir: string): AdoptSkillsResult {
 		);
 	}
 
+	// Validate all target paths before mutating the filesystem so collisions
+	// never leave .claude/skills/ or .agents/skills.json partially updated.
+	const existingClaudeEntries = new Map<
+		string,
+		ReturnType<typeof lstatSync> | undefined
+	>();
+	for (const name of expected.keys()) {
+		const existing = lstatIfExists(join(claudeSkillsDir, name));
+		if (existing && !existing.isSymbolicLink()) {
+			throw new Error(
+				`.claude/skills/${name} already exists and is not a symlink; remove or move it before adopting skills.`,
+			);
+		}
+		existingClaudeEntries.set(name, existing);
+	}
+
+	mkdirSync(claudeSkillsDir, { recursive: true });
+
 	const claudeCreated: string[] = [];
 	const claudeUpdated: string[] = [];
 	const claudeRemoved: string[] = [];
 
-	for (const entry of readdirSync(claudeSkillsDir).sort()) {
+	for (const entry of readdirSync(claudeSkillsDir).sort(compareStrings)) {
 		if (expected.has(entry)) continue;
 		const fullPath = join(claudeSkillsDir, entry);
 		if (lstatSync(fullPath).isSymbolicLink()) {
@@ -118,33 +155,15 @@ export function adoptSkills(rootDir: string): AdoptSkillsResult {
 
 	for (const [name, target] of expected) {
 		const linkPath = join(claudeSkillsDir, name);
-		let existing: ReturnType<typeof lstatSync> | undefined;
-		try {
-			existing = lstatSync(linkPath);
-		} catch (caught) {
-			if (
-				!(
-					caught instanceof Error &&
-					"code" in caught &&
-					caught.code === "ENOENT"
-				)
-			) {
-				throw caught;
-			}
-		}
+		const existing = existingClaudeEntries.get(name);
 		if (!existing) {
-			symlinkSync(target, linkPath);
+			symlinkSync(target, linkPath, "dir");
 			claudeCreated.push(name);
 			continue;
 		}
-		if (!existing.isSymbolicLink()) {
-			throw new Error(
-				`.claude/skills/${name} already exists and is not a symlink; remove or move it before adopting skills.`,
-			);
-		}
 		if (readlinkSync(linkPath) !== target) {
 			unlinkSync(linkPath);
-			symlinkSync(target, linkPath);
+			symlinkSync(target, linkPath, "dir");
 			claudeUpdated.push(name);
 		}
 	}
@@ -155,7 +174,7 @@ export function adoptSkills(rootDir: string): AdoptSkillsResult {
 				.map((skill) => skill.parentDir)
 				.filter((dir) => dir !== ".agents/skills"),
 		),
-	].sort();
+	].sort(compareStrings);
 	const manifestPath = join(rootDir, ".agents/skills.json");
 	const nextManifest = formatAntigravityManifest(antigravityEntries);
 	const currentManifest = existsSync(manifestPath)
@@ -185,11 +204,7 @@ function main() {
 	);
 }
 
-const isEntrypoint =
-	process.argv[1] !== undefined &&
-	resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isEntrypoint) {
+if (import.meta.main) {
 	try {
 		main();
 	} catch (caught) {

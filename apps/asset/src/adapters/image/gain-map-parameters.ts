@@ -359,6 +359,9 @@ export function gainMapParameters(
   const ultraHdr = ultraHdrGain(map);
   const apple = appleGain(base, map);
   if (iso === 'unusable' || ultraHdr === 'unusable' || apple === 'unusable') return undefined;
-  if (apple) return iso || ultraHdr ? undefined : apple;
-  return resolveLogGain(iso, ultraHdr);
+  const log = resolveLogGain(iso, ultraHdr);
+  if (!apple) return log;
+  if (!iso && !ultraHdr) return apple;
+  // Newer iPhones also state the gain as ISO 21496-1, whose curve only comes close to Apple's.
+  return log && Math.abs(log.headroomStops - apple.headroomStops) <= 0.01 ? log : undefined;
 }

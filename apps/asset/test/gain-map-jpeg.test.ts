@@ -177,10 +177,14 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
         )
       )
     ).toBe('unsupported-source-model');
-    // An Apple gain map that also claims the ISO model names no single model.
-    const isoMetadata = readGainMapJpeg(iso)?.map.subarray(6, 6 + 28 + 61) ?? Buffer.alloc(0);
-    expect(isoMetadata.toString('latin1', 0, 27)).toBe('urn:iso:std:iso:ts:21496:-1');
-    expect(rejection(withMapSegment(fixture('apple-new'), 0xe2, isoMetadata))).toBe(
+  });
+
+  it('reads the ISO gain of an iPhone photo that states it next to the Apple one', () => {
+    const iso = readGainMapJpeg(fixture('android-iso'))?.map.subarray(6, 6 + 28 + 61);
+    if (!iso) throw new TypeError('expected gain map');
+    expect(iso.toString('latin1', 0, 27)).toBe('urn:iso:std:iso:ts:21496:-1');
+    // The ISO file's own headroom is not the one the Apple file states.
+    expect(rejection(withMapSegment(fixture('apple-new'), 0xe2, iso))).toBe(
       'unsupported-source-model'
     );
   });
@@ -195,6 +199,20 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
       baseOnly.map.subarray(isoAt - 4 + 2 + baseOnly.map.readUInt16BE(isoAt - 2)),
     ]);
     const withCleanXmp = (body: string) => {
+
+    // As an iPhone 16 Pro Max writes it: one headroom, and a curve that comes close to Apple's.
+    const stops = Math.log2(4.532783);
+    const iphone = Buffer.from(iso);
+    for (const at of [13, 29]) iphone.writeInt32BE(Math.round(stops * 2 ** 20), 28 + at);
+    for (const at of [17, 33]) iphone.writeUInt32BE(2 ** 20, 28 + at);
+    iphone.writeUInt32BE(637695, 28 + 37);
+    iphone.writeUInt32BE(1000000, 28 + 41);
+    const read = readGainMapJpeg(withMapSegment(fixture('apple-new'), 0xe2, iphone));
+    expect(read).toMatchObject({
+      family: 'iso',
+      gain: { kind: 'log', gamma: [0.637695, 0.637695, 0.637695] },
+    });
+    expect(read?.headroomStops).toBeCloseTo(stops, 5);
       const payload = Buffer.from(
         `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:HDRCapacityMax="3.5">${body}</rdf:Description></rdf:RDF></x:xmpmeta>`,
         'latin1'

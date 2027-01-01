@@ -93,6 +93,19 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
     }
   );
 
+  it('ignores the video of a motion photo only when asked to', () => {
+    const photo = fixture('android-xmp');
+    const video = Buffer.from('\0\0\0\x18ftypisom PRIVATE-VIDEO', 'latin1');
+    const motion = Buffer.concat([photo, video]);
+
+    expect(rejection(motion)).toBe('invalid-image');
+    expect(readGainMapJpeg(motion, { ignoreAppendedData: true })).toEqual(readGainMapJpeg(photo));
+    // A map that does not end where the index says is still damage.
+    const size = motion.indexOf('MPF\0', 0, 'latin1') + 4 + 70;
+    motion.writeUInt32BE(motion.readUInt32BE(size) + 1, size);
+    expect(() => readGainMapJpeg(motion, { ignoreAppendedData: true })).toThrow('invalid-image');
+  });
+
   it('rejects ISO gain-map data it cannot interpret', () => {
     const bytes = fixture('android-iso');
     const metadata = bytes.indexOf('urn:iso:std:iso:ts:21496:-1\0', 46930, 'latin1') + 28;
@@ -187,18 +200,6 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
     expect(rejection(withMapSegment(fixture('apple-new'), 0xe2, iso))).toBe(
       'unsupported-source-model'
     );
-  });
-
-  it('validates Ultra HDR BaseRenditionIsHDR, per-channel bounds, and offset counts', () => {
-    const baseOnly = readGainMapJpeg(fixture('android-iso'));
-    if (!baseOnly) throw new TypeError('expected gain map');
-    // Strip the ISO metadata segment from the map so only the injected Ultra HDR XMP applies.
-    const isoAt = baseOnly.map.indexOf('urn:iso:std:iso:ts:21496:-1\0', 0, 'latin1');
-    const cleanMap = Buffer.concat([
-      baseOnly.map.subarray(0, isoAt - 4),
-      baseOnly.map.subarray(isoAt - 4 + 2 + baseOnly.map.readUInt16BE(isoAt - 2)),
-    ]);
-    const withCleanXmp = (body: string) => {
 
     // As an iPhone 16 Pro Max writes it: one headroom, and a curve that comes close to Apple's.
     const stops = Math.log2(4.532783);
@@ -213,6 +214,18 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
       gain: { kind: 'log', gamma: [0.637695, 0.637695, 0.637695] },
     });
     expect(read?.headroomStops).toBeCloseTo(stops, 5);
+  });
+
+  it('validates Ultra HDR BaseRenditionIsHDR, per-channel bounds, and offset counts', () => {
+    const baseOnly = readGainMapJpeg(fixture('android-iso'));
+    if (!baseOnly) throw new TypeError('expected gain map');
+    // Strip the ISO metadata segment from the map so only the injected Ultra HDR XMP applies.
+    const isoAt = baseOnly.map.indexOf('urn:iso:std:iso:ts:21496:-1\0', 0, 'latin1');
+    const cleanMap = Buffer.concat([
+      baseOnly.map.subarray(0, isoAt - 4),
+      baseOnly.map.subarray(isoAt - 4 + 2 + baseOnly.map.readUInt16BE(isoAt - 2)),
+    ]);
+    const withCleanXmp = (body: string) => {
       const payload = Buffer.from(
         `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:HDRCapacityMax="3.5">${body}</rdf:Description></rdf:RDF></x:xmpmeta>`,
         'latin1'

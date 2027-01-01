@@ -224,6 +224,7 @@ describe('temporary pictures', capabilityTests, () => {
             maxBytes: 20,
             maxPixels: 50000000,
             maxAxis: 50000000,
+            ignoreAppendedData: true,
           },
         ]);
         f.behavior.crop = () => Effect.succeed(cropped('eleven byte'));

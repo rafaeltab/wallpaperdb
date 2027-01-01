@@ -162,6 +162,7 @@ export const temporaryPolicy = (policy: SourcePolicy): SourcePolicy | undefined 
           // Inspection holds an AVIF to the lower limit of the HDR tools.
           maxPixels: maxGainMapJpegPixels,
           maxAxis: maxGainMapJpegPixels,
+          ignoreAppendedData: true,
         },
       };
 

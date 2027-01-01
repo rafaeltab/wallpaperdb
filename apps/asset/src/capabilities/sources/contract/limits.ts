@@ -45,6 +45,8 @@ export interface SourcePolicy {
     readonly maxAxis: number;
     readonly squareSize?: number;
     readonly sourceModels: readonly string[];
+    /** Takes a gain-map JPEG with data after its images, which only a crop leaves behind. */
+    readonly ignoreAppendedData?: true;
   };
   readonly retention: { readonly evidenceMs: number; readonly candidateMs: number };
   readonly temporaryInput: { readonly maxBytes: number; readonly abandonedMs: number };

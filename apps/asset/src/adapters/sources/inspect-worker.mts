@@ -13,6 +13,7 @@ const options = z
     maxPixels: z.number().int().positive(),
     maxAxis: z.number().int().positive(),
     squareSize: z.number().int().positive().optional(),
+    ignoreAppendedData: z.boolean().optional(),
   })
   .parse(JSON.parse(process.argv[2] ?? 'null'));
 /** An ISO BMFF file whose `ftyp` box names an AVIF image or image sequence brand. */
@@ -43,7 +44,11 @@ try {
     chunks.push(chunk);
   }
   const bytes = Buffer.concat(chunks);
-  const gainMap = checkEncodedPolicy(bytes, options.squareSize !== undefined);
+  const gainMap = checkEncodedPolicy(
+    bytes,
+    options.squareSize !== undefined,
+    options.ignoreAppendedData
+  );
   // An AVIF is inspected by the pinned HDR tools, which this worker cannot reach.
   if (isAvif(bytes)) throw new SourceInspectionError('avif-container');
   // Header discovery cannot allocate decoded frames. Bound the full decode below.

@@ -7,8 +7,12 @@ class EncodedPolicyError extends Error {
 
 /** Container declarations matter even when a decoder exposes only an SDR primary. Returns the
  * two images of an admitted gain-map JPEG. */
-export function checkEncodedPolicy(bytes: Buffer, picture: boolean): GainMapJpeg | undefined {
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) return checkJpegPolicy(bytes);
+export function checkEncodedPolicy(
+  bytes: Buffer,
+  picture: boolean,
+  ignoreAppendedData = false
+): GainMapJpeg | undefined {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return checkJpegPolicy(bytes, ignoreAppendedData);
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
     checkPngPolicy(bytes);
     return undefined;
@@ -33,9 +37,9 @@ function unsupported(): never {
 
 /** A gain-map JPEG is admitted only as one of the models this service reads. A declaration
  * without a usable gain map is not an ordinary SDR JPEG. */
-function checkJpegPolicy(bytes: Buffer): GainMapJpeg | undefined {
+function checkJpegPolicy(bytes: Buffer, ignoreAppendedData: boolean): GainMapJpeg | undefined {
   try {
-    return readGainMapJpeg(bytes);
+    return readGainMapJpeg(bytes, { ignoreAppendedData });
   } catch (cause) {
     if (cause instanceof GainMapJpegError) throw new EncodedPolicyError(cause.reason);
     throw cause;

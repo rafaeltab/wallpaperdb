@@ -163,7 +163,8 @@ async function writtenFacts(bytes: Buffer) {
 }
 
 try {
-  const gainMap = readGainMapJpeg(source);
+  // The crop is written anew, so nothing appended to the photo reaches it.
+  const gainMap = readGainMapJpeg(source, { ignoreAppendedData: true });
   if (!gainMap) throw new GainMapCropWorkerError('Source has no gain map');
   const bytes = await cropped(gainMap);
   if (!bytes) process.stdout.write(JSON.stringify({ unsupported: true }));

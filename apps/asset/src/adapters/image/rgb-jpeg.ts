@@ -37,7 +37,11 @@ function huffmanCodes(lengths: readonly number[], symbols: readonly number[]) {
       codes.set(valueAt(symbols, next++), { bits: bits++, length: index + 1 });
     bits <<= 1;
   }
-  return (symbol: number): Code => codes.get(symbol) ?? { bits: 0, length: 0 };
+  return (symbol: number): Code => {
+    const code = codes.get(symbol);
+    if (!code) throw new RangeError(`Missing JPEG Huffman symbol: ${symbol}`);
+    return code;
+  };
 }
 const dcCode = huffmanCodes(dcLengths, dcSymbols);
 const acCode = huffmanCodes(acLengths, acSymbols);
@@ -96,11 +100,9 @@ function inverseTransform(block: Float64Array, scratch: Float64Array) {
 /** How visible one code step is at each code, relative to other codes, as a squared weight. */
 const visibility = Float64Array.from({ length: 256 }, (_, code) => (displaySlope(code) * 100) ** 2);
 
-/** Baseline JPEG holds AC coefficients to ten bits. */
-const within = (index: number, value: number) => {
-  const limit = index === 0 ? 1024 : 1023;
-  return Math.max(-limit, Math.min(limit, value));
-};
+/** Baseline JPEG holds DC coefficients to [-1024, 1023] (diff <= 2047) and AC to [-1023, 1023]. */
+const within = (index: number, value: number) =>
+  Math.max(index === 0 ? -1024 : -1023, Math.min(1023, value));
 
 /** The largest visible error a block may keep without a closer search. */
 const acceptableError = 0.35;

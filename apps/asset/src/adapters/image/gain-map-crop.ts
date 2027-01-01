@@ -51,6 +51,47 @@ function mapReader(map: Samples, orientation: number) {
 const bt709ToLinear = (signal: number) =>
   signal < 0.081 ? signal / 4.5 : ((signal + 0.099) / 1.099) ** (1 / 0.45);
 
+const maxHeadroomStops = (2 ** 32 - 1) / 2 ** 20;
+
+function finiteLogChannel(
+  min: number,
+  max: number,
+  gamma: number,
+  offsetSdr: number,
+  offsetHdr: number
+) {
+  if (!(gamma > 0 && max >= min)) return false;
+  for (const stops of [min, max]) {
+    const scale = 2 ** stops;
+    if (!Number.isFinite(scale)) return false;
+    if (
+      !Number.isFinite(offsetSdr * scale - offsetHdr) ||
+      !Number.isFinite((1 + offsetSdr) * scale - offsetHdr)
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Whether a gain map's parameters stay finite in linear light and fit the ISO 21496-1 writer. */
+export function supportedGainMap({
+  gain,
+  headroomStops,
+}: Pick<GainMapJpeg, 'gain' | 'headroomStops'>): boolean {
+  if (!(Number.isFinite(headroomStops) && headroomStops > 0 && headroomStops <= maxHeadroomStops))
+    return false;
+  if (gain.kind === 'apple') return Number.isFinite(2 ** headroomStops);
+  return [0, 1, 2].every((channel) =>
+    finiteLogChannel(
+      valueAt(gain.min, channel),
+      valueAt(gain.max, channel),
+      valueAt(gain.gamma, channel),
+      valueAt(gain.offsetSdr, channel),
+      valueAt(gain.offsetHdr, channel)
+    )
+  );
+}
+
 /** Applies the full gain to the light of one channel. */
 function fullGain({ gain, headroomStops }: Pick<GainMapJpeg, 'gain' | 'headroomStops'>) {
   if (gain.kind === 'apple') {
@@ -88,27 +129,48 @@ function triangle(from: number, to: number) {
   });
 }
 
+type Tap = { readonly at: number; readonly weight: number };
+type RowContribution = { readonly weight: number; readonly target: number };
+
+function resampleHorizontal(
+  taps: readonly (readonly Tap[])[],
+  light: Float64Array,
+  narrow: Float64Array
+) {
+  narrow.fill(0);
+  for (const [x, columns] of taps.entries())
+    for (const { at, weight } of columns)
+      for (let channel = 0; channel < 3; channel++)
+        narrow[x * 3 + channel] =
+          floatAt(narrow, x * 3 + channel) + weight * floatAt(light, at * 3 + channel);
+}
+
+function accumulateRow(
+  contributions: readonly RowContribution[],
+  narrow: Float64Array,
+  output: Light,
+  to: number
+) {
+  for (const { weight, target } of contributions)
+    for (let i = 0; i < narrow.length; i++)
+      output[target * to * 3 + i] =
+        floatAt(output, target * to * 3 + i) + weight * floatAt(narrow, i);
+}
+
 /** Resamples a square that arrives row by row, so a large crop is never held in linear light. */
 function squareResampler(from: number, to: number) {
   const taps = triangle(from, to);
-  const rows = taps.flatMap((row, target) => row.map(({ at, weight }) => ({ at, weight, target })));
+  const rows = Array.from({ length: from }, (): RowContribution[] => []);
+  for (const [target, contributors] of taps.entries())
+    for (const { at, weight } of contributors) rows[at]?.push({ weight, target });
   const output: Light = new Float64Array(to * to * 3);
   const narrow = new Float64Array(to * 3);
   return {
     output,
     row: (y: number, light: Float64Array) => {
-      narrow.fill(0);
-      for (const [x, columns] of taps.entries())
-        for (const { at, weight } of columns)
-          for (let channel = 0; channel < 3; channel++)
-            narrow[x * 3 + channel] =
-              floatAt(narrow, x * 3 + channel) + weight * floatAt(light, at * 3 + channel);
-      for (const { at, weight, target } of rows) {
-        if (at !== y) continue;
-        for (let i = 0; i < narrow.length; i++)
-          output[target * to * 3 + i] =
-            floatAt(output, target * to * 3 + i) + weight * floatAt(narrow, i);
-      }
+      resampleHorizontal(taps, light, narrow);
+      for (const contributions of rows.slice(y, y + 1))
+        accumulateRow(contributions, narrow, output, to);
     },
   };
 }

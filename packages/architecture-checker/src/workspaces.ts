@@ -53,7 +53,10 @@ function applicationBoundary(
 	directory: string,
 	packageName: unknown,
 ): Boundary {
-	const name = typeof packageName === "string" ? packageName : undefined;
+	const name =
+		typeof packageName === "string" && packageName.length > 0
+			? packageName
+			: undefined;
 	return {
 		name: applicationName,
 		directory,
@@ -116,6 +119,12 @@ function discoverApplications(repo: string, discovery: Discovery) {
 		);
 	};
 	for (const { name, directory } of subdirectories(path.join(repo, "apps"))) {
+		const packageFile = path.join(directory, "package.json");
+		if (fs.existsSync(packageFile)) {
+			discovery.boundaries.push(
+				applicationBoundary(name, directory, readManifest(packageFile)?.name),
+			);
+		}
 		if (!isBackendApplication(directory, isDelegating)) continue;
 		discovery.checked++;
 		checkApplicationOptIn(name, directory, discovery);
@@ -125,7 +134,7 @@ function discoverApplications(repo: string, discovery: Discovery) {
 function checkApplicationOptIn(
 	name: string,
 	directory: string,
-	{ errors, boundaries }: Discovery,
+	{ errors }: Discovery,
 ) {
 	const packageFile = path.join(directory, "package.json");
 	const configFile = path.join(directory, "quality.config.json");
@@ -153,9 +162,6 @@ function checkApplicationOptIn(
 		);
 	}
 	errors.push(...parseArchitectureConfig(name, configFile).errors);
-	boundaries.push(
-		applicationBoundary(name, directory, readManifest(packageFile)?.name),
-	);
 }
 
 function discoverCapabilityPackages(repo: string, discovery: Discovery) {

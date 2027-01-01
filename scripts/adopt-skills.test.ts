@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
 	existsSync,
 	lstatSync,
@@ -10,10 +11,12 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, type TestContext, test } from "vitest";
 import { adoptSkills } from "./adopt-skills.ts";
-import { packageInterfaceTests } from "./test-tags.ts";
+import { commandTests, packageInterfaceTests } from "./test-tags.ts";
+
+const adoptSkillsScript = resolve(import.meta.dirname, "adopt-skills.ts");
 
 function skillRepoFixture(t: TestContext & object) {
 	const root = mkdtempSync(join(tmpdir(), "wallpaperdb-adopt-skills-"));
@@ -85,10 +88,12 @@ test(
 		symlinkSync(
 			"../../.agents/skills/engineering/review",
 			join(fixture.root, ".claude/skills/review"),
+			"dir",
 		);
 		symlinkSync(
 			"../../.agents/skills/delivery/removed",
 			join(fixture.root, ".claude/skills/removed"),
+			"dir",
 		);
 		writeFileSync(join(fixture.root, ".claude/skills/.keep"), "");
 
@@ -122,17 +127,157 @@ test(
 );
 
 test(
-	"refuses to overwrite a non-symlink entry in .claude/skills",
+	"rejects non-symlink collisions in .claude/skills without mutating earlier entries or the manifest",
+	packageInterfaceTests,
+	(t) => {
+		const fixture = skillRepoFixture(t);
+		fixture.addSkill("delivery/a-new");
+		fixture.addSkill("delivery/z-collide");
+		mkdirSync(join(fixture.root, ".claude/skills/z-collide"), {
+			recursive: true,
+		});
+		symlinkSync(
+			"../../.agents/skills/delivery/a-stale",
+			join(fixture.root, ".claude/skills/a-stale"),
+			"dir",
+		);
+
+		expect(() => adoptSkills(fixture.root)).toThrow(
+			/\.claude\/skills\/z-collide already exists and is not a symlink/,
+		);
+		expect(
+			lstatSync(join(fixture.root, ".claude/skills/a-stale")).isSymbolicLink(),
+		).toBe(true);
+		expect(existsSync(join(fixture.root, ".claude/skills/a-new"))).toBe(false);
+		expect(existsSync(join(fixture.root, ".agents/skills.json"))).toBe(false);
+	},
+);
+
+test(
+	"rejects a repository without .agents/skills",
+	packageInterfaceTests,
+	(t) => {
+		const root = mkdtempSync(join(tmpdir(), "wallpaperdb-adopt-skills-empty-"));
+		t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+
+		expect(() => adoptSkills(root)).toThrow(
+			/Skills directory not found: \.agents\/skills/,
+		);
+	},
+);
+
+test(
+	"writes an empty Antigravity manifest when no categorized skills exist",
+	packageInterfaceTests,
+	(t) => {
+		const fixture = skillRepoFixture(t);
+		mkdirSync(join(fixture.root, ".agents/skills/empty-category"), {
+			recursive: true,
+		});
+
+		const result = adoptSkills(fixture.root);
+		expect(result.skills).toStrictEqual([]);
+		expect(result.antigravityEntries).toStrictEqual([]);
+		expect(result.antigravityUpdated).toBe(true);
+		expect(
+			readFileSync(join(fixture.root, ".agents/skills.json"), "utf8"),
+		).toBe('{\n\t"entries": []\n}\n');
+	},
+);
+
+test(
+	"links flat root-level skills for Claude Code without adding .agents/skills to skills.json",
+	packageInterfaceTests,
+	(t) => {
+		const fixture = skillRepoFixture(t);
+		fixture.addSkill("root-skill");
+		fixture.addSkill("delivery/nested-skill");
+
+		const result = adoptSkills(fixture.root);
+		expect(result.claudeCreated).toStrictEqual(["nested-skill", "root-skill"]);
+		expect(readlinkSync(join(fixture.root, ".claude/skills/root-skill"))).toBe(
+			"../../.agents/skills/root-skill",
+		);
+		expect(result.antigravityEntries).toStrictEqual([
+			".agents/skills/delivery",
+		]);
+		expect(
+			readFileSync(join(fixture.root, ".agents/skills.json"), "utf8"),
+		).toBe(
+			'{\n\t"entries": [\n\t\t{ "path": ".agents/skills/delivery" }\n\t]\n}\n',
+		);
+	},
+);
+
+test(
+	"shrinks .agents/skills.json when a category is removed",
 	packageInterfaceTests,
 	(t) => {
 		const fixture = skillRepoFixture(t);
 		fixture.addSkill("delivery/implement");
-		mkdirSync(join(fixture.root, ".claude/skills/implement"), {
+		fixture.addSkill("engineering/tdd");
+		adoptSkills(fixture.root);
+
+		rmSync(join(fixture.root, ".agents/skills/engineering"), {
 			recursive: true,
+			force: true,
 		});
 
-		expect(() => adoptSkills(fixture.root)).toThrow(
-			/\.claude\/skills\/implement already exists and is not a symlink/,
+		const result = adoptSkills(fixture.root);
+		expect(result.claudeRemoved).toStrictEqual(["tdd"]);
+		expect(result.antigravityUpdated).toBe(true);
+		expect(result.antigravityEntries).toStrictEqual([
+			".agents/skills/delivery",
+		]);
+		expect(
+			readFileSync(join(fixture.root, ".agents/skills.json"), "utf8"),
+		).toBe(
+			'{\n\t"entries": [\n\t\t{ "path": ".agents/skills/delivery" }\n\t]\n}\n',
+		);
+	},
+);
+
+test(
+	"CLI entrypoint prints an adoption summary and exits 0 on success",
+	commandTests,
+	(t) => {
+		const fixture = skillRepoFixture(t);
+		fixture.addSkill("delivery/implement");
+
+		const result = spawnSync(process.execPath, [adoptSkillsScript], {
+			cwd: fixture.root,
+			encoding: "utf8",
+		});
+
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toContain("Adopted 1 skills from .agents/skills/:");
+		expect(result.stdout).toContain(
+			"claude-code: 1 created, 0 updated, 0 removed",
+		);
+		expect(result.stdout).toContain(
+			"antigravity: updated (1 category entries in .agents/skills.json)",
+		);
+		expect(readlinkSync(join(fixture.root, ".claude/skills/implement"))).toBe(
+			"../../.agents/skills/delivery/implement",
+		);
+	},
+);
+
+test(
+	"CLI entrypoint reports errors to stderr and exits 1 on failure",
+	commandTests,
+	(t) => {
+		const root = mkdtempSync(join(tmpdir(), "wallpaperdb-adopt-skills-cli-"));
+		t.onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+
+		const result = spawnSync(process.execPath, [adoptSkillsScript], {
+			cwd: root,
+			encoding: "utf8",
+		});
+
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(
+			"adopt-skills failed: Skills directory not found: .agents/skills",
 		);
 	},
 );

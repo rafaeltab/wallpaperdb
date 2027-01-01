@@ -244,6 +244,47 @@ test(
 	},
 );
 
+for (const [label, importer, specifier] of [
+	["package name", "packages/shared/src/index.ts", "@wallpaperdb/web"],
+	[
+		"package subpath",
+		"packages/shared/src/index.ts",
+		"@wallpaperdb/web/components/App",
+	],
+	[
+		"relative path",
+		"packages/shared/src/index.ts",
+		"../../../apps/web/src/main.js",
+	],
+	["another app", "apps/other/src/index.ts", "@wallpaperdb/web"],
+]) {
+	test(
+		`architecture workspace check rejects importing a non-backend app via ${label}`,
+		packageInterfaceTests,
+		(t) => {
+			const project = fixture(t);
+			project.optIn();
+			validGraph(project);
+			project.write(
+				"apps/web/package.json",
+				JSON.stringify({ name: "@wallpaperdb/web", type: "module" }),
+			);
+			project.write("apps/web/src/main.ts", "export const app = true;\n");
+			project.write(
+				importer,
+				`import { app } from '${specifier}';\nvoid app;\n`,
+			);
+			const result = project.runWorkspaces();
+			expect(result.status).toBe(1);
+			expect(result.stderr).toMatch(
+				new RegExp(
+					`${importer}: another workspace must communicate with the web through its external contracts`,
+				),
+			);
+		},
+	);
+}
+
 test(
 	"the application check ignores other workspaces, so their edits cannot change its result",
 	packageInterfaceTests,

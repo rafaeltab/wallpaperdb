@@ -9,4 +9,4 @@ Shared NATS quarantine planning and replay decoding for WallpaperDB media servic
 
 ## Ownership boundaries
 
-The [quarantine module](src/quarantine/index.ts) provides pure wire-format planning, receipt verification, and safe replay decoding using NATS header structures and Zod validation; applications retain ownership of NATS connections, stream retention, retry policy, publication, and acknowledgement. See the [module organization guidelines](../../docs/coding-standards/project-organization.md#module-organization) and the [package exports](package.json).
+The [quarantine module](src/quarantine/index.ts) provides pure wire-format planning, receipt verification, and safe replay decoding using NATS header structures and Zod validation; applications retain ownership of NATS connections, stream retention, retry policy, publication, and acknowledgement. See the [package exports](package.json).

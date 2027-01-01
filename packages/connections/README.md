@@ -10,4 +10,4 @@ Shared connection managers and client lifecycle helpers for WallpaperDB backend 
 
 ## Ownership boundaries
 
-This package owns generic client setup, health probing, and shutdown behavior for external infrastructure drivers. Each service retains ownership of its own database schemas, NATS stream topology, retry policies, and application-level resource composition. See the [module organization guidelines](../../docs/coding-standards/project-organization.md#module-organization) and the [package exports](package.json).
+This package owns generic client setup, health probing, and shutdown behavior for external infrastructure drivers. Each service retains ownership of its own database schemas, NATS stream topology, retry policies, and application-level resource composition. See the [package exports](package.json).

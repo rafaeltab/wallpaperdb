@@ -1,14 +1,30 @@
-# WallpaperDB Coding Guidelines
+# Coding standards
 
-| When working on… | Read |
-| --- | --- |
-| Guideline authority, scope, or changes to the guidelines themselves | [Maintaining guidelines](docs/coding-standards/maintaining-guidelines.md) |
-| Module interfaces, shared packages, or repository organization | [Project organization](docs/coding-standards/project-organization.md#module-organization) |
-| Code comments and JSDoc | [Code comments](docs/coding-standards/project-organization.md#code-comments) |
-| Backend application boundaries and bounded contexts | [Backend architecture](docs/coding-standards/project-organization.md#backend-architecture) |
-| Backend capabilities, domain policy, ports, dependency injection, or failures | [Application and domain](docs/coding-standards/application-and-domain.md) |
-| Backend request/message handlers, external clients, or persistence | [Adapters](docs/coding-standards/adapters.md) |
-| Cross-application contracts, events, or delivery guarantees | [Distributed interactions](docs/coding-standards/distributed-interactions.md) |
-| Backend NATS publishers, consumers, subject partitioning, or stream retention | [NATS and JetStream](docs/coding-standards/nats.md) |
-| Backend startup, configuration, resource lifetimes, or telemetry | [Composition and operations](docs/coding-standards/composition-and-operations.md) |
-| Frontend state, feature interfaces, command coordination, or request/UI lifetimes | [Frontend design](docs/coding-standards/frontend.md) |
+Judgment calls that automated checks can't enforce.
+
+## Security and boundaries
+
+- Authorize every protected operation in domain or application policy; never trust a caller-supplied owner.
+- Bound caller-controlled resource quantities.
+- Never expose diagnostic causes, stack traces, or vendor errors in HTTP or GraphQL responses.
+- Apply the same security controls to every representation of an operation.
+- Don't branch on vendor error messages.
+
+## Data and distributed correctness
+
+- Don't run external effects inside a database transaction.
+- Persist state changes and integration events atomically through an outbox.
+- Keep consumer effects replay-safe.
+- Don't synchronously fetch another bounded context's data without an ADR.
+- Timeouts must bound the underlying work, not only the caller's wait.
+- Don't add API versioning yet.
+
+## Frontend async and state
+
+- Give each kind of state one authoritative owner and derive combined values.
+- Enforce shared command restrictions in the operation itself, and reserve availability before `await`.
+- Separate cache publication from component feedback, and guard against stale-session responses.
+
+## Comments
+
+- Keep inline comments and JSDoc minimal. Document only non-obvious invariants or external constraints.

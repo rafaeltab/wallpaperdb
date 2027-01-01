@@ -1,6 +1,6 @@
 # Architecture checker
 
-This workspace enforces the [backend architecture rules](../../docs/coding-standards/project-organization.md) that package exports and Biome can't express. Each backend workspace's `lint:architecture` script and the root `architecture:workspaces` script run it.
+This workspace enforces backend architecture rules that package exports and Biome can't express. Each backend workspace's `lint:architecture` script and the root `architecture:workspaces` script run it.
 
 ## Core capabilities
 

@@ -11,4 +11,4 @@ Shared OpenTelemetry helpers and bounded OTLP export transport for WallpaperDB b
 
 ## Ownership boundaries
 
-This package does not initialize or configure OpenTelemetry SDKs. Each service owns its own SDK bootstrap, collector configuration, and sampling policy, and decides when to shut down. See the [observability guidelines](../../docs/coding-standards/composition-and-operations.md#observability) and the [package exports](package.json).
+This package does not initialize or configure OpenTelemetry SDKs. Each service owns its own SDK bootstrap, collector configuration, and sampling policy, and decides when to shut down. See the [package exports](package.json).

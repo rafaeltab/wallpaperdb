@@ -11,4 +11,4 @@ Shared Fastify OpenAPI registration, Zod-to-JSON-Schema utilities, common HTTP s
 
 ## Ownership boundaries
 
-This package relies on Fastify as a peer dependency and does not configure application routes, authentication policies, or domain error mappings. Each service owns its own route schemas, security configuration, and error-to-HTTP translation. See the [module organization guidelines](../../docs/coding-standards/project-organization.md#module-organization) and the [package exports](package.json).
+This package relies on Fastify as a peer dependency and does not configure application routes, authentication policies, or domain error mappings. Each service owns its own route schemas, security configuration, and error-to-HTTP translation. See the [package exports](package.json).

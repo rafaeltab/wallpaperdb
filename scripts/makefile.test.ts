@@ -513,11 +513,11 @@ test(
 );
 
 test.each(["lint", "check"])(
-	"make %s skips only dead-code checking for a single workspace",
+	"make %s skips dead-code for one workspace",
 	commandTests,
 	(target) => {
 		const all =
-			"//#lint:file-size //#lint:markdown //#lint:complexity //#lint:dead-code lint:architecture //#architecture:workspaces";
+			"//#lint:file-size //#lint:markdown //#lint:metrics //#lint:complexity //#lint:dead-code lint:architecture //#architecture:workspaces";
 		expect(output(target)).toContain(all);
 		expect(output(target, "PACKAGE=root")).toContain(all);
 		expect(output(target, "PACKAGE=web")).toContain(

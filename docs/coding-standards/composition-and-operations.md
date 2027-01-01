@@ -19,6 +19,5 @@ For ambiguous effects spanning independent resources, follow [delivery reliabili
 - Emit telemetry only through that mechanism; the telemetry library controls enablement, sampling, and export. Don't add another recording path for when telemetry is disabled.
 - Event logs and traces include event identity, correlation, causation, domain identity, consumer identity, delivery attempt, outcome, and duration.
 - Alert when a service or dependency is unavailable if that blocks important operations or disables a protective control, even while requests still succeed.
-- When changing a metric that dashboards or alerts use, keep it compatible or update those queries, descriptions, and alert conditions in the same change.
 
 For opaque diagnostic causes and application decisions, follow [outcomes and failures](application-and-domain.md#outcomes-and-failures). Public responses follow [adapter disclosure rules](adapters.md#public-http-apis).

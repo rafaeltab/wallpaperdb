@@ -26,6 +26,19 @@
 			]
 		},
 		{
+			"path": "./src/context-service-key.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/src/capabilities/**/contract.ts",
+				"**/src/capabilities/**/contract/**/*.ts",
+				"!**/node_modules/**",
+				"!**/{dist,build,coverage,.next,.output}/**",
+				"!**/test/fixtures/crap/**",
+				"!**/*.{test,spec}.ts",
+				"!**/{test,tests,specs}/**/*.ts"
+			]
+		},
+		{
 			"path": "./src/coverage-branches.ts",
 			"resolutionKind": "config",
 			"includes": [

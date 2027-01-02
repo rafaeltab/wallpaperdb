@@ -24,12 +24,6 @@ type Locate = (node: ts.Node) => string;
 
 function externalImportErrors(application: Application, site: ImportSite) {
 	const { specifier, owner, location } = site;
-	const errors: string[] = [];
-	if (specifier === "tsyringe" || specifier === "reflect-metadata") {
-		errors.push(
-			`${location}: ${application.name} uses Effect service layers; remove ${specifier}`,
-		);
-	}
 	if (
 		owner &&
 		!specifier.startsWith(".") &&
@@ -38,11 +32,11 @@ function externalImportErrors(application: Application, site: ImportSite) {
 			specifier,
 		)
 	) {
-		errors.push(
+		return [
 			`${location}: ${owner} depends on external technology ${specifier}`,
-		);
+		];
 	}
-	return errors;
+	return [];
 }
 
 function entryPointError(

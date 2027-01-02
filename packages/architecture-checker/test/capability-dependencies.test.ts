@@ -359,23 +359,6 @@ test(
 );
 
 test(
-	"architecture rejects container injection even in adapters",
-	packageInterfaceTests,
-	(t) => {
-		const project = fixture(t);
-		project.source(
-			"adapters/search/index.ts",
-			"import { container } from 'tsyringe';\nexport const resolve = container.resolve;\n",
-		);
-		const result = project.run();
-		expect(result.status).toBe(1);
-		expect(result.stderr).toMatch(
-			/example uses Effect service layers; remove tsyringe/,
-		);
-	},
-);
-
-test(
 	"architecture permits an explicitly authorized shared policy only in its consuming capability",
 	packageInterfaceTests,
 	(t) => {

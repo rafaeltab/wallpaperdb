@@ -27,10 +27,11 @@ const probeLines = [
 	'  const logged = Effect.logError("Provider unavailable");',
 	"  const pause = new Promise((resolve) => setTimeout(resolve, 50));",
 	'  const type = "about:blank";',
+	'  const badProblem = { type: "https://example.com/problems/bad", status: 500, title: "Bad" };',
 	"  const checkout = pool.connect();",
 	"  const testPool = new pg.Pool();",
 	'  if (size) throw new Error("boom");',
-	"  return { key, parsed, run, logged, pause, type, checkout, testPool };",
+	"  return { key, parsed, run, logged, pause, type, badProblem, checkout, testPool };",
 	"}",
 	"",
 ];
@@ -44,6 +45,10 @@ const rules = {
 	requireEffectLogErrorCause: { native: false, marker: "Effect.logError" },
 	noTestSetTimeout: { native: false, marker: "setTimeout(" },
 	noAboutBlankProblemType: { native: false, marker: '"about:blank"' },
+	requireProblemDetailsTypeUri: {
+		native: false,
+		marker: '"https://example.com/problems/bad"',
+	},
 	noPlainError: { native: false, marker: "new Error" },
 	noRawPostgresPool: { native: false, marker: "pool.connect()" },
 	noRawTestPool: { native: false, marker: "new pg.Pool()" },
@@ -70,6 +75,63 @@ function ruleDiagnostics(diagnostics: readonly Diagnostic[], rule: Rule) {
 }
 
 type Scope = readonly (readonly [string, string, string])[];
+
+const problemDetailsEnforced: Scope = [
+	["backend HTTP error response", "apps/asset", "src/http/problem.ts"],
+	["gateway HTTP adapter", "apps/gateway", "src/http/index.ts"],
+	[
+		"Factory HTTP contract package",
+		"packages/factory-http-contract",
+		"src/problem.ts",
+	],
+	[
+		"Factory platform package",
+		"packages/factory-platform",
+		"src/http/problem.ts",
+	],
+	[
+		"Factory GitHub driven adapter package",
+		"packages/factory-adapter-github",
+		"src/problem.ts",
+	],
+	[
+		"shared OpenAPI schema package",
+		"packages/openapi",
+		"src/schemas/example.ts",
+	],
+	["shared auth package", "packages/auth", "src/example.ts"],
+];
+
+const problemDetailsExcluded: Scope = [
+	[
+		"frontend apps/web browser code",
+		"apps/web",
+		"src/components/preview.tsx",
+	],
+	[
+		"frontend apps/web-e2e source",
+		"apps/web-e2e",
+		"src/verify-environment.ts",
+	],
+	["Factory frontend package", "packages/factory-frontend", "src/App.tsx"],
+	[
+		"Factory test fixtures package",
+		"packages/factory-test-fixtures",
+		"src/protocol.ts",
+	],
+	["unit test file", "apps/asset", "test/http.test.ts"],
+	[
+		"Factory driven adapter package test fixture",
+		"packages/factory-adapter-t3",
+		"test/fixtures/example.ts",
+	],
+	["colocated spec file", "apps/asset", "src/http/problem.spec.ts"],
+	[
+		"vendored crap-typescript-core source",
+		"packages/crap-typescript-core",
+		"src/example.ts",
+	],
+];
 
 const enforced: Record<Rule, Scope> = {
 	noNonNullAssertion: [
@@ -217,31 +279,8 @@ const enforced: Record<Rule, Scope> = {
 			"src/example.ts",
 		],
 	],
-	noAboutBlankProblemType: [
-		["backend HTTP error response", "apps/asset", "src/http/problem.ts"],
-		["gateway HTTP adapter", "apps/gateway", "src/http/index.ts"],
-		[
-			"Factory HTTP contract package",
-			"packages/factory-http-contract",
-			"src/problem.ts",
-		],
-		[
-			"Factory platform package",
-			"packages/factory-platform",
-			"src/http/problem.ts",
-		],
-		[
-			"Factory GitHub driven adapter package",
-			"packages/factory-adapter-github",
-			"src/problem.ts",
-		],
-		[
-			"shared OpenAPI schema package",
-			"packages/openapi",
-			"src/schemas/example.ts",
-		],
-		["shared auth package", "packages/auth", "src/example.ts"],
-	],
+	noAboutBlankProblemType: problemDetailsEnforced,
+	requireProblemDetailsTypeUri: problemDetailsEnforced,
 	noTestSetTimeout: [
 		["backend app unit test", "apps/asset", "test/example.test.ts"],
 		["test helper", "apps/asset", "test/helpers/fixture.ts"],
@@ -521,36 +560,8 @@ const exempt: Record<Rule, Scope> = {
 			"src/capabilities/example/handler.spec.ts",
 		],
 	],
-	noAboutBlankProblemType: [
-		[
-			"frontend apps/web browser code",
-			"apps/web",
-			"src/components/preview.tsx",
-		],
-		[
-			"frontend apps/web-e2e source",
-			"apps/web-e2e",
-			"src/verify-environment.ts",
-		],
-		["Factory frontend package", "packages/factory-frontend", "src/App.tsx"],
-		[
-			"Factory test fixtures package",
-			"packages/factory-test-fixtures",
-			"src/protocol.ts",
-		],
-		["unit test file", "apps/asset", "test/http.test.ts"],
-		[
-			"Factory driven adapter package test fixture",
-			"packages/factory-adapter-t3",
-			"test/fixtures/example.ts",
-		],
-		["colocated spec file", "apps/asset", "src/http/problem.spec.ts"],
-		[
-			"vendored crap-typescript-core source",
-			"packages/crap-typescript-core",
-			"src/example.ts",
-		],
-	],
+	noAboutBlankProblemType: problemDetailsExcluded,
+	requireProblemDetailsTypeUri: problemDetailsExcluded,
 	noTestSetTimeout: [
 		[
 			"backend capability source",

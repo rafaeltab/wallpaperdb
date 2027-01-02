@@ -16,15 +16,17 @@ const TEST_FILE_PATTERN =
 const BACKEND_CAPABILITY_CONTRACT_PATTERNS = [
 	{
 		pattern:
-			/(?:^|\/)apps\/(?!web(?:\/|$)|web-e2e(?:\/|$))([^/]+)\/src\/capabilities\/([^/]+)\/(?:contract\.ts|contract\/.+\.ts)$/,
+			/(?:^|\/)apps\/(?!web(?:\/|$)|web-e2e(?:\/|$))([^/]+)\/src\/capabilities\/([^/]+)\/(contract\.ts|contract\/.+\.ts)$/,
 		app: (match: RegExpExecArray) => match[1],
 		capability: (match: RegExpExecArray) => match[2],
+		relativePath: (match: RegExpExecArray) => match[3],
 	},
 	{
 		pattern:
-			/(?:^|\/)packages\/factory-capabilities\/src\/capabilities\/([^/]+)\/(?:contract\.ts|contract\/.+\.ts)$/,
+			/(?:^|\/)packages\/factory-capabilities\/src\/capabilities\/([^/]+)\/(contract\.ts|contract\/.+\.ts)$/,
 		app: () => "factory",
 		capability: (match: RegExpExecArray) => match[1],
+		relativePath: (match: RegExpExecArray) => match[2],
 	},
 ] as const;
 
@@ -39,10 +41,10 @@ function capabilityContractScope(
 	filePath: string,
 ): CapabilityContractScope | undefined {
 	const normalized = filePath.replaceAll("\\", "/");
-	if (TEST_FILE_PATTERN.test(normalized)) return undefined;
 	for (const entry of BACKEND_CAPABILITY_CONTRACT_PATTERNS) {
 		const match = entry.pattern.exec(normalized);
 		if (!match) continue;
+		if (TEST_FILE_PATTERN.test(entry.relativePath(match))) return undefined;
 		return { app: entry.app(match), capability: entry.capability(match) };
 	}
 	return undefined;

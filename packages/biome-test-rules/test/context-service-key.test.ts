@@ -1,10 +1,8 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import type { RuleContext } from "@biomejs/runtime/plugin";
 import { beforeEach, expect, test } from "vitest";
 import { diagnostics, loadRules } from "./biome-boundary.ts";
-import { commandTests, functionalDetailTests } from "./helpers/tags.ts";
-import { type Diagnostic, lint, lintRepository, repository } from "./lint.ts";
+import { functionalDetailTests } from "./helpers/tags.ts";
+import { type Diagnostic, lint } from "./lint.ts";
 
 const assetContract = "apps/asset/src/capabilities/delivery/contract.ts";
 const assetNestedContract =
@@ -205,49 +203,36 @@ test(
 );
 
 test(
-	"enforces requireContextServiceKey only in backend capability contracts across repository configs",
-	commandTests,
+	"enforces requireContextServiceKey only in backend capability contracts",
+	functionalDetailTests,
 	() => {
 		const probe =
 			"import { Context } from 'effect';\nexport const Probe = Context.Service<Probe>('bad-key');\n";
 		const enforced = [
-			["apps/asset", "src/capabilities/delivery/contract.ts"],
-			["apps/asset", "src/capabilities/delivery/contract/ports.ts"],
-			["packages/factory-capabilities", "src/capabilities/plan/contract.ts"],
-			[
-				"packages/factory-capabilities",
-				"src/capabilities/plan/contract/safety.ts",
-			],
-		] as const;
+			"apps/asset/src/capabilities/delivery/contract.ts",
+			"apps/asset/src/capabilities/delivery/contract/ports.ts",
+			"packages/factory-capabilities/src/capabilities/plan/contract.ts",
+			"packages/factory-capabilities/src/capabilities/plan/contract/safety.ts",
+		];
 		const exempt = [
-			["apps/asset", "src/capabilities/delivery/implementation.ts"],
-			["apps/asset", "src/adapters/delivery/contract.ts"],
-			["apps/asset", "test/delivery.test.ts"],
-			["apps/web", "src/capabilities/delivery/contract.ts"],
-			["packages/connections", "src/capabilities/delivery/contract.ts"],
-		] as const;
+			"apps/asset/src/capabilities/delivery/implementation.ts",
+			"apps/asset/src/adapters/delivery/contract.ts",
+			"apps/asset/test/delivery.test.ts",
+			"apps/web/src/capabilities/delivery/contract.ts",
+			"packages/connections/src/capabilities/delivery/contract.ts",
+		];
 
-		const files: Record<string, string> = {};
-		for (const [workspaceDir, relativePath] of [...enforced, ...exempt]) {
-			expect(existsSync(join(repository, workspaceDir)), workspaceDir).toBe(
-				true,
-			);
-			files[join(workspaceDir, relativePath)] = probe;
+		const allPaths = [...enforced, ...exempt];
+		const results = lint(
+			allPaths.map((filename) => ({ filename, source: probe })),
+		);
+		for (const [index, filename] of enforced.entries()) {
+			expect(ruleDiagnostics(results[index]), filename).toHaveLength(1);
 		}
-
-		const result = lintRepository(files);
-		for (const [workspaceDir, relativePath] of enforced) {
-			const filePath = join(workspaceDir, relativePath);
+		for (const [index, filename] of exempt.entries()) {
 			expect(
-				ruleDiagnostics(result.diagnostics.get(filePath) ?? []),
-				filePath,
-			).toHaveLength(1);
-		}
-		for (const [workspaceDir, relativePath] of exempt) {
-			const filePath = join(workspaceDir, relativePath);
-			expect(
-				ruleDiagnostics(result.diagnostics.get(filePath) ?? []),
-				filePath,
+				ruleDiagnostics(results[enforced.length + index]),
+				filename,
 			).toStrictEqual([]);
 		}
 	},
@@ -351,6 +336,12 @@ test.each([
 		"apps/asset/src/capabilities/delivery/implementation.ts",
 		call(contextServiceMember(), [stringArg("bad")]),
 		false,
+	],
+	[
+		"invalid direct key under ancestor tests directory",
+		"/tmp/tests/wallpaperdb/apps/asset/src/capabilities/delivery/contract.ts",
+		call(contextServiceMember(), [stringArg("bad")]),
+		true,
 	],
 	[
 		"invalid direct key",

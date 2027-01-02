@@ -27,6 +27,13 @@ export const maxGainMapJpegPixels = 50000000;
 export const isGainMapJpeg = ({ model }: { readonly model: string }) =>
   /^gain-map-.+-jpeg$/.test(model);
 
+export const exceedsCropPixels = (facts: {
+  readonly model: string;
+  readonly width: number;
+  readonly height: number;
+}) =>
+  facts.width * facts.height > (isGainMapJpeg(facts) ? maxGainMapJpegPixels : maxHdrSourcePixels);
+
 interface HdrAnimationBudget {
   readonly maxStagedBytes: number;
   readonly maxInputBytes: number;

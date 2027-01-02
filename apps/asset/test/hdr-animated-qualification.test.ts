@@ -583,6 +583,7 @@ describe('animated PQ AVIF qualification and policy', capabilityTests, () => {
         animation: { maxFrames: 10000, maxPixels: 50000000 },
         temporaryInput: {
           maxPixels: 16777216,
+          maxGainMapPixels: 50000000,
           animation: { maxFrames: 95, maxPixels: 25000000 },
         },
       });

@@ -432,11 +432,10 @@ describe('temporary pictures', capabilityTests, () => {
   it('crops gain-map photos of up to 50 megapixels', () =>
     runFixture(async (f) => {
       const gainMap = { ...original, model: 'gain-map-iso-jpeg', mimeType: 'image/jpeg' };
-      // The size of a 48 megapixel phone photo.
-      f.behavior.facts = { ...gainMap, width: 8064, height: 6048 };
+      f.behavior.facts = { ...gainMap, width: 10000, height: 5000 };
       const photo = await f.propose('photo');
       expect(await f.send(photo)).toMatchObject(awaiting);
-      expect(await f.crop(photo, { x: 0.125, y: 0, width: 0.75, height: 1 })).toMatchObject(ready);
+      expect(await f.crop(photo, { x: 0.25, y: 0, width: 0.5, height: 1 })).toMatchObject(ready);
       f.behavior.facts = { ...gainMap, width: 10000, height: 5001 };
       expect(await f.send(await f.propose('over-limit'))).toMatchObject(rejected('geometry-limit'));
     }));

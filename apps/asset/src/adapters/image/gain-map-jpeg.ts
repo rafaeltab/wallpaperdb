@@ -174,7 +174,7 @@ const baselineOrProgressive = new Set([0xc0, 0xc1, 0xc2]);
  * `unsupported-source-model`.
  *
  * Phones append data to a photo, such as the video of a motion photo. That is refused too, unless
- * the caller ignores it because it never stores or delivers these bytes. */
+ * the caller ignores it. */
 export function readGainMapJpeg(
   bytes: Buffer,
   { ignoreAppendedData = false } = {}

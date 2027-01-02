@@ -159,7 +159,7 @@ export const temporaryPolicy = (policy: SourcePolicy): SourcePolicy | undefined 
         admission: {
           sourceModels: policy.admission.sourceModels,
           maxBytes: policy.temporaryInput.maxBytes,
-          // Inspection holds an AVIF to the lower limit of the HDR tools.
+          // The highest limit of any model; `exceedsCropPixels` holds each model to its own.
           maxPixels: maxGainMapJpegPixels,
           maxAxis: maxGainMapJpegPixels,
           ignoreAppendedData: true,

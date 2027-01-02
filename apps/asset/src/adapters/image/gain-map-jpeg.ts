@@ -166,6 +166,13 @@ function declaredMapSize(bytes: Buffer, primary: Image): number {
   return map.size;
 }
 
+function readIndexedMap(bytes: Buffer, primary: Image): Image {
+  const size = declaredMapSize(bytes, primary);
+  const map = readImage(bytes, primary.end);
+  if (map.end !== primary.end + size) invalid();
+  return map;
+}
+
 const baselineOrProgressive = new Set([0xc0, 0xc1, 0xc2]);
 
 /** Reads a JPEG's container. Returns nothing for an ordinary JPEG, and the two images and
@@ -184,9 +191,7 @@ export function readGainMapJpeg(
     if (encodingSignals('jpg', bytes).gainMap) unsupported();
     return undefined;
   }
-  const mapSize = declaredMapSize(bytes, primary);
-  const second = readImage(bytes, primary.end);
-  if (second.end !== primary.end + mapSize) invalid();
+  const second = readIndexedMap(bytes, primary);
   if (second.end !== bytes.length && !ignoreAppendedData) invalid();
   const coded = (image: Image) =>
     image.frame.bits === 8 && baselineOrProgressive.has(image.frame.marker);

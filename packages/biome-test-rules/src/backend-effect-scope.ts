@@ -19,6 +19,8 @@ const BACKEND_SOURCE_ROOTS = [
 	},
 ] as const;
 const BACKEND_CAPABILITY_OR_ADAPTER_PATTERN = /^(?:capabilities|adapters)\//;
+const BACKEND_CAPABILITY_CONTRACT_PATTERN =
+	/^capabilities\/(?:[^/]+\/)*contract(?:\.ts|\/.*\.ts)$/;
 const TEST_FILE_PATTERN =
 	/(?:^|\/)(?:test|tests|specs)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
@@ -44,5 +46,14 @@ export function isBackendCapabilityOrDrivenAdapter(filePath: string) {
 		source !== undefined &&
 		(source.drivenAdapter ||
 			BACKEND_CAPABILITY_OR_ADAPTER_PATTERN.test(source.relativePath))
+	);
+}
+
+export function isBackendCapabilityContract(filePath: string) {
+	const source = backendSource(filePath);
+	return (
+		source !== undefined &&
+		!source.drivenAdapter &&
+		BACKEND_CAPABILITY_CONTRACT_PATTERN.test(source.relativePath)
 	);
 }

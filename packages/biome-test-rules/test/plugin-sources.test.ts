@@ -5,6 +5,7 @@ import { type Diagnostic, type LintCase, lint } from "./lint.ts";
 // Real Biome parses each source, so these cases cover what the in-process
 // AST tests cannot: parsed node shapes, reported locations and suppressions.
 const capability = "apps/asset/src/capabilities/example/handler.ts";
+const contract = "apps/asset/src/capabilities/example/contract.ts";
 const adapter = "apps/asset/src/adapters/example/store.ts";
 const httpAdapter = "apps/asset/src/http/problem.ts";
 const testFile = "apps/asset/test/example.test.ts";
@@ -55,6 +56,53 @@ const rejected: readonly SourceCase[] = [
 			"export function choose(Effect: { runPromise: (x: unknown) => unknown }, custom?: (x: unknown) => unknown) { return custom ?? Effect.runPromise; }\n",
 		start: { line: 1, column: 126 },
 		advice: ["Effect.runPromise"],
+	},
+	{
+		label: "Effect.Effect with service requirement in port interface",
+		rule: "noPortEffectRequirements",
+		filename: contract,
+		source:
+			"export interface StorePort { readonly save: () => Effect.Effect<void, Failure, Database>; }\n",
+		start: { line: 1, column: 80 },
+		advice: ["Layer", "biome-ignore lint/plugin/noPortEffectRequirements:"],
+	},
+	{
+		label: "bare Effect with service requirement in port method signature",
+		rule: "noPortEffectRequirements",
+		filename: "apps/asset/src/capabilities/example/contract/store.ts",
+		source:
+			"export interface StorePort { save(): Effect<void, Failure, Database>; }\n",
+		start: { line: 1, column: 60 },
+		advice: ["Layer"],
+	},
+	{
+		label:
+			"Effect.Effect with service requirement in inline Context.Service type",
+		rule: "noPortEffectRequirements",
+		filename: contract,
+		source:
+			"export class Store extends Context.Service<Store, { readonly save: () => Effect.Effect<void, Failure, Database> }>()('k') {}\n",
+		start: { line: 1, column: 103 },
+	},
+	{
+		label: "Effect.Effect with service requirement in function type alias",
+		rule: "noPortEffectRequirements",
+		filename: contract,
+		source:
+			"export type ChangeSource = () => Effect.Effect<void, Failure, Database>;\n",
+		start: { line: 1, column: 63 },
+	},
+	{
+		label: "noPortEffectRequirements suppression without rationale",
+		rule: "noPortEffectRequirements",
+		filename: contract,
+		source: [
+			"export interface StorePort {",
+			"  // biome-ignore lint/plugin/noPortEffectRequirements",
+			"  readonly save: () => Effect.Effect<void, Failure, Scope.Scope>;",
+			"}",
+			"",
+		].join("\n"),
 	},
 	{
 		label: "Effect.logError with a bare message",
@@ -159,6 +207,25 @@ const accepted: readonly SourceCase[] = [
 			"  const run = FiberSet.runtimePromise(fibers);",
 			"  return Effect.gen(() => run);",
 			"}",
+			"",
+		].join("\n"),
+	},
+	{
+		label:
+			"port methods without R requirements, explicit never, and documented suppression",
+		rule: "noPortEffectRequirements",
+		filename: contract,
+		source: [
+			"export interface StorePort {",
+			"  readonly load: () => Effect.Effect<string>;",
+			"  readonly save: () => Effect.Effect<void, Failure>;",
+			"  readonly remove: () => Effect.Effect<void, Failure, never>;",
+			"  readonly wrapped: () => Effect.Effect<void, Failure, (never)>;",
+			"  readonly bare: () => Effect<void, Failure, never>;",
+			"  // biome-ignore lint/plugin/noPortEffectRequirements: caller-managed Scope.Scope lifecycle",
+			"  readonly scoped: () => Effect.Effect<void, never, Scope.Scope>;",
+			"}",
+			"export function outsidePort(value: Effect.Effect<void, never, Database>): Effect.Effect<void, never, Database> { return value; }",
 			"",
 		].join("\n"),
 	},

@@ -89,6 +89,7 @@ export interface RenditionProcessorPort {
    * a Source read, which end with the scope and never serve another Asset. */
   readonly forAsset: (
     assetId: string
+    // biome-ignore lint/plugin/noPortEffectRequirements: caller-managed Scope.Scope resource lifecycle, not an injected service
   ) => Effect.Effect<RenditionProcessorPort['process'], never, Scope.Scope>;
 }
 export class RenditionProcessor extends Context.Service<

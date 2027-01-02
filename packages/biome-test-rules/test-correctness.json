@@ -96,6 +96,18 @@
 			]
 		},
 		{
+			"path": "./src/no-unsafe-nats-jetstream.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/src/**/*.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"!**/node_modules/**",
+				"!**/{dist,build,coverage,.next,.output}/**",
+				"!**/test/fixtures/crap/**",
+				"!**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,tsx}",
+				"!**/{test,tests,specs}/**/*.{js,mjs,cjs,ts,mts,cts,tsx}"
+			]
+		},
+		{
 			"path": "./src/no-test-set-timeout.ts",
 			"resolutionKind": "config",
 			"includes": [

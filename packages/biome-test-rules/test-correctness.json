@@ -60,6 +60,19 @@
 			]
 		},
 		{
+			"path": "./src/no-port-effect-requirements.ts",
+			"resolutionKind": "config",
+			"includes": [
+				"**/src/capabilities/**/contract.ts",
+				"**/src/capabilities/**/contract/**/*.ts",
+				"!**/node_modules/**",
+				"!**/{dist,build,coverage,.next,.output}/**",
+				"!**/test/fixtures/crap/**",
+				"!**/*.{test,spec}.ts",
+				"!**/{test,tests,specs}/**/*.ts"
+			]
+		},
+		{
 			"path": "./src/require-effect-log-error-cause.ts",
 			"resolutionKind": "config",
 			"includes": [

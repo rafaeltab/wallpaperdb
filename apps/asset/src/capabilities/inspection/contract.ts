@@ -84,7 +84,9 @@ export interface SupplementaryInspectorPort {
   /** Holds one inspection slot while `work` runs, so work claimed inside it is leased only
    * for its own inspection rather than for time spent waiting on shared native capacity. */
   readonly reserve: <A, E, R>(
+    // biome-ignore lint/plugin/noPortEffectRequirements: generic pass-through preserves caller's R without adding a port requirement
     work: Effect.Effect<A, E, R>
+    // biome-ignore lint/plugin/noPortEffectRequirements: generic pass-through preserves caller's R without adding a port requirement
   ) => Effect.Effect<A, E | InspectionFailure, R>;
   /** Uses the slot held by an enclosing `reserve`, otherwise holds one for itself. A
    * reservation is not re-entrant and serves one inspection at a time. */

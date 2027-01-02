@@ -39,6 +39,10 @@ export async function loadRules() {
 		"../src/no-effect-runtime-execution.ts",
 		import.meta.url,
 	);
+	const noPortEffectRequirements = new URL(
+		"../src/no-port-effect-requirements.ts",
+		import.meta.url,
+	);
 	const requireEffectLogErrorCause = new URL(
 		"../src/require-effect-log-error-cause.ts",
 		import.meta.url,
@@ -58,6 +62,7 @@ export async function loadRules() {
 		capabilityMessages.href,
 		noTypeAssertion.href,
 		noEffectRuntimeExecution.href,
+		noPortEffectRequirements.href,
 		requireEffectLogErrorCause.href,
 		noPlainError.href,
 		noAboutBlankProblemType.href,
@@ -80,6 +85,7 @@ export async function loadRules() {
 			...(await import("../src/capability-messages.ts")),
 			...(await import("../src/no-type-assertion.ts")),
 			...(await import("../src/no-effect-runtime-execution.ts")),
+			...(await import("../src/no-port-effect-requirements.ts")),
 			...(await import("../src/require-effect-log-error-cause.ts")),
 			...(await import("../src/no-plain-error.ts")),
 			...(await import("../src/no-about-blank-problem-type.ts")),

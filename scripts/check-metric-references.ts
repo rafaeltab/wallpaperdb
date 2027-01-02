@@ -76,6 +76,10 @@ function isBuiltinMetric(name: string): boolean {
 	return BUILTIN_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
+function stripComments(source: string): string {
+	return source.replaceAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+}
+
 function walkFiles(
 	directory: string,
 	predicate: (name: string) => boolean,
@@ -99,7 +103,7 @@ function walkFiles(
 	return files;
 }
 
-export function collectDefinedMetrics(root: string): Set<string> {
+function collectDefinedMetrics(root: string): Set<string> {
 	const defined = new Set<string>();
 	for (const parent of ["apps", "packages"]) {
 		const parentDir = join(root, parent);
@@ -114,7 +118,7 @@ export function collectDefinedMetrics(root: string): Set<string> {
 					!/\.test\.(?:ts|mts|tsx)$/.test(name),
 			);
 			for (const file of sourceFiles) {
-				const content = readFileSync(file, "utf8");
+				const content = stripComments(readFileSync(file, "utf8"));
 				for (const match of content.matchAll(SOURCE_METRIC_PATTERN)) {
 					if (match[2]) defined.add(normalizeMetricName(match[2]));
 				}
@@ -146,7 +150,64 @@ interface ExtractedMetricRef {
 	readonly value: string;
 }
 
-export function extractPromqlMetricRefs(expr: string): ExtractedMetricRef[] {
+function splitSelectorBlocks(expr: string): {
+	readonly outside: string;
+	readonly selectors: string[];
+} {
+	const selectors: string[] = [];
+	let outside = "";
+	let index = 0;
+
+	while (index < expr.length) {
+		const char = expr[index];
+		if (char === '"' || char === "'" || char === "`") {
+			const end = findClosingQuote(expr, index, char);
+			outside += expr.slice(index, end);
+			index = end;
+			continue;
+		}
+		if (char === "{") {
+			const end = findClosingBrace(expr, index);
+			selectors.push(expr.slice(index + 1, end - 1));
+			outside += " ";
+			index = end;
+			continue;
+		}
+		outside += char;
+		index++;
+	}
+
+	return { outside, selectors };
+}
+
+function findClosingQuote(text: string, start: number, quote: string): number {
+	let index = start + 1;
+	while (index < text.length) {
+		if (text[index] === "\\" && quote !== "`") {
+			index += 2;
+			continue;
+		}
+		if (text[index] === quote) return index + 1;
+		index++;
+	}
+	return text.length;
+}
+
+function findClosingBrace(text: string, start: number): number {
+	let index = start + 1;
+	while (index < text.length) {
+		const char = text[index];
+		if (char === '"' || char === "'" || char === "`") {
+			index = findClosingQuote(text, index, char);
+			continue;
+		}
+		if (char === "}") return index + 1;
+		index++;
+	}
+	return text.length;
+}
+
+function extractPromqlMetricRefs(expr: string): ExtractedMetricRef[] {
 	const refs: ExtractedMetricRef[] = [];
 	const seen = new Set<string>();
 	const addRef = (kind: "exact" | "regex", value: string) => {
@@ -156,31 +217,29 @@ export function extractPromqlMetricRefs(expr: string): ExtractedMetricRef[] {
 		refs.push({ kind, value });
 	};
 
-	const withoutSelectors = expr.replaceAll(
-		/\{([^{}]*)\}/g,
-		(_whole, body: string) => {
-			for (const match of body.matchAll(/__name__\s*(=~|=)\s*"([^"]+)"/g)) {
-				const operator = match[1];
-				const pattern = match[2];
-				if (!pattern) continue;
-				if (operator === "=") {
-					addRef("exact", pattern);
-					continue;
-				}
-				const expanded = expandSimpleAlternation(pattern);
-				if (expanded) {
-					for (const name of expanded) addRef("exact", name);
-				} else {
-					addRef("regex", pattern);
-				}
+	const { outside, selectors } = splitSelectorBlocks(expr);
+	for (const body of selectors) {
+		for (const match of body.matchAll(/__name__\s*(=~|=)\s*"([^"]+)"/g)) {
+			const operator = match[1];
+			const pattern = match[2];
+			if (!pattern) continue;
+			if (operator === "=") {
+				addRef("exact", pattern);
+				continue;
 			}
-			return " ";
-		},
-	);
+			const expanded = expandSimpleAlternation(pattern);
+			if (expanded) {
+				for (const name of expanded) addRef("exact", name);
+			} else {
+				addRef("regex", pattern);
+			}
+		}
+	}
 
-	const cleaned = withoutSelectors
+	const cleaned = outside
 		.replaceAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`/g, " ")
 		.replaceAll(/\[[^\]]*\]/g, " ")
+		.replaceAll(/\$\{?[a-zA-Z0-9_]+\}?/g, " ")
 		.replaceAll(
 			/\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^)]*\)/gi,
 			" ",
@@ -214,6 +273,45 @@ function collectJsonExpressions(value: unknown, expressions: string[]): void {
 	}
 }
 
+function unquoteYamlScalar(rawValue: string): string {
+	if (
+		rawValue.startsWith('"') &&
+		rawValue.endsWith('"') &&
+		rawValue.length >= 2
+	) {
+		return rawValue.slice(1, -1).replaceAll(/\\(["\\])/g, "$1");
+	}
+	if (
+		rawValue.startsWith("'") &&
+		rawValue.endsWith("'") &&
+		rawValue.length >= 2
+	) {
+		return rawValue.slice(1, -1).replaceAll("''", "'");
+	}
+	return rawValue;
+}
+
+function collectIndentedLines(
+	lines: readonly string[],
+	startIndex: number,
+	baseIndent: number,
+): { readonly collected: string[]; readonly nextIndex: number } {
+	const collected: string[] = [];
+	let index = startIndex;
+	while (index + 1 < lines.length) {
+		const next = lines[index + 1] ?? "";
+		if (next.trim() === "") {
+			index++;
+			continue;
+		}
+		const nextIndent = next.length - next.trimStart().length;
+		if (nextIndent <= baseIndent) break;
+		collected.push(next.trim());
+		index++;
+	}
+	return { collected, nextIndex: index };
+}
+
 function extractYamlExpressions(content: string): string[] {
 	const lines = content.split(/\r?\n/);
 	const expressions: string[] = [];
@@ -223,23 +321,24 @@ function extractYamlExpressions(content: string): string[] {
 		if (!match) continue;
 		const baseIndent = match[1].length;
 		const rawValue = match[2].trim();
-		if (/^[>|][-+]?$/.test(rawValue)) {
-			const blockLines: string[] = [];
-			while (index + 1 < lines.length) {
-				const next = lines[index + 1] ?? "";
-				if (next.trim() === "") {
-					index++;
-					continue;
-				}
-				const nextIndent = next.length - next.trimStart().length;
-				if (nextIndent <= baseIndent) break;
-				blockLines.push(next.trim());
-				index++;
-			}
-			if (blockLines.length > 0) expressions.push(blockLines.join(" "));
-		} else if (rawValue.length > 0) {
-			const unquoted = rawValue.replace(/^(['"])(.*)\1$/, "$2");
-			expressions.push(unquoted);
+		if (/^[>|][-+]?$/.test(rawValue) || rawValue.length === 0) {
+			const { collected, nextIndex } = collectIndentedLines(
+				lines,
+				index,
+				baseIndent,
+			);
+			index = nextIndex;
+			if (collected.length > 0) expressions.push(collected.join(" "));
+		} else {
+			const { collected, nextIndex } = collectIndentedLines(
+				lines,
+				index,
+				baseIndent,
+			);
+			index = nextIndex;
+			const combined =
+				collected.length > 0 ? [rawValue, ...collected].join(" ") : rawValue;
+			expressions.push(unquoteYamlScalar(combined));
 		}
 	}
 	return expressions;

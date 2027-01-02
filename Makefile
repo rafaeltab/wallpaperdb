@@ -45,7 +45,7 @@ VITEST_COMPACT_ENV = $(if $(COMPACT),AI_AGENT="$${AI_AGENT:-make}")
 ifneq ($(COMPACT),)
 export TURBO_NO_UPDATE_NOTIFIER := 1
 endif
-# Repository-wide file-size, Markdown, complexity and dead-code checks run beside lint, not as its
+# Repository-wide file-size, Markdown, metric, complexity and dead-code checks run beside lint, not as its
 # dependencies, so their whole-checkout inputs never invalidate workspace lint caches.
 REPOSITORY_LINT_TASKS := //\#lint:file-size //\#lint:markdown //\#lint:metrics //\#lint:complexity //\#lint:dead-code
 # Knip loads the whole repository, so lint and check skip it for a single workspace.

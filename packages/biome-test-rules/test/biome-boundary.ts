@@ -52,6 +52,10 @@ export async function loadRules() {
 		"../src/no-test-set-timeout.ts",
 		import.meta.url,
 	);
+	const contextServiceKey = new URL(
+		"../src/context-service-key.ts",
+		import.meta.url,
+	);
 	const rules = new Set([
 		nativeConfig.href,
 		coverageBranches.href,
@@ -62,6 +66,7 @@ export async function loadRules() {
 		noPlainError.href,
 		noAboutBlankProblemType.href,
 		noTestSetTimeout.href,
+		contextServiceKey.href,
 	]);
 	const hook = registerHooks({
 		resolve(specifier, context, next) {
@@ -84,6 +89,7 @@ export async function loadRules() {
 			...(await import("../src/no-plain-error.ts")),
 			...(await import("../src/no-about-blank-problem-type.ts")),
 			...(await import("../src/no-test-set-timeout.ts")),
+			...(await import("../src/context-service-key.ts")),
 		};
 	} finally {
 		hook.deregister();

@@ -16,7 +16,7 @@ Scope: backend driving adapters, driven adapters, and external input/output tran
 
 ## Public HTTP APIs
 
-- REST error bodies and HTTP transport error bodies outside GraphQL responses use RFC 9457 Problem Details with a correct status code and an explicit, stable problem-type URI; [no-about-blank-problem-type.ts](../../packages/biome-test-rules/src/no-about-blank-problem-type.ts) rejects `about:blank`. WallpaperDB-specific types use `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md`, whether or not the documentation file exists yet.
+- REST error bodies and HTTP transport error bodies outside GraphQL responses use RFC 9457 Problem Details with a correct status code, whether or not the problem documentation file exists yet. [no-about-blank-problem-type.ts](../../packages/biome-test-rules/src/no-about-blank-problem-type.ts) (`noAboutBlankProblemType`, `requireProblemDetailsTypeUri`) enforces the problem-type URI format and rejects `about:blank`.
 - Unexpected defects use the `generic-server` problem type and never expose stack traces, vendor failures, secrets, or implementation details.
 - GraphQL errors, including syntax and validation failures returned with an HTTP error status, keep GraphQL's response format: the required `errors`, applicable `data`, and application metadata in `extensions`. The same disclosure rules apply.
 - HTTP and GraphQL schemas are adapter contracts, separate from application and domain types. Until WallpaperDB has external consumers, a breaking change updates the contract and all its usages together. Don't add versioning.

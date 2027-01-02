@@ -35,8 +35,7 @@ const rejected: readonly NatsCase[] = [
 	{
 		label: "ordered: true in consumer config with sibling consumer keys",
 		filename: adapter,
-		source:
-			'export const cfg = { durable_name: "worker", ordered: true };\n',
+		source: 'export const cfg = { durable_name: "worker", ordered: true };\n',
 		advice: ["Ordered consumers"],
 	},
 	{
@@ -150,14 +149,13 @@ const rejected: readonly NatsCase[] = [
 	{
 		label: "positive max_deliver in consumer config",
 		filename: adapter,
-		source:
-			'export const cfg = { durable_name: "worker", max_deliver: 5 };\n',
+		source: 'export const cfg = { durable_name: "worker", max_deliver: 5 };\n',
 		advice: ["max_deliver", "max_deliver: -1", "quarantine"],
 	},
 	{
 		label: "zero max_deliver in consumer config",
 		filename: adapter,
-		source: 'export const cfg = { max_deliver: 0 };\n',
+		source: "export const cfg = { max_deliver: 0 };\n",
 		advice: ["max_deliver"],
 	},
 	{
@@ -319,7 +317,7 @@ const accepted: readonly NatsCase[] = [
 			") {",
 			"  message.nak();",
 			"  message.term();",
-			'  return { ordered_consumer: true, ack_policy: AckPolicy.None, retention: RetentionPolicy.WorkQueue, max_deliver: 3, backoff: [100] };',
+			"  return { ordered_consumer: true, ack_policy: AckPolicy.None, retention: RetentionPolicy.WorkQueue, max_deliver: 3, backoff: [100] };",
 			"}",
 			"",
 		].join("\n"),

@@ -115,9 +115,7 @@ function isNegativeOne(expression: AnyJsExpression | undefined) {
 		return false;
 	}
 	const arg = unwrapExpression(unwrapped.argument);
-	return (
-		arg?.kind === "JS_NUMBER_LITERAL_EXPRESSION" && arg.valueToken === "1"
-	);
+	return arg?.kind === "JS_NUMBER_LITERAL_EXPRESSION" && arg.valueToken === "1";
 }
 
 function enclosingObjectExpression(

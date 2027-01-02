@@ -189,6 +189,67 @@ const rejected: readonly SourceCase[] = [
 		],
 	},
 	{
+		label: "const conditional alias with invalid problem-type URI",
+		rule: "requireProblemDetailsTypeUri",
+		filename: httpAdapter,
+		source: [
+			"export function build(missing: boolean) {",
+			'  const typeUri = missing ? "https://example.com/problems/bad" : "https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/not-found.md";',
+			'  return { type: typeUri, status: 404, title: "Not found" };',
+			"}",
+			"",
+		].join("\n"),
+		start: { line: 3, column: 18 },
+		advice: [
+			"https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md",
+		],
+	},
+	{
+		label: "bare slug in conditional .send(...) with application/problem+json",
+		rule: "requireProblemDetailsTypeUri",
+		filename: httpAdapter,
+		source: [
+			"export function respond(reply: { header: (k: string, v: string) => { send: (b: unknown) => unknown } }, missing: boolean) {",
+			'  return reply.header("Content-Type", "application/problem+json").send(missing ? { type: "not-found", status: 404, title: "Not found" } : { type: "https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/gone.md", status: 410, title: "Gone" });',
+			"}",
+			"",
+		].join("\n"),
+		start: { line: 2, column: 90 },
+		advice: [
+			"https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md",
+		],
+	},
+	{
+		label: "bare slug returned from class method named toProblem",
+		rule: "requireProblemDetailsTypeUri",
+		filename: httpAdapter,
+		source: [
+			"export class AdapterError {",
+			"  toProblem() {",
+			'    return { type: "not-found", status: 404, title: "Not found" };',
+			"  }",
+			"}",
+			"",
+		].join("\n"),
+		start: { line: 3, column: 20 },
+		advice: [
+			"https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md",
+		],
+	},
+	{
+		label: "consecutive hyphens in dynamic problem-type URI template",
+		rule: "requireProblemDetailsTypeUri",
+		filename: httpAdapter,
+		source: [
+			"export function problem(code: string) {",
+			`  return { type: \`https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/factory--\${code}.md\`, status: 400, title: "Bad" };`,
+			"}",
+			"",
+		].join("\n"),
+		start: { line: 2, column: 18 },
+		advice: ["lowercase kebab-case `<type>` slug"],
+	},
+	{
 		label: "requireProblemDetailsTypeUri suppression without rationale",
 		rule: "requireProblemDetailsTypeUri",
 		filename: httpAdapter,

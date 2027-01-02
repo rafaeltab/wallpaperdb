@@ -6,17 +6,12 @@ import {
 	type AnyJsObjectMember,
 	type AnyTsReturnType,
 	type AnyTsType,
-	type JsBinaryExpression,
 	type JsCallExpression,
 	type JsClassDeclaration,
 	type JsClassExpression,
 	type JsObjectExpression,
-	type JsReferenceIdentifier,
-	type JsStringLiteralExpression,
-	type JsTemplateExpression,
 	type JsVariableDeclarator,
 	type SemanticModel,
-	type TsStringLiteralType,
 	ast,
 	defineRule,
 	registerDiagnostic,
@@ -26,9 +21,19 @@ import {
 	identifierExpressionName,
 	staticMemberPropertyName,
 	unquoteStringToken,
-	unwrapExpression,
 } from "./ast-helpers.ts";
-import { stringValue } from "./syntax.ts";
+import {
+	MAX_ALIAS_DEPTH,
+	PROHIBITED_URI_PATTERN,
+	decodeQuotedLiteral,
+	evaluateUriParts,
+	isDirectAboutBlankLiteral,
+	isUriLikeParts,
+	isValidProblemUriParts,
+	literalText,
+	resolveConstIdentifierInitializer,
+	unwrapTypeWrappers,
+} from "./problem-uri.ts";
 import { isTestFixtureSource, workspacePath } from "./workspace-path.ts";
 
 // Browser frontends are excluded as whole workspaces; vendored and shared
@@ -43,14 +48,6 @@ const EXCLUDED_SOURCE_WORKSPACES = new Set([
 	"packages/istanbul-lib-coverage",
 ]);
 
-const PROHIBITED_URI_PATTERN = /^about:blank$/i;
-const PROBLEM_URI_PREFIX =
-	"https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/";
-const PROBLEM_URI_SUFFIX = ".md";
-const STATIC_PROBLEM_URI_PATTERN =
-	/^https:\/\/github\.com\/rafaeltab\/wallpaperdb\/blob\/main\/docs\/problems\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
-const DYNAMIC_SLUG_CHUNK_PATTERN = /^[a-z0-9-]*$/;
-const URI_LIKE_PATTERN = /[:/]|(?:\.md$)/i;
 const PROBLEM_NAME_PATTERN = /problem/i;
 const PROBLEM_CONTEXT_KEYS = new Set(["title", "detail", "instance"]);
 const FUNCTION_KINDS = new Set([
@@ -60,17 +57,23 @@ const FUNCTION_KINDS = new Set([
 	"JS_METHOD_CLASS_MEMBER",
 	"JS_METHOD_OBJECT_MEMBER",
 ]);
-const MAX_ALIAS_DEPTH = 8;
+const SEND_WRAPPER_KINDS = new Set([
+	"JS_PARENTHESIZED_EXPRESSION",
+	"JS_CONDITIONAL_EXPRESSION",
+	"TS_AS_EXPRESSION",
+	"TS_SATISFIES_EXPRESSION",
+	"TS_NON_NULL_ASSERTION_EXPRESSION",
+]);
+const TRANSPARENT_ANCESTOR_KINDS = new Set([
+	"JS_PARENTHESIZED_EXPRESSION",
+	"JS_CONDITIONAL_EXPRESSION",
+]);
 
 const ABOUT_BLANK_DIAGNOSTIC_MESSAGE =
 	"noAboutBlankProblemType: RFC 9457 Problem Details type URIs must not use `about:blank`. Use an explicit, stable problem-type URI (`https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md`), or—only for a verified non-Problem-Details exception—add a narrow `// biome-ignore lint/plugin/noAboutBlankProblemType: <reason>` suppression.";
 
 const INVALID_URI_DIAGNOSTIC_MESSAGE =
 	"requireProblemDetailsTypeUri: RFC 9457 Problem Details `type` URIs must match `https://github.com/rafaeltab/wallpaperdb/blob/main/docs/problems/<type>.md` (lowercase kebab-case `<type>` slug). Use that problem-type URI format, or—only for a verified non-WallpaperDB exception—add a narrow `// biome-ignore lint/plugin/requireProblemDetailsTypeUri: <reason>` suppression.";
-
-type UriPart =
-	| { readonly kind: "static"; readonly value: string }
-	| { readonly kind: "dynamic" };
 
 function isExcludedSource(filePath: string) {
 	const { workspace, relativePath } = workspacePath(filePath);
@@ -83,51 +86,7 @@ function isExcludedSource(filePath: string) {
 	);
 }
 
-function decodeQuotedLiteral(token: string | undefined) {
-	if (!token || token.length < 2) return undefined;
-	return stringValue(token);
-}
-
-function staticTemplateText(node: JsTemplateExpression) {
-	if (node.tag) return undefined;
-	let value = "";
-	for (const element of node.elements) {
-		if (element.kind !== "JS_TEMPLATE_CHUNK_ELEMENT") return undefined;
-		value += element.templateChunkToken ?? "";
-	}
-	return value;
-}
-
-function literalText(
-	node: JsStringLiteralExpression | JsTemplateExpression | TsStringLiteralType,
-) {
-	switch (node.kind) {
-		case "JS_STRING_LITERAL_EXPRESSION":
-			return decodeQuotedLiteral(node.valueToken);
-		case "TS_STRING_LITERAL_TYPE":
-			return decodeQuotedLiteral(node.literalToken);
-		case "JS_TEMPLATE_EXPRESSION":
-			return staticTemplateText(node);
-	}
-}
-
-function unwrapTypeWrappers(
-	expression: AnyJsExpression | undefined,
-): AnyJsExpression | undefined {
-	let current = unwrapExpression(expression);
-	while (
-		current?.kind === "TS_AS_EXPRESSION" ||
-		current?.kind === "TS_SATISFIES_EXPRESSION" ||
-		current?.kind === "TS_NON_NULL_ASSERTION_EXPRESSION"
-	) {
-		current = unwrapExpression(current.expression);
-	}
-	return current;
-}
-
-function memberNameKey(
-	name: AnyJsAstNode | undefined,
-): string | undefined {
+function memberNameKey(name: AnyJsAstNode | undefined): string | undefined {
 	if (name?.kind === "JS_LITERAL_MEMBER_NAME") {
 		return unquoteStringToken(name.value) ?? name.value;
 	}
@@ -153,190 +112,24 @@ function classMemberKey(member: AnyJsClassMember) {
 	return memberNameKey(member.name);
 }
 
-function isConstDeclarator(node: AnyJsAstNode | undefined) {
-	if (node?.kind !== "JS_VARIABLE_DECLARATOR") return false;
-	const declaration = node.parent?.parent;
-	return (
-		declaration?.kind === "JS_VARIABLE_DECLARATION" &&
-		declaration.kindToken === "const"
-	);
-}
-
-function resolveConstIdentifierInitializer(
-	reference: JsReferenceIdentifier | undefined,
+function checkConditionalTypeExpression(
+	branches: readonly (AnyJsExpression | undefined)[],
+	reportNode: AnyJsAstNode,
 	model: SemanticModel | undefined,
-): AnyJsExpression | undefined {
-	if (!reference || !model) return undefined;
-	const declarator = model.binding(reference)?.syntax().parent;
-	if (
-		!isConstDeclarator(declarator) ||
-		declarator?.kind !== "JS_VARIABLE_DECLARATOR"
-	) {
-		return undefined;
-	}
-	return declarator.initializer?.expression;
-}
-
-function mergeStaticParts(parts: readonly UriPart[]): UriPart[] {
-	const merged: UriPart[] = [];
-	for (const part of parts) {
-		const last = merged.at(-1);
-		if (part.kind === "static" && last?.kind === "static") {
-			merged[merged.length - 1] = {
-				kind: "static",
-				value: last.value + part.value,
-			};
-		} else {
-			merged.push(part);
-		}
-	}
-	return merged;
-}
-
-function evaluateTemplateParts(
-	node: JsTemplateExpression,
-	model: SemanticModel | undefined,
+	requireUriLike: boolean,
+	keepReportNode: boolean,
 	depth: number,
-): UriPart[] | undefined {
-	if (node.tag) return undefined;
-	const parts: UriPart[] = [];
-	for (const element of node.elements) {
-		if (element.kind === "JS_TEMPLATE_CHUNK_ELEMENT") {
-			parts.push({ kind: "static", value: element.templateChunkToken ?? "" });
-		} else if (element.kind === "JS_TEMPLATE_ELEMENT") {
-			const evaluated = evaluateUriParts(element.expression, model, depth + 1);
-			parts.push(...(evaluated ?? [{ kind: "dynamic" as const }]));
-		}
-	}
-	return mergeStaticParts(parts);
-}
-
-function evaluateConcatParts(
-	node: JsBinaryExpression,
-	model: SemanticModel | undefined,
-	depth: number,
-): UriPart[] | undefined {
-	const left = evaluateUriParts(node.left, model, depth + 1);
-	const right = evaluateUriParts(node.right, model, depth + 1);
-	if (!left && !right) return undefined;
-	return mergeStaticParts([
-		...(left ?? [{ kind: "dynamic" as const }]),
-		...(right ?? [{ kind: "dynamic" as const }]),
-	]);
-}
-
-function evaluateUriParts(
-	expression: AnyJsExpression | undefined,
-	model: SemanticModel | undefined,
-	depth: number,
-): UriPart[] | undefined {
-	if (depth > MAX_ALIAS_DEPTH) return undefined;
-	const unwrapped = unwrapTypeWrappers(expression);
-	if (!unwrapped) return undefined;
-
-	if (unwrapped.kind === "JS_STRING_LITERAL_EXPRESSION") {
-		const value = decodeQuotedLiteral(unwrapped.valueToken);
-		return value === undefined ? undefined : [{ kind: "static", value }];
-	}
-	if (unwrapped.kind === "JS_TEMPLATE_EXPRESSION") {
-		return evaluateTemplateParts(unwrapped, model, depth);
-	}
-	if (
-		unwrapped.kind === "JS_BINARY_EXPRESSION" &&
-		unwrapped.operatorToken === "+"
-	) {
-		return evaluateConcatParts(unwrapped, model, depth);
-	}
-	if (unwrapped.kind === "JS_IDENTIFIER_EXPRESSION") {
-		const initializer = resolveConstIdentifierInitializer(
-			unwrapped.name,
+): void {
+	for (const branch of branches) {
+		checkProblemTypeExpression(
+			branch,
+			keepReportNode ? reportNode : (branch ?? reportNode),
 			model,
-		);
-		return initializer
-			? evaluateUriParts(initializer, model, depth + 1)
-			: undefined;
-	}
-	return undefined;
-}
-
-function isDirectAboutBlankLiteral(
-	expression: AnyJsExpression | undefined,
-	model: SemanticModel | undefined,
-	depth: number,
-): boolean {
-	if (depth > MAX_ALIAS_DEPTH) return false;
-	const unwrapped = unwrapTypeWrappers(expression);
-	if (!unwrapped) return false;
-	if (
-		unwrapped.kind === "JS_STRING_LITERAL_EXPRESSION" ||
-		unwrapped.kind === "JS_TEMPLATE_EXPRESSION"
-	) {
-		const text = literalText(unwrapped);
-		return text !== undefined && PROHIBITED_URI_PATTERN.test(text.trim());
-	}
-	if (unwrapped.kind === "JS_IDENTIFIER_EXPRESSION") {
-		const initializer = resolveConstIdentifierInitializer(
-			unwrapped.name,
-			model,
-		);
-		return isDirectAboutBlankLiteral(initializer, model, depth + 1);
-	}
-	return false;
-}
-
-function isUriLikeParts(parts: readonly UriPart[]): boolean {
-	return parts.some(
-		(part) => part.kind === "static" && URI_LIKE_PATTERN.test(part.value),
-	);
-}
-
-function isValidDynamicSlugChunks(
-	parts: readonly UriPart[],
-	leadingSlug: string,
-	trailingSlug: string,
-): boolean {
-	if (
-		!DYNAMIC_SLUG_CHUNK_PATTERN.test(leadingSlug) ||
-		leadingSlug.startsWith("-") ||
-		!DYNAMIC_SLUG_CHUNK_PATTERN.test(trailingSlug) ||
-		trailingSlug.endsWith("-")
-	) {
-		return false;
-	}
-	for (let i = 1; i < parts.length - 1; i++) {
-		const part = parts[i];
-		if (
-			part.kind === "static" &&
-			!DYNAMIC_SLUG_CHUNK_PATTERN.test(part.value)
-		) {
-			return false;
-		}
-	}
-	return true;
-}
-
-function isValidProblemUriParts(parts: readonly UriPart[]): boolean {
-	if (parts.length === 0) return false;
-	if (parts.length === 1) {
-		return (
-			parts[0].kind === "static" &&
-			STATIC_PROBLEM_URI_PATTERN.test(parts[0].value)
+			requireUriLike,
+			keepReportNode,
+			depth + 1,
 		);
 	}
-	const first = parts[0];
-	const last = parts.at(-1);
-	if (first.kind !== "static" || last?.kind !== "static") return false;
-	if (
-		!first.value.startsWith(PROBLEM_URI_PREFIX) ||
-		!last.value.endsWith(PROBLEM_URI_SUFFIX)
-	) {
-		return false;
-	}
-	return isValidDynamicSlugChunks(
-		parts,
-		first.value.slice(PROBLEM_URI_PREFIX.length),
-		last.value.slice(0, -PROBLEM_URI_SUFFIX.length),
-	);
 }
 
 function checkProblemTypeExpression(
@@ -344,26 +137,39 @@ function checkProblemTypeExpression(
 	reportNode: AnyJsAstNode,
 	model: SemanticModel | undefined,
 	requireUriLike: boolean,
+	keepReportNode: boolean,
 	depth: number,
 ): void {
 	if (depth > MAX_ALIAS_DEPTH) return;
 	const unwrapped = unwrapTypeWrappers(expression);
 	if (!unwrapped) return;
 
-	if (unwrapped.kind === "JS_CONDITIONAL_EXPRESSION") {
-		checkProblemTypeExpression(
-			unwrapped.consequent,
-			unwrapped.consequent ?? reportNode,
+	if (unwrapped.kind === "JS_IDENTIFIER_EXPRESSION") {
+		const initializer = resolveConstIdentifierInitializer(
+			unwrapped.name,
 			model,
-			requireUriLike,
-			depth + 1,
 		);
-		checkProblemTypeExpression(
-			unwrapped.alternate,
-			unwrapped.alternate ?? reportNode,
+		if (initializer) {
+			checkProblemTypeExpression(
+				initializer,
+				reportNode,
+				model,
+				requireUriLike,
+				true,
+				depth + 1,
+			);
+		}
+		return;
+	}
+
+	if (unwrapped.kind === "JS_CONDITIONAL_EXPRESSION") {
+		checkConditionalTypeExpression(
+			[unwrapped.consequent, unwrapped.alternate],
+			reportNode,
 			model,
 			requireUriLike,
-			depth + 1,
+			keepReportNode,
+			depth,
 		);
 		return;
 	}
@@ -445,7 +251,7 @@ function findEnclosingSendCall(
 	object: JsObjectExpression,
 ): JsCallExpression | undefined {
 	let current: AnyJsAstNode | undefined = object.parent;
-	while (current?.kind === "JS_PARENTHESIZED_EXPRESSION") {
+	while (current && SEND_WRAPPER_KINDS.has(current.kind)) {
 		current = current.parent;
 	}
 	if (current?.kind !== "JS_CALL_ARGUMENT_LIST") return undefined;
@@ -507,6 +313,19 @@ function arrowMentionsProblem(fn: AnyJsAstNode): boolean {
 	);
 }
 
+function methodMentionsProblem(fn: AnyJsAstNode): boolean {
+	if (
+		fn.kind !== "JS_METHOD_CLASS_MEMBER" &&
+		fn.kind !== "JS_METHOD_OBJECT_MEMBER"
+	) {
+		return false;
+	}
+	return (
+		PROBLEM_NAME_PATTERN.test(memberNameKey(fn.name) ?? "") ||
+		typeMentionsProblem(fn.returnTypeAnnotation?.ty)
+	);
+}
+
 function functionNodeMentionsProblem(fn: AnyJsAstNode): boolean {
 	if (
 		fn.kind === "JS_FUNCTION_DECLARATION" ||
@@ -517,7 +336,7 @@ function functionNodeMentionsProblem(fn: AnyJsAstNode): boolean {
 			typeMentionsProblem(fn.returnTypeAnnotation?.ty)
 		);
 	}
-	return arrowMentionsProblem(fn);
+	return arrowMentionsProblem(fn) || methodMentionsProblem(fn);
 }
 
 function enclosingFunctionMentionsProblem(start: AnyJsAstNode): boolean {
@@ -528,11 +347,6 @@ function enclosingFunctionMentionsProblem(start: AnyJsAstNode): boolean {
 	}
 	return fn !== undefined && functionNodeMentionsProblem(fn);
 }
-
-const TRANSPARENT_ANCESTOR_KINDS = new Set([
-	"JS_PARENTHESIZED_EXPRESSION",
-	"JS_CONDITIONAL_EXPRESSION",
-]);
 
 function isStrictProblemContext(object: JsObjectExpression): boolean {
 	let current: AnyJsAstNode | undefined = object.parent;
@@ -597,6 +411,7 @@ function checkProblemDetailsObject(
 			typeMember.value ?? typeMember,
 			model,
 			requireUriLike,
+			false,
 			0,
 		);
 		return;
@@ -612,6 +427,7 @@ function checkProblemDetailsObject(
 				typeMember,
 				model,
 				requireUriLike,
+				true,
 				1,
 			);
 		}
@@ -638,6 +454,7 @@ function checkProblemDetailsClass(
 				member.value.expression,
 				member.value.expression,
 				model,
+				false,
 				false,
 				0,
 			);

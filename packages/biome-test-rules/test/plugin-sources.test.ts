@@ -85,6 +85,14 @@ const rejected: readonly SourceCase[] = [
 		start: { line: 1, column: 103 },
 	},
 	{
+		label: "Effect.Effect with service requirement in function type alias",
+		rule: "noPortEffectRequirements",
+		filename: contract,
+		source:
+			"export type ChangeSource = () => Effect.Effect<void, Failure, Database>;\n",
+		start: { line: 1, column: 63 },
+	},
+	{
 		label: "noPortEffectRequirements suppression without rationale",
 		rule: "noPortEffectRequirements",
 		filename: contract,

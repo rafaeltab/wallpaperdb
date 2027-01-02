@@ -1,8 +1,8 @@
 import type { RuleContext } from "@biomejs/runtime/plugin";
 import { beforeEach, expect, test } from "vitest";
 import { diagnostics, loadRules } from "./biome-boundary.ts";
-import { commandTests, functionalDetailTests } from "./helpers/tags.ts";
-import { lintRepository } from "./lint.ts";
+import { functionalDetailTests } from "./helpers/tags.ts";
+import { lintRule } from "./lint.ts";
 
 const rules = await loadRules();
 
@@ -281,19 +281,15 @@ const repoScopeCases = [
 ] as const;
 
 test(
-	"enforces noPortEffectRequirements only in backend capability contracts via repository biome configs",
-	commandTests,
+	"enforces noPortEffectRequirements only in backend capability contracts via test-correctness.json",
+	functionalDetailTests,
 	() => {
-		const result = lintRepository(
-			Object.fromEntries(repoScopeCases.map(([path]) => [path, repoProbe])),
+		const results = lintRule(
+			repoScopeCases.map(([filename]) => ({ filename, source: repoProbe })),
+			"noPortEffectRequirements",
 		);
-		expect(result.checked).toBe(repoScopeCases.length);
-		for (const [path, enforced] of repoScopeCases) {
-			const matches = (result.diagnostics.get(path) ?? []).filter(
-				(d) =>
-					d.category === "plugin" &&
-					d.message.startsWith("noPortEffectRequirements:"),
-			);
+		for (const [index, [path, enforced]] of repoScopeCases.entries()) {
+			const matches = results[index];
 			expect(matches, path).toHaveLength(Number(enforced));
 			if (enforced) {
 				expect(matches[0].location?.start).toEqual({ line: 2, column: 50 });

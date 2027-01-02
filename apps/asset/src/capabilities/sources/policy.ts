@@ -5,7 +5,11 @@ import type {
   SourceOperations,
   SourcePolicy,
 } from './contract.js';
-import { hdrCropAnimationLimits, maxHdrSourcePixels } from './processing-rules.js';
+import {
+  hdrCropAnimationLimits,
+  maxGainMapJpegPixels,
+  maxHdrSourcePixels,
+} from './processing-rules.js';
 import { initialMaterialization } from './initial-materialization.js';
 export const initialReuseQualityGate: ReuseQualityGate = {
   lossyMaxPsnrLossDb: 0.5,
@@ -74,6 +78,7 @@ export const describePolicy = (
     animation: { maxFrames: limits.maxAnimationFrames, maxPixels: limits.maxAnimationPixels },
     temporaryInput: {
       maxPixels: maxHdrSourcePixels,
+      maxGainMapPixels: maxGainMapJpegPixels,
       animation: {
         maxFrames: hdrCrop.maxAnimationFrames,
         maxPixels: hdrCrop.maxAnimationPixels,

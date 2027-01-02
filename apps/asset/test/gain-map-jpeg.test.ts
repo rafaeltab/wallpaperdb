@@ -93,6 +93,19 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
     }
   );
 
+  it('ignores the video of a motion photo only when asked to', () => {
+    const photo = fixture('android-xmp');
+    const video = Buffer.from('\0\0\0\x18ftypisom PRIVATE-VIDEO', 'latin1');
+    const motion = Buffer.concat([photo, video]);
+
+    expect(rejection(motion)).toBe('invalid-image');
+    expect(readGainMapJpeg(motion, { ignoreAppendedData: true })).toEqual(readGainMapJpeg(photo));
+    // A map that does not end where the index says is still damage.
+    const size = motion.indexOf('MPF\0', 0, 'latin1') + 4 + 70;
+    motion.writeUInt32BE(motion.readUInt32BE(size) + 1, size);
+    expect(() => readGainMapJpeg(motion, { ignoreAppendedData: true })).toThrow('invalid-image');
+  });
+
   it('rejects ISO gain-map data it cannot interpret', () => {
     const bytes = fixture('android-iso');
     const metadata = bytes.indexOf('urn:iso:std:iso:ts:21496:-1\0', 46930, 'latin1') + 28;
@@ -177,12 +190,30 @@ describe('gain-map JPEG container', functionalDetailTests, () => {
         )
       )
     ).toBe('unsupported-source-model');
-    // An Apple gain map that also claims the ISO model names no single model.
-    const isoMetadata = readGainMapJpeg(iso)?.map.subarray(6, 6 + 28 + 61) ?? Buffer.alloc(0);
-    expect(isoMetadata.toString('latin1', 0, 27)).toBe('urn:iso:std:iso:ts:21496:-1');
-    expect(rejection(withMapSegment(fixture('apple-new'), 0xe2, isoMetadata))).toBe(
+  });
+
+  it('reads the ISO gain of an iPhone photo that states it next to the Apple one', () => {
+    const iso = readGainMapJpeg(fixture('android-iso'))?.map.subarray(6, 6 + 28 + 61);
+    if (!iso) throw new TypeError('expected gain map');
+    expect(iso.toString('latin1', 0, 27)).toBe('urn:iso:std:iso:ts:21496:-1');
+    // The ISO file's own headroom is not the one the Apple file states.
+    expect(rejection(withMapSegment(fixture('apple-new'), 0xe2, iso))).toBe(
       'unsupported-source-model'
     );
+
+    // As an iPhone 16 Pro Max writes it: one headroom, and a curve that comes close to Apple's.
+    const stops = Math.log2(4.532783);
+    const iphone = Buffer.from(iso);
+    for (const at of [13, 29]) iphone.writeInt32BE(Math.round(stops * 2 ** 20), 28 + at);
+    for (const at of [17, 33]) iphone.writeUInt32BE(2 ** 20, 28 + at);
+    iphone.writeUInt32BE(637695, 28 + 37);
+    iphone.writeUInt32BE(1000000, 28 + 41);
+    const read = readGainMapJpeg(withMapSegment(fixture('apple-new'), 0xe2, iphone));
+    expect(read).toMatchObject({
+      family: 'iso',
+      gain: { kind: 'log', gamma: [0.637695, 0.637695, 0.637695] },
+    });
+    expect(read?.headroomStops).toBeCloseTo(stops, 5);
   });
 
   it('validates Ultra HDR BaseRenditionIsHDR, per-channel bounds, and offset counts', () => {

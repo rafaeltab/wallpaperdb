@@ -148,32 +148,29 @@ function mpfEntries(data: Buffer): readonly MpfEntry[] {
   }));
 }
 
-/** Where the Multi-Picture index says the second image is; the file must agree exactly. */
-function declaredMap(bytes: Buffer, primary: Image): void {
+/** The size of the second image, which the Multi-Picture index must place right after the first. */
+function declaredMapSize(bytes: Buffer, primary: Image): number {
   const indexes = primary.segments.filter(
     ({ marker, data }) => marker === 0xe2 && startsWith(data, mpfHeader)
   );
   // Bytes after the image that no index accounts for are not part of any admitted model.
   const [index, second] = indexes;
-  if (!index || second) {
-    invalid();
-    return;
-  }
+  if (!index || second) return invalid();
   const entries = mpfEntries(index.data);
   const [first, map, more] = entries;
-  if (!first || !map || more) {
-    unsupported();
-    return;
-  }
+  if (!first || !map || more) return unsupported();
   const tiffStart = index.data.byteOffset - bytes.byteOffset + mpfHeader.length;
   // Editors that rewrite the first image's metadata leave its recorded size stale, so only
   // the second image's place and size have to match the file.
-  if (
-    first.offset !== 0 ||
-    tiffStart + map.offset !== primary.end ||
-    map.size !== bytes.length - primary.end
-  )
-    invalid();
+  if (first.offset !== 0 || tiffStart + map.offset !== primary.end) invalid();
+  return map.size;
+}
+
+function readIndexedMap(bytes: Buffer, primary: Image): Image {
+  const size = declaredMapSize(bytes, primary);
+  const map = readImage(bytes, primary.end);
+  if (map.end !== primary.end + size) invalid();
+  return map;
 }
 
 const baselineOrProgressive = new Set([0xc0, 0xc1, 0xc2]);
@@ -181,16 +178,21 @@ const baselineOrProgressive = new Set([0xc0, 0xc1, 0xc2]);
 /** Reads a JPEG's container. Returns nothing for an ordinary JPEG, and the two images and
  * gain-map model for an admitted gain-map JPEG. Damaged structure is `invalid-image`; a gain
  * map this service cannot interpret, or a declaration without a map, is
- * `unsupported-source-model`. */
-export function readGainMapJpeg(bytes: Buffer): GainMapJpeg | undefined {
+ * `unsupported-source-model`.
+ *
+ * Phones append data to a photo, such as the video of a motion photo. That is refused too, unless
+ * the caller ignores it. */
+export function readGainMapJpeg(
+  bytes: Buffer,
+  { ignoreAppendedData = false } = {}
+): GainMapJpeg | undefined {
   const primary = readImage(bytes, 0);
   if (primary.end === bytes.length) {
     if (encodingSignals('jpg', bytes).gainMap) unsupported();
     return undefined;
   }
-  declaredMap(bytes, primary);
-  const second = readImage(bytes, primary.end);
-  if (second.end !== bytes.length) invalid();
+  const second = readIndexedMap(bytes, primary);
+  if (second.end !== bytes.length && !ignoreAppendedData) invalid();
   const coded = (image: Image) =>
     image.frame.bits === 8 && baselineOrProgressive.has(image.frame.marker);
   const mapChannels = second.frame.components;
@@ -201,7 +203,7 @@ export function readGainMapJpeg(bytes: Buffer): GainMapJpeg | undefined {
   return {
     ...parameters,
     base: bytes.subarray(0, primary.end),
-    map: bytes.subarray(primary.end),
+    map: bytes.subarray(primary.end, second.end),
     mapChannels,
   };
 }

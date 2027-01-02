@@ -374,7 +374,7 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
     }
   });
 
-  it('refuses a policy-admitted gain-map JPEG exceeding temporaryInput.maxPixels', async () => {
+  it('refuses a policy-admitted gain-map JPEG exceeding temporaryInput.maxGainMapPixels', async () => {
     const worker = vi.fn();
     const decode = vi.fn();
     vi.stubGlobal('Worker', worker);
@@ -387,7 +387,7 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
       temporaryInput: {
         ...picturePolicy.temporaryInput,
         models: ['android-gain-map-jpeg'] as const,
-        maxPixels: 1,
+        maxGainMapPixels: 1,
       },
     };
     expect(await openPicture(gainMap, tightPixels, limits, new AbortController().signal)).toEqual({
@@ -403,11 +403,11 @@ describe('SDR dimension limits across JPEG, PNG, and WebP', drivenAdapterUnitTes
       name: 'has more pixels than Asset crops',
       change: (photo: Buffer) => {
         const sof = photo.indexOf(Buffer.from([255, 192]));
-        photo.writeUInt16BE(5000, sof + 5);
-        photo.writeUInt16BE(5000, sof + 7);
+        photo.writeUInt16BE(5001, sof + 5);
+        photo.writeUInt16BE(10000, sof + 7);
         return photo;
       },
-      message: 'more than 16 million pixels',
+      message: 'more than 50 million pixels',
     },
     {
       name: 'ends early',

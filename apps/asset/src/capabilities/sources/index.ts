@@ -74,7 +74,12 @@ export { materializationProfiles, storedInputPlan, storedProfileFor } from './re
 export { processingFactsMatch } from './processing-facts.js';
 export { resolveMaterializationGeometry } from './proportional-geometry.js';
 export { processingSupport } from './processing-support.js';
-export { hdrAnimationCeiling, maxHdrSourcePixels } from './processing-rules.js';
+export {
+  hdrAnimationCeiling,
+  isGainMapJpeg,
+  maxGainMapJpegPixels,
+  maxHdrSourcePixels,
+} from './processing-rules.js';
 export {
   initialInspectionTimeoutMs,
   initialRenditionLimits,

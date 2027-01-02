@@ -92,6 +92,21 @@ describe('gain-map JPEG mandatory inspection', drivenAdapterIntegrationTests, ()
     });
   });
 
+  it('takes a motion photo only where a crop follows', async () => {
+    const bytes = Buffer.concat([fixture('android-xmp'), Buffer.from('ftypisom')]);
+    const wallpaper = initialSourcePolicies.wallpaper;
+    const cropped = {
+      ...wallpaper,
+      admission: { ...wallpaper.admission, ignoreAppendedData: true },
+    } as const;
+
+    expect(await inspect(bytes)).toEqual({ kind: 'rejected', reason: 'invalid-image' });
+    expect(await inspect(bytes, cropped)).toMatchObject({
+      kind: 'verified',
+      facts: { model: 'gain-map-ultra-hdr-jpeg', byteLength: bytes.length },
+    });
+  });
+
   it('does not take a gain-map JPEG as a canonical picture', async () => {
     expect(await inspect(fixture('android-iso'), initialSourcePolicies.picture)).toEqual({
       kind: 'rejected',

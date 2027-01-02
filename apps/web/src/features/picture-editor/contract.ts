@@ -44,6 +44,8 @@ export interface PictureSelectionPolicy {
     readonly formats: readonly string[];
     readonly maxBytes: number;
     readonly maxPixels: number;
+    /** The same for a JPEG with a gain map. */
+    readonly maxGainMapPixels: number;
     /** An animation also has to stay within these, over all its frames. */
     readonly animation: { readonly maxFrames: number; readonly maxPixels: number };
   };

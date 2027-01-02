@@ -232,6 +232,22 @@ describe('gain-map JPEG picture crop', drivenAdapterIntegrationTests, () => {
     }
   });
 
+  it('leaves the video of a motion photo behind', async () => {
+    const { runtime } = await cropper();
+    try {
+      const { picture, size } = upright;
+      const photo = readFileSync(picture.path);
+      const motion = Buffer.concat([photo, Buffer.from('\0\0\0\x18ftypisom PRIVATE-VIDEO')]);
+      const square = pixelsOf([0, 0, 128]);
+      const bytes = await croppedBytes(runtime, motion, facts(motion, picture, size), square);
+      expect(bytes).toEqual(
+        await croppedBytes(runtime, photo, facts(photo, picture, size), square)
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('refuses a gain that applies in other primaries than the base', async () => {
     const { runtime } = await cropper();
     try {

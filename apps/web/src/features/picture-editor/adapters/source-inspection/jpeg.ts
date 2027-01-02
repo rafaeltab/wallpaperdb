@@ -255,7 +255,8 @@ function inspectGainMapJpeg(
   if (admission) return admission;
   if (!dimensions || dimensions.width <= 0 || dimensions.height <= 0)
     return refused('Unable to open this picture. Choose it again.');
-  return checkHdrExtent(dimensions.width * dimensions.height, 1, temporaryInput) ?? { kind: 'hdr' };
+  const limits = { ...temporaryInput, maxPixels: temporaryInput.maxGainMapPixels };
+  return checkHdrExtent(dimensions.width * dimensions.height, 1, limits) ?? { kind: 'hdr' };
 }
 
 export async function inspectJpeg(

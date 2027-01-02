@@ -122,6 +122,7 @@ function picturePolicy(value: unknown): PicturePolicy {
       formats: [...new Set(framed.map(({ format }) => format))],
       maxBytes: positive(object(temporaryInput).maxBytes),
       maxPixels: positive(temporaryLimitsObject.maxPixels),
+      maxGainMapPixels: positive(temporaryLimitsObject.maxGainMapPixels),
       animation: {
         maxFrames: positive(temporaryAnimation.maxFrames),
         maxPixels: positive(temporaryAnimation.maxPixels),

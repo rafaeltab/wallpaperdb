@@ -10,7 +10,7 @@ import {
   type SourceState,
   temporaryInputExpiry,
 } from './contract.js';
-import { maxHdrSourcePixels } from './processing-rules.js';
+import { maxGainMapJpegPixels } from './processing-rules.js';
 import { resolvePictureCrop } from './picture-crop.js';
 
 export const unavailable = { kind: 'unavailable' } as const;
@@ -159,8 +159,10 @@ export const temporaryPolicy = (policy: SourcePolicy): SourcePolicy | undefined 
         admission: {
           sourceModels: policy.admission.sourceModels,
           maxBytes: policy.temporaryInput.maxBytes,
-          maxPixels: maxHdrSourcePixels,
-          maxAxis: maxHdrSourcePixels,
+          // The highest limit of any model; `exceedsCropPixels` holds each model to its own.
+          maxPixels: maxGainMapJpegPixels,
+          maxAxis: maxGainMapJpegPixels,
+          ignoreAppendedData: true,
         },
       };
 

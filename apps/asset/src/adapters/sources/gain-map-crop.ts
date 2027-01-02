@@ -3,16 +3,13 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import {
-  maxHdrSourcePixels,
+  maxGainMapJpegPixels,
   type PictureCropJob,
   type PictureCropResult,
-  type SourceFacts,
   SourceFailure,
 } from '../../capabilities/sources/index.js';
 import { type ActiveNative, nativeWorkerPath, runNativeChild } from '../native/index.js';
 import { failedPersistently } from './worker-exits.js';
-
-export const isGainMapJpeg = (facts: SourceFacts) => /^gain-map-.+-jpeg$/.test(facts.model);
 
 const positive = z.number().int().positive();
 const outcome = z.union([
@@ -58,7 +55,7 @@ export const cropGainMapJpeg = ({
         sourceDigest: facts.digest,
         sourceWidth: facts.width,
         sourceHeight: facts.height,
-        maxMapPixels: maxHdrSourcePixels,
+        maxMapPixels: maxGainMapJpegPixels,
         crop: pixels,
         size,
         maxOutputBytes,

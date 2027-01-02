@@ -35,7 +35,7 @@ import {
   type UsableCrop,
   validRevision,
 } from './candidate-rules.js';
-import { maxHdrSourcePixels } from './processing-rules.js';
+import { exceedsCropPixels } from './processing-rules.js';
 import { withoutHdrModels } from './policy.js';
 import { animationWithinLimits } from './rendition-motion.js';
 
@@ -229,6 +229,7 @@ export function candidateIntake({
     animationLimits,
     admits: temporaryPolicy,
     settle: (found, facts) => {
+      if (exceedsCropPixels(facts)) return 'geometry-limit';
       if (
         facts.model === 'animated-hdr-pq-avif' &&
         facts.animation &&
@@ -250,7 +251,7 @@ export function candidateIntake({
     policy: SourcePolicy
   ) => {
     if (
-      facts.width * facts.height > maxHdrSourcePixels ||
+      exceedsCropPixels(facts) ||
       (facts.model === 'animated-hdr-pq-avif' &&
         facts.animation !== undefined &&
         !animationWithinLimits(facts, animationLimits))

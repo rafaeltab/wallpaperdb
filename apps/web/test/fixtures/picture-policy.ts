@@ -15,6 +15,7 @@ export const picturePolicy: PicturePolicy = {
     formats: ['image/avif', 'image/jpeg'],
     maxBytes: 52428800,
     maxPixels: 16777216,
+    maxGainMapPixels: 50000000,
     animation: { maxFrames: 95, maxPixels: 25000000 },
   },
   acceptedSourceFormats: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
